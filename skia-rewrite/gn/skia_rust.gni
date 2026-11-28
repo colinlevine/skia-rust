@@ -30,7 +30,7 @@ declare_args() {
   skia_rust_sksl_transform = true
 
   # P3.7: skia-rs-sksl-rp (2 files: SkSLRasterPipelineBuilder + SkSLRasterPipelineCodeGenerator)
-  skia_rust_sksl_rp = false
+  skia_rust_sksl_rp = true
 
   # P3.8: skia-rs-sksl-glsl (2 files: SkSLGLSLCodeGenerator + SkSLPipelineStageCodeGenerator)
   skia_rust_sksl_glsl = false

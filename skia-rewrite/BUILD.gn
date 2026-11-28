@@ -2427,6 +2427,16 @@ skia_component("skia") {
       "src/rust_bridge/SkSLTransform_rust.cpp",
     ]
   }
+  if (skia_rust_sksl_rp) {
+    sources -= [
+      "//src/sksl/codegen/SkSLRasterPipelineBuilder.cpp",
+      "//src/sksl/codegen/SkSLRasterPipelineCodeGenerator.cpp",
+    ]
+    sources += [
+      "src/rust_bridge/SkSLRasterPipelineBuilder_rust.cpp",
+      "src/rust_bridge/SkSLRasterPipelineCodeGenerator_rust.cpp",
+    ]
+  }
   sources += skia_ports_sources
   sources += skia_android_core_srcs
   sources += [
