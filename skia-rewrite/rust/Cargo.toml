@@ -29,6 +29,7 @@ members = [
     "crates/skia-rs-codec-raw",
     "crates/skia-rs-sksl-core",
     "crates/skia-rs-sksl-ir-types",
+    "crates/skia-rs-sksl-analysis",
     "crates/skia-rs-ffi",
 ]
 

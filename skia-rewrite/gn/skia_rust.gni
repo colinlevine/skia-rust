@@ -24,7 +24,7 @@ declare_args() {
   skia_rust_sksl_parser = false
 
   # P3.5: skia-rs-sksl-analysis (18 files: SkSLAnalysis + 17 src/sksl/analysis/* passes)
-  skia_rust_sksl_analysis = false
+  skia_rust_sksl_analysis = true
 
   # P3.6: skia-rs-sksl-transform (19 files: 16 src/sksl/transform/* + 3 src/sksl/tracing/* files)
   skia_rust_sksl_transform = false

@@ -2328,6 +2328,32 @@ skia_component("skia") {
       "src/rust_bridge/SkSLIRTypes_rust.cpp",
     ]
   }
+  if (skia_rust_sksl_analysis) {
+    sources -= [
+      "//src/sksl/SkSLAnalysis.cpp",
+      "//src/sksl/analysis/SkSLCanExitWithoutReturningValue.cpp",
+      "//src/sksl/analysis/SkSLCheckProgramStructure.cpp",
+      "//src/sksl/analysis/SkSLCheckSymbolTableCorrectness.cpp",
+      "//src/sksl/analysis/SkSLFinalizationChecks.cpp",
+      "//src/sksl/analysis/SkSLGetLoopControlFlowInfo.cpp",
+      "//src/sksl/analysis/SkSLGetLoopUnrollInfo.cpp",
+      "//src/sksl/analysis/SkSLGetReturnComplexity.cpp",
+      "//src/sksl/analysis/SkSLHasSideEffects.cpp",
+      "//src/sksl/analysis/SkSLIsConstantExpression.cpp",
+      "//src/sksl/analysis/SkSLIsDynamicallyUniformExpression.cpp",
+      "//src/sksl/analysis/SkSLIsSameExpressionTree.cpp",
+      "//src/sksl/analysis/SkSLIsTrivialExpression.cpp",
+      "//src/sksl/analysis/SkSLProgramUsage.cpp",
+      "//src/sksl/analysis/SkSLReturnsInputAlpha.cpp",
+      "//src/sksl/analysis/SkSLSpecialization.cpp",
+      "//src/sksl/analysis/SkSLSwitchCaseContainsExit.cpp",
+      "//src/sksl/analysis/SkSLSymbolTableStackBuilder.cpp",
+    ]
+    sources += [
+      "src/rust_bridge/SkSLAnalysisPasses_rust.cpp",
+      "src/rust_bridge/SkSLAnalysis_rust.cpp",
+    ]
+  }
   sources += skia_ports_sources
   sources += skia_android_core_srcs
   sources += [
