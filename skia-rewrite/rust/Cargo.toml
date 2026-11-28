@@ -27,6 +27,7 @@ members = [
     "crates/skia-rs-codec-webp",
     "crates/skia-rs-codec-gif",
     "crates/skia-rs-codec-raw",
+    "crates/skia-rs-sksl-ir-types",
     "crates/skia-rs-ffi",
 ]
 

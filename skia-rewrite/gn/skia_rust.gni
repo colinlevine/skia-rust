@@ -15,7 +15,7 @@ declare_args() {
   skia_rust_sksl_core = false
 
   # P3.2: skia-rs-sksl-ir-types (23 files: src/sksl/ir/ types, symbols, vars, declarations, statements)
-  skia_rust_sksl_ir_types = false
+  skia_rust_sksl_ir_types = true
 
   # P3.3: skia-rs-sksl-ir-expr (23 files: src/sksl/ir/ expressions, constructors, swizzles, functions)
   skia_rust_sksl_ir_expr = false

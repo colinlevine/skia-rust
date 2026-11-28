@@ -2269,6 +2269,37 @@ skia_component("skia") {
   sources += skia_sksl_core_sources
   sources += skia_sksl_core_module_sources
   sources += skia_sksl_tracing_sources
+  if (skia_rust_sksl_ir_types) {
+    sources -= [
+      "//src/sksl/ir/SkSLBlock.cpp",
+      "//src/sksl/ir/SkSLDiscardStatement.cpp",
+      "//src/sksl/ir/SkSLDoStatement.cpp",
+      "//src/sksl/ir/SkSLExpressionStatement.cpp",
+      "//src/sksl/ir/SkSLExtension.cpp",
+      "//src/sksl/ir/SkSLForStatement.cpp",
+      "//src/sksl/ir/SkSLIfStatement.cpp",
+      "//src/sksl/ir/SkSLInterfaceBlock.cpp",
+      "//src/sksl/ir/SkSLLayout.cpp",
+      "//src/sksl/ir/SkSLModifierFlags.cpp",
+      "//src/sksl/ir/SkSLModifiersDeclaration.cpp",
+      "//src/sksl/ir/SkSLProgram.cpp",
+      "//src/sksl/ir/SkSLSetting.cpp",
+      "//src/sksl/ir/SkSLStructDefinition.cpp",
+      "//src/sksl/ir/SkSLSwitchCase.cpp",
+      "//src/sksl/ir/SkSLSwitchStatement.cpp",
+      "//src/sksl/ir/SkSLSymbol.cpp",
+      "//src/sksl/ir/SkSLSymbolTable.cpp",
+      "//src/sksl/ir/SkSLType.cpp",
+      "//src/sksl/ir/SkSLTypeReference.cpp",
+      "//src/sksl/ir/SkSLVarDeclarations.cpp",
+      "//src/sksl/ir/SkSLVariable.cpp",
+      "//src/sksl/ir/SkSLVariableReference.cpp",
+    ]
+    sources += [
+      "src/rust_bridge/SkSLIRStatements_rust.cpp",
+      "src/rust_bridge/SkSLIRTypes_rust.cpp",
+    ]
+  }
   sources += skia_ports_sources
   sources += skia_android_core_srcs
   sources += [
