@@ -41,4 +41,5 @@ pub mod sksl_parser;
 pub mod sksl_rp;
 pub mod sksl_spirv;
 pub mod sksl_transform;
+pub mod sksl_wgsl;
 pub mod text;

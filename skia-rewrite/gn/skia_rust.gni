@@ -42,7 +42,7 @@ declare_args() {
   skia_rust_sksl_spirv = true
 
   # P3.11: skia-rs-sksl-wgsl (1 file: SkSLWGSLCodeGenerator)
-  skia_rust_sksl_wgsl = false
+  skia_rust_sksl_wgsl = true
 
   # P3.12: skia-rs-runtime-effect (6 files: SkRuntimeEffect, SkKnownRuntimeEffects, SkRuntime{Blender,Shader,ColorFilter,ImageFilter})
   skia_rust_runtime_effect = false

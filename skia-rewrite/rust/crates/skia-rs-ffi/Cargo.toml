@@ -44,3 +44,4 @@ skia-rs-sksl-rp = { path = "../skia-rs-sksl-rp" }
 skia-rs-sksl-glsl = { path = "../skia-rs-sksl-glsl" }
 skia-rs-sksl-metal = { path = "../skia-rs-sksl-metal" }
 skia-rs-sksl-spirv = { path = "../skia-rs-sksl-spirv" }
+skia-rs-sksl-wgsl = { path = "../skia-rs-sksl-wgsl" }
