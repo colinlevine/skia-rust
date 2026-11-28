@@ -18,7 +18,7 @@ declare_args() {
   skia_rust_sksl_ir_types = true
 
   # P3.3: skia-rs-sksl-ir-expr (23 files: src/sksl/ir/ expressions, constructors, swizzles, functions)
-  skia_rust_sksl_ir_expr = false
+  skia_rust_sksl_ir_expr = true
 
   # P3.4: skia-rs-sksl-parser (4 files: SkSLParser, SkSLConstantFolder, SkSLInliner, SkSLCompiler)
   skia_rust_sksl_parser = false

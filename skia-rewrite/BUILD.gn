@@ -2328,6 +2328,38 @@ skia_component("skia") {
       "src/rust_bridge/SkSLIRTypes_rust.cpp",
     ]
   }
+  if (skia_rust_sksl_ir_expr) {
+    sources -= [
+      "//src/sksl/ir/SkSLBinaryExpression.cpp",
+      "//src/sksl/ir/SkSLChildCall.cpp",
+      "//src/sksl/ir/SkSLConstructor.cpp",
+      "//src/sksl/ir/SkSLConstructorArray.cpp",
+      "//src/sksl/ir/SkSLConstructorArrayCast.cpp",
+      "//src/sksl/ir/SkSLConstructorCompound.cpp",
+      "//src/sksl/ir/SkSLConstructorCompoundCast.cpp",
+      "//src/sksl/ir/SkSLConstructorDiagonalMatrix.cpp",
+      "//src/sksl/ir/SkSLConstructorMatrixResize.cpp",
+      "//src/sksl/ir/SkSLConstructorScalarCast.cpp",
+      "//src/sksl/ir/SkSLConstructorSplat.cpp",
+      "//src/sksl/ir/SkSLConstructorStruct.cpp",
+      "//src/sksl/ir/SkSLExpression.cpp",
+      "//src/sksl/ir/SkSLFieldAccess.cpp",
+      "//src/sksl/ir/SkSLFunctionCall.cpp",
+      "//src/sksl/ir/SkSLFunctionDeclaration.cpp",
+      "//src/sksl/ir/SkSLFunctionDefinition.cpp",
+      "//src/sksl/ir/SkSLIndexExpression.cpp",
+      "//src/sksl/ir/SkSLLiteral.cpp",
+      "//src/sksl/ir/SkSLPostfixExpression.cpp",
+      "//src/sksl/ir/SkSLPrefixExpression.cpp",
+      "//src/sksl/ir/SkSLSwizzle.cpp",
+      "//src/sksl/ir/SkSLTernaryExpression.cpp",
+    ]
+    sources += [
+      "src/rust_bridge/SkSLIRConstructors_rust.cpp",
+      "src/rust_bridge/SkSLIRExpr_rust.cpp",
+      "src/rust_bridge/SkSLIRFunctions_rust.cpp",
+    ]
+  }
   if (skia_rust_sksl_analysis) {
     sources -= [
       "//src/sksl/SkSLAnalysis.cpp",

@@ -33,5 +33,6 @@ pub mod scan;
 pub mod shaders;
 pub mod sksl_analysis;
 pub mod sksl_core;
+pub mod sksl_ir_expr;
 pub mod sksl_ir_types;
 pub mod text;
