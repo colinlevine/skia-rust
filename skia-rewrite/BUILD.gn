@@ -915,6 +915,16 @@ optional("gpu_shared") {
   sources = skia_shared_gpu_sources
   sources += skia_sksl_pipeline_sources
   sources += skia_sksl_codegen_sources
+  if (skia_rust_sksl_glsl) {
+    sources -= [
+      "//src/sksl/codegen/SkSLGLSLCodeGenerator.cpp",
+      "//src/sksl/codegen/SkSLPipelineStageCodeGenerator.cpp",
+    ]
+    sources += [
+      "src/rust_bridge/SkSLGLSLCodeGenerator_rust.cpp",
+      "src/rust_bridge/SkSLPipelineStageCodeGenerator_rust.cpp",
+    ]
+  }
 
   if (skia_use_dawn) {
     public_defines += [ "SK_DAWN" ]

@@ -33,7 +33,7 @@ declare_args() {
   skia_rust_sksl_rp = true
 
   # P3.8: skia-rs-sksl-glsl (2 files: SkSLGLSLCodeGenerator + SkSLPipelineStageCodeGenerator)
-  skia_rust_sksl_glsl = false
+  skia_rust_sksl_glsl = true
 
   # P3.9: skia-rs-sksl-metal (1 file: SkSLMetalCodeGenerator)
   skia_rust_sksl_metal = false

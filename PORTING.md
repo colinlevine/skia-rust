@@ -319,7 +319,7 @@ flowchart TD
 | # | Module / Crate | GN Flag | Key Skia Files Covered (13 active files, ~28,479 lines) | Depends On | Parallel Group | Status |
 |---|---|---|---|---|---|---|
 | P3.7 | `skia-rs-sksl-rp` | `skia_rust_sksl_rp` | **2 files (100% pure Rust):** `SkSLRasterPipelineBuilder` (3,909 lines) + `SkSLRasterPipelineCodeGenerator` (4,154 lines) — CPU bytecode emitter, slot allocator, register/branch/swizzle builder & `.skrp` dumper | P3.4, P3.5, P3.6 | Wave D (pipelined w/ P3.4, P3.8) | **Done** (`DM: 1000/1000`, `Phase 2: 7032/7032`, `Phase 3: 3792/3792`) |
-| P3.8 | `skia-rs-sksl-glsl` | `skia_rust_sksl_glsl` | **2 files (100% pure Rust):** `SkSLGLSLCodeGenerator` (1,969 lines) + `SkSLPipelineStageCodeGenerator` (950 lines) | P3.6 | Wave E (2-way) | Planned |
+| P3.8 | `skia-rs-sksl-glsl` | `skia_rust_sksl_glsl` | **2 files (100% pure Rust):** `SkSLGLSLCodeGenerator` (1,969 lines) + `SkSLPipelineStageCodeGenerator` (950 lines) | P3.6 | Wave E (pipelined w/ P3.7, P3.9) | **Done** (`DM: 1000/1000`, `Phase 2: 7032/7032`, `Phase 3: 3792/3792`) |
 | P3.9 | `skia-rs-sksl-metal` | `skia_rust_sksl_metal` | **1 file (100% pure Rust):** `SkSLMetalCodeGenerator` (3,898 lines) | P3.6 | Wave E (2-way) | Planned |
 | P3.10 | `skia-rs-sksl-spirv` | `skia_rust_sksl_spirv` | **1 file (100% pure Rust):** `SkSLSPIRVCodeGenerator` (6,023 lines) — binary SPIR-V word emitter | P3.6 | Wave F (2-way) | Planned |
 | P3.11 | `skia-rs-sksl-wgsl` | `skia_rust_sksl_wgsl` | **1 file (100% pure Rust):** `SkSLWGSLCodeGenerator` (5,101 lines) | P3.6 | Wave F (2-way) | Planned |
