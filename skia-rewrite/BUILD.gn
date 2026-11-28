@@ -929,6 +929,10 @@ optional("gpu_shared") {
     sources -= [ "//src/sksl/codegen/SkSLMetalCodeGenerator.cpp" ]
     sources += [ "src/rust_bridge/SkSLMetalCodeGenerator_rust.cpp" ]
   }
+  if (skia_rust_sksl_spirv) {
+    sources -= [ "//src/sksl/codegen/SkSLSPIRVCodeGenerator.cpp" ]
+    sources += [ "src/rust_bridge/SkSLSPIRVCodeGenerator_rust.cpp" ]
+  }
 
   if (skia_use_dawn) {
     public_defines += [ "SK_DAWN" ]
