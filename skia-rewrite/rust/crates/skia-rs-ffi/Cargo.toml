@@ -42,3 +42,4 @@ skia-rs-sksl-analysis = { path = "../skia-rs-sksl-analysis" }
 skia-rs-sksl-transform = { path = "../skia-rs-sksl-transform" }
 skia-rs-sksl-rp = { path = "../skia-rs-sksl-rp" }
 skia-rs-sksl-glsl = { path = "../skia-rs-sksl-glsl" }
+skia-rs-sksl-metal = { path = "../skia-rs-sksl-metal" }

@@ -36,7 +36,7 @@ declare_args() {
   skia_rust_sksl_glsl = true
 
   # P3.9: skia-rs-sksl-metal (1 file: SkSLMetalCodeGenerator)
-  skia_rust_sksl_metal = false
+  skia_rust_sksl_metal = true
 
   # P3.10: skia-rs-sksl-spirv (1 file: SkSLSPIRVCodeGenerator)
   skia_rust_sksl_spirv = false

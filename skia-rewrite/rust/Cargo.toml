@@ -35,6 +35,7 @@ members = [
     "crates/skia-rs-sksl-transform",
     "crates/skia-rs-sksl-rp",
     "crates/skia-rs-sksl-glsl",
+    "crates/skia-rs-sksl-metal",
     "crates/skia-rs-ffi",
 ]
 

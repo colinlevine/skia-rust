@@ -925,6 +925,10 @@ optional("gpu_shared") {
       "src/rust_bridge/SkSLPipelineStageCodeGenerator_rust.cpp",
     ]
   }
+  if (skia_rust_sksl_metal) {
+    sources -= [ "//src/sksl/codegen/SkSLMetalCodeGenerator.cpp" ]
+    sources += [ "src/rust_bridge/SkSLMetalCodeGenerator_rust.cpp" ]
+  }
 
   if (skia_use_dawn) {
     public_defines += [ "SK_DAWN" ]

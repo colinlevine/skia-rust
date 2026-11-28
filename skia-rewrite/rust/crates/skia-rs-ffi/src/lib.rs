@@ -36,6 +36,7 @@ pub mod sksl_core;
 pub mod sksl_glsl;
 pub mod sksl_ir_expr;
 pub mod sksl_ir_types;
+pub mod sksl_metal;
 pub mod sksl_parser;
 pub mod sksl_rp;
 pub mod sksl_transform;
