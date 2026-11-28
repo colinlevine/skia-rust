@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
 const BASELINE_RENAME_COMMIT: &str = "88e8216d2ccddd50727971ac52939d5dc4feaf75";
-const PROTECTED_SUBDIRS: &[&str] = &["gm", "tests", "dm", "bench", "include"];
+const PROTECTED_SUBDIRS: &[&str] = &["gm", "tests", "dm", "bench", "include", "resources/sksl"];
 
 struct Args {
     repo_root: PathBuf,
@@ -27,6 +27,9 @@ struct Args {
     phase2: bool,
     phase2_only: bool,
     phase2_baseline_json: Option<PathBuf>,
+    phase3: bool,
+    phase3_only: bool,
+    phase3_baseline_tsv: Option<PathBuf>,
     skip_protected_check: bool,
     match_filter: Option<String>,
 }
@@ -46,6 +49,9 @@ fn parse_args() -> Result<Args, String> {
         phase2: false,
         phase2_only: false,
         phase2_baseline_json: None,
+        phase3: false,
+        phase3_only: false,
+        phase3_baseline_tsv: None,
         skip_protected_check: false,
         match_filter: None,
     };
@@ -78,6 +84,19 @@ fn parse_args() -> Result<Args, String> {
                     it.next().ok_or("--phase2-baseline-json requires a value")?,
                 ));
             }
+            "--phase3" => {
+                args.phase2 = true;
+                args.phase3 = true;
+            }
+            "--phase3-only" => {
+                args.phase3 = true;
+                args.phase3_only = true;
+            }
+            "--phase3-baseline-tsv" => {
+                args.phase3_baseline_tsv = Some(PathBuf::from(
+                    it.next().ok_or("--phase3-baseline-tsv requires a value")?,
+                ));
+            }
             "--skip-protected-check" => {
                 args.skip_protected_check = true;
             }
@@ -88,7 +107,8 @@ fn parse_args() -> Result<Args, String> {
                 println!(
                     "Usage: verify-dm [--repo-root PATH] [--dm-bin REL] [--write-path REL] \
                      [--baseline-json PATH] [--phase2] [--phase2-only] \
-                     [--phase2-baseline-json PATH] [--match PATTERN] [--skip-protected-check]"
+                     [--phase2-baseline-json PATH] [--phase3] [--phase3-only] \
+                     [--phase3-baseline-tsv PATH] [--match PATTERN] [--skip-protected-check]"
                 );
                 std::process::exit(0);
             }
@@ -597,6 +617,189 @@ fn run_and_verify_suite(
     }
 }
 
+type SkslKey = (String, String);
+type SkslVal = (String, String, String);
+
+fn load_sksl_tsv(path: &Path) -> Result<BTreeMap<SkslKey, SkslVal>, String> {
+    let text = fs::read_to_string(path)
+        .map_err(|e| format!("failed to read {}: {e}", path.display()))?;
+    let mut map = BTreeMap::new();
+    for (idx, line) in text.lines().enumerate() {
+        if line.is_empty() {
+            continue;
+        }
+        let cols: Vec<&str> = line.split('\t').collect();
+        if cols.len() != 5 {
+            return Err(format!(
+                "{}:{}: expected 5 TSV columns, got {}",
+                path.display(),
+                idx + 1,
+                cols.len()
+            ));
+        }
+        map.insert(
+            (cols[0].to_string(), cols[1].to_string()),
+            (cols[2].to_string(), cols[3].to_string(), cols[4].to_string()),
+        );
+    }
+    Ok(map)
+}
+
+fn needs_rebuild(target: &Path, inputs: &[PathBuf]) -> bool {
+    let Ok(target_meta) = fs::metadata(target) else {
+        return true;
+    };
+    let Ok(target_mtime) = target_meta.modified() else {
+        return true;
+    };
+    for inp in inputs {
+        let Ok(meta) = fs::metadata(inp) else {
+            return true;
+        };
+        let Ok(mtime) = meta.modified() else {
+            return true;
+        };
+        if mtime > target_mtime {
+            return true;
+        }
+    }
+    false
+}
+
+fn run_and_verify_phase3_sksl(
+    repo_root: &Path,
+    rewrite_dir: &Path,
+    dm_bin: &Path,
+    write_path_rel: &str,
+    ref_tsv: &Path,
+) -> Result<(), String> {
+    let out_dir = dm_bin
+        .parent()
+        .ok_or_else(|| format!("cannot determine build dir from {}", dm_bin.display()))?;
+    let driver_src = repo_root.join("tools/verify_sksl/sksl_dump.cpp");
+    let libskia = out_dir.join("libskia.a");
+    let libffi = out_dir.join("libskia_rs_ffi.a");
+    let libperfetto = out_dir.join("libperfetto.a");
+    let libzlib = out_dir.join("libzlib.a");
+    let sksl_dump_bin = out_dir.join("sksl_dump");
+
+    let mut inputs = vec![driver_src.clone(), libskia.clone()];
+    if libffi.exists() {
+        inputs.push(libffi.clone());
+    }
+    if needs_rebuild(&sksl_dump_bin, &inputs) {
+        println!(
+            "Building Phase 3 SkSL driver: {} -> {}",
+            driver_src.display(),
+            sksl_dump_bin.display()
+        );
+        let mut cmd = Command::new("c++");
+        cmd.args([
+            "-std=c++20",
+            "-O2",
+            "-fno-rtti",
+            "-DNDEBUG",
+            "-DSK_GANESH",
+            "-DSKIA_IMPLEMENTATION=1",
+        ])
+        .arg(format!("-I{}", rewrite_dir.display()))
+        .arg(&driver_src)
+        .args(["-Wl,--gc-sections", "-Wl,--start-group"])
+        .arg(&libskia);
+        if libffi.exists() {
+            cmd.arg(&libffi);
+        }
+        if libperfetto.exists() {
+            cmd.arg(&libperfetto);
+        }
+        if libzlib.exists() {
+            cmd.arg(&libzlib);
+        }
+        cmd.args(["-Wl,--end-group", "-lpthread", "-lm", "-ldl", "-o"])
+            .arg(&sksl_dump_bin);
+        let status = cmd
+            .status()
+            .map_err(|e| format!("failed to invoke c++ for sksl_dump: {e}"))?;
+        if !status.success() {
+            return Err(format!("compiling sksl_dump failed with status {status}"));
+        }
+    }
+
+    let write_dir = rewrite_dir.join(format!("{write_path_rel}-phase3"));
+    if write_dir.starts_with(repo_root.join("skia-baseline")) {
+        return Err("--write-path must NEVER point inside skia-baseline/".to_string());
+    }
+    fs::create_dir_all(&write_dir)
+        .map_err(|e| format!("failed to create {}: {e}", write_dir.display()))?;
+    let cur_tsv = write_dir.join("sksl_hashes.tsv");
+    let sksl_dir = rewrite_dir.join("resources/sksl");
+
+    println!(
+        "Running (Phase 3 SkSL): {} {} {}",
+        sksl_dump_bin.display(),
+        sksl_dir.display(),
+        cur_tsv.display()
+    );
+    let status = Command::new(&sksl_dump_bin)
+        .arg(&sksl_dir)
+        .arg(&cur_tsv)
+        .status()
+        .map_err(|e| format!("failed to execute {}: {e}", sksl_dump_bin.display()))?;
+    if !status.success() {
+        return Err(format!("sksl_dump exited with status {status}"));
+    }
+
+    let ref_map = load_sksl_tsv(ref_tsv)?;
+    let cur_map = load_sksl_tsv(&cur_tsv)?;
+
+    let total = ref_map.len();
+    let mut matched = 0usize;
+    let mut missing = Vec::new();
+    let mut mismatched = Vec::new();
+    for (k, expected) in &ref_map {
+        match cur_map.get(k) {
+            None => missing.push(k),
+            Some(actual) if actual == expected => matched += 1,
+            Some(actual) => mismatched.push((k, expected, actual)),
+        }
+    }
+    let ref_keys: BTreeSet<&SkslKey> = ref_map.keys().collect();
+    let extra: Vec<&SkslKey> = cur_map.keys().filter(|k| !ref_keys.contains(k)).collect();
+
+    println!("Phase 3 (SkSL): {matched}/{total} match");
+    if !missing.is_empty() {
+        eprintln!(
+            "  MISSING ({}): {:?}",
+            missing.len(),
+            &missing[..missing.len().min(10)]
+        );
+    }
+    if !extra.is_empty() {
+        eprintln!(
+            "  EXTRA ({}): {:?}",
+            extra.len(),
+            &extra[..extra.len().min(10)]
+        );
+    }
+    if !mismatched.is_empty() {
+        eprintln!("  MISMATCHED ({}):", mismatched.len());
+        for (k, expected, actual) in mismatched.iter().take(20) {
+            eprintln!("    {k:?}: expected {expected:?}, got {actual:?}");
+        }
+    }
+
+    if matched == total && missing.is_empty() && extra.is_empty() && mismatched.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "Phase 3 (SkSL) verification failed: {matched}/{total} match, {} missing, {} extra, {} mismatched",
+            missing.len(),
+            extra.len(),
+            mismatched.len()
+        ))
+    }
+}
+
 fn run() -> Result<(), String> {
     let args = parse_args()?;
     let repo_root = fs::canonicalize(&args.repo_root)
@@ -610,7 +813,7 @@ fn run() -> Result<(), String> {
     let dm_bin = rewrite_dir.join(&args.dm_bin);
     let baseline_toml = repo_root.join("BASELINE.toml");
 
-    if !args.phase2_only {
+    if !args.phase2_only && !args.phase3_only {
         let raw_flags = read_toml_str(&baseline_toml, "dm_flags")?;
         let ref_json = args
             .baseline_json
@@ -628,7 +831,7 @@ fn run() -> Result<(), String> {
         )?;
     }
 
-    if args.phase2 {
+    if args.phase2 && !args.phase3_only {
         let raw_flags = read_toml_str(&baseline_toml, "dm_phase2_flags")?;
         let ref_json = args
             .phase2_baseline_json
@@ -644,6 +847,19 @@ fn run() -> Result<(), String> {
             &ref_json,
             args.match_filter.as_deref(),
             true,
+        )?;
+    }
+
+    if args.phase3 {
+        let ref_tsv = args
+            .phase3_baseline_tsv
+            .unwrap_or_else(|| repo_root.join("baselines/phase3-sksl/sksl_hashes.tsv"));
+        run_and_verify_phase3_sksl(
+            &repo_root,
+            &rewrite_dir,
+            &dm_bin,
+            &args.write_path,
+            &ref_tsv,
         )?;
     }
 

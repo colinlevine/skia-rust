@@ -7,5 +7,6 @@ generated       = "2026-11-25"
 gn_args         = "is_debug = false skia_use_fontconfig = false skia_use_system_freetype2 = false skia_use_gl = false"
 dm_flags        = "--src gm tests --nogpu --config 8888 --writePath out/dm"
 dm_phase2_flags = "--src image colorImage --nogpu --config 8888 --images resources/images --colorImages resources/images --match ~progressive_kitten_missing_eof --writePath ../baselines/phase2-dm"
+sksl_phase3_baseline = "baselines/phase3-sksl/sksl_hashes.tsv" # 962 shaders -> 3,792 rows (2,323 ok, 1,469 err) across glsl/metal/spirv/wgsl/stage/skrp/ir
 nanobench_flags = "" # Not run yet; will be run when benchmarking during the optimization phase
 machine         = "x86_64, Linux, avx2"
