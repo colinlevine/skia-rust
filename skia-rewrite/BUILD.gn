@@ -2094,6 +2094,10 @@ skia_source_set("core") {
   configs = skia_library_configs
   public = skia_core_public
   sources = skia_core_sources
+  if (skia_rust_sksl_core) {
+    sources -= [ "//src/core/SkSLTypeShared.cpp" ]
+    sources += [ "src/rust_bridge/SkSLCore_TypeShared_rust.cpp" ]
+  }
 
   public_deps = [ "//src/partition_alloc:raw_ptr" ]
 
@@ -2269,6 +2273,30 @@ skia_component("skia") {
   sources += skia_sksl_core_sources
   sources += skia_sksl_core_module_sources
   sources += skia_sksl_tracing_sources
+  if (skia_rust_sksl_core) {
+    sources -= [
+      "//src/sksl/SkSLBuiltinTypes.cpp",
+      "//src/sksl/SkSLContext.cpp",
+      "//src/sksl/SkSLErrorReporter.cpp",
+      "//src/sksl/SkSLIntrinsicList.cpp",
+      "//src/sksl/SkSLLexer.cpp",
+      "//src/sksl/SkSLMangler.cpp",
+      "//src/sksl/SkSLModule.cpp",
+      "//src/sksl/SkSLModuleDataDefault.cpp",
+      "//src/sksl/SkSLModuleLoader.cpp",
+      "//src/sksl/SkSLOperator.cpp",
+      "//src/sksl/SkSLOutputStream.cpp",
+      "//src/sksl/SkSLPool.cpp",
+      "//src/sksl/SkSLPosition.cpp",
+      "//src/sksl/SkSLSampleUsage.cpp",
+      "//src/sksl/SkSLString.cpp",
+      "//src/sksl/SkSLUtil.cpp",
+    ]
+    sources += [
+      "src/rust_bridge/SkSLCore_ModuleData_rust.cpp",
+      "src/rust_bridge/SkSLCore_rust.cpp",
+    ]
+  }
   if (skia_rust_sksl_ir_types) {
     sources -= [
       "//src/sksl/ir/SkSLBlock.cpp",

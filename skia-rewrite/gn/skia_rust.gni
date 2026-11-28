@@ -12,7 +12,7 @@
 
 declare_args() {
   # P3.1: skia-rs-sksl-core (17 files: Lexer, Operator, BuiltinTypes, Modules, Pool, SkSLTypeShared, etc.)
-  skia_rust_sksl_core = false
+  skia_rust_sksl_core = true
 
   # P3.2: skia-rs-sksl-ir-types (23 files: src/sksl/ir/ types, symbols, vars, declarations, statements)
   skia_rust_sksl_ir_types = true

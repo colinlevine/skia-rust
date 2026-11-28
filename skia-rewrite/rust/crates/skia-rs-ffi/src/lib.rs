@@ -31,5 +31,6 @@ pub mod raster;
 pub mod region;
 pub mod scan;
 pub mod shaders;
+pub mod sksl_core;
 pub mod sksl_ir_types;
 pub mod text;
