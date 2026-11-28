@@ -4,22 +4,22 @@ A safe Rust rewrite of Google's [Skia](https://skia.org/) 2D graphics library, v
 
 ## Progress
 
-> **Current Step:** **Phase 3 (SkSL & `SkRuntimeEffect`) In Progress — Wave B Complete (`5/13` modules: `P3.0`–`P3.3`, `P3.5`)!** — `P3.3` (`skia-rs-sksl-ir-expr`, 23 files) passed on the first try (`DM: 1000/1000`, `Phase 2: 7032/7032`, `Phase 3: 3792/3792` SkSL hashes, `2644/2644` CPU tests). All `46/46` `src/sksl/ir/` files, `18/18` analysis passes, and `17/17` core/lexer files are now safe Rust. `P3.4` (`skia-rs-sksl-parser`) and `P3.6` (`skia-rs-sksl-transform`) are running in parallel.
+> **Current Step:** **Phase 3 (SkSL & `SkRuntimeEffect`) In Progress — `6/13` modules done (`P3.0`–`P3.3`, `P3.5`, `P3.6`)!** — `P3.6` (`skia-rs-sksl-transform`, 19 files: all 16 transform passes + all 3 debug tracing/player files) passed on the first try (`DM: 1000/1000`, `Phase 2: 7032/7032`, `Phase 3: 3792/3792` SkSL hashes, `2644/2644` CPU tests). `100/128` Phase 3 files (`33.2%` of Skia overall!) are now safe Rust. `P3.4` (`skia-rs-sksl-parser`) and `P3.7` (`skia-rs-sksl-rp`) are running in parallel.
 >
 > Full dependency graph & module status: **[`PORTING.md`](PORTING.md)** | Performance A/B report: **[`BENCHMARKS.md`](BENCHMARKS.md)**
 
 ```text
 Phase 1 (CPU Raster 8888):  [####################]  19/19   modules (100.0%) - Complete (tagged phase1-complete)
 Phase 2 (Image Codecs):     [####################]   9/9    modules (100.0%) - Complete (tagged phase2-complete)
-Phase 3 (SkSL & Runtime):   [########------------]   5/13   modules ( 38.5%) - In Progress (Wave B done; P3.4 & P3.6 running)
-Overall Skia Rewrite:       [######--------------] 455/1427 files   ( 31.9%) - Phases completed: 2/6
+Phase 3 (SkSL & Runtime):   [#########-----------]   6/13   modules ( 46.2%) - In Progress (P3.6 done; P3.4 & P3.7 running)
+Overall Skia Rewrite:       [#######-------------] 474/1427 files   ( 33.2%) - Phases completed: 2/6
 ```
 
 | Phase | Scope | Files Ported | Share of Skia | Status |
 |---|---|---|---|---|
 | **Phase 1** | CPU raster backend (`config 8888`) | `314 / 314` (`19/19` modules) | `22.0%` | **Complete** (`DM: 1000/1000`, `phase1-complete`, [`BENCHMARKS.md`](BENCHMARKS.md)) |
 | **Phase 2** | Image codecs (`src/codec/`, `src/encode/`) | `60 / 62` (`9/9` modules; 50 ported + 10 pruned, 2 disabled deferred) | `4.3%` | **Complete** (`7032/7032` image hashes, `phase2-complete`, [`BENCHMARKS.md`](BENCHMARKS.md)) |
-| **Phase 3** | SkSL shader compiler & `SkRuntimeEffect` (`src/sksl/`, `SkRuntime*`) | `81 / 128` (`5/13` modules) | `9.0%` | **In Progress** (Wave B done: `3792/3792` SkSL hashes) |
+| **Phase 3** | SkSL shader compiler & `SkRuntimeEffect` (`src/sksl/`, `SkRuntime*`) | `100 / 128` (`6/13` modules) | `9.0%` | **In Progress** (`P3.0`–`P3.3`, `P3.5`–`P3.6` done: `3792/3792` SkSL hashes) |
 | **Phase 4** | GPU backends (Ganesh, then Graphite; `src/gpu/`, `src/text/gpu/`) | `0 / 559` | `39.2%` | Pending |
 | **Phase 5** | PDF, SVG, XML, XPS & `modules/` | `0 / 248` | `17.4%` | Pending |
 | **Phase 6** | Core runtime, SIMD opts & platform ports (`src/ports/`, `src/opts/`, remaining `src/core/` & `src/utils/`, `src/{android,capture,lazy,sfnt}/`) | `0 / 116` | `8.1%` | Pending |

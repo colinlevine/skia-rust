@@ -31,6 +31,7 @@ members = [
     "crates/skia-rs-sksl-ir-types",
     "crates/skia-rs-sksl-ir-expr",
     "crates/skia-rs-sksl-analysis",
+    "crates/skia-rs-sksl-transform",
     "crates/skia-rs-ffi",
 ]
 

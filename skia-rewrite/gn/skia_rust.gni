@@ -27,7 +27,7 @@ declare_args() {
   skia_rust_sksl_analysis = true
 
   # P3.6: skia-rs-sksl-transform (19 files: 16 src/sksl/transform/* + 3 src/sksl/tracing/* files)
-  skia_rust_sksl_transform = false
+  skia_rust_sksl_transform = true
 
   # P3.7: skia-rs-sksl-rp (2 files: SkSLRasterPipelineBuilder + SkSLRasterPipelineCodeGenerator)
   skia_rust_sksl_rp = false
