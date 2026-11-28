@@ -37,5 +37,6 @@ skia-rs-codec-raw = { path = "../skia-rs-codec-raw" }
 skia-rs-sksl-core = { path = "../skia-rs-sksl-core" }
 skia-rs-sksl-ir-types = { path = "../skia-rs-sksl-ir-types" }
 skia-rs-sksl-ir-expr = { path = "../skia-rs-sksl-ir-expr" }
+skia-rs-sksl-parser = { path = "../skia-rs-sksl-parser" }
 skia-rs-sksl-analysis = { path = "../skia-rs-sksl-analysis" }
 skia-rs-sksl-transform = { path = "../skia-rs-sksl-transform" }

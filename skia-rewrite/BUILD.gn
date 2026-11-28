@@ -2360,6 +2360,20 @@ skia_component("skia") {
       "src/rust_bridge/SkSLIRFunctions_rust.cpp",
     ]
   }
+  if (skia_rust_sksl_parser) {
+    sources -= [
+      "//src/sksl/SkSLCompiler.cpp",
+      "//src/sksl/SkSLConstantFolder.cpp",
+      "//src/sksl/SkSLInliner.cpp",
+      "//src/sksl/SkSLParser.cpp",
+    ]
+    sources += [
+      "src/rust_bridge/SkSLCompiler_rust.cpp",
+      "src/rust_bridge/SkSLConstantFolder_rust.cpp",
+      "src/rust_bridge/SkSLInliner_rust.cpp",
+      "src/rust_bridge/SkSLParser_rust.cpp",
+    ]
+  }
   if (skia_rust_sksl_analysis) {
     sources -= [
       "//src/sksl/SkSLAnalysis.cpp",
