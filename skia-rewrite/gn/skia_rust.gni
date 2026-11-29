@@ -5,45 +5,8 @@
 #     Use git tag `phase1-pre-cleanup` if per-module Phase 1 C++/Rust toggles are ever needed.
 #   - Phase 2 (Image codecs & encoders, 9/9 modules, 50 active + 10 stub/superseded C++ files removed): unconditional.
 #     Use git tag `phase2-pre-cleanup` if per-module Phase 2 C++/Rust toggles are ever needed.
+#   - Phase 3 (SkSL compiler & SkRuntimeEffect, 13/13 modules, 117 active + 5 offline `sksllex` C++ files removed): unconditional.
+#     Use git tag `phase3-pre-cleanup` if per-module Phase 3 C++/Rust toggles are ever needed.
 #
-# Active phase: Phase 3 (SkSL Compiler & SkRuntimeEffect, `src/sksl/`, `SkRuntime*`).
-# Each module starts `false` and is flipped to `true` in the commit that lands and verifies it.
-# All Phase 3 toggles are removed during Phase 3 post-phase cleanup (PORTING.md Section 6).
-
-declare_args() {
-  # P3.1: skia-rs-sksl-core (17 files: Lexer, Operator, BuiltinTypes, Modules, Pool, SkSLTypeShared, etc.)
-  skia_rust_sksl_core = true
-
-  # P3.2: skia-rs-sksl-ir-types (23 files: src/sksl/ir/ types, symbols, vars, declarations, statements)
-  skia_rust_sksl_ir_types = true
-
-  # P3.3: skia-rs-sksl-ir-expr (23 files: src/sksl/ir/ expressions, constructors, swizzles, functions)
-  skia_rust_sksl_ir_expr = true
-
-  # P3.4: skia-rs-sksl-parser (4 files: SkSLParser, SkSLConstantFolder, SkSLInliner, SkSLCompiler)
-  skia_rust_sksl_parser = true
-
-  # P3.5: skia-rs-sksl-analysis (18 files: SkSLAnalysis + 17 src/sksl/analysis/* passes)
-  skia_rust_sksl_analysis = true
-
-  # P3.6: skia-rs-sksl-transform (19 files: 16 src/sksl/transform/* + 3 src/sksl/tracing/* files)
-  skia_rust_sksl_transform = true
-
-  # P3.7: skia-rs-sksl-rp (2 files: SkSLRasterPipelineBuilder + SkSLRasterPipelineCodeGenerator)
-  skia_rust_sksl_rp = true
-
-  # P3.8: skia-rs-sksl-glsl (2 files: SkSLGLSLCodeGenerator + SkSLPipelineStageCodeGenerator)
-  skia_rust_sksl_glsl = true
-
-  # P3.9: skia-rs-sksl-metal (1 file: SkSLMetalCodeGenerator)
-  skia_rust_sksl_metal = true
-
-  # P3.10: skia-rs-sksl-spirv (1 file: SkSLSPIRVCodeGenerator)
-  skia_rust_sksl_spirv = true
-
-  # P3.11: skia-rs-sksl-wgsl (1 file: SkSLWGSLCodeGenerator)
-  skia_rust_sksl_wgsl = true
-
-  # P3.12: skia-rs-runtime-effect (6 files: SkRuntimeEffect, SkKnownRuntimeEffects, SkRuntime{Blender,Shader,ColorFilter,ImageFilter})
-  skia_rust_runtime_effect = true
-}
+# Upcoming phases (Phase 4 GPU, Phase 5 PDF/SVG/modules, Phase 6 runtime/ports)
+# will add their per-module `skia_rust_<module>` toggles here while in flight.

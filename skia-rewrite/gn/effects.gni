@@ -63,7 +63,6 @@ skia_colorfilters_sources = [
   "$_src/effects/colorfilters/SkComposeColorFilter.h",
   "$_src/effects/colorfilters/SkGaussianColorFilter.h",
   "$_src/effects/colorfilters/SkMatrixColorFilter.h",
-  "$_src/effects/colorfilters/SkRuntimeColorFilter.cpp",
   "$_src/effects/colorfilters/SkRuntimeColorFilter.h",
   "$_src/effects/colorfilters/SkTableColorFilter.h",
   "$_src/effects/colorfilters/SkWorkingFormatColorFilter.h",

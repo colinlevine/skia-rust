@@ -516,57 +516,8 @@ optional("fontmgr_win_gdi") {
   libs = [ "Gdi32.lib" ]
 }
 
-if (skia_lex) {
-  skia_executable("sksllex") {
-    sources = [
-      "src/sksl/lex/DFA.h",
-      "src/sksl/lex/DFAState.h",
-      "src/sksl/lex/LexUtil.h",
-      "src/sksl/lex/Main.cpp",
-      "src/sksl/lex/NFA.cpp",
-      "src/sksl/lex/NFA.h",
-      "src/sksl/lex/NFAState.h",
-      "src/sksl/lex/NFAtoDFA.h",
-      "src/sksl/lex/RegexNode.cpp",
-      "src/sksl/lex/RegexNode.h",
-      "src/sksl/lex/RegexParser.cpp",
-      "src/sksl/lex/RegexParser.h",
-      "src/sksl/lex/TransitionTable.cpp",
-      "src/sksl/lex/TransitionTable.h",
-    ]
-    include_dirs = [ "." ]
-  }
-
-  action("run_sksllex") {
-    script = "gn/run_sksllex.py"
-    deps = [ ":sksllex(//gn/toolchain:$host_toolchain)" ]
-    sources = [ "src/sksl/lex/sksl.lex" ]
-
-    # GN insists its outputs should go somewhere underneath target_out_dir, so we trick it with a
-    # path that starts with target_out_dir and then uses ".." to back up into the src dir.
-    outputs = [
-      "$target_out_dir/" + rebase_path("src/sksl/SkSLLexer.h", target_out_dir),
-      # the script also modifies the corresponding .cpp file, but if we tell GN that it gets
-      # confused due to the same file being named by two different paths
-    ]
-    sksllex_path = "$root_out_dir/"
-    if (host_toolchain != default_toolchain_name) {
-      sksllex_path += "$host_toolchain/"
-    }
-    sksllex_path += "sksllex"
-    if (host_os == "win") {
-      sksllex_path += ".exe"
-    }
-    args = [
-      rebase_path(sksllex_path),
-      rebase_path("bin/clang-format"),
-      rebase_path("bin/fetch-clang-format"),
-      rebase_path("src"),
-    ]
-  }
-} else {
-  group("run_sksllex") {
-  }
+# Phase 3 cleanup: `sksllex` DFA generator pruned (hand-written safe Rust lexer in skia-rs-sksl-core).
+group("run_sksllex") {
 }
 
 if (skia_compile_modules || skia_compile_sksl_tests) {
@@ -915,28 +866,14 @@ optional("gpu_shared") {
   sources = skia_shared_gpu_sources
   sources += skia_sksl_pipeline_sources
   sources += skia_sksl_codegen_sources
-  if (skia_rust_sksl_glsl) {
-    sources -= [
-      "//src/sksl/codegen/SkSLGLSLCodeGenerator.cpp",
-      "//src/sksl/codegen/SkSLPipelineStageCodeGenerator.cpp",
-    ]
-    sources += [
-      "src/rust_bridge/SkSLGLSLCodeGenerator_rust.cpp",
-      "src/rust_bridge/SkSLPipelineStageCodeGenerator_rust.cpp",
-    ]
-  }
-  if (skia_rust_sksl_metal) {
-    sources -= [ "//src/sksl/codegen/SkSLMetalCodeGenerator.cpp" ]
-    sources += [ "src/rust_bridge/SkSLMetalCodeGenerator_rust.cpp" ]
-  }
-  if (skia_rust_sksl_spirv) {
-    sources -= [ "//src/sksl/codegen/SkSLSPIRVCodeGenerator.cpp" ]
-    sources += [ "src/rust_bridge/SkSLSPIRVCodeGenerator_rust.cpp" ]
-  }
-  if (skia_rust_sksl_wgsl) {
-    sources -= [ "//src/sksl/codegen/SkSLWGSLCodeGenerator.cpp" ]
-    sources += [ "src/rust_bridge/SkSLWGSLCodeGenerator_rust.cpp" ]
-  }
+  sources += [
+    # Phase 3 unconditional safe Rust SkSL GPU codegen FFI bridge shims (:gpu_shared)
+    "src/rust_bridge/SkSLGLSLCodeGenerator_rust.cpp",
+    "src/rust_bridge/SkSLMetalCodeGenerator_rust.cpp",
+    "src/rust_bridge/SkSLPipelineStageCodeGenerator_rust.cpp",
+    "src/rust_bridge/SkSLSPIRVCodeGenerator_rust.cpp",
+    "src/rust_bridge/SkSLWGSLCodeGenerator_rust.cpp",
+  ]
 
   if (skia_use_dawn) {
     public_defines += [ "SK_DAWN" ]
@@ -2116,22 +2053,12 @@ skia_source_set("core") {
   configs = skia_library_configs
   public = skia_core_public
   sources = skia_core_sources
-  if (skia_rust_sksl_core) {
-    sources -= [ "//src/core/SkSLTypeShared.cpp" ]
-    sources += [ "src/rust_bridge/SkSLCore_TypeShared_rust.cpp" ]
-  }
-  if (skia_rust_runtime_effect) {
-    sources -= [
-      "//src/core/SkKnownRuntimeEffects.cpp",
-      "//src/core/SkRuntimeBlender.cpp",
-      "//src/core/SkRuntimeEffect.cpp",
-      "//src/shaders/SkRuntimeShader.cpp",
-    ]
-    sources += [
-      "src/rust_bridge/SkRuntimeEffect_rust.cpp",
-      "src/rust_bridge/SkRuntimeShader_rust.cpp",
-    ]
-  }
+  sources += [
+    # Phase 3 unconditional safe Rust SkSL & SkRuntimeEffect FFI bridge shims (:core)
+    "src/rust_bridge/SkRuntimeEffect_rust.cpp",
+    "src/rust_bridge/SkRuntimeShader_rust.cpp",
+    "src/rust_bridge/SkSLCore_TypeShared_rust.cpp",
+  ]
 
   public_deps = [ "//src/partition_alloc:raw_ptr" ]
 
@@ -2307,180 +2234,28 @@ skia_component("skia") {
   sources += skia_sksl_core_sources
   sources += skia_sksl_core_module_sources
   sources += skia_sksl_tracing_sources
-  if (skia_rust_sksl_core) {
-    sources -= [
-      "//src/sksl/SkSLBuiltinTypes.cpp",
-      "//src/sksl/SkSLContext.cpp",
-      "//src/sksl/SkSLErrorReporter.cpp",
-      "//src/sksl/SkSLIntrinsicList.cpp",
-      "//src/sksl/SkSLLexer.cpp",
-      "//src/sksl/SkSLMangler.cpp",
-      "//src/sksl/SkSLModule.cpp",
-      "//src/sksl/SkSLModuleDataDefault.cpp",
-      "//src/sksl/SkSLModuleLoader.cpp",
-      "//src/sksl/SkSLOperator.cpp",
-      "//src/sksl/SkSLOutputStream.cpp",
-      "//src/sksl/SkSLPool.cpp",
-      "//src/sksl/SkSLPosition.cpp",
-      "//src/sksl/SkSLSampleUsage.cpp",
-      "//src/sksl/SkSLString.cpp",
-      "//src/sksl/SkSLUtil.cpp",
-    ]
-    sources += [
-      "src/rust_bridge/SkSLCore_ModuleData_rust.cpp",
-      "src/rust_bridge/SkSLCore_rust.cpp",
-    ]
-  }
-  if (skia_rust_sksl_ir_types) {
-    sources -= [
-      "//src/sksl/ir/SkSLBlock.cpp",
-      "//src/sksl/ir/SkSLDiscardStatement.cpp",
-      "//src/sksl/ir/SkSLDoStatement.cpp",
-      "//src/sksl/ir/SkSLExpressionStatement.cpp",
-      "//src/sksl/ir/SkSLExtension.cpp",
-      "//src/sksl/ir/SkSLForStatement.cpp",
-      "//src/sksl/ir/SkSLIfStatement.cpp",
-      "//src/sksl/ir/SkSLInterfaceBlock.cpp",
-      "//src/sksl/ir/SkSLLayout.cpp",
-      "//src/sksl/ir/SkSLModifierFlags.cpp",
-      "//src/sksl/ir/SkSLModifiersDeclaration.cpp",
-      "//src/sksl/ir/SkSLProgram.cpp",
-      "//src/sksl/ir/SkSLSetting.cpp",
-      "//src/sksl/ir/SkSLStructDefinition.cpp",
-      "//src/sksl/ir/SkSLSwitchCase.cpp",
-      "//src/sksl/ir/SkSLSwitchStatement.cpp",
-      "//src/sksl/ir/SkSLSymbol.cpp",
-      "//src/sksl/ir/SkSLSymbolTable.cpp",
-      "//src/sksl/ir/SkSLType.cpp",
-      "//src/sksl/ir/SkSLTypeReference.cpp",
-      "//src/sksl/ir/SkSLVarDeclarations.cpp",
-      "//src/sksl/ir/SkSLVariable.cpp",
-      "//src/sksl/ir/SkSLVariableReference.cpp",
-    ]
-    sources += [
-      "src/rust_bridge/SkSLIRStatements_rust.cpp",
-      "src/rust_bridge/SkSLIRTypes_rust.cpp",
-    ]
-  }
-  if (skia_rust_sksl_ir_expr) {
-    sources -= [
-      "//src/sksl/ir/SkSLBinaryExpression.cpp",
-      "//src/sksl/ir/SkSLChildCall.cpp",
-      "//src/sksl/ir/SkSLConstructor.cpp",
-      "//src/sksl/ir/SkSLConstructorArray.cpp",
-      "//src/sksl/ir/SkSLConstructorArrayCast.cpp",
-      "//src/sksl/ir/SkSLConstructorCompound.cpp",
-      "//src/sksl/ir/SkSLConstructorCompoundCast.cpp",
-      "//src/sksl/ir/SkSLConstructorDiagonalMatrix.cpp",
-      "//src/sksl/ir/SkSLConstructorMatrixResize.cpp",
-      "//src/sksl/ir/SkSLConstructorScalarCast.cpp",
-      "//src/sksl/ir/SkSLConstructorSplat.cpp",
-      "//src/sksl/ir/SkSLConstructorStruct.cpp",
-      "//src/sksl/ir/SkSLExpression.cpp",
-      "//src/sksl/ir/SkSLFieldAccess.cpp",
-      "//src/sksl/ir/SkSLFunctionCall.cpp",
-      "//src/sksl/ir/SkSLFunctionDeclaration.cpp",
-      "//src/sksl/ir/SkSLFunctionDefinition.cpp",
-      "//src/sksl/ir/SkSLIndexExpression.cpp",
-      "//src/sksl/ir/SkSLLiteral.cpp",
-      "//src/sksl/ir/SkSLPostfixExpression.cpp",
-      "//src/sksl/ir/SkSLPrefixExpression.cpp",
-      "//src/sksl/ir/SkSLSwizzle.cpp",
-      "//src/sksl/ir/SkSLTernaryExpression.cpp",
-    ]
-    sources += [
-      "src/rust_bridge/SkSLIRConstructors_rust.cpp",
-      "src/rust_bridge/SkSLIRExpr_rust.cpp",
-      "src/rust_bridge/SkSLIRFunctions_rust.cpp",
-    ]
-  }
-  if (skia_rust_sksl_parser) {
-    sources -= [
-      "//src/sksl/SkSLCompiler.cpp",
-      "//src/sksl/SkSLConstantFolder.cpp",
-      "//src/sksl/SkSLInliner.cpp",
-      "//src/sksl/SkSLParser.cpp",
-    ]
-    sources += [
-      "src/rust_bridge/SkSLCompiler_rust.cpp",
-      "src/rust_bridge/SkSLConstantFolder_rust.cpp",
-      "src/rust_bridge/SkSLInliner_rust.cpp",
-      "src/rust_bridge/SkSLParser_rust.cpp",
-    ]
-  }
-  if (skia_rust_sksl_analysis) {
-    sources -= [
-      "//src/sksl/SkSLAnalysis.cpp",
-      "//src/sksl/analysis/SkSLCanExitWithoutReturningValue.cpp",
-      "//src/sksl/analysis/SkSLCheckProgramStructure.cpp",
-      "//src/sksl/analysis/SkSLCheckSymbolTableCorrectness.cpp",
-      "//src/sksl/analysis/SkSLFinalizationChecks.cpp",
-      "//src/sksl/analysis/SkSLGetLoopControlFlowInfo.cpp",
-      "//src/sksl/analysis/SkSLGetLoopUnrollInfo.cpp",
-      "//src/sksl/analysis/SkSLGetReturnComplexity.cpp",
-      "//src/sksl/analysis/SkSLHasSideEffects.cpp",
-      "//src/sksl/analysis/SkSLIsConstantExpression.cpp",
-      "//src/sksl/analysis/SkSLIsDynamicallyUniformExpression.cpp",
-      "//src/sksl/analysis/SkSLIsSameExpressionTree.cpp",
-      "//src/sksl/analysis/SkSLIsTrivialExpression.cpp",
-      "//src/sksl/analysis/SkSLProgramUsage.cpp",
-      "//src/sksl/analysis/SkSLReturnsInputAlpha.cpp",
-      "//src/sksl/analysis/SkSLSpecialization.cpp",
-      "//src/sksl/analysis/SkSLSwitchCaseContainsExit.cpp",
-      "//src/sksl/analysis/SkSLSymbolTableStackBuilder.cpp",
-    ]
-    sources += [
-      "src/rust_bridge/SkSLAnalysisPasses_rust.cpp",
-      "src/rust_bridge/SkSLAnalysis_rust.cpp",
-    ]
-  }
-  if (skia_rust_sksl_transform) {
-    sources -= [
-      "//src/sksl/tracing/SkSLDebugTracePlayer.cpp",
-      "//src/sksl/tracing/SkSLDebugTracePriv.cpp",
-      "//src/sksl/tracing/SkSLTraceHook.cpp",
-      "//src/sksl/transform/SkSLAddConstToVarModifiers.cpp",
-      "//src/sksl/transform/SkSLEliminateDeadFunctions.cpp",
-      "//src/sksl/transform/SkSLEliminateDeadGlobalVariables.cpp",
-      "//src/sksl/transform/SkSLEliminateDeadLocalVariables.cpp",
-      "//src/sksl/transform/SkSLEliminateEmptyStatements.cpp",
-      "//src/sksl/transform/SkSLEliminateUnnecessaryBraces.cpp",
-      "//src/sksl/transform/SkSLEliminateUnreachableCode.cpp",
-      "//src/sksl/transform/SkSLFindAndDeclareBuiltinFunctions.cpp",
-      "//src/sksl/transform/SkSLFindAndDeclareBuiltinStructs.cpp",
-      "//src/sksl/transform/SkSLFindAndDeclareBuiltinVariables.cpp",
-      "//src/sksl/transform/SkSLHoistSwitchVarDeclarationsAtTopLevel.cpp",
-      "//src/sksl/transform/SkSLRenamePrivateSymbols.cpp",
-      "//src/sksl/transform/SkSLReplaceConstVarsWithLiterals.cpp",
-      "//src/sksl/transform/SkSLReplaceSplatCastsWithSwizzles.cpp",
-      "//src/sksl/transform/SkSLRewriteIndexedSwizzle.cpp",
-      "//src/sksl/transform/SkSLTransform.cpp",
-    ]
-    sources += [
-      "src/rust_bridge/SkSLTracing_rust.cpp",
-      "src/rust_bridge/SkSLTransform_rust.cpp",
-    ]
-  }
-  if (skia_rust_sksl_rp) {
-    sources -= [
-      "//src/sksl/codegen/SkSLRasterPipelineBuilder.cpp",
-      "//src/sksl/codegen/SkSLRasterPipelineCodeGenerator.cpp",
-    ]
-    sources += [
-      "src/rust_bridge/SkSLRasterPipelineBuilder_rust.cpp",
-      "src/rust_bridge/SkSLRasterPipelineCodeGenerator_rust.cpp",
-    ]
-  }
-  if (skia_rust_runtime_effect) {
-    sources -= [
-      "//src/effects/colorfilters/SkRuntimeColorFilter.cpp",
-      "//src/effects/imagefilters/SkRuntimeImageFilter.cpp",
-    ]
-    sources += [
-      "src/rust_bridge/SkRuntimeColorFilter_rust.cpp",
-      "src/rust_bridge/SkRuntimeImageFilter_rust.cpp",
-    ]
-  }
+  sources += [
+    # Phase 3 unconditional safe Rust SkSL & SkRuntimeEffect FFI bridge shims (:skia)
+    "src/rust_bridge/SkRuntimeColorFilter_rust.cpp",
+    "src/rust_bridge/SkRuntimeImageFilter_rust.cpp",
+    "src/rust_bridge/SkSLAnalysisPasses_rust.cpp",
+    "src/rust_bridge/SkSLAnalysis_rust.cpp",
+    "src/rust_bridge/SkSLCompiler_rust.cpp",
+    "src/rust_bridge/SkSLConstantFolder_rust.cpp",
+    "src/rust_bridge/SkSLCore_ModuleData_rust.cpp",
+    "src/rust_bridge/SkSLCore_rust.cpp",
+    "src/rust_bridge/SkSLIRConstructors_rust.cpp",
+    "src/rust_bridge/SkSLIRExpr_rust.cpp",
+    "src/rust_bridge/SkSLIRFunctions_rust.cpp",
+    "src/rust_bridge/SkSLIRStatements_rust.cpp",
+    "src/rust_bridge/SkSLIRTypes_rust.cpp",
+    "src/rust_bridge/SkSLInliner_rust.cpp",
+    "src/rust_bridge/SkSLParser_rust.cpp",
+    "src/rust_bridge/SkSLRasterPipelineBuilder_rust.cpp",
+    "src/rust_bridge/SkSLRasterPipelineCodeGenerator_rust.cpp",
+    "src/rust_bridge/SkSLTracing_rust.cpp",
+    "src/rust_bridge/SkSLTransform_rust.cpp",
+  ]
   sources += skia_ports_sources
   sources += skia_android_core_srcs
   sources += [
