@@ -29,6 +29,7 @@ pub mod pathops;
 pub mod picture;
 pub mod raster;
 pub mod region;
+pub mod runtime_effect;
 pub mod scan;
 pub mod shaders;
 pub mod sksl_analysis;

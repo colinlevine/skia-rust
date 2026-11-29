@@ -294,14 +294,14 @@ flowchart TD
 
 ---
 
-## Phase 3: Proposed Module Porting Order & Status Tracker *(12 unique subagents + 1 coordinator = 13 logical agents, max 2 concurrent)*
+## Phase 3: Module Porting Order & Status Tracker *(12 unique subagents + 1 coordinator = 13 logical agents, max 2 concurrent; 0 restarts)*
 
 ### Layer 0 — Differential Baseline Harness & GN Scaffolding (Coordinator, 0 Subagents)
 | # | Module / Crate | GN Flag | Scope & Deliverables | Depends On | Parallel Group | Status |
 |---|---|---|---|---|---|---|
 | P3.0 | `sksl-baseline` | `skia_rust_sksl_*` | Build a lightweight read-only SkSL differential driver (`tools/verify_sksl/sksl_dump.cpp` + `--phase3` / `--phase3-only` in `tools/verify_dm/`) that compiles all **962** shaders in `resources/sksl/` through `Compiler::convertProgram` (including `errors/` diagnostics & `/*#pragma settings*/` `ShaderCapsTestFactory`) and all 6 active backends (`glsl` 646, `metal` 646, `spirv` 646, `wgsl` 646, `skrp` 892, `stage` 304, plus `ir` 12 for mesh shaders = **3,792 rows**: `2,323` ok + `1,469` err) against read-only `skia-baseline/out/Original/libskia.a` into git-ignored `baselines/phase3-sksl/sksl_hashes.tsv`; verify `verify_dm --phase3` checks `1,000` GMs + `2,644` CPU tests (`~750+` `SkSL*`/`Runtime*` tests) + `7,032` Phase 2 image hashes + all `3,792` Phase 3 golden outputs; add 12 Phase 3 per-module toggles to `gn/skia_rust.gni` | Phase 2 | Solo | **Done** (`DM: 1000/1000`, `Phase 2: 7032/7032`, `Phase 3: 3792/3792`) |
 
-### Layer 1 — Frontend Core, Lexer, IR & Parser (Waves A–B, max 2 Concurrent)
+### Layer 1 — Frontend Core, Lexer, IR & Parser (4 Subagents, max 2 Concurrent)
 | # | Module / Crate | GN Flag | Key Skia Files Covered (67 active files, ~21,078 lines) | Depends On | Parallel Group | Status |
 |---|---|---|---|---|---|---|
 | P3.1 | `skia-rs-sksl-core` | `skia_rust_sksl_core` | **17 files (100% pure Rust):** `SkSLLexer` (hand-written safe Rust lexer replacing the 2,103-line `sksllex` DFA), `SkSLOperator`, `SkSLBuiltinTypes`, `SkSLModule`, `SkSLModuleDataDefault`, `SkSLModuleLoader`, `SkSLPosition`, `SkSLString`, `SkSLUtil`, `SkSLOutputStream`, `SkSLPool`, `SkSLErrorReporter`, `SkSLContext`, `SkSLMangler`, `SkSLSampleUsage`, `SkSLIntrinsicList`, `src/core/SkSLTypeShared` | P3.0 | Wave A (2-way) | **Done** (`DM: 1000/1000`, `Phase 2: 7032/7032`, `Phase 3: 3792/3792`) |
@@ -309,13 +309,13 @@ flowchart TD
 | P3.3 | `skia-rs-sksl-ir-expr` | `skia_rust_sksl_ir_expr` | **23 files (100% pure Rust):** `src/sksl/ir/`: `SkSLExpression`, `SkSLLiteral`, `SkSLBinaryExpression`, `SkSLPrefixExpression`, `SkSLPostfixExpression`, `SkSLTernaryExpression`, `SkSLFieldAccess`, `SkSLIndexExpression`, `SkSLSwizzle`, `SkSLChildCall`, `SkSLFunctionCall`, `SkSLFunctionDeclaration`, `SkSLFunctionDefinition`, `SkSLConstructor`, `SkSLConstructorArray`, `SkSLConstructorArrayCast`, `SkSLConstructorCompound`, `SkSLConstructorCompoundCast`, `SkSLConstructorDiagonalMatrix`, `SkSLConstructorMatrixResize`, `SkSLConstructorScalarCast`, `SkSLConstructorSplat`, `SkSLConstructorStruct` | P3.1, P3.2 | Wave B (2-way) | **Done** (`DM: 1000/1000`, `Phase 2: 7032/7032`, `Phase 3: 3792/3792`) |
 | P3.4 | `skia-rs-sksl-parser` | `skia_rust_sksl_parser` | **4 files (100% pure Rust):** `SkSLParser` (recursive-descent parser), `SkSLConstantFolder`, `SkSLInliner`, `SkSLCompiler` | P3.1, P3.2, P3.3 | Wave C (pipelined w/ P3.6) | **Done** (`DM: 1000/1000`, `Phase 2: 7032/7032`, `Phase 3: 3792/3792`) |
 
-### Layer 2 — Analysis, Transform Passes & Debug Tracing (Waves B–C, max 2 Concurrent)
+### Layer 2 — Analysis, Transform Passes & Debug Tracing (2 Subagents, max 2 Concurrent)
 | # | Module / Crate | GN Flag | Key Skia Files Covered (37 active files, ~5,723 lines) | Depends On | Parallel Group | Status |
 |---|---|---|---|---|---|---|
 | P3.5 | `skia-rs-sksl-analysis` | `skia_rust_sksl_analysis` | **18 files (100% pure Rust):** `SkSLAnalysis` + all 17 `src/sksl/analysis/*` passes (`CanExitWithoutReturningValue`, `CheckProgramStructure`, `CheckSymbolTableCorrectness`, `FinalizationChecks`, `GetLoopControlFlowInfo`, `GetLoopUnrollInfo`, `GetReturnComplexity`, `HasSideEffects`, `IsConstantExpression`, `IsDynamicallyUniformExpression`, `IsSameExpressionTree`, `IsTrivialExpression`, `ProgramUsage`, `ReturnsInputAlpha`, `Specialization`, `SwitchCaseContainsExit`, `SymbolTableStackBuilder`) | P3.1, P3.2 | Wave B (2-way w/ P3.3) | **Done** (`DM: 1000/1000`, `Phase 2: 7032/7032`, `Phase 3: 3792/3792`) |
 | P3.6 | `skia-rs-sksl-transform` | `skia_rust_sksl_transform` | **19 files (100% pure Rust):** all 16 `src/sksl/transform/*` passes (`AddConstToVarModifiers`, `EliminateDead*`, `EliminateEmptyStatements`, `EliminateUnnecessaryBraces`, `EliminateUnreachableCode`, `FindAndDeclareBuiltin*`, `HoistSwitchVarDeclarationsAtTopLevel`, `RenamePrivateSymbols`, `ReplaceConstVarsWithLiterals`, `ReplaceSplatCastsWithSwizzles`, `RewriteIndexedSwizzle`, `Transform`) + all 3 `src/sksl/tracing/*` files (`SkSLDebugTracePlayer`, `SkSLDebugTracePriv`, `SkSLTraceHook`) | P3.4, P3.5 | Wave C (pipelined w/ P3.4) | **Done** (`DM: 1000/1000`, `Phase 2: 7032/7032`, `Phase 3: 3792/3792`) |
 
-### Layer 3 — Code Generators & `SkRuntimeEffect` (Waves C–G, max 2 Concurrent)
+### Layer 3 — Code Generators & `SkRuntimeEffect` (6 Subagents, 2-way Pipelined)
 | # | Module / Crate | GN Flag | Key Skia Files Covered (13 active files, ~28,479 lines) | Depends On | Parallel Group | Status |
 |---|---|---|---|---|---|---|
 | P3.7 | `skia-rs-sksl-rp` | `skia_rust_sksl_rp` | **2 files (100% pure Rust):** `SkSLRasterPipelineBuilder` (3,909 lines) + `SkSLRasterPipelineCodeGenerator` (4,154 lines) — CPU bytecode emitter, slot allocator, register/branch/swizzle builder & `.skrp` dumper | P3.4, P3.5, P3.6 | Wave D (pipelined w/ P3.4, P3.8) | **Done** (`DM: 1000/1000`, `Phase 2: 7032/7032`, `Phase 3: 3792/3792`) |
@@ -323,7 +323,7 @@ flowchart TD
 | P3.9 | `skia-rs-sksl-metal` | `skia_rust_sksl_metal` | **1 file (100% pure Rust):** `SkSLMetalCodeGenerator` (3,898 lines) | P3.6 | Wave E (pipelined w/ P3.8, P3.10) | **Done** (`DM: 1000/1000`, `Phase 2: 7032/7032`, `Phase 3: 3792/3792`) |
 | P3.10 | `skia-rs-sksl-spirv` | `skia_rust_sksl_spirv` | **1 file (100% pure Rust):** `SkSLSPIRVCodeGenerator` (6,023 lines) — binary SPIR-V word emitter | P3.6 | Wave F (pipelined w/ P3.9, P3.11) | **Done** (`DM: 1000/1000`, `Phase 2: 7032/7032`, `Phase 3: 3792/3792`) |
 | P3.11 | `skia-rs-sksl-wgsl` | `skia_rust_sksl_wgsl` | **1 file (100% pure Rust):** `SkSLWGSLCodeGenerator` (5,101 lines) | P3.6 | Wave F (pipelined w/ P3.10, P3.12) | **Done** (`DM: 1000/1000`, `Phase 2: 7032/7032`, `Phase 3: 3792/3792`) |
-| P3.12 | `skia-rs-runtime-effect` | `skia_rust_runtime_effect` | **6 files (100% pure Rust):** `src/core/SkRuntimeEffect`, `src/core/SkKnownRuntimeEffects`, `src/core/SkRuntimeBlender`, `src/shaders/SkRuntimeShader`, `src/effects/colorfilters/SkRuntimeColorFilter`, `src/effects/imagefilters/SkRuntimeImageFilter` | P3.7, P3.8 | Wave G (Solo) | Planned |
+| P3.12 | `skia-rs-runtime-effect` | `skia_rust_runtime_effect` | **6 files (100% pure Rust):** `src/core/SkRuntimeEffect`, `src/core/SkKnownRuntimeEffects`, `src/core/SkRuntimeBlender`, `src/shaders/SkRuntimeShader`, `src/effects/colorfilters/SkRuntimeColorFilter`, `src/effects/imagefilters/SkRuntimeImageFilter` | P3.7, P3.8 | Wave G (pipelined w/ P3.11) | **Done** (`DM: 1000/1000`, `Phase 2: 7032/7032`, `Phase 3: 3792/3792`) |
 
 ### Disabled / Offline Files in `src/sksl/` (11 of 128 files)
 - **5 offline lexer-generator files (`src/sksl/lex/{Main,NFA,RegexNode,RegexParser,TransitionTable}.cpp`):** Build-time C++ tool `sksllex` that generates `SkSLLexer.cpp` from `sksl.lex`; **pruned during Phase 3 cleanup** once our hand-written safe Rust lexer unconditionally replaces `SkSLLexer.cpp`.

@@ -38,6 +38,7 @@ members = [
     "crates/skia-rs-sksl-metal",
     "crates/skia-rs-sksl-spirv",
     "crates/skia-rs-sksl-wgsl",
+    "crates/skia-rs-runtime-effect",
     "crates/skia-rs-ffi",
 ]
 

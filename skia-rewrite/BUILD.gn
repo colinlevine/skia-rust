@@ -2120,6 +2120,18 @@ skia_source_set("core") {
     sources -= [ "//src/core/SkSLTypeShared.cpp" ]
     sources += [ "src/rust_bridge/SkSLCore_TypeShared_rust.cpp" ]
   }
+  if (skia_rust_runtime_effect) {
+    sources -= [
+      "//src/core/SkKnownRuntimeEffects.cpp",
+      "//src/core/SkRuntimeBlender.cpp",
+      "//src/core/SkRuntimeEffect.cpp",
+      "//src/shaders/SkRuntimeShader.cpp",
+    ]
+    sources += [
+      "src/rust_bridge/SkRuntimeEffect_rust.cpp",
+      "src/rust_bridge/SkRuntimeShader_rust.cpp",
+    ]
+  }
 
   public_deps = [ "//src/partition_alloc:raw_ptr" ]
 
@@ -2457,6 +2469,16 @@ skia_component("skia") {
     sources += [
       "src/rust_bridge/SkSLRasterPipelineBuilder_rust.cpp",
       "src/rust_bridge/SkSLRasterPipelineCodeGenerator_rust.cpp",
+    ]
+  }
+  if (skia_rust_runtime_effect) {
+    sources -= [
+      "//src/effects/colorfilters/SkRuntimeColorFilter.cpp",
+      "//src/effects/imagefilters/SkRuntimeImageFilter.cpp",
+    ]
+    sources += [
+      "src/rust_bridge/SkRuntimeColorFilter_rust.cpp",
+      "src/rust_bridge/SkRuntimeImageFilter_rust.cpp",
     ]
   }
   sources += skia_ports_sources
