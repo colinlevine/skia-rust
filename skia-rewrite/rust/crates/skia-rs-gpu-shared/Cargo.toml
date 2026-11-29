@@ -1,0 +1,13 @@
+[package]
+name = "skia-rs-gpu-shared"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+skia-rs-math = { path = "../skia-rs-math" }
+skia-rs-geometry = { path = "../skia-rs-geometry" }
+skia-rs-color = { path = "../skia-rs-color" }
+skia-rs-path = { path = "../skia-rs-path" }
+skia-rs-bitmap = { path = "../skia-rs-bitmap" }
+skia-rs-effects = { path = "../skia-rs-effects" }

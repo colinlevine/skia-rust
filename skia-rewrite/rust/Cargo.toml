@@ -39,6 +39,7 @@ members = [
     "crates/skia-rs-sksl-spirv",
     "crates/skia-rs-sksl-wgsl",
     "crates/skia-rs-runtime-effect",
+    "crates/skia-rs-gpu-shared",
     "crates/skia-rs-ffi",
 ]
 

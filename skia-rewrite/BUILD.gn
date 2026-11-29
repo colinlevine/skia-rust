@@ -875,6 +875,33 @@ optional("gpu_shared") {
     "src/rust_bridge/SkSLWGSLCodeGenerator_rust.cpp",
   ]
 
+  if (skia_rust_gpu_shared) {
+    sources -= [
+      "//src/gpu/Blend.cpp",
+      "//src/gpu/BlendFormula.cpp",
+      "//src/gpu/BlurUtils.cpp",
+      "//src/gpu/DataUtils.cpp",
+      "//src/gpu/DitherUtils.cpp",
+      "//src/gpu/GlobalResourceStats.cpp",
+      "//src/gpu/GradientBitmap.cpp",
+      "//src/gpu/MutableTextureState.cpp",
+      "//src/gpu/RectanizerPow2.cpp",
+      "//src/gpu/RectanizerSkyline.cpp",
+      "//src/gpu/ResourceKey.cpp",
+      "//src/gpu/ShaderErrorHandler.cpp",
+      "//src/gpu/SkBackingFit.cpp",
+      "//src/gpu/SkSLToBackend.cpp",
+      "//src/gpu/Swizzle.cpp",
+      "//src/gpu/TiledTextureUtils.cpp",
+      "//src/gpu/tessellate/FixedCountBufferUtils.cpp",
+      "//src/gpu/tessellate/Tessellation.cpp",
+    ]
+    sources += [
+      "src/rust_bridge/GpuShared_rust.cpp",
+      "src/rust_bridge/GpuTessellate_rust.cpp",
+    ]
+  }
+
   if (skia_use_dawn) {
     public_defines += [ "SK_DAWN" ]
     public_deps += [ "//third_party/dawn" ]
