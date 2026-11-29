@@ -30,6 +30,8 @@ struct Args {
     phase3: bool,
     phase3_only: bool,
     phase3_baseline_tsv: Option<PathBuf>,
+    phase4a: bool,
+    phase4a_only: bool,
     skip_protected_check: bool,
     match_filter: Option<String>,
 }
@@ -52,6 +54,8 @@ fn parse_args() -> Result<Args, String> {
         phase3: false,
         phase3_only: false,
         phase3_baseline_tsv: None,
+        phase4a: false,
+        phase4a_only: false,
         skip_protected_check: false,
         match_filter: None,
     };
@@ -97,6 +101,15 @@ fn parse_args() -> Result<Args, String> {
                     it.next().ok_or("--phase3-baseline-tsv requires a value")?,
                 ));
             }
+            "--phase4a" => {
+                args.phase2 = true;
+                args.phase3 = true;
+                args.phase4a = true;
+            }
+            "--phase4a-only" => {
+                args.phase4a = true;
+                args.phase4a_only = true;
+            }
             "--skip-protected-check" => {
                 args.skip_protected_check = true;
             }
@@ -108,7 +121,8 @@ fn parse_args() -> Result<Args, String> {
                     "Usage: verify-dm [--repo-root PATH] [--dm-bin REL] [--write-path REL] \
                      [--baseline-json PATH] [--phase2] [--phase2-only] \
                      [--phase2-baseline-json PATH] [--phase3] [--phase3-only] \
-                     [--phase3-baseline-tsv PATH] [--match PATTERN] [--skip-protected-check]"
+                     [--phase3-baseline-tsv PATH] [--phase4a] [--phase4a-only] \
+                     [--match PATTERN] [--skip-protected-check]"
                 );
                 std::process::exit(0);
             }
@@ -483,6 +497,7 @@ fn load_dm_hashes(path: &Path) -> Result<BTreeMap<DmKey, String>, String> {
     Ok(map)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run_and_verify_suite(
     label: &str,
     repo_root: &Path,
@@ -493,6 +508,7 @@ fn run_and_verify_suite(
     ref_json: &Path,
     match_filter: Option<&str>,
     skip_matching_pngs: bool,
+    extra_env: &[(&str, &str)],
 ) -> Result<(), String> {
     let tokens: Vec<&str> = raw_flags.split_whitespace().collect();
     let mut dm_flags: Vec<String> = Vec::new();
@@ -543,9 +559,12 @@ fn run_and_verify_suite(
     }
 
     println!("Running ({label}): {} {}", dm_bin.display(), dm_flags.join(" "));
-    let status = Command::new(dm_bin)
-        .args(&dm_flags)
-        .current_dir(rewrite_dir)
+    let mut cmd = Command::new(dm_bin);
+    cmd.args(&dm_flags).current_dir(rewrite_dir);
+    for (k, v) in extra_env {
+        cmd.env(k, v);
+    }
+    let status = cmd
         .status()
         .map_err(|e| format!("failed to execute {}: {e}", dm_bin.display()))?;
     if !status.success() {
@@ -800,6 +819,99 @@ fn run_and_verify_phase3_sksl(
     }
 }
 
+const PHASE4A_GPU_ENV: &[(&str, &str)] = &[
+    ("LP_NUM_THREADS", "1"),
+    ("VK_ICD_FILENAMES", "/usr/share/vulkan/icd.d/lvp_icd.x86_64.json"),
+    ("LIBGL_ALWAYS_SOFTWARE", "1"),
+    ("EGL_PLATFORM", "surfaceless"),
+];
+
+fn run_and_verify_phase4a(
+    repo_root: &Path,
+    rewrite_dir: &Path,
+    dm_bin: &Path,
+    write_path_rel: &str,
+    match_filter: Option<&str>,
+) -> Result<(), String> {
+    let gpu_configs: &[(&str, &str)] = &[
+        ("Phase 4A (vk)", "vk"),
+        ("Phase 4A (gl)", "gl"),
+        ("Phase 4A (gles)", "gles"),
+        ("Phase 4A (mock)", "mock"),
+    ];
+
+    let mut errors: Vec<String> = Vec::new();
+    std::thread::scope(|s| {
+        let mut handles = Vec::new();
+        for &(label, cfg) in gpu_configs {
+            let h = s.spawn(move || {
+                let raw_flags = format!("--src gm --config {cfg}");
+                let ref_json = repo_root.join(format!("baselines/phase4-gpu/{cfg}/dm.json"));
+                let sub_write = format!("{write_path_rel}-p4a-{cfg}");
+                run_and_verify_suite(
+                    label,
+                    repo_root,
+                    rewrite_dir,
+                    dm_bin,
+                    &raw_flags,
+                    &sub_write,
+                    &ref_json,
+                    match_filter,
+                    true,
+                    PHASE4A_GPU_ENV,
+                )
+            });
+            handles.push(h);
+        }
+
+        let test_handle = s.spawn(move || -> Result<(), String> {
+            let mut dm_flags: Vec<String> = vec![
+                "--src".to_string(),
+                "tests".to_string(),
+                "--nocpu".to_string(),
+                "--match".to_string(),
+                "~SkRuntimeBlender_Ganesh".to_string(),
+            ];
+            if let Some(m) = match_filter {
+                dm_flags.push(m.to_string());
+            }
+            println!(
+                "Running (Phase 4A GPU tests): {} {}",
+                dm_bin.display(),
+                dm_flags.join(" ")
+            );
+            let mut cmd = Command::new(dm_bin);
+            cmd.args(&dm_flags).current_dir(rewrite_dir);
+            for (k, v) in PHASE4A_GPU_ENV {
+                cmd.env(k, v);
+            }
+            let status = cmd
+                .status()
+                .map_err(|e| format!("failed to execute {}: {e}", dm_bin.display()))?;
+            if !status.success() {
+                return Err(format!("Phase 4A GPU tests: DM exited with status {status}"));
+            }
+            println!("Phase 4A (GPU tests): passed");
+            Ok(())
+        });
+        handles.push(test_handle);
+
+        for h in handles {
+            match h.join() {
+                Ok(Ok(())) => {}
+                Ok(Err(e)) => errors.push(e),
+                Err(_) => errors.push("Phase 4A verification worker panicked".to_string()),
+            }
+        }
+    });
+
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors.join("\n"))
+    }
+}
+
 fn run() -> Result<(), String> {
     let args = parse_args()?;
     let repo_root = fs::canonicalize(&args.repo_root)
@@ -813,7 +925,7 @@ fn run() -> Result<(), String> {
     let dm_bin = rewrite_dir.join(&args.dm_bin);
     let baseline_toml = repo_root.join("BASELINE.toml");
 
-    if !args.phase2_only && !args.phase3_only {
+    if !args.phase2_only && !args.phase3_only && !args.phase4a_only {
         let raw_flags = read_toml_str(&baseline_toml, "dm_flags")?;
         let ref_json = args
             .baseline_json
@@ -828,10 +940,11 @@ fn run() -> Result<(), String> {
             &ref_json,
             args.match_filter.as_deref(),
             true,
+            &[],
         )?;
     }
 
-    if args.phase2 && !args.phase3_only {
+    if args.phase2 && !args.phase3_only && !args.phase4a_only {
         let raw_flags = read_toml_str(&baseline_toml, "dm_phase2_flags")?;
         let ref_json = args
             .phase2_baseline_json
@@ -847,10 +960,11 @@ fn run() -> Result<(), String> {
             &ref_json,
             args.match_filter.as_deref(),
             true,
+            &[],
         )?;
     }
 
-    if args.phase3 {
+    if args.phase3 && !args.phase4a_only {
         let ref_tsv = args
             .phase3_baseline_tsv
             .unwrap_or_else(|| repo_root.join("baselines/phase3-sksl/sksl_hashes.tsv"));
@@ -860,6 +974,16 @@ fn run() -> Result<(), String> {
             &dm_bin,
             &args.write_path,
             &ref_tsv,
+        )?;
+    }
+
+    if args.phase4a {
+        run_and_verify_phase4a(
+            &repo_root,
+            &rewrite_dir,
+            &dm_bin,
+            &args.write_path,
+            args.match_filter.as_deref(),
         )?;
     }
 

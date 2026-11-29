@@ -4,7 +4,7 @@ A safe Rust rewrite of Google's [Skia](https://skia.org/) 2D graphics library, v
 
 ## Progress
 
-> **Current Step:** **Phase 3 Complete (`phase3-complete`)!** — All `13/13` Phase 3 SkSL Compiler & `SkRuntimeEffect` modules (`117` active files ported to `12` pure `#![forbid(unsafe_code)]` Rust crates with zero `third_party/` dependencies + `5` offline `sksllex` files pruned; `6` disabled HLSL/validator/Graphite files deferred) are cleaned up, verified from a clean rebuild (`DM: 1000/1000`, `Phase 2: 7032/7032`, `Phase 3: 3792/3792` SkSL hashes across all `962` shaders × 6 active backends + mesh IR, `2644/2644` CPU tests, `703/703` Rust crate tests across `38` safe Rust crates), benchmarked in **[`BENCHMARKS.md`](BENCHMARKS.md)** (`-13.9%` clean `libskia.a` build, `-15.4%` `libskia.a` archive under 1 GB), and tagged `phase3-complete`. **Half of all phases (`3/6`) and `34.8%` of Skia (`496/1,427` files) are complete!**
+> **Current Step:** **Phase 4A In Progress (`P4.0a` Ganesh GPU Baseline Complete)!** — Phases 1–3 (`496/1,427` files, `34.8%`) are complete and verified 100% bit-exact across the new Phase 4A Ganesh GPU baselines (`vk: 1067/1067`, `gl: 1068/1068`, `gles: 1067/1067`, `mock: 1043/1043` = **`4,245/4,245` deterministic GPU GM hashes** + **`685/685` Ganesh GPU tests** on headless Mesa Lavapipe & Mesa EGL). Now porting Sub-Phase 4A (`314` active files → `17` safe Rust crates)!
 >
 > Full dependency graph & module status: **[`PORTING.md`](PORTING.md)** | Performance A/B report: **[`BENCHMARKS.md`](BENCHMARKS.md)**
 
@@ -12,6 +12,7 @@ A safe Rust rewrite of Google's [Skia](https://skia.org/) 2D graphics library, v
 Phase 1 (CPU Raster 8888):  [####################]  19/19   modules (100.0%) - Complete (tagged phase1-complete)
 Phase 2 (Image Codecs):     [####################]   9/9    modules (100.0%) - Complete (tagged phase2-complete)
 Phase 3 (SkSL & Runtime):   [####################]  13/13   modules (100.0%) - Complete (tagged phase3-complete)
+Phase 4A (Ganesh GPU):      [#-------------------]   1/18   modules (  5.6%) - P4.0a GPU baseline done
 Overall Skia Rewrite:       [#######-------------] 496/1427 files   ( 34.8%) - Phases completed: 3/6
 ```
 
@@ -20,7 +21,7 @@ Overall Skia Rewrite:       [#######-------------] 496/1427 files   ( 34.8%) - P
 | **Phase 1** | CPU raster backend (`config 8888`) | `314 / 314` (`19/19` modules) | `22.0%` | **Complete** (`DM: 1000/1000`, `phase1-complete`, [`BENCHMARKS.md`](BENCHMARKS.md)) |
 | **Phase 2** | Image codecs (`src/codec/`, `src/encode/`) | `60 / 62` (`9/9` modules; 50 ported + 10 pruned, 2 disabled deferred) | `4.3%` | **Complete** (`7032/7032` image hashes, `phase2-complete`, [`BENCHMARKS.md`](BENCHMARKS.md)) |
 | **Phase 3** | SkSL shader compiler & `SkRuntimeEffect` (`src/sksl/`, `SkRuntime*`) | `122 / 128` (`13/13` modules; 117 ported + 5 `sksllex` pruned, 6 disabled deferred) | `9.0%` | **Complete** (`3792/3792` SkSL hashes, `phase3-complete`, [`BENCHMARKS.md`](BENCHMARKS.md)) |
-| **Phase 4** | GPU backends (Ganesh, then Graphite; `src/gpu/`, `src/text/gpu/`) | `0 / 559` | `39.2%` | Pending |
+| **Phase 4** | GPU backends (`4A` Ganesh Vk+EGL, then `4B` Graphite Vk+Dawn; `src/gpu/`, `src/text/gpu/`) | `0 / 559` (`463` Linux-active, `97` OS/disabled deferred) | `39.2%` | **In Progress (`4A`: `1/18` — `P4.0a` baseline done)** |
 | **Phase 5** | PDF, SVG, XML, XPS & `modules/` | `0 / 248` | `17.4%` | Pending |
 | **Phase 6** | Core runtime, SIMD opts & platform ports (`src/ports/`, `src/opts/`, remaining `src/core/` & `src/utils/`, `src/{android,capture,lazy,sfnt}/`) | `0 / 116` | `8.1%` | Pending |
 
@@ -63,12 +64,17 @@ python3 bin/fetch-ninja
 
 ## Building and Verifying the Rust Rewrite
 
+### Linux Host Prerequisites (Phase 4 GPU)
+- **Vulkan (Lavapipe software Vulkan 1.3):** Uses bundled `third_party/externals/{vulkan-headers,vulkanmemoryallocator}` and system `libvulkan1` + `mesa-vulkan-drivers` (`lvp_icd.x86_64.json`).
+- **OpenGL / EGL (`Phase 4A`):** `sudo apt install libegl-dev libgles-dev` (provides `<EGL/egl.h>`, `libEGL.so`, and `<GLES2/gl2.h>` for headless Mesa EGL `gl`/`gles`).
+- **WebGPU / Dawn (`Phase 4B`):** `sudo apt install cmake ninja-build` (required for `third_party/dawn/build_dawn.py`).
+
 From `skia-rewrite/`:
 
 ```bash
 cd skia-rewrite
-./bin/gn gen out/Rust --args='is_debug=false skia_use_fontconfig=false skia_use_system_freetype2=false skia_use_gl=false'
+./bin/gn gen out/Rust --args='is_debug=false skia_use_fontconfig=false skia_use_system_freetype2=false skia_enable_ganesh=true skia_enable_graphite=false skia_use_vulkan=true skia_use_gl=true skia_use_egl=true'
 ./third_party/ninja/ninja -C out/Rust dm
 cd ..
-cargo run --release --manifest-path tools/verify_dm/Cargo.toml
+cargo run --release --manifest-path tools/verify_dm/Cargo.toml -- --phase4a
 ```

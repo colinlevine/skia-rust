@@ -8,5 +8,48 @@
 #   - Phase 3 (SkSL compiler & SkRuntimeEffect, 13/13 modules, 117 active + 5 offline `sksllex` C++ files removed): unconditional.
 #     Use git tag `phase3-pre-cleanup` if per-module Phase 3 C++/Rust toggles are ever needed.
 #
-# Upcoming phases (Phase 4 GPU, Phase 5 PDF/SVG/modules, Phase 6 runtime/ports)
+# Upcoming phases (Phase 4B Graphite, Phase 5 PDF/SVG/modules, Phase 6 runtime/ports)
 # will add their per-module `skia_rust_<module>` toggles here while in flight.
+
+declare_args() {
+  # Phase 4A: Shared GPU, GPU Text, Ganesh Core, Ganesh Vulkan & Ganesh OpenGL/EGL (17 modules)
+  skia_rust_phase4a = false
+
+  skia_rust_gpu_shared = false
+  skia_rust_gpu_text = false
+  skia_rust_gpu_vk_shared = false
+  skia_rust_ganesh_geom = false
+  skia_rust_ganesh_core = false
+  skia_rust_ganesh_resources = false
+  skia_rust_ganesh_glsl = false
+  skia_rust_ganesh_effects = false
+  skia_rust_ganesh_ops_draw = false
+  skia_rust_ganesh_ops_path = false
+  skia_rust_ganesh_atlas_text = false
+  skia_rust_ganesh_tasks = false
+  skia_rust_ganesh_surface = false
+  skia_rust_ganesh_vk_core = false
+  skia_rust_ganesh_vk_gpu = false
+  skia_rust_ganesh_gl_core = false
+  skia_rust_ganesh_gl_gpu = false
+}
+
+if (skia_rust_phase4a) {
+  skia_rust_gpu_shared = true
+  skia_rust_gpu_text = true
+  skia_rust_gpu_vk_shared = true
+  skia_rust_ganesh_geom = true
+  skia_rust_ganesh_core = true
+  skia_rust_ganesh_resources = true
+  skia_rust_ganesh_glsl = true
+  skia_rust_ganesh_effects = true
+  skia_rust_ganesh_ops_draw = true
+  skia_rust_ganesh_ops_path = true
+  skia_rust_ganesh_atlas_text = true
+  skia_rust_ganesh_tasks = true
+  skia_rust_ganesh_surface = true
+  skia_rust_ganesh_vk_core = true
+  skia_rust_ganesh_vk_gpu = true
+  skia_rust_ganesh_gl_core = true
+  skia_rust_ganesh_gl_gpu = true
+}

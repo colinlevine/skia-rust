@@ -412,7 +412,7 @@ flowchart TD
 
 ### Prerequisites (One-Time Linux Host Setup)
 - **Vulkan (Lavapipe):** Already installed (`libvulkan.so.1`, `lvp_icd.x86_64.json`, bundled `third_party/externals/{vulkan-headers,vulkanmemoryallocator}`).
-- **OpenGL/EGL (`4A`):** `sudo apt install libegl-dev` (runtime Mesa EGL 1.5 `OpenGL` + `OpenGL_ES` with `LIBGL_ALWAYS_SOFTWARE=1 EGL_PLATFORM=surfaceless` already verified working headless).
+- **OpenGL/EGL (`4A`):** `sudo apt install libegl-dev libgles-dev` (`libegl-dev` provides `EGL/egl.h` + `libEGL.so`; `libgles-dev` provides `GLES2/gl2.h`; runtime Mesa EGL 1.5 `OpenGL` + `OpenGL_ES` with `LIBGL_ALWAYS_SOFTWARE=1 EGL_PLATFORM=surfaceless` already verified working headless).
 - **WebGPU/Dawn (`4B`):** `sudo apt install cmake ninja-build` (required only when starting `P4.0b` for `third_party/dawn/build_dawn.py`).
 
 ### Sub-Phase 4A — Shared GPU, GPU Text, Ganesh Core, Ganesh Vulkan & Ganesh OpenGL/EGL (`314` active files → `17` crates)
@@ -420,7 +420,7 @@ flowchart TD
 #### Layer 0A — Ganesh GPU Baseline Harness & GN Scaffolding (Coordinator, 0 Subagents)
 | # | Module / Crate | GN Flag | Scope & Deliverables | Depends On | Parallel Group | Status |
 |---|---|---|---|---|---|---|
-| P4.0a | `ganesh-baseline` | `skia_rust_gpu_*`, `skia_rust_ganesh_*` | Build read-only `skia-baseline` in `/tmp` symlink tree with `skia_enable_ganesh = true skia_use_vulkan = true skia_use_gl = true skia_use_egl = true skia_enable_graphite = false`; run `dm` twice on headless Mesa Lavapipe (`--config vk`), headless Mesa EGL (`--config gl gles`), and `--config mock` to produce deterministic baselines in git-ignored `baselines/phase4-gpu/` & log counts/skiplist in `BASELINE.toml`; extend `tools/verify_dm` with `--phase4a`; enable `skia_use_vulkan = true skia_use_gl = true skia_use_egl = true` in `skia-rewrite/out/Rust/args.gn` and verify 100% baseline parity; add 17 Phase 4A toggles to `gn/skia_rust.gni` | Phase 3, `libegl-dev` | Solo | Pending |
+| P4.0a | `ganesh-baseline` | `skia_rust_gpu_*`, `skia_rust_ganesh_*` | Build read-only `skia-baseline` in `/tmp` symlink tree with `skia_enable_ganesh = true skia_use_vulkan = true skia_use_gl = true skia_use_egl = true skia_enable_graphite = false`; run `dm` twice on headless Mesa Lavapipe (`--config vk`), headless Mesa EGL (`--config gl gles`), and `--config mock` to produce deterministic baselines in git-ignored `baselines/phase4-gpu/` & log counts/skiplist in `BASELINE.toml`; extend `tools/verify_dm` with `--phase4a`; enable `skia_use_vulkan = true skia_use_gl = true skia_use_egl = true` in `skia-rewrite/out/Rust/args.gn` and verify 100% baseline parity; add 17 Phase 4A toggles to `gn/skia_rust.gni` | Phase 3, `libegl-dev`, `libgles-dev` | Solo | **Done** (`DM: 1000/1000`, `P2: 7032/7032`, `P3: 3792/3792`, `P4A: vk 1067/1067, gl 1068/1068, gles 1067/1067, mock 1043/1043, GPU tests 685/685`) |
 
 #### Layer 1 — Shared GPU, GPU Text & Shared Vulkan (`38` active files, `~11,058` lines)
 | # | Module / Crate | GN Flag | Key Skia Files Covered | Depends On | Parallel Group | Status |
