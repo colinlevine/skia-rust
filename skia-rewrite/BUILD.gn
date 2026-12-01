@@ -1095,6 +1095,40 @@ optional("gpu") {
     ]
   }
 
+  if (skia_rust_ganesh_glsl) {
+    sources -= [
+      "//src/gpu/ganesh/GrDefaultGeoProcFactory.cpp",
+      "//src/gpu/ganesh/GrFragmentProcessor.cpp",
+      "//src/gpu/ganesh/GrFragmentProcessors.cpp",
+      "//src/gpu/ganesh/GrGeometryProcessor.cpp",
+      "//src/gpu/ganesh/GrPaint.cpp",
+      "//src/gpu/ganesh/GrPipeline.cpp",
+      "//src/gpu/ganesh/GrProcessor.cpp",
+      "//src/gpu/ganesh/GrProcessorAnalysis.cpp",
+      "//src/gpu/ganesh/GrProcessorSet.cpp",
+      "//src/gpu/ganesh/GrProcessorUnitTest.cpp",
+      "//src/gpu/ganesh/GrProgramDesc.cpp",
+      "//src/gpu/ganesh/GrProgramInfo.cpp",
+      "//src/gpu/ganesh/GrSPIRVUniformHandler.cpp",
+      "//src/gpu/ganesh/GrSPIRVVaryingHandler.cpp",
+      "//src/gpu/ganesh/GrUniformDataManager.cpp",
+      "//src/gpu/ganesh/GrXferProcessor.cpp",
+      "//src/gpu/ganesh/glsl/GrGLSLBlend.cpp",
+      "//src/gpu/ganesh/glsl/GrGLSLFragmentShaderBuilder.cpp",
+      "//src/gpu/ganesh/glsl/GrGLSLProgramBuilder.cpp",
+      "//src/gpu/ganesh/glsl/GrGLSLProgramDataManager.cpp",
+      "//src/gpu/ganesh/glsl/GrGLSLShaderBuilder.cpp",
+      "//src/gpu/ganesh/glsl/GrGLSLUniformHandler.cpp",
+      "//src/gpu/ganesh/glsl/GrGLSLVarying.cpp",
+      "//src/gpu/ganesh/glsl/GrGLSLVertexGeoBuilder.cpp",
+    ]
+    sources += [
+      "src/rust_bridge/GaneshGlslBuilders_rust.cpp",
+      "src/rust_bridge/GaneshPipelineProgram_rust.cpp",
+      "src/rust_bridge/GaneshProcessors_rust.cpp",
+    ]
+  }
+
   libs = []
   frameworks = []
 
