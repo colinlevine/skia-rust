@@ -998,6 +998,29 @@ optional("gpu") {
   public = skia_gpu_public
   sources = skia_ganesh_private
 
+  if (skia_rust_ganesh_geom) {
+    sources -= [
+      "//src/gpu/ganesh/geometry/GrAAConvexTessellator.cpp",
+      "//src/gpu/ganesh/geometry/GrAATriangulator.cpp",
+      "//src/gpu/ganesh/geometry/GrPathUtils.cpp",
+      "//src/gpu/ganesh/geometry/GrQuad.cpp",
+      "//src/gpu/ganesh/geometry/GrQuadUtils.cpp",
+      "//src/gpu/ganesh/geometry/GrShape.cpp",
+      "//src/gpu/ganesh/geometry/GrStyledShape.cpp",
+      "//src/gpu/ganesh/geometry/GrTriangulator.cpp",
+      "//src/gpu/ganesh/tessellate/GrPathTessellationShader.cpp",
+      "//src/gpu/ganesh/tessellate/GrStrokeTessellationShader.cpp",
+      "//src/gpu/ganesh/tessellate/GrTessellationShader.cpp",
+      "//src/gpu/ganesh/tessellate/PathTessellator.cpp",
+      "//src/gpu/ganesh/tessellate/StrokeTessellator.cpp",
+    ]
+    sources += [
+      "src/rust_bridge/GaneshQuadShape_rust.cpp",
+      "src/rust_bridge/GaneshTessellate_rust.cpp",
+      "src/rust_bridge/GaneshTriangulator_rust.cpp",
+    ]
+  }
+
   libs = []
   frameworks = []
 

@@ -17,6 +17,7 @@ pub mod color;
 pub mod colorfilters;
 pub mod core_types;
 pub mod effects;
+pub mod ganesh_geom;
 pub mod geometry;
 pub mod geometry_curves;
 pub mod gpu_shared;

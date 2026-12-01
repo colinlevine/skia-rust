@@ -49,3 +49,4 @@ skia-rs-runtime-effect = { path = "../skia-rs-runtime-effect" }
 skia-rs-gpu-shared = { path = "../skia-rs-gpu-shared" }
 skia-rs-gpu-text = { path = "../skia-rs-gpu-text" }
 skia-rs-gpu-vk-shared = { path = "../skia-rs-gpu-vk-shared" }
+skia-rs-ganesh-geom = { path = "../skia-rs-ganesh-geom" }
