@@ -1,0 +1,8 @@
+[package]
+name = "skia-rs-ganesh-gl-gpu"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+skia-rs-gpu-shared = { path = "../skia-rs-gpu-shared" }
