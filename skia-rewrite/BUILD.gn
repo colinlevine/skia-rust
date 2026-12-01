@@ -1021,6 +1021,42 @@ optional("gpu") {
     ]
   }
 
+  if (skia_rust_ganesh_core) {
+    sources -= [
+      "//src/gpu/ganesh/GrAuditTrail.cpp",
+      "//src/gpu/ganesh/GrBackendSemaphore.cpp",
+      "//src/gpu/ganesh/GrBackendSurface.cpp",
+      "//src/gpu/ganesh/GrBackendUtils.cpp",
+      "//src/gpu/ganesh/GrCaps.cpp",
+      "//src/gpu/ganesh/GrColorInfo.cpp",
+      "//src/gpu/ganesh/GrColorSpaceXform.cpp",
+      "//src/gpu/ganesh/GrDataUtils.cpp",
+      "//src/gpu/ganesh/GrDistanceFieldGenFromVector.cpp",
+      "//src/gpu/ganesh/GrDriverBugWorkarounds.cpp",
+      "//src/gpu/ganesh/GrImageInfo.cpp",
+      "//src/gpu/ganesh/GrMemoryPool.cpp",
+      "//src/gpu/ganesh/GrPersistentCacheUtils.cpp",
+      "//src/gpu/ganesh/GrShaderCaps.cpp",
+      "//src/gpu/ganesh/GrShaderVar.cpp",
+      "//src/gpu/ganesh/GrStencilSettings.cpp",
+      "//src/gpu/ganesh/GrStyle.cpp",
+      "//src/gpu/ganesh/GrSurfaceCharacterization.cpp",
+      "//src/gpu/ganesh/GrTestUtils.cpp",
+      "//src/gpu/ganesh/GrUtil.cpp",
+      "//src/gpu/ganesh/GrYUVABackendTextures.cpp",
+      "//src/gpu/ganesh/SkGr.cpp",
+      "//src/gpu/ganesh/mock/GrMockBackendSurface.cpp",
+      "//src/gpu/ganesh/mock/GrMockCaps.cpp",
+      "//src/gpu/ganesh/mock/GrMockGpu.cpp",
+      "//src/gpu/ganesh/mock/GrMockTypes.cpp",
+    ]
+    sources += [
+      "src/rust_bridge/GaneshCapsStyle_rust.cpp",
+      "src/rust_bridge/GaneshCoreTypes_rust.cpp",
+      "src/rust_bridge/GaneshMock_rust.cpp",
+    ]
+  }
+
   libs = []
   frameworks = []
 
