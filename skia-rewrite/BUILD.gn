@@ -1057,6 +1057,44 @@ optional("gpu") {
     ]
   }
 
+  if (skia_rust_ganesh_resources) {
+    sources -= [
+      "//src/gpu/ganesh/GrAttachment.cpp",
+      "//src/gpu/ganesh/GrBufferAllocPool.cpp",
+      "//src/gpu/ganesh/GrClientMappedBufferManager.cpp",
+      "//src/gpu/ganesh/GrEagerVertexAllocator.cpp",
+      "//src/gpu/ganesh/GrGpu.cpp",
+      "//src/gpu/ganesh/GrGpuBuffer.cpp",
+      "//src/gpu/ganesh/GrGpuResource.cpp",
+      "//src/gpu/ganesh/GrManagedResource.cpp",
+      "//src/gpu/ganesh/GrMeshBuffers.cpp",
+      "//src/gpu/ganesh/GrProxyProvider.cpp",
+      "//src/gpu/ganesh/GrRenderTarget.cpp",
+      "//src/gpu/ganesh/GrRenderTargetProxy.cpp",
+      "//src/gpu/ganesh/GrResourceAllocator.cpp",
+      "//src/gpu/ganesh/GrResourceCache.cpp",
+      "//src/gpu/ganesh/GrResourceProvider.cpp",
+      "//src/gpu/ganesh/GrRingBuffer.cpp",
+      "//src/gpu/ganesh/GrStagingBufferManager.cpp",
+      "//src/gpu/ganesh/GrSurface.cpp",
+      "//src/gpu/ganesh/GrSurfaceProxy.cpp",
+      "//src/gpu/ganesh/GrSurfaceProxyView.cpp",
+      "//src/gpu/ganesh/GrTexture.cpp",
+      "//src/gpu/ganesh/GrTextureProxy.cpp",
+      "//src/gpu/ganesh/GrTextureProxyCacheAccess.cpp",
+      "//src/gpu/ganesh/GrTextureRenderTargetProxy.cpp",
+      "//src/gpu/ganesh/GrThreadSafeCache.cpp",
+      "//src/gpu/ganesh/GrThreadSafePipelineBuilder.cpp",
+      "//src/gpu/ganesh/GrVertexChunkArray.cpp",
+      "//src/gpu/ganesh/GrYUVATextureProxies.cpp",
+    ]
+    sources += [
+      "src/rust_bridge/GaneshBuffersGpu_rust.cpp",
+      "src/rust_bridge/GaneshProxies_rust.cpp",
+      "src/rust_bridge/GaneshResourceCache_rust.cpp",
+    ]
+  }
+
   libs = []
   frameworks = []
 

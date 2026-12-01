@@ -51,3 +51,4 @@ skia-rs-gpu-text = { path = "../skia-rs-gpu-text" }
 skia-rs-gpu-vk-shared = { path = "../skia-rs-gpu-vk-shared" }
 skia-rs-ganesh-geom = { path = "../skia-rs-ganesh-geom" }
 skia-rs-ganesh-core = { path = "../skia-rs-ganesh-core" }
+skia-rs-ganesh-resources = { path = "../skia-rs-ganesh-resources" }
