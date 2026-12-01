@@ -40,6 +40,7 @@ members = [
     "crates/skia-rs-sksl-wgsl",
     "crates/skia-rs-runtime-effect",
     "crates/skia-rs-gpu-shared",
+    "crates/skia-rs-gpu-text",
     "crates/skia-rs-ffi",
 ]
 

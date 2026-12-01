@@ -20,6 +20,7 @@ pub mod effects;
 pub mod geometry;
 pub mod geometry_curves;
 pub mod gpu_shared;
+pub mod gpu_text;
 pub mod image;
 pub mod imagefilters;
 pub mod math;

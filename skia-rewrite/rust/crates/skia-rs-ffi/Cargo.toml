@@ -47,3 +47,4 @@ skia-rs-sksl-spirv = { path = "../skia-rs-sksl-spirv" }
 skia-rs-sksl-wgsl = { path = "../skia-rs-sksl-wgsl" }
 skia-rs-runtime-effect = { path = "../skia-rs-runtime-effect" }
 skia-rs-gpu-shared = { path = "../skia-rs-gpu-shared" }
+skia-rs-gpu-text = { path = "../skia-rs-gpu-text" }

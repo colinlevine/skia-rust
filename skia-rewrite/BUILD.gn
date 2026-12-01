@@ -902,6 +902,29 @@ optional("gpu_shared") {
     ]
   }
 
+  if (skia_rust_gpu_text) {
+    sources -= [
+      "//src/text/gpu/DistanceFieldAdjustTable.cpp",
+      "//src/text/gpu/GlyphVector.cpp",
+      "//src/text/gpu/SDFMaskFilter.cpp",
+      "//src/text/gpu/SkChromeRemoteGlyphCache.cpp",
+      "//src/text/gpu/Slug.cpp",
+      "//src/text/gpu/SlugImpl.cpp",
+      "//src/text/gpu/StrikeCache.cpp",
+      "//src/text/gpu/SubRunAllocator.cpp",
+      "//src/text/gpu/SubRunContainer.cpp",
+      "//src/text/gpu/SubRunControl.cpp",
+      "//src/text/gpu/TextBlob.cpp",
+      "//src/text/gpu/TextBlobRedrawCoordinator.cpp",
+      "//src/text/gpu/VertexFiller.cpp",
+    ]
+    sources += [
+      "src/rust_bridge/GpuTextCore_rust.cpp",
+      "src/rust_bridge/GpuTextSubRun_rust.cpp",
+      "src/rust_bridge/GpuTextRemoteCache_rust.cpp",
+    ]
+  }
+
   if (skia_use_dawn) {
     public_defines += [ "SK_DAWN" ]
     public_deps += [ "//third_party/dawn" ]
