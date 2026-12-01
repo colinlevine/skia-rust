@@ -875,56 +875,14 @@ optional("gpu_shared") {
     "src/rust_bridge/SkSLWGSLCodeGenerator_rust.cpp",
   ]
 
-  if (skia_rust_gpu_shared) {
-    sources -= [
-      "//src/gpu/Blend.cpp",
-      "//src/gpu/BlendFormula.cpp",
-      "//src/gpu/BlurUtils.cpp",
-      "//src/gpu/DataUtils.cpp",
-      "//src/gpu/DitherUtils.cpp",
-      "//src/gpu/GlobalResourceStats.cpp",
-      "//src/gpu/GradientBitmap.cpp",
-      "//src/gpu/MutableTextureState.cpp",
-      "//src/gpu/RectanizerPow2.cpp",
-      "//src/gpu/RectanizerSkyline.cpp",
-      "//src/gpu/ResourceKey.cpp",
-      "//src/gpu/ShaderErrorHandler.cpp",
-      "//src/gpu/SkBackingFit.cpp",
-      "//src/gpu/SkSLToBackend.cpp",
-      "//src/gpu/Swizzle.cpp",
-      "//src/gpu/TiledTextureUtils.cpp",
-      "//src/gpu/tessellate/FixedCountBufferUtils.cpp",
-      "//src/gpu/tessellate/Tessellation.cpp",
-    ]
-    sources += [
-      "src/rust_bridge/GpuShared_rust.cpp",
-      "src/rust_bridge/GpuTessellate_rust.cpp",
-    ]
-  }
-
-  if (skia_rust_gpu_text) {
-    sources -= [
-      "//src/text/gpu/DistanceFieldAdjustTable.cpp",
-      "//src/text/gpu/GlyphVector.cpp",
-      "//src/text/gpu/SDFMaskFilter.cpp",
-      "//src/text/gpu/SkChromeRemoteGlyphCache.cpp",
-      "//src/text/gpu/Slug.cpp",
-      "//src/text/gpu/SlugImpl.cpp",
-      "//src/text/gpu/StrikeCache.cpp",
-      "//src/text/gpu/SubRunAllocator.cpp",
-      "//src/text/gpu/SubRunContainer.cpp",
-      "//src/text/gpu/SubRunControl.cpp",
-      "//src/text/gpu/TextBlob.cpp",
-      "//src/text/gpu/TextBlobRedrawCoordinator.cpp",
-      "//src/text/gpu/VertexFiller.cpp",
-    ]
-    sources += [
-      "src/rust_bridge/GpuTextCore_rust.cpp",
-      "src/rust_bridge/GpuTextSubRun_rust.cpp",
-      "src/rust_bridge/GpuTextRemoteCache_rust.cpp",
-    ]
-  }
-
+  sources += [
+    # Phase 4A unconditional safe Rust GPU shared, tessellation & GPU text FFI bridge shims
+    "src/rust_bridge/GpuShared_rust.cpp",
+    "src/rust_bridge/GpuTessellate_rust.cpp",
+    "src/rust_bridge/GpuTextCore_rust.cpp",
+    "src/rust_bridge/GpuTextSubRun_rust.cpp",
+    "src/rust_bridge/GpuTextRemoteCache_rust.cpp",
+  ]
   if (skia_use_dawn) {
     public_defines += [ "SK_DAWN" ]
     public_deps += [ "//third_party/dawn" ]
@@ -946,27 +904,13 @@ optional("gpu_shared") {
       sources += skia_vma_sources
       public_deps += [ "src/gpu/vk/vulkanmemoryallocator" ]
     }
-    if (skia_rust_gpu_vk_shared) {
-      sources -= [
-        "//src/gpu/vk/VulkanExtensions.cpp",
-        "//src/gpu/vk/VulkanInterface.cpp",
-        "//src/gpu/vk/VulkanMemory.cpp",
-        "//src/gpu/vk/VulkanMutableTextureState.cpp",
-        "//src/gpu/vk/VulkanPreferredFeatures.cpp",
-        "//src/gpu/vk/VulkanUtilsPriv.cpp",
-      ]
-      sources += [
-        "src/rust_bridge/GpuVkShared_rust.cpp",
-        "src/rust_bridge/GpuVkPreferredFeatures_rust.cpp",
-      ]
-      if (skia_use_vma) {
-        sources -= [
-          "//src/gpu/vk/vulkanmemoryallocator/VulkanAMDMemoryAllocator.cpp",
-        ]
-        sources += [
-          "src/rust_bridge/GpuVkVma_rust.cpp",
-        ]
-      }
+    sources += [
+      # Phase 4A unconditional safe Rust shared Vulkan FFI bridge shims
+      "src/rust_bridge/GpuVkShared_rust.cpp",
+      "src/rust_bridge/GpuVkPreferredFeatures_rust.cpp",
+    ]
+    if (skia_use_vma) {
+      sources += [ "src/rust_bridge/GpuVkVma_rust.cpp" ]
     }
   }
 
@@ -998,323 +942,46 @@ optional("gpu") {
   public = skia_gpu_public
   sources = skia_ganesh_private
 
-  if (skia_rust_ganesh_geom) {
-    sources -= [
-      "//src/gpu/ganesh/geometry/GrAAConvexTessellator.cpp",
-      "//src/gpu/ganesh/geometry/GrAATriangulator.cpp",
-      "//src/gpu/ganesh/geometry/GrPathUtils.cpp",
-      "//src/gpu/ganesh/geometry/GrQuad.cpp",
-      "//src/gpu/ganesh/geometry/GrQuadUtils.cpp",
-      "//src/gpu/ganesh/geometry/GrShape.cpp",
-      "//src/gpu/ganesh/geometry/GrStyledShape.cpp",
-      "//src/gpu/ganesh/geometry/GrTriangulator.cpp",
-      "//src/gpu/ganesh/tessellate/GrPathTessellationShader.cpp",
-      "//src/gpu/ganesh/tessellate/GrStrokeTessellationShader.cpp",
-      "//src/gpu/ganesh/tessellate/GrTessellationShader.cpp",
-      "//src/gpu/ganesh/tessellate/PathTessellator.cpp",
-      "//src/gpu/ganesh/tessellate/StrokeTessellator.cpp",
-    ]
-    sources += [
-      "src/rust_bridge/GaneshQuadShape_rust.cpp",
-      "src/rust_bridge/GaneshTessellate_rust.cpp",
-      "src/rust_bridge/GaneshTriangulator_rust.cpp",
-    ]
-  }
-
-  if (skia_rust_ganesh_core) {
-    sources -= [
-      "//src/gpu/ganesh/GrAuditTrail.cpp",
-      "//src/gpu/ganesh/GrBackendSemaphore.cpp",
-      "//src/gpu/ganesh/GrBackendSurface.cpp",
-      "//src/gpu/ganesh/GrBackendUtils.cpp",
-      "//src/gpu/ganesh/GrCaps.cpp",
-      "//src/gpu/ganesh/GrColorInfo.cpp",
-      "//src/gpu/ganesh/GrColorSpaceXform.cpp",
-      "//src/gpu/ganesh/GrDataUtils.cpp",
-      "//src/gpu/ganesh/GrDistanceFieldGenFromVector.cpp",
-      "//src/gpu/ganesh/GrDriverBugWorkarounds.cpp",
-      "//src/gpu/ganesh/GrImageInfo.cpp",
-      "//src/gpu/ganesh/GrMemoryPool.cpp",
-      "//src/gpu/ganesh/GrPersistentCacheUtils.cpp",
-      "//src/gpu/ganesh/GrShaderCaps.cpp",
-      "//src/gpu/ganesh/GrShaderVar.cpp",
-      "//src/gpu/ganesh/GrStencilSettings.cpp",
-      "//src/gpu/ganesh/GrStyle.cpp",
-      "//src/gpu/ganesh/GrSurfaceCharacterization.cpp",
-      "//src/gpu/ganesh/GrTestUtils.cpp",
-      "//src/gpu/ganesh/GrUtil.cpp",
-      "//src/gpu/ganesh/GrYUVABackendTextures.cpp",
-      "//src/gpu/ganesh/SkGr.cpp",
-      "//src/gpu/ganesh/mock/GrMockBackendSurface.cpp",
-      "//src/gpu/ganesh/mock/GrMockCaps.cpp",
-      "//src/gpu/ganesh/mock/GrMockGpu.cpp",
-      "//src/gpu/ganesh/mock/GrMockTypes.cpp",
-    ]
-    sources += [
-      "src/rust_bridge/GaneshCapsStyle_rust.cpp",
-      "src/rust_bridge/GaneshCoreTypes_rust.cpp",
-      "src/rust_bridge/GaneshMock_rust.cpp",
-    ]
-  }
-
-  if (skia_rust_ganesh_resources) {
-    sources -= [
-      "//src/gpu/ganesh/GrAttachment.cpp",
-      "//src/gpu/ganesh/GrBufferAllocPool.cpp",
-      "//src/gpu/ganesh/GrClientMappedBufferManager.cpp",
-      "//src/gpu/ganesh/GrEagerVertexAllocator.cpp",
-      "//src/gpu/ganesh/GrGpu.cpp",
-      "//src/gpu/ganesh/GrGpuBuffer.cpp",
-      "//src/gpu/ganesh/GrGpuResource.cpp",
-      "//src/gpu/ganesh/GrManagedResource.cpp",
-      "//src/gpu/ganesh/GrMeshBuffers.cpp",
-      "//src/gpu/ganesh/GrProxyProvider.cpp",
-      "//src/gpu/ganesh/GrRenderTarget.cpp",
-      "//src/gpu/ganesh/GrRenderTargetProxy.cpp",
-      "//src/gpu/ganesh/GrResourceAllocator.cpp",
-      "//src/gpu/ganesh/GrResourceCache.cpp",
-      "//src/gpu/ganesh/GrResourceProvider.cpp",
-      "//src/gpu/ganesh/GrRingBuffer.cpp",
-      "//src/gpu/ganesh/GrStagingBufferManager.cpp",
-      "//src/gpu/ganesh/GrSurface.cpp",
-      "//src/gpu/ganesh/GrSurfaceProxy.cpp",
-      "//src/gpu/ganesh/GrSurfaceProxyView.cpp",
-      "//src/gpu/ganesh/GrTexture.cpp",
-      "//src/gpu/ganesh/GrTextureProxy.cpp",
-      "//src/gpu/ganesh/GrTextureProxyCacheAccess.cpp",
-      "//src/gpu/ganesh/GrTextureRenderTargetProxy.cpp",
-      "//src/gpu/ganesh/GrThreadSafeCache.cpp",
-      "//src/gpu/ganesh/GrThreadSafePipelineBuilder.cpp",
-      "//src/gpu/ganesh/GrVertexChunkArray.cpp",
-      "//src/gpu/ganesh/GrYUVATextureProxies.cpp",
-    ]
-    sources += [
-      "src/rust_bridge/GaneshBuffersGpu_rust.cpp",
-      "src/rust_bridge/GaneshProxies_rust.cpp",
-      "src/rust_bridge/GaneshResourceCache_rust.cpp",
-    ]
-  }
-
-  if (skia_rust_ganesh_glsl) {
-    sources -= [
-      "//src/gpu/ganesh/GrDefaultGeoProcFactory.cpp",
-      "//src/gpu/ganesh/GrFragmentProcessor.cpp",
-      "//src/gpu/ganesh/GrFragmentProcessors.cpp",
-      "//src/gpu/ganesh/GrGeometryProcessor.cpp",
-      "//src/gpu/ganesh/GrPaint.cpp",
-      "//src/gpu/ganesh/GrPipeline.cpp",
-      "//src/gpu/ganesh/GrProcessor.cpp",
-      "//src/gpu/ganesh/GrProcessorAnalysis.cpp",
-      "//src/gpu/ganesh/GrProcessorSet.cpp",
-      "//src/gpu/ganesh/GrProcessorUnitTest.cpp",
-      "//src/gpu/ganesh/GrProgramDesc.cpp",
-      "//src/gpu/ganesh/GrProgramInfo.cpp",
-      "//src/gpu/ganesh/GrSPIRVUniformHandler.cpp",
-      "//src/gpu/ganesh/GrSPIRVVaryingHandler.cpp",
-      "//src/gpu/ganesh/GrUniformDataManager.cpp",
-      "//src/gpu/ganesh/GrXferProcessor.cpp",
-      "//src/gpu/ganesh/glsl/GrGLSLBlend.cpp",
-      "//src/gpu/ganesh/glsl/GrGLSLFragmentShaderBuilder.cpp",
-      "//src/gpu/ganesh/glsl/GrGLSLProgramBuilder.cpp",
-      "//src/gpu/ganesh/glsl/GrGLSLProgramDataManager.cpp",
-      "//src/gpu/ganesh/glsl/GrGLSLShaderBuilder.cpp",
-      "//src/gpu/ganesh/glsl/GrGLSLUniformHandler.cpp",
-      "//src/gpu/ganesh/glsl/GrGLSLVarying.cpp",
-      "//src/gpu/ganesh/glsl/GrGLSLVertexGeoBuilder.cpp",
-    ]
-    sources += [
-      "src/rust_bridge/GaneshGlslBuilders_rust.cpp",
-      "src/rust_bridge/GaneshPipelineProgram_rust.cpp",
-      "src/rust_bridge/GaneshProcessors_rust.cpp",
-    ]
-  }
-
-  if (skia_rust_ganesh_effects) {
-    sources -= [
-      "//src/gpu/ganesh/effects/GrBezierEffect.cpp",
-      "//src/gpu/ganesh/effects/GrBicubicEffect.cpp",
-      "//src/gpu/ganesh/effects/GrBitmapTextGeoProc.cpp",
-      "//src/gpu/ganesh/effects/GrBlendFragmentProcessor.cpp",
-      "//src/gpu/ganesh/effects/GrColorTableEffect.cpp",
-      "//src/gpu/ganesh/effects/GrConvexPolyEffect.cpp",
-      "//src/gpu/ganesh/effects/GrCoverageSetOpXP.cpp",
-      "//src/gpu/ganesh/effects/GrCustomXfermode.cpp",
-      "//src/gpu/ganesh/effects/GrDisableColorXP.cpp",
-      "//src/gpu/ganesh/effects/GrDistanceFieldGeoProc.cpp",
-      "//src/gpu/ganesh/effects/GrMatrixEffect.cpp",
-      "//src/gpu/ganesh/effects/GrModulateAtlasCoverageEffect.cpp",
-      "//src/gpu/ganesh/effects/GrOvalEffect.cpp",
-      "//src/gpu/ganesh/effects/GrPerlinNoise2Effect.cpp",
-      "//src/gpu/ganesh/effects/GrPorterDuffXferProcessor.cpp",
-      "//src/gpu/ganesh/effects/GrRRectEffect.cpp",
-      "//src/gpu/ganesh/effects/GrShadowGeoProc.cpp",
-      "//src/gpu/ganesh/effects/GrSkSLFP.cpp",
-      "//src/gpu/ganesh/effects/GrTextureEffect.cpp",
-      "//src/gpu/ganesh/effects/GrYUVtoRGBEffect.cpp",
-      "//src/gpu/ganesh/gradients/GrGradientBitmapCache.cpp",
-      "//src/gpu/ganesh/gradients/GrGradientShader.cpp",
-    ]
-    sources += [
-      "src/rust_bridge/GaneshAnalyticEffects_rust.cpp",
-      "src/rust_bridge/GaneshGeoXferEffects_rust.cpp",
-      "src/rust_bridge/GaneshGradients_rust.cpp",
-      "src/rust_bridge/GaneshTextureEffects_rust.cpp",
-    ]
-  }
-
-  if (skia_rust_ganesh_atlas_text) {
-    sources -= [
-      "//src/gpu/ganesh/GrAtlasTypes.cpp",
-      "//src/gpu/ganesh/GrDrawOpAtlas.cpp",
-      "//src/gpu/ganesh/GrDynamicAtlas.cpp",
-      "//src/gpu/ganesh/GrSWMaskHelper.cpp",
-      "//src/gpu/ganesh/ops/AtlasTextOp.cpp",
-      "//src/gpu/ganesh/text/GlyphData.cpp",
-      "//src/gpu/ganesh/text/GrAtlasManager.cpp",
-      "//src/gpu/ganesh/text/TextStrike.cpp",
-    ]
-    sources += [
-      "src/rust_bridge/GaneshAtlas_rust.cpp",
-      "src/rust_bridge/GaneshAtlasText_rust.cpp",
-    ]
-  }
-
-  if (skia_rust_ganesh_ops_draw) {
-    sources -= [
-      "//src/gpu/ganesh/ops/ClearOp.cpp",
-      "//src/gpu/ganesh/ops/DashOp.cpp",
-      "//src/gpu/ganesh/ops/DrawAtlasOp.cpp",
-      "//src/gpu/ganesh/ops/DrawMeshOp.cpp",
-      "//src/gpu/ganesh/ops/DrawableOp.cpp",
-      "//src/gpu/ganesh/ops/FillRRectOp.cpp",
-      "//src/gpu/ganesh/ops/FillRectOp.cpp",
-      "//src/gpu/ganesh/ops/GrMeshDrawOp.cpp",
-      "//src/gpu/ganesh/ops/GrOp.cpp",
-      "//src/gpu/ganesh/ops/GrOvalOpFactory.cpp",
-      "//src/gpu/ganesh/ops/GrSimpleMeshDrawOpHelper.cpp",
-      "//src/gpu/ganesh/ops/GrSimpleMeshDrawOpHelperWithStencil.cpp",
-      "//src/gpu/ganesh/ops/LatticeOp.cpp",
-      "//src/gpu/ganesh/ops/OpsTask.cpp",
-      "//src/gpu/ganesh/ops/QuadPerEdgeAA.cpp",
-      "//src/gpu/ganesh/ops/RegionOp.cpp",
-      "//src/gpu/ganesh/ops/ShadowRRectOp.cpp",
-      "//src/gpu/ganesh/ops/StrokeRectOp.cpp",
-      "//src/gpu/ganesh/ops/TextureOp.cpp",
-    ]
-    sources += [
-      "src/rust_bridge/GaneshOpsBase_rust.cpp",
-      "src/rust_bridge/GaneshOpsTask_rust.cpp",
-      "src/rust_bridge/GaneshOvalShadowOps_rust.cpp",
-      "src/rust_bridge/GaneshRectQuadOps_rust.cpp",
-      "src/rust_bridge/GaneshTextureMeshDashOps_rust.cpp",
-    ]
-  }
-
-  if (skia_rust_ganesh_ops_path) {
-    sources -= [
-      "//src/gpu/ganesh/GrDrawOpTest.cpp",
-      "//src/gpu/ganesh/PathRenderer.cpp",
-      "//src/gpu/ganesh/PathRendererChain.cpp",
-      "//src/gpu/ganesh/ops/AAConvexPathRenderer.cpp",
-      "//src/gpu/ganesh/ops/AAHairLinePathRenderer.cpp",
-      "//src/gpu/ganesh/ops/AALinearizingConvexPathRenderer.cpp",
-      "//src/gpu/ganesh/ops/AtlasInstancedHelper.cpp",
-      "//src/gpu/ganesh/ops/AtlasPathRenderer.cpp",
-      "//src/gpu/ganesh/ops/AtlasRenderTask.cpp",
-      "//src/gpu/ganesh/ops/DashLinePathRenderer.cpp",
-      "//src/gpu/ganesh/ops/DefaultPathRenderer.cpp",
-      "//src/gpu/ganesh/ops/DrawAtlasPathOp.cpp",
-      "//src/gpu/ganesh/ops/PathInnerTriangulateOp.cpp",
-      "//src/gpu/ganesh/ops/PathStencilCoverOp.cpp",
-      "//src/gpu/ganesh/ops/PathTessellateOp.cpp",
-      "//src/gpu/ganesh/ops/SmallPathAtlasMgr.cpp",
-      "//src/gpu/ganesh/ops/SmallPathRenderer.cpp",
-      "//src/gpu/ganesh/ops/SmallPathShapeData.cpp",
-      "//src/gpu/ganesh/ops/SoftwarePathRenderer.cpp",
-      "//src/gpu/ganesh/ops/StrokeTessellateOp.cpp",
-      "//src/gpu/ganesh/ops/TessellationPathRenderer.cpp",
-      "//src/gpu/ganesh/ops/TriangulatingPathRenderer.cpp",
-    ]
-    sources += [
-      "src/rust_bridge/GaneshAnalyticPathOps_rust.cpp",
-      "src/rust_bridge/GaneshAtlasPathOps_rust.cpp",
-      "src/rust_bridge/GaneshPathRenderers_rust.cpp",
-      "src/rust_bridge/GaneshSmallPathOps_rust.cpp",
-      "src/rust_bridge/GaneshTessPathOps_rust.cpp",
-    ]
-  }
-
-  if (skia_rust_ganesh_tasks) {
-    sources -= [
-      "//src/gpu/ganesh/GrBufferTransferRenderTask.cpp",
-      "//src/gpu/ganesh/GrBufferUpdateRenderTask.cpp",
-      "//src/gpu/ganesh/GrContextThreadSafeProxy.cpp",
-      "//src/gpu/ganesh/GrContext_Base.cpp",
-      "//src/gpu/ganesh/GrCopyRenderTask.cpp",
-      "//src/gpu/ganesh/GrDDLContext.cpp",
-      "//src/gpu/ganesh/GrDDLTask.cpp",
-      "//src/gpu/ganesh/GrDeferredDisplayList.cpp",
-      "//src/gpu/ganesh/GrDeferredDisplayListRecorder.cpp",
-      "//src/gpu/ganesh/GrDirectContext.cpp",
-      "//src/gpu/ganesh/GrDirectContextPriv.cpp",
-      "//src/gpu/ganesh/GrDrawingManager.cpp",
-      "//src/gpu/ganesh/GrImageContext.cpp",
-      "//src/gpu/ganesh/GrMeshDrawTarget.cpp",
-      "//src/gpu/ganesh/GrOnFlushResourceProvider.cpp",
-      "//src/gpu/ganesh/GrOpFlushState.cpp",
-      "//src/gpu/ganesh/GrOpsRenderPass.cpp",
-      "//src/gpu/ganesh/GrRecordingContext.cpp",
-      "//src/gpu/ganesh/GrRecordingContextPriv.cpp",
-      "//src/gpu/ganesh/GrRenderTask.cpp",
-      "//src/gpu/ganesh/GrRenderTaskCluster.cpp",
-      "//src/gpu/ganesh/GrTextureResolveRenderTask.cpp",
-      "//src/gpu/ganesh/GrTransferFromRenderTask.cpp",
-      "//src/gpu/ganesh/GrWaitRenderTask.cpp",
-      "//src/gpu/ganesh/GrWritePixelsRenderTask.cpp",
-    ]
-    sources += [
-      "src/rust_bridge/GaneshContexts_rust.cpp",
-      "src/rust_bridge/GaneshDDL_rust.cpp",
-      "src/rust_bridge/GaneshFlushDrawing_rust.cpp",
-      "src/rust_bridge/GaneshRenderTasks_rust.cpp",
-    ]
-  }
-
-  if (skia_rust_ganesh_surface) {
-    sources -= [
-      "//src/gpu/ganesh/ClipStack.cpp",
-      "//src/gpu/ganesh/Device.cpp",
-      "//src/gpu/ganesh/Device_drawTexture.cpp",
-      "//src/gpu/ganesh/GrBackendTextureImageGenerator.cpp",
-      "//src/gpu/ganesh/GrBlurUtils.cpp",
-      "//src/gpu/ganesh/GrCanvas.cpp",
-      "//src/gpu/ganesh/GrFixedClip.cpp",
-      "//src/gpu/ganesh/GrPromiseImageTexture.cpp",
-      "//src/gpu/ganesh/StencilMaskHelper.cpp",
-      "//src/gpu/ganesh/SurfaceContext.cpp",
-      "//src/gpu/ganesh/SurfaceDrawContext.cpp",
-      "//src/gpu/ganesh/SurfaceFillContext.cpp",
-      "//src/gpu/ganesh/image/GrImageUtils.cpp",
-      "//src/gpu/ganesh/image/GrMippedBitmap.cpp",
-      "//src/gpu/ganesh/image/GrTextureGenerator.cpp",
-      "//src/gpu/ganesh/image/SkImage_Ganesh.cpp",
-      "//src/gpu/ganesh/image/SkImage_GaneshBase.cpp",
-      "//src/gpu/ganesh/image/SkImage_GaneshFactories.cpp",
-      "//src/gpu/ganesh/image/SkImage_GaneshYUVA.cpp",
-      "//src/gpu/ganesh/image/SkImage_LazyTexture.cpp",
-      "//src/gpu/ganesh/image/SkImage_RasterPinnable.cpp",
-      "//src/gpu/ganesh/image/SkSpecialImage_Ganesh.cpp",
-      "//src/gpu/ganesh/surface/SkSurface_Ganesh.cpp",
-    ]
-    sources += [
-      "src/rust_bridge/GaneshClipBlur_rust.cpp",
-      "src/rust_bridge/GaneshDevice_rust.cpp",
-      "src/rust_bridge/GaneshImages_rust.cpp",
-      "src/rust_bridge/GaneshSurfaceContext_rust.cpp",
-      "src/rust_bridge/GaneshSurface_rust.cpp",
-    ]
-  }
-
+  sources += [
+    # Phase 4A unconditional safe Rust backend-independent Ganesh FFI bridge shims
+    "src/rust_bridge/GaneshAnalyticEffects_rust.cpp",
+    "src/rust_bridge/GaneshAnalyticPathOps_rust.cpp",
+    "src/rust_bridge/GaneshAtlasPathOps_rust.cpp",
+    "src/rust_bridge/GaneshAtlasText_rust.cpp",
+    "src/rust_bridge/GaneshAtlas_rust.cpp",
+    "src/rust_bridge/GaneshBuffersGpu_rust.cpp",
+    "src/rust_bridge/GaneshCapsStyle_rust.cpp",
+    "src/rust_bridge/GaneshClipBlur_rust.cpp",
+    "src/rust_bridge/GaneshContexts_rust.cpp",
+    "src/rust_bridge/GaneshCoreTypes_rust.cpp",
+    "src/rust_bridge/GaneshDDL_rust.cpp",
+    "src/rust_bridge/GaneshDevice_rust.cpp",
+    "src/rust_bridge/GaneshFlushDrawing_rust.cpp",
+    "src/rust_bridge/GaneshGeoXferEffects_rust.cpp",
+    "src/rust_bridge/GaneshGlslBuilders_rust.cpp",
+    "src/rust_bridge/GaneshGradients_rust.cpp",
+    "src/rust_bridge/GaneshImages_rust.cpp",
+    "src/rust_bridge/GaneshMock_rust.cpp",
+    "src/rust_bridge/GaneshOpsBase_rust.cpp",
+    "src/rust_bridge/GaneshOpsTask_rust.cpp",
+    "src/rust_bridge/GaneshOvalShadowOps_rust.cpp",
+    "src/rust_bridge/GaneshPathRenderers_rust.cpp",
+    "src/rust_bridge/GaneshPipelineProgram_rust.cpp",
+    "src/rust_bridge/GaneshProcessors_rust.cpp",
+    "src/rust_bridge/GaneshProxies_rust.cpp",
+    "src/rust_bridge/GaneshQuadShape_rust.cpp",
+    "src/rust_bridge/GaneshRectQuadOps_rust.cpp",
+    "src/rust_bridge/GaneshRenderTasks_rust.cpp",
+    "src/rust_bridge/GaneshResourceCache_rust.cpp",
+    "src/rust_bridge/GaneshSmallPathOps_rust.cpp",
+    "src/rust_bridge/GaneshSurfaceContext_rust.cpp",
+    "src/rust_bridge/GaneshSurface_rust.cpp",
+    "src/rust_bridge/GaneshTessPathOps_rust.cpp",
+    "src/rust_bridge/GaneshTessellate_rust.cpp",
+    "src/rust_bridge/GaneshTextureEffects_rust.cpp",
+    "src/rust_bridge/GaneshTextureMeshDashOps_rust.cpp",
+    "src/rust_bridge/GaneshTriangulator_rust.cpp",
+  ]
   libs = []
   frameworks = []
 
@@ -1331,10 +998,7 @@ optional("gpu") {
   if (skia_use_gl) {
     public_defines += [ "SK_GL" ]
     if (is_android) {
-      sources += [
-        "src/gpu/ganesh/gl/egl/GrGLMakeEGLInterface.cpp",
-        "src/gpu/ganesh/gl/egl/GrGLMakeNativeInterface_egl.cpp",
-      ]
+      sources += [ "src/rust_bridge/GaneshGlEgl_rust.cpp" ]
       sources += skia_android_gl_sources
 
       # this lib is required to link against AHardwareBuffer
@@ -1346,10 +1010,7 @@ optional("gpu") {
         sources += [ "src/gpu/ganesh/gl/epoxy/GrGLMakeEpoxyEGLInterface.cpp" ]
         libs += [ "epoxy" ]
       } else {
-        sources += [
-          "src/gpu/ganesh/gl/egl/GrGLMakeEGLInterface.cpp",
-          "src/gpu/ganesh/gl/egl/GrGLMakeNativeInterface_egl.cpp",
-        ]
+        sources += [ "src/rust_bridge/GaneshGlEgl_rust.cpp" ]
         libs += [ "EGL" ]
       }
     } else if (skia_use_webgl) {
@@ -1377,118 +1038,29 @@ optional("gpu") {
     }
     public += skia_gpu_gl_public
     sources += skia_gpu_gl_private
-    if (skia_rust_ganesh_gl_core) {
-      sources -= [
-        "//src/gpu/ganesh/gl/GrGLAssembleGLESInterfaceAutogen.cpp",
-        "//src/gpu/ganesh/gl/GrGLAssembleGLInterfaceAutogen.cpp",
-        "//src/gpu/ganesh/gl/GrGLAssembleHelpers.cpp",
-        "//src/gpu/ganesh/gl/GrGLAssembleInterface.cpp",
-        "//src/gpu/ganesh/gl/GrGLAssembleWebGLInterfaceAutogen.cpp",
-        "//src/gpu/ganesh/gl/GrGLBackendSurface.cpp",
-        "//src/gpu/ganesh/gl/GrGLCaps.cpp",
-        "//src/gpu/ganesh/gl/GrGLContext.cpp",
-        "//src/gpu/ganesh/gl/GrGLExtensions.cpp",
-        "//src/gpu/ganesh/gl/GrGLGLSL.cpp",
-        "//src/gpu/ganesh/gl/GrGLInterfaceAutogen.cpp",
-        "//src/gpu/ganesh/gl/GrGLTypesPriv.cpp",
-        "//src/gpu/ganesh/gl/GrGLUtil.cpp",
-      ]
-      sources += [
-        "src/rust_bridge/GaneshGlCapsContext_rust.cpp",
-        "src/rust_bridge/GaneshGlInterface_rust.cpp",
-        "src/rust_bridge/GaneshGlUtilTypes_rust.cpp",
-      ]
-      if (is_android || (skia_use_egl && !skia_use_epoxy_egl)) {
-        sources -= [
-          "src/gpu/ganesh/gl/egl/GrGLMakeEGLInterface.cpp",
-          "src/gpu/ganesh/gl/egl/GrGLMakeNativeInterface_egl.cpp",
-        ]
-        sources += [ "src/rust_bridge/GaneshGlEgl_rust.cpp" ]
-      }
-    }
-    if (skia_rust_ganesh_gl_gpu) {
-      sources -= [
-        "//src/gpu/ganesh/gl/GrGLAttachment.cpp",
-        "//src/gpu/ganesh/gl/GrGLBuffer.cpp",
-        "//src/gpu/ganesh/gl/GrGLDirectContext.cpp",
-        "//src/gpu/ganesh/gl/GrGLFinishCallbacks.cpp",
-        "//src/gpu/ganesh/gl/GrGLGpu.cpp",
-        "//src/gpu/ganesh/gl/GrGLGpuProgramCache.cpp",
-        "//src/gpu/ganesh/gl/GrGLOpsRenderPass.cpp",
-        "//src/gpu/ganesh/gl/GrGLProgram.cpp",
-        "//src/gpu/ganesh/gl/GrGLProgramDataManager.cpp",
-        "//src/gpu/ganesh/gl/GrGLRenderTarget.cpp",
-        "//src/gpu/ganesh/gl/GrGLSemaphore.cpp",
-        "//src/gpu/ganesh/gl/GrGLTexture.cpp",
-        "//src/gpu/ganesh/gl/GrGLTextureRenderTarget.cpp",
-        "//src/gpu/ganesh/gl/GrGLUniformHandler.cpp",
-        "//src/gpu/ganesh/gl/GrGLVertexArray.cpp",
-        "//src/gpu/ganesh/gl/builders/GrGLProgramBuilder.cpp",
-        "//src/gpu/ganesh/gl/builders/GrGLShaderStringBuilder.cpp",
-      ]
-      sources += [
-        "src/rust_bridge/GaneshGlGpu_rust.cpp",
-        "src/rust_bridge/GaneshGlPrograms_rust.cpp",
-        "src/rust_bridge/GaneshGlResources_rust.cpp",
-      ]
-    }
+    sources += [
+      # Phase 4A unconditional safe Rust Ganesh OpenGL/EGL FFI bridge shims
+      "src/rust_bridge/GaneshGlCapsContext_rust.cpp",
+      "src/rust_bridge/GaneshGlGpu_rust.cpp",
+      "src/rust_bridge/GaneshGlInterface_rust.cpp",
+      "src/rust_bridge/GaneshGlPrograms_rust.cpp",
+      "src/rust_bridge/GaneshGlResources_rust.cpp",
+      "src/rust_bridge/GaneshGlUtilTypes_rust.cpp",
+    ]
   }
 
   if (skia_use_vulkan) {
     public += skia_gpu_vk_public
     sources += skia_gpu_vk_private
-    if (skia_rust_ganesh_vk_core) {
-      sources -= [
-        "//src/gpu/ganesh/vk/GrVkBackendSemaphore.cpp",
-        "//src/gpu/ganesh/vk/GrVkBackendSurface.cpp",
-        "//src/gpu/ganesh/vk/GrVkBuffer.cpp",
-        "//src/gpu/ganesh/vk/GrVkCaps.cpp",
-        "//src/gpu/ganesh/vk/GrVkDescriptorPool.cpp",
-        "//src/gpu/ganesh/vk/GrVkDescriptorSet.cpp",
-        "//src/gpu/ganesh/vk/GrVkDescriptorSetManager.cpp",
-        "//src/gpu/ganesh/vk/GrVkFramebuffer.cpp",
-        "//src/gpu/ganesh/vk/GrVkImage.cpp",
-        "//src/gpu/ganesh/vk/GrVkImageView.cpp",
-        "//src/gpu/ganesh/vk/GrVkRenderPass.cpp",
-        "//src/gpu/ganesh/vk/GrVkRenderTarget.cpp",
-        "//src/gpu/ganesh/vk/GrVkSampler.cpp",
-        "//src/gpu/ganesh/vk/GrVkSamplerYcbcrConversion.cpp",
-        "//src/gpu/ganesh/vk/GrVkSemaphore.cpp",
-        "//src/gpu/ganesh/vk/GrVkTexture.cpp",
-        "//src/gpu/ganesh/vk/GrVkTextureRenderTarget.cpp",
-        "//src/gpu/ganesh/vk/GrVkTypesPriv.cpp",
-        "//src/gpu/ganesh/vk/GrVkUtil.cpp",
-      ]
-      sources += [
-        "src/rust_bridge/GaneshVkCapsUtil_rust.cpp",
-        "src/rust_bridge/GaneshVkImages_rust.cpp",
-        "src/rust_bridge/GaneshVkPassDescriptors_rust.cpp",
-      ]
-    }
-    if (skia_rust_ganesh_vk_gpu) {
-      sources -= [
-        "//src/gpu/ganesh/vk/GrVkCommandBuffer.cpp",
-        "//src/gpu/ganesh/vk/GrVkCommandPool.cpp",
-        "//src/gpu/ganesh/vk/GrVkContextThreadSafeProxy.cpp",
-        "//src/gpu/ganesh/vk/GrVkDirectContext.cpp",
-        "//src/gpu/ganesh/vk/GrVkGpu.cpp",
-        "//src/gpu/ganesh/vk/GrVkMSAALoadManager.cpp",
-        "//src/gpu/ganesh/vk/GrVkOpsRenderPass.cpp",
-        "//src/gpu/ganesh/vk/GrVkPipeline.cpp",
-        "//src/gpu/ganesh/vk/GrVkPipelineState.cpp",
-        "//src/gpu/ganesh/vk/GrVkPipelineStateBuilder.cpp",
-        "//src/gpu/ganesh/vk/GrVkPipelineStateCache.cpp",
-        "//src/gpu/ganesh/vk/GrVkPipelineStateDataManager.cpp",
-        "//src/gpu/ganesh/vk/GrVkResourceProvider.cpp",
-        "//src/gpu/ganesh/vk/GrVkUniformHandler.cpp",
-        "//src/gpu/ganesh/vk/GrVkVaryingHandler.cpp",
-      ]
-      sources += [
-        "src/rust_bridge/GaneshVkCmdPass_rust.cpp",
-        "src/rust_bridge/GaneshVkGpu_rust.cpp",
-        "src/rust_bridge/GaneshVkPipeline_rust.cpp",
-      ]
-    }
+    sources += [
+      # Phase 4A unconditional safe Rust Ganesh Vulkan FFI bridge shims
+      "src/rust_bridge/GaneshVkCapsUtil_rust.cpp",
+      "src/rust_bridge/GaneshVkCmdPass_rust.cpp",
+      "src/rust_bridge/GaneshVkGpu_rust.cpp",
+      "src/rust_bridge/GaneshVkImages_rust.cpp",
+      "src/rust_bridge/GaneshVkPassDescriptors_rust.cpp",
+      "src/rust_bridge/GaneshVkPipeline_rust.cpp",
+    ]
     configs += [ ":use_skia_vulkan_headers" ]
     if (is_android) {
       sources += skia_gpu_vk_android_private
@@ -2732,6 +2304,7 @@ skia_component("skia") {
   sources += skia_sksl_tracing_sources
   sources += [
     # Phase 3 unconditional safe Rust SkSL & SkRuntimeEffect FFI bridge shims (:skia)
+    "src/rust_bridge/GrMemoryPool_rust.cpp",
     "src/rust_bridge/SkRuntimeColorFilter_rust.cpp",
     "src/rust_bridge/SkRuntimeImageFilter_rust.cpp",
     "src/rust_bridge/SkSLAnalysisPasses_rust.cpp",

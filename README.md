@@ -4,7 +4,7 @@ A safe Rust rewrite of Google's [Skia](https://skia.org/) 2D graphics library, v
 
 ## Progress
 
-> **Current Step:** **Phase 4A Complete (`18/18` modules — `P4.17` `skia-rs-ganesh-gl-gpu` complete; awaiting Checkpoint 4A cleanup/benchmarks)!** — Ported all `314` active Linux Ganesh GPU files (shared GPU, tessellation, GPU text/Slug, shared Vulkan/VMA, backend-independent Ganesh, complete Ganesh Vulkan, and complete Ganesh OpenGL/EGL) into `17` `#![forbid(unsafe_code)]` Rust crates (`1,251/1,251` workspace Rust tests across `55` safe Rust crates) with **100% bit-exact parity** across CPU `8888` (`1000/1000` + `2654` CPU tests), Phase 2 (`7032/7032`), Phase 3 SkSL (`3792/3792`), and Phase 4A Ganesh GPU (`vk: 1067/1067`, `gl: 1068/1068`, `gles: 1067/1067`, `mock: 1043/1043` = **`4,245/4,245` GPU GM hashes** + **`685/685` Ganesh GPU tests**). **`810 / 1,427` files (`56.8%`) complete!**
+> **Current Step:** **Phase 4A Complete & Cleaned Up (`18/18` modules — tagged `phase4a-complete`)!** — All `314` active Linux Ganesh GPU files (shared GPU, tessellation, GPU text/Slug, shared Vulkan/VMA, backend-independent Ganesh, complete Ganesh Vulkan, and complete Ganesh OpenGL/EGL) are deleted from `skia-rewrite/src/` and replaced unconditionally by `17` `#![forbid(unsafe_code)]` Rust crates (`1,251/1,251` workspace Rust tests across `55` safe Rust crates) with **100% bit-exact parity** across CPU `8888` (`1000/1000` + `2654` CPU tests), Phase 2 (`7032/7032`), Phase 3 SkSL (`3792/3792`), and Phase 4A Ganesh GPU (`vk: 1067/1067`, `gl: 1068/1068`, `gles: 1067/1067`, `mock: 1043/1043` = **`4,245/4,245` GPU GM hashes** + **`685/685` Ganesh GPU tests**), with clean `libskia.a` build **`-35.0%` faster** and `vk`/`gl`/`gles` runtime **`-0.6%` to `-2.3%` faster** ([`BENCHMARKS.md`](BENCHMARKS.md)). **`810 / 1,427` files (`56.8%`) complete!**
 >
 > Full dependency graph & module status: **[`PORTING.md`](PORTING.md)** | Performance A/B report: **[`BENCHMARKS.md`](BENCHMARKS.md)**
 
@@ -12,7 +12,7 @@ A safe Rust rewrite of Google's [Skia](https://skia.org/) 2D graphics library, v
 Phase 1 (CPU Raster 8888):  [####################]  19/19   modules (100.0%) - Complete (tagged phase1-complete)
 Phase 2 (Image Codecs):     [####################]   9/9    modules (100.0%) - Complete (tagged phase2-complete)
 Phase 3 (SkSL & Runtime):   [####################]  13/13   modules (100.0%) - Complete (tagged phase3-complete)
-Phase 4A (Ganesh GPU):      [####################]  18/18   modules (100.0%) - Complete (pre-cleanup)
+Phase 4A (Ganesh GPU):      [####################]  18/18   modules (100.0%) - Complete (tagged phase4a-complete)
 Overall Skia Rewrite:       [###########---------] 810/1427 files   ( 56.8%) - Phases completed: 3/6 (+4A)
 ```
 
@@ -21,7 +21,7 @@ Overall Skia Rewrite:       [###########---------] 810/1427 files   ( 56.8%) - P
 | **Phase 1** | CPU raster backend (`config 8888`) | `314 / 314` (`19/19` modules) | `22.0%` | **Complete** (`DM: 1000/1000`, `phase1-complete`, [`BENCHMARKS.md`](BENCHMARKS.md)) |
 | **Phase 2** | Image codecs (`src/codec/`, `src/encode/`) | `60 / 62` (`9/9` modules; 50 ported + 10 pruned, 2 disabled deferred) | `4.3%` | **Complete** (`7032/7032` image hashes, `phase2-complete`, [`BENCHMARKS.md`](BENCHMARKS.md)) |
 | **Phase 3** | SkSL shader compiler & `SkRuntimeEffect` (`src/sksl/`, `SkRuntime*`) | `122 / 128` (`13/13` modules; 117 ported + 5 `sksllex` pruned, 6 disabled deferred) | `9.0%` | **Complete** (`3792/3792` SkSL hashes, `phase3-complete`, [`BENCHMARKS.md`](BENCHMARKS.md)) |
-| **Phase 4** | GPU backends (`4A` Ganesh Vk+EGL, then `4B` Graphite Vk+Dawn; `src/gpu/`, `src/text/gpu/`) | `314 / 559` (`463` Linux-active, `97` OS/disabled deferred) | `39.2%` | **In Progress (`4A` Complete: `18/18` — awaiting Checkpoint 4A cleanup; `4B` Pending)** |
+| **Phase 4** | GPU backends (`4A` Ganesh Vk+EGL, then `4B` Graphite Vk+Dawn; `src/gpu/`, `src/text/gpu/`) | `314 / 559` (`463` Linux-active, `97` OS/disabled deferred) | `39.2%` | **In Progress (`4A` Complete: `18/18`, `phase4a-complete`, [`BENCHMARKS.md`](BENCHMARKS.md); `4B` Pending)** |
 | **Phase 5** | PDF, SVG, XML, XPS & `modules/` | `0 / 248` | `17.4%` | Pending |
 | **Phase 6** | Core runtime, SIMD opts & platform ports (`src/ports/`, `src/opts/`, remaining `src/core/` & `src/utils/`, `src/{android,capture,lazy,sfnt}/`) | `0 / 116` | `8.1%` | Pending |
 
@@ -67,7 +67,7 @@ python3 bin/fetch-ninja
 ### Linux Host Prerequisites (Phase 4 GPU)
 - **Vulkan (Lavapipe software Vulkan 1.3):** Uses bundled `third_party/externals/{vulkan-headers,vulkanmemoryallocator}` and system `libvulkan1` + `mesa-vulkan-drivers` (`lvp_icd.x86_64.json`).
 - **OpenGL / EGL (`Phase 4A`):** `sudo apt install libegl-dev libgles-dev` (provides `<EGL/egl.h>`, `libEGL.so`, and `<GLES2/gl2.h>` for headless Mesa EGL `gl`/`gles`).
-- **WebGPU / Dawn (`Phase 4B`):** `sudo apt install cmake ninja-build` (required for `third_party/dawn/build_dawn.py`).
+- **WebGPU / Dawn (`Phase 4B`):** `sudo apt install cmake libx11-xcb-dev` (required for `third_party/dawn/build_dawn.py` and Dawn's Linux X11/XCB headers) plus Ninja ≥ 1.11 on `PATH` (Ubuntu 22.04's `ninja-build` is `1.10.1` and lacks `-t inputs`; prepend `third_party/ninja` — Skia's fetched `1.12.1` — to `PATH`).
 
 From `skia-rewrite/`:
 

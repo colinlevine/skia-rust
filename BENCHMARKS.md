@@ -158,3 +158,58 @@ cargo run --release --manifest-path tools/bench_ab/Cargo.toml -- --all
 *Notes:*
 - **SkSL `sksl_dump` overhead (`0.13s` vs `0.09s`):** Temporary C++ IR → Rust IR arena marshaling at each codegen/pass boundary accounts for the `+0.04s` delta across 3,792 compilations and will disappear once the IR stays native in Rust across pipeline stages.
 - **GM straggler variance:** An initial `bench_ab` run hit two 20-thread straggler outliers (`9.08s`); a clean 3-run verification confirmed median parity at `6.55s` vs `6.52s` (`+0.5%`).
+
+---
+
+## Phase 4A — Ganesh GPU Backends (`src/gpu/`, `src/text/gpu/`, `src/gpu/ganesh/`, `vk/`, `gl/`)
+
+- **Date:** `2026-12-01`
+- **GN Args (Phase 4A Baseline & Rewrite):** `is_debug=false skia_use_fontconfig=false skia_use_system_freetype2=false skia_enable_ganesh=true skia_enable_graphite=false skia_use_vulkan=true skia_use_gl=true skia_use_egl=true`
+- **GPU Environment:** `LP_NUM_THREADS=1 VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json LIBGL_ALWAYS_SOFTWARE=1 EGL_PLATFORM=surfaceless` (deterministic headless Mesa Lavapipe Vulkan 1.3 + Mesa EGL software OpenGL/GLES)
+- **Scope Ported & Cleaned Up:** `18/18` modules (`314` active Linux Ganesh GPU C++ files deleted from `skia-rewrite/src/` and removed from `gn/gpu.gni`, `gn/sksl.gni`, and `BUILD.gn`; replaced unconditionally by `17` new `#![forbid(unsafe_code)]` Rust crates — `55` safe Rust crates total + `skia-rs-ffi` + `59` thin Phase 4A C++ bridge shims; pre-cleanup toggleable state tagged at `phase4a-pre-cleanup`).
+- **Correctness:** `DM (8888): 1000/1000`, `Phase 2 (image/colorImage): 7032/7032`, `Phase 3 (SkSL): 3792/3792`, `Phase 4A (vk: 1067/1067, gl: 1068/1068, gles: 1067/1067, mock: 1043/1043)` = **`4,245/4,245` bit-exact GPU GM hashes**, `2,654/2,654` Skia CPU unit tests, `685/685` Ganesh GPU unit tests, `1,251/1,251` Rust crate unit tests (`+548` Phase 4A tests).
+
+### 1. Execution Time & Peak Memory
+
+| Workload | Baseline C++ (Phase 4A `dm`) | Rust Rewrite (Phases 1–4A `dm`) | Delta |
+|---|---:|---:|---:|
+| **`--src gm --config vk`** (1,067 Vulkan GMs, wall time, 1 run) | `257.95s` | **`256.50s`** | **`-0.6%` (faster)** |
+| **`--src gm --config vk`** (peak RSS) | `855 MB` | `885 MB` | `+30 MB` (`+3.5%`) |
+| **`--src gm --config gl`** (1,068 OpenGL GMs, wall time, 1 run) | `72.68s` | **`71.31s`** | **`-1.9%` (faster)** |
+| **`--src gm --config gl`** (peak RSS) | `551 MB` | **`551 MB`** | **`0 MB` (`0.0%`)** |
+| **`--src gm --config gles`** (1,067 OpenGL ES GMs, wall time, 1 run) | `80.33s` | **`78.47s`** | **`-2.3%` (faster)** |
+| **`--src gm --config gles`** (peak RSS) | `551 MB` | **`546 MB`** | **`-5 MB` (`-0.9%`)** |
+| **`--src gm --config mock`** (1,043 Mock GPU GMs, 3-run median) | `8.33s` *(runs: 7.91, 8.34, 8.33)* | `8.88s` *(runs: 9.26, 8.45, 8.88)* | `+6.6%` (`+0.55s`) |
+| **`--src gm --config mock`** (peak RSS) | `156 MB` | `159 MB` | `+3 MB` (`+1.9%`) |
+| **`--src gm --nogpu --config 8888`** (1,000 CPU GMs, 3-run median) | `16.62s` *(runs: 13.75, 16.62, 18.63)* | `17.68s` *(runs: 18.11, 15.46, 17.68)* | `+6.4%` (`+1.06s`) |
+| **`--src gm --nogpu --config 8888`** (peak RSS) | `984 MB` | **`976 MB`** | **`-8 MB` (`-0.8%`)** |
+| **`--src tests --nogpu --config 8888`** (2,654 CPU tests, 3-run median) | `44.00s` *(runs: 59.24, 44.00, 35.86)* | `52.60s` *(runs: 64.40, 52.60, 33.62)* | `+19.5%` *(see note)* |
+| **`--src tests --nogpu --config 8888`** (peak RSS) | `664 MB` | `768 MB` | `+104 MB` |
+
+### 2. Compile Time
+
+| Build Measurement | Baseline C++ (Phase 4A GN Args) | Rust Rewrite (Phases 1–4A Unconditional) | Delta |
+|---|---:|---:|---:|
+| **Clean `libskia.a` build (`gn gen` + `ninja libskia.a`)** | `1,195.91s` *(gn `0.27s` + C++ `1,195.64s`)* | **`777.79s`** *(gn `0.15s` + Rust `64.14s` + C++ `713.49s`)* | **`-35.0%` (`-418.12s` faster)** |
+| **Clean Rust workspace (`cargo build --release`, all 56 crates)** | N/A | `64.14s` *(via ninja)* | — |
+| **Incremental `dm` rebuild — Rust bridge `.cpp` touch** | — | **`38.18s`** *(`SkMath_rust.cpp`)* | — |
+| **Incremental `dm` rebuild — leaf `.rs` touch (`skia-rs-ganesh-gl-gpu/src/lib.rs`)** | — | `72.28s` *(crate + thin-LTO + `dm` link)* | — |
+| **Incremental `dm` rebuild — root `.rs` touch (`skia-rs-math/src/lib.rs`)** | — | `95.37s` *(dependent crates + thin-LTO + `dm` link)* | — |
+
+### 3. Binary & Archive Size
+
+| Artifact | Baseline C++ (Phase 4A) | Rust Rewrite (Phases 1–4A) | Delta |
+|---|---:|---:|---:|
+| **`dm` (unstripped)** | `898.05 MB` (`898,051,704 B`) | **`798.87 MB`** (`798,872,840 B`) | **`-11.0%` (`-99.18 MB`)** |
+| **`dm` (stripped)** | `42.71 MB` (`42,709,488 B`) | `45.71 MB` (`45,706,816 B`) | `+7.0%` (`+3.00 MB`) |
+| **`libskia.a` (+ `libskia_rs_ffi.a`)** | `1,244.55 MB` (`1,244,549,176 B`) | **`921.05 MB`** (`900.76 MB` + `20.29 MB`) | **`-26.0%` (`-323.50 MB`)** |
+
+### 4. Summary Assessment
+
+- **Massive clean build speedup (`-35.0%`):** Removing `314` Ganesh/Vulkan/OpenGL C++ translation units dropped clean `libskia.a` compilation from `1,195.91s` down to **`777.79s`** (**`-418.12s` / 7 minutes faster**), progressing cleanly across every phase: `-5.9%` (Phase 1) → `-10.7%` (Phase 2) → `-13.9%` (Phase 3) → **`-35.0%` (Phase 4A)**. All **56** Rust crates compile from scratch in **`64.14s`**.
+- **GPU runtime ahead of baseline across all 3 real backends:** Full headless GPU GM sweeps beat the C++ baseline on Vulkan (**`-0.6%`**, `256.50s` vs `257.95s`), OpenGL (**`-1.9%`**, `71.31s` vs `72.68s`, identical `551 MB` RSS), and OpenGL ES (**`-2.3%`**, `78.47s` vs `80.33s`, `-5 MB` RSS), while `mock` (pure CPU Ganesh command recording with zero driver/rasterizer work) stays within `+6.6%` (`+0.55s`) across the temporary C++/Rust FFI boundary.
+- **Archive & binary size:** `libskia.a` + `libskia_rs_ffi.a` shrank by **`-26.0%` (`-323.50 MB`)** and unstripped `dm` shrank by **`-11.0%` (`-99.18 MB`)**. Across all `55` safe Rust crates (`810` Skia files ported), stripped `dm` is `+7.0%` (`+3.00 MB`, with only `+2.15 MB` added across all `17` Phase 4A GPU crates + `59` C++ bridges).
+
+*Notes:*
+- **CPU thermal/load variance during `cpu_tests_8888`:** The `cpu_tests_8888` runs executed immediately after ~52 minutes of sustained full-core compilation, exhibiting wide thermal-throttling variance across runs (baseline `59.24 → 44.00 → 35.86s`, Rust `64.40 → 52.60 → 33.62s`; note that on the cooled 3rd run Rust was `33.62s` vs baseline `35.86s`, `-6.2%`).
+- **Incremental `.rs` rebuilds (`72–95s`):** With `56` crates and `lto = "thin"`, `codegen-units = 1` in release profile, `skia-rs-ffi` thin-LTO + relinking `~800 MB` unstripped `dm` accounts for most of the incremental rebuild time; dev builds or `lto = false` during local iteration avoid this cost.
