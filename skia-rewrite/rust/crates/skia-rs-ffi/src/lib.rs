@@ -22,6 +22,7 @@ pub mod ganesh_core;
 pub mod ganesh_effects;
 pub mod ganesh_geom;
 pub mod ganesh_glsl;
+pub mod ganesh_ops_draw;
 pub mod ganesh_resources;
 pub mod geometry;
 pub mod geometry_curves;
