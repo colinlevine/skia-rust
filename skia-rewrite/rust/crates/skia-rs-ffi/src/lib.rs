@@ -17,6 +17,7 @@ pub mod color;
 pub mod colorfilters;
 pub mod core_types;
 pub mod effects;
+pub mod ganesh_atlas_text;
 pub mod ganesh_core;
 pub mod ganesh_effects;
 pub mod ganesh_geom;

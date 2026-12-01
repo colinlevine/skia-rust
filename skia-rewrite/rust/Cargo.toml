@@ -47,6 +47,7 @@ members = [
     "crates/skia-rs-ganesh-resources",
     "crates/skia-rs-ganesh-glsl",
     "crates/skia-rs-ganesh-effects",
+    "crates/skia-rs-ganesh-atlas-text",
     "crates/skia-rs-ffi",
 ]
 

@@ -1162,6 +1162,23 @@ optional("gpu") {
     ]
   }
 
+  if (skia_rust_ganesh_atlas_text) {
+    sources -= [
+      "//src/gpu/ganesh/GrAtlasTypes.cpp",
+      "//src/gpu/ganesh/GrDrawOpAtlas.cpp",
+      "//src/gpu/ganesh/GrDynamicAtlas.cpp",
+      "//src/gpu/ganesh/GrSWMaskHelper.cpp",
+      "//src/gpu/ganesh/ops/AtlasTextOp.cpp",
+      "//src/gpu/ganesh/text/GlyphData.cpp",
+      "//src/gpu/ganesh/text/GrAtlasManager.cpp",
+      "//src/gpu/ganesh/text/TextStrike.cpp",
+    ]
+    sources += [
+      "src/rust_bridge/GaneshAtlas_rust.cpp",
+      "src/rust_bridge/GaneshAtlasText_rust.cpp",
+    ]
+  }
+
   libs = []
   frameworks = []
 

@@ -1,0 +1,12 @@
+[package]
+name = "skia-rs-ganesh-atlas-text"
+version = "0.1.0"
+edition = "2021"
+license = "BSD-3-Clause"
+
+[dependencies]
+skia-rs-color = { path = "../skia-rs-color" }
+skia-rs-geometry = { path = "../skia-rs-geometry" }
+skia-rs-gpu-shared = { path = "../skia-rs-gpu-shared" }
+skia-rs-gpu-text = { path = "../skia-rs-gpu-text" }
+skia-rs-text = { path = "../skia-rs-text" }
