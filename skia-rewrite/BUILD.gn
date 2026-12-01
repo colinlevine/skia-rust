@@ -946,6 +946,28 @@ optional("gpu_shared") {
       sources += skia_vma_sources
       public_deps += [ "src/gpu/vk/vulkanmemoryallocator" ]
     }
+    if (skia_rust_gpu_vk_shared) {
+      sources -= [
+        "//src/gpu/vk/VulkanExtensions.cpp",
+        "//src/gpu/vk/VulkanInterface.cpp",
+        "//src/gpu/vk/VulkanMemory.cpp",
+        "//src/gpu/vk/VulkanMutableTextureState.cpp",
+        "//src/gpu/vk/VulkanPreferredFeatures.cpp",
+        "//src/gpu/vk/VulkanUtilsPriv.cpp",
+      ]
+      sources += [
+        "src/rust_bridge/GpuVkShared_rust.cpp",
+        "src/rust_bridge/GpuVkPreferredFeatures_rust.cpp",
+      ]
+      if (skia_use_vma) {
+        sources -= [
+          "//src/gpu/vk/vulkanmemoryallocator/VulkanAMDMemoryAllocator.cpp",
+        ]
+        sources += [
+          "src/rust_bridge/GpuVkVma_rust.cpp",
+        ]
+      }
+    }
   }
 
   if (skia_use_metal) {

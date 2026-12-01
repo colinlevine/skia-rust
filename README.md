@@ -4,7 +4,7 @@ A safe Rust rewrite of Google's [Skia](https://skia.org/) 2D graphics library, v
 
 ## Progress
 
-> **Current Step:** **Phase 4A In Progress (`3/18` modules — Wave A complete: `P4.1` `skia-rs-gpu-shared` + `P4.2` `skia-rs-gpu-text`)!** — Ported all `31` shared GPU, tessellation & GPU text/Slug files (`src/gpu/`, `src/gpu/tessellate/`, `src/text/gpu/`) into pure `#![forbid(unsafe_code)]` Rust (`781/781` workspace Rust tests across `40` safe Rust crates) with **100% bit-exact parity** across CPU `8888` (`1000/1000` + `2654` CPU tests), Phase 2 (`7032/7032`), Phase 3 SkSL (`3792/3792`), and Phase 4A Ganesh GPU (`vk: 1067/1067`, `gl: 1068/1068`, `gles: 1067/1067`, `mock: 1043/1043` = **`4,245/4,245` GPU GM hashes** + **`685/685` Ganesh GPU tests**). **`527 / 1,427` files (`36.9%`) complete!**
+> **Current Step:** **Phase 4A In Progress (`4/18` modules — `P4.3` `skia-rs-gpu-vk-shared` complete)!** — Ported all `38` shared GPU, tessellation, GPU text/Slug & shared Vulkan/VMA files (`src/gpu/`, `src/gpu/tessellate/`, `src/text/gpu/`, `src/gpu/vk/`) into `#![forbid(unsafe_code)]` Rust (`810/810` workspace Rust tests across `41` safe Rust crates) with **100% bit-exact parity** across CPU `8888` (`1000/1000` + `2654` CPU tests), Phase 2 (`7032/7032`), Phase 3 SkSL (`3792/3792`), and Phase 4A Ganesh GPU (`vk: 1067/1067`, `gl: 1068/1068`, `gles: 1067/1067`, `mock: 1043/1043` = **`4,245/4,245` GPU GM hashes** + **`685/685` Ganesh GPU tests**). **`534 / 1,427` files (`37.4%`) complete!**
 >
 > Full dependency graph & module status: **[`PORTING.md`](PORTING.md)** | Performance A/B report: **[`BENCHMARKS.md`](BENCHMARKS.md)**
 
@@ -12,8 +12,8 @@ A safe Rust rewrite of Google's [Skia](https://skia.org/) 2D graphics library, v
 Phase 1 (CPU Raster 8888):  [####################]  19/19   modules (100.0%) - Complete (tagged phase1-complete)
 Phase 2 (Image Codecs):     [####################]   9/9    modules (100.0%) - Complete (tagged phase2-complete)
 Phase 3 (SkSL & Runtime):   [####################]  13/13   modules (100.0%) - Complete (tagged phase3-complete)
-Phase 4A (Ganesh GPU):      [###-----------------]   3/18   modules ( 16.7%) - P4.2 skia-rs-gpu-text done
-Overall Skia Rewrite:       [#######-------------] 527/1427 files   ( 36.9%) - Phases completed: 3/6
+Phase 4A (Ganesh GPU):      [####----------------]   4/18   modules ( 22.2%) - P4.3 skia-rs-gpu-vk-shared done
+Overall Skia Rewrite:       [#######-------------] 534/1427 files   ( 37.4%) - Phases completed: 3/6
 ```
 
 | Phase | Scope | Files Ported | Share of Skia | Status |
@@ -21,7 +21,7 @@ Overall Skia Rewrite:       [#######-------------] 527/1427 files   ( 36.9%) - P
 | **Phase 1** | CPU raster backend (`config 8888`) | `314 / 314` (`19/19` modules) | `22.0%` | **Complete** (`DM: 1000/1000`, `phase1-complete`, [`BENCHMARKS.md`](BENCHMARKS.md)) |
 | **Phase 2** | Image codecs (`src/codec/`, `src/encode/`) | `60 / 62` (`9/9` modules; 50 ported + 10 pruned, 2 disabled deferred) | `4.3%` | **Complete** (`7032/7032` image hashes, `phase2-complete`, [`BENCHMARKS.md`](BENCHMARKS.md)) |
 | **Phase 3** | SkSL shader compiler & `SkRuntimeEffect` (`src/sksl/`, `SkRuntime*`) | `122 / 128` (`13/13` modules; 117 ported + 5 `sksllex` pruned, 6 disabled deferred) | `9.0%` | **Complete** (`3792/3792` SkSL hashes, `phase3-complete`, [`BENCHMARKS.md`](BENCHMARKS.md)) |
-| **Phase 4** | GPU backends (`4A` Ganesh Vk+EGL, then `4B` Graphite Vk+Dawn; `src/gpu/`, `src/text/gpu/`) | `31 / 559` (`463` Linux-active, `97` OS/disabled deferred) | `39.2%` | **In Progress (`4A`: `3/18` — `P4.2` `skia-rs-gpu-text` done)** |
+| **Phase 4** | GPU backends (`4A` Ganesh Vk+EGL, then `4B` Graphite Vk+Dawn; `src/gpu/`, `src/text/gpu/`) | `38 / 559` (`463` Linux-active, `97` OS/disabled deferred) | `39.2%` | **In Progress (`4A`: `4/18` — `P4.3` `skia-rs-gpu-vk-shared` done)** |
 | **Phase 5** | PDF, SVG, XML, XPS & `modules/` | `0 / 248` | `17.4%` | Pending |
 | **Phase 6** | Core runtime, SIMD opts & platform ports (`src/ports/`, `src/opts/`, remaining `src/core/` & `src/utils/`, `src/{android,capture,lazy,sfnt}/`) | `0 / 116` | `8.1%` | Pending |
 

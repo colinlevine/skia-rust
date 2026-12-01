@@ -41,6 +41,7 @@ members = [
     "crates/skia-rs-runtime-effect",
     "crates/skia-rs-gpu-shared",
     "crates/skia-rs-gpu-text",
+    "crates/skia-rs-gpu-vk-shared",
     "crates/skia-rs-ffi",
 ]
 
