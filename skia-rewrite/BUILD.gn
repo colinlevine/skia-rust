@@ -1382,6 +1382,34 @@ optional("gpu") {
   if (skia_use_vulkan) {
     public += skia_gpu_vk_public
     sources += skia_gpu_vk_private
+    if (skia_rust_ganesh_vk_core) {
+      sources -= [
+        "//src/gpu/ganesh/vk/GrVkBackendSemaphore.cpp",
+        "//src/gpu/ganesh/vk/GrVkBackendSurface.cpp",
+        "//src/gpu/ganesh/vk/GrVkBuffer.cpp",
+        "//src/gpu/ganesh/vk/GrVkCaps.cpp",
+        "//src/gpu/ganesh/vk/GrVkDescriptorPool.cpp",
+        "//src/gpu/ganesh/vk/GrVkDescriptorSet.cpp",
+        "//src/gpu/ganesh/vk/GrVkDescriptorSetManager.cpp",
+        "//src/gpu/ganesh/vk/GrVkFramebuffer.cpp",
+        "//src/gpu/ganesh/vk/GrVkImage.cpp",
+        "//src/gpu/ganesh/vk/GrVkImageView.cpp",
+        "//src/gpu/ganesh/vk/GrVkRenderPass.cpp",
+        "//src/gpu/ganesh/vk/GrVkRenderTarget.cpp",
+        "//src/gpu/ganesh/vk/GrVkSampler.cpp",
+        "//src/gpu/ganesh/vk/GrVkSamplerYcbcrConversion.cpp",
+        "//src/gpu/ganesh/vk/GrVkSemaphore.cpp",
+        "//src/gpu/ganesh/vk/GrVkTexture.cpp",
+        "//src/gpu/ganesh/vk/GrVkTextureRenderTarget.cpp",
+        "//src/gpu/ganesh/vk/GrVkTypesPriv.cpp",
+        "//src/gpu/ganesh/vk/GrVkUtil.cpp",
+      ]
+      sources += [
+        "src/rust_bridge/GaneshVkCapsUtil_rust.cpp",
+        "src/rust_bridge/GaneshVkImages_rust.cpp",
+        "src/rust_bridge/GaneshVkPassDescriptors_rust.cpp",
+      ]
+    }
     configs += [ ":use_skia_vulkan_headers" ]
     if (is_android) {
       sources += skia_gpu_vk_android_private

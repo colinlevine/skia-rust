@@ -52,6 +52,7 @@ members = [
     "crates/skia-rs-ganesh-ops-path",
     "crates/skia-rs-ganesh-tasks",
     "crates/skia-rs-ganesh-surface",
+    "crates/skia-rs-ganesh-vk-core",
     "crates/skia-rs-ffi",
 ]
 

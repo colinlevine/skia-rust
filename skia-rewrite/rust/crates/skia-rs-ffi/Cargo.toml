@@ -59,3 +59,4 @@ skia-rs-ganesh-ops-draw = { path = "../skia-rs-ganesh-ops-draw" }
 skia-rs-ganesh-ops-path = { path = "../skia-rs-ganesh-ops-path" }
 skia-rs-ganesh-tasks = { path = "../skia-rs-ganesh-tasks" }
 skia-rs-ganesh-surface = { path = "../skia-rs-ganesh-surface" }
+skia-rs-ganesh-vk-core = { path = "../skia-rs-ganesh-vk-core" }

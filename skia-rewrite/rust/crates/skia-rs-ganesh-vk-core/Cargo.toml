@@ -1,0 +1,11 @@
+[package]
+name = "skia-rs-ganesh-vk-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Safe Rust implementation of Skia Ganesh Vulkan core (caps, images, render pass, samplers, descriptor sets, backend surface)"
+
+[dependencies]
+skia-rs-gpu-shared = { path = "../skia-rs-gpu-shared" }
+skia-rs-gpu-vk-shared = { path = "../skia-rs-gpu-vk-shared" }
+skia-rs-ganesh-core = { path = "../skia-rs-ganesh-core" }
