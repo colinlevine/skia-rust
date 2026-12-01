@@ -1244,6 +1244,42 @@ optional("gpu") {
     ]
   }
 
+  if (skia_rust_ganesh_tasks) {
+    sources -= [
+      "//src/gpu/ganesh/GrBufferTransferRenderTask.cpp",
+      "//src/gpu/ganesh/GrBufferUpdateRenderTask.cpp",
+      "//src/gpu/ganesh/GrContextThreadSafeProxy.cpp",
+      "//src/gpu/ganesh/GrContext_Base.cpp",
+      "//src/gpu/ganesh/GrCopyRenderTask.cpp",
+      "//src/gpu/ganesh/GrDDLContext.cpp",
+      "//src/gpu/ganesh/GrDDLTask.cpp",
+      "//src/gpu/ganesh/GrDeferredDisplayList.cpp",
+      "//src/gpu/ganesh/GrDeferredDisplayListRecorder.cpp",
+      "//src/gpu/ganesh/GrDirectContext.cpp",
+      "//src/gpu/ganesh/GrDirectContextPriv.cpp",
+      "//src/gpu/ganesh/GrDrawingManager.cpp",
+      "//src/gpu/ganesh/GrImageContext.cpp",
+      "//src/gpu/ganesh/GrMeshDrawTarget.cpp",
+      "//src/gpu/ganesh/GrOnFlushResourceProvider.cpp",
+      "//src/gpu/ganesh/GrOpFlushState.cpp",
+      "//src/gpu/ganesh/GrOpsRenderPass.cpp",
+      "//src/gpu/ganesh/GrRecordingContext.cpp",
+      "//src/gpu/ganesh/GrRecordingContextPriv.cpp",
+      "//src/gpu/ganesh/GrRenderTask.cpp",
+      "//src/gpu/ganesh/GrRenderTaskCluster.cpp",
+      "//src/gpu/ganesh/GrTextureResolveRenderTask.cpp",
+      "//src/gpu/ganesh/GrTransferFromRenderTask.cpp",
+      "//src/gpu/ganesh/GrWaitRenderTask.cpp",
+      "//src/gpu/ganesh/GrWritePixelsRenderTask.cpp",
+    ]
+    sources += [
+      "src/rust_bridge/GaneshContexts_rust.cpp",
+      "src/rust_bridge/GaneshDDL_rust.cpp",
+      "src/rust_bridge/GaneshFlushDrawing_rust.cpp",
+      "src/rust_bridge/GaneshRenderTasks_rust.cpp",
+    ]
+  }
+
   libs = []
   frameworks = []
 

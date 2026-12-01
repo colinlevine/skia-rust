@@ -57,3 +57,4 @@ skia-rs-ganesh-effects = { path = "../skia-rs-ganesh-effects" }
 skia-rs-ganesh-atlas-text = { path = "../skia-rs-ganesh-atlas-text" }
 skia-rs-ganesh-ops-draw = { path = "../skia-rs-ganesh-ops-draw" }
 skia-rs-ganesh-ops-path = { path = "../skia-rs-ganesh-ops-path" }
+skia-rs-ganesh-tasks = { path = "../skia-rs-ganesh-tasks" }
