@@ -1210,6 +1210,40 @@ optional("gpu") {
     ]
   }
 
+  if (skia_rust_ganesh_ops_path) {
+    sources -= [
+      "//src/gpu/ganesh/GrDrawOpTest.cpp",
+      "//src/gpu/ganesh/PathRenderer.cpp",
+      "//src/gpu/ganesh/PathRendererChain.cpp",
+      "//src/gpu/ganesh/ops/AAConvexPathRenderer.cpp",
+      "//src/gpu/ganesh/ops/AAHairLinePathRenderer.cpp",
+      "//src/gpu/ganesh/ops/AALinearizingConvexPathRenderer.cpp",
+      "//src/gpu/ganesh/ops/AtlasInstancedHelper.cpp",
+      "//src/gpu/ganesh/ops/AtlasPathRenderer.cpp",
+      "//src/gpu/ganesh/ops/AtlasRenderTask.cpp",
+      "//src/gpu/ganesh/ops/DashLinePathRenderer.cpp",
+      "//src/gpu/ganesh/ops/DefaultPathRenderer.cpp",
+      "//src/gpu/ganesh/ops/DrawAtlasPathOp.cpp",
+      "//src/gpu/ganesh/ops/PathInnerTriangulateOp.cpp",
+      "//src/gpu/ganesh/ops/PathStencilCoverOp.cpp",
+      "//src/gpu/ganesh/ops/PathTessellateOp.cpp",
+      "//src/gpu/ganesh/ops/SmallPathAtlasMgr.cpp",
+      "//src/gpu/ganesh/ops/SmallPathRenderer.cpp",
+      "//src/gpu/ganesh/ops/SmallPathShapeData.cpp",
+      "//src/gpu/ganesh/ops/SoftwarePathRenderer.cpp",
+      "//src/gpu/ganesh/ops/StrokeTessellateOp.cpp",
+      "//src/gpu/ganesh/ops/TessellationPathRenderer.cpp",
+      "//src/gpu/ganesh/ops/TriangulatingPathRenderer.cpp",
+    ]
+    sources += [
+      "src/rust_bridge/GaneshAnalyticPathOps_rust.cpp",
+      "src/rust_bridge/GaneshAtlasPathOps_rust.cpp",
+      "src/rust_bridge/GaneshPathRenderers_rust.cpp",
+      "src/rust_bridge/GaneshSmallPathOps_rust.cpp",
+      "src/rust_bridge/GaneshTessPathOps_rust.cpp",
+    ]
+  }
+
   libs = []
   frameworks = []
 

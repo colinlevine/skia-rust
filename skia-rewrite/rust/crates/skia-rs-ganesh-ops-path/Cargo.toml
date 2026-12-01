@@ -1,0 +1,13 @@
+[package]
+name = "skia-rs-ganesh-ops-path"
+version = "0.1.0"
+edition = "2021"
+license = "BSD-3-Clause"
+
+[dependencies]
+skia-rs-color = { path = "../skia-rs-color" }
+skia-rs-ganesh-geom = { path = "../skia-rs-ganesh-geom" }
+skia-rs-geometry = { path = "../skia-rs-geometry" }
+skia-rs-gpu-shared = { path = "../skia-rs-gpu-shared" }
+skia-rs-math = { path = "../skia-rs-math" }
+skia-rs-path = { path = "../skia-rs-path" }

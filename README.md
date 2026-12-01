@@ -4,7 +4,7 @@ A safe Rust rewrite of Google's [Skia](https://skia.org/) 2D graphics library, v
 
 ## Progress
 
-> **Current Step:** **Phase 4A In Progress (`11/18` modules — `P4.9` `skia-rs-ganesh-ops-draw` complete)!** — Ported all `178` shared GPU, tessellation, GPU text/Slug, shared Vulkan/VMA, Ganesh geometry/tessellate, Ganesh core/caps/mock, Ganesh resources/caches/proxies, Ganesh GLSL/processors, Ganesh effects/gradients, Ganesh draw ops/OpsTask, and Ganesh atlas/text files into `#![forbid(unsafe_code)]` Rust (`1,027/1,027` workspace Rust tests across `48` safe Rust crates) with **100% bit-exact parity** across CPU `8888` (`1000/1000` + `2654` CPU tests), Phase 2 (`7032/7032`), Phase 3 SkSL (`3792/3792`), and Phase 4A Ganesh GPU (`vk: 1067/1067`, `gl: 1068/1068`, `gles: 1067/1067`, `mock: 1043/1043` = **`4,245/4,245` GPU GM hashes** + **`685/685` Ganesh GPU tests**). **`674 / 1,427` files (`47.2%`) complete!**
+> **Current Step:** **Phase 4A In Progress (`12/18` modules — `P4.10` `skia-rs-ganesh-ops-path` complete)!** — Ported all `200` shared GPU, tessellation, GPU text/Slug, shared Vulkan/VMA, Ganesh geometry/tessellate, Ganesh core/caps/mock, Ganesh resources/caches/proxies, Ganesh GLSL/processors, Ganesh effects/gradients, Ganesh draw ops/OpsTask, Ganesh path renderers/ops, and Ganesh atlas/text files into `#![forbid(unsafe_code)]` Rust (`1,069/1,069` workspace Rust tests across `49` safe Rust crates) with **100% bit-exact parity** across CPU `8888` (`1000/1000` + `2654` CPU tests), Phase 2 (`7032/7032`), Phase 3 SkSL (`3792/3792`), and Phase 4A Ganesh GPU (`vk: 1067/1067`, `gl: 1068/1068`, `gles: 1067/1067`, `mock: 1043/1043` = **`4,245/4,245` GPU GM hashes** + **`685/685` Ganesh GPU tests**). **`696 / 1,427` files (`48.8%`) complete!**
 >
 > Full dependency graph & module status: **[`PORTING.md`](PORTING.md)** | Performance A/B report: **[`BENCHMARKS.md`](BENCHMARKS.md)**
 
@@ -12,8 +12,8 @@ A safe Rust rewrite of Google's [Skia](https://skia.org/) 2D graphics library, v
 Phase 1 (CPU Raster 8888):  [####################]  19/19   modules (100.0%) - Complete (tagged phase1-complete)
 Phase 2 (Image Codecs):     [####################]   9/9    modules (100.0%) - Complete (tagged phase2-complete)
 Phase 3 (SkSL & Runtime):   [####################]  13/13   modules (100.0%) - Complete (tagged phase3-complete)
-Phase 4A (Ganesh GPU):      [############--------]  11/18   modules ( 61.1%) - P4.9 skia-rs-ganesh-ops-draw done
-Overall Skia Rewrite:       [#########-----------] 674/1427 files   ( 47.2%) - Phases completed: 3/6
+Phase 4A (Ganesh GPU):      [#############-------]  12/18   modules ( 66.7%) - P4.10 skia-rs-ganesh-ops-path done
+Overall Skia Rewrite:       [##########----------] 696/1427 files   ( 48.8%) - Phases completed: 3/6
 ```
 
 | Phase | Scope | Files Ported | Share of Skia | Status |
@@ -21,7 +21,7 @@ Overall Skia Rewrite:       [#########-----------] 674/1427 files   ( 47.2%) - P
 | **Phase 1** | CPU raster backend (`config 8888`) | `314 / 314` (`19/19` modules) | `22.0%` | **Complete** (`DM: 1000/1000`, `phase1-complete`, [`BENCHMARKS.md`](BENCHMARKS.md)) |
 | **Phase 2** | Image codecs (`src/codec/`, `src/encode/`) | `60 / 62` (`9/9` modules; 50 ported + 10 pruned, 2 disabled deferred) | `4.3%` | **Complete** (`7032/7032` image hashes, `phase2-complete`, [`BENCHMARKS.md`](BENCHMARKS.md)) |
 | **Phase 3** | SkSL shader compiler & `SkRuntimeEffect` (`src/sksl/`, `SkRuntime*`) | `122 / 128` (`13/13` modules; 117 ported + 5 `sksllex` pruned, 6 disabled deferred) | `9.0%` | **Complete** (`3792/3792` SkSL hashes, `phase3-complete`, [`BENCHMARKS.md`](BENCHMARKS.md)) |
-| **Phase 4** | GPU backends (`4A` Ganesh Vk+EGL, then `4B` Graphite Vk+Dawn; `src/gpu/`, `src/text/gpu/`) | `178 / 559` (`463` Linux-active, `97` OS/disabled deferred) | `39.2%` | **In Progress (`4A`: `11/18` — `P4.9` `skia-rs-ganesh-ops-draw` done)** |
+| **Phase 4** | GPU backends (`4A` Ganesh Vk+EGL, then `4B` Graphite Vk+Dawn; `src/gpu/`, `src/text/gpu/`) | `200 / 559` (`463` Linux-active, `97` OS/disabled deferred) | `39.2%` | **In Progress (`4A`: `12/18` — `P4.10` `skia-rs-ganesh-ops-path` done)** |
 | **Phase 5** | PDF, SVG, XML, XPS & `modules/` | `0 / 248` | `17.4%` | Pending |
 | **Phase 6** | Core runtime, SIMD opts & platform ports (`src/ports/`, `src/opts/`, remaining `src/core/` & `src/utils/`, `src/{android,capture,lazy,sfnt}/`) | `0 / 116` | `8.1%` | Pending |
 

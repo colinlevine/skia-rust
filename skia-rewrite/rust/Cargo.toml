@@ -49,6 +49,7 @@ members = [
     "crates/skia-rs-ganesh-effects",
     "crates/skia-rs-ganesh-atlas-text",
     "crates/skia-rs-ganesh-ops-draw",
+    "crates/skia-rs-ganesh-ops-path",
     "crates/skia-rs-ffi",
 ]
 
