@@ -1377,6 +1377,35 @@ optional("gpu") {
     }
     public += skia_gpu_gl_public
     sources += skia_gpu_gl_private
+    if (skia_rust_ganesh_gl_core) {
+      sources -= [
+        "//src/gpu/ganesh/gl/GrGLAssembleGLESInterfaceAutogen.cpp",
+        "//src/gpu/ganesh/gl/GrGLAssembleGLInterfaceAutogen.cpp",
+        "//src/gpu/ganesh/gl/GrGLAssembleHelpers.cpp",
+        "//src/gpu/ganesh/gl/GrGLAssembleInterface.cpp",
+        "//src/gpu/ganesh/gl/GrGLAssembleWebGLInterfaceAutogen.cpp",
+        "//src/gpu/ganesh/gl/GrGLBackendSurface.cpp",
+        "//src/gpu/ganesh/gl/GrGLCaps.cpp",
+        "//src/gpu/ganesh/gl/GrGLContext.cpp",
+        "//src/gpu/ganesh/gl/GrGLExtensions.cpp",
+        "//src/gpu/ganesh/gl/GrGLGLSL.cpp",
+        "//src/gpu/ganesh/gl/GrGLInterfaceAutogen.cpp",
+        "//src/gpu/ganesh/gl/GrGLTypesPriv.cpp",
+        "//src/gpu/ganesh/gl/GrGLUtil.cpp",
+      ]
+      sources += [
+        "src/rust_bridge/GaneshGlCapsContext_rust.cpp",
+        "src/rust_bridge/GaneshGlInterface_rust.cpp",
+        "src/rust_bridge/GaneshGlUtilTypes_rust.cpp",
+      ]
+      if (is_android || (skia_use_egl && !skia_use_epoxy_egl)) {
+        sources -= [
+          "src/gpu/ganesh/gl/egl/GrGLMakeEGLInterface.cpp",
+          "src/gpu/ganesh/gl/egl/GrGLMakeNativeInterface_egl.cpp",
+        ]
+        sources += [ "src/rust_bridge/GaneshGlEgl_rust.cpp" ]
+      }
+    }
   }
 
   if (skia_use_vulkan) {

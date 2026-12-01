@@ -1,0 +1,10 @@
+[package]
+name = "skia-rs-ganesh-gl-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Safe Rust implementation of Skia Ganesh OpenGL/EGL core (caps, extensions, context, interface assembly & validation, utils, backend surface)"
+
+[dependencies]
+skia-rs-gpu-shared = { path = "../skia-rs-gpu-shared" }
+skia-rs-ganesh-core = { path = "../skia-rs-ganesh-core" }

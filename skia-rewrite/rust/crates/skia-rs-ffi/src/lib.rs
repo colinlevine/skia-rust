@@ -21,6 +21,7 @@ pub mod ganesh_atlas_text;
 pub mod ganesh_core;
 pub mod ganesh_effects;
 pub mod ganesh_geom;
+pub mod ganesh_gl_core;
 pub mod ganesh_glsl;
 pub mod ganesh_ops_draw;
 pub mod ganesh_ops_path;
