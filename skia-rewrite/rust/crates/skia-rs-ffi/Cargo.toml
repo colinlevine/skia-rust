@@ -53,3 +53,4 @@ skia-rs-ganesh-geom = { path = "../skia-rs-ganesh-geom" }
 skia-rs-ganesh-core = { path = "../skia-rs-ganesh-core" }
 skia-rs-ganesh-resources = { path = "../skia-rs-ganesh-resources" }
 skia-rs-ganesh-glsl = { path = "../skia-rs-ganesh-glsl" }
+skia-rs-ganesh-effects = { path = "../skia-rs-ganesh-effects" }

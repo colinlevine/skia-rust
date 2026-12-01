@@ -1129,6 +1129,39 @@ optional("gpu") {
     ]
   }
 
+  if (skia_rust_ganesh_effects) {
+    sources -= [
+      "//src/gpu/ganesh/effects/GrBezierEffect.cpp",
+      "//src/gpu/ganesh/effects/GrBicubicEffect.cpp",
+      "//src/gpu/ganesh/effects/GrBitmapTextGeoProc.cpp",
+      "//src/gpu/ganesh/effects/GrBlendFragmentProcessor.cpp",
+      "//src/gpu/ganesh/effects/GrColorTableEffect.cpp",
+      "//src/gpu/ganesh/effects/GrConvexPolyEffect.cpp",
+      "//src/gpu/ganesh/effects/GrCoverageSetOpXP.cpp",
+      "//src/gpu/ganesh/effects/GrCustomXfermode.cpp",
+      "//src/gpu/ganesh/effects/GrDisableColorXP.cpp",
+      "//src/gpu/ganesh/effects/GrDistanceFieldGeoProc.cpp",
+      "//src/gpu/ganesh/effects/GrMatrixEffect.cpp",
+      "//src/gpu/ganesh/effects/GrModulateAtlasCoverageEffect.cpp",
+      "//src/gpu/ganesh/effects/GrOvalEffect.cpp",
+      "//src/gpu/ganesh/effects/GrPerlinNoise2Effect.cpp",
+      "//src/gpu/ganesh/effects/GrPorterDuffXferProcessor.cpp",
+      "//src/gpu/ganesh/effects/GrRRectEffect.cpp",
+      "//src/gpu/ganesh/effects/GrShadowGeoProc.cpp",
+      "//src/gpu/ganesh/effects/GrSkSLFP.cpp",
+      "//src/gpu/ganesh/effects/GrTextureEffect.cpp",
+      "//src/gpu/ganesh/effects/GrYUVtoRGBEffect.cpp",
+      "//src/gpu/ganesh/gradients/GrGradientBitmapCache.cpp",
+      "//src/gpu/ganesh/gradients/GrGradientShader.cpp",
+    ]
+    sources += [
+      "src/rust_bridge/GaneshAnalyticEffects_rust.cpp",
+      "src/rust_bridge/GaneshGeoXferEffects_rust.cpp",
+      "src/rust_bridge/GaneshGradients_rust.cpp",
+      "src/rust_bridge/GaneshTextureEffects_rust.cpp",
+    ]
+  }
+
   libs = []
   frameworks = []
 
