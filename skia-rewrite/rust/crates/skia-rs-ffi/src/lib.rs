@@ -29,6 +29,7 @@ pub mod ganesh_resources;
 pub mod ganesh_surface;
 pub mod ganesh_tasks;
 pub mod ganesh_vk_core;
+pub mod ganesh_vk_gpu;
 pub mod geometry;
 pub mod geometry_curves;
 pub mod gpu_shared;

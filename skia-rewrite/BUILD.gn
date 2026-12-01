@@ -1439,6 +1439,30 @@ optional("gpu") {
         "src/rust_bridge/GaneshVkPassDescriptors_rust.cpp",
       ]
     }
+    if (skia_rust_ganesh_vk_gpu) {
+      sources -= [
+        "//src/gpu/ganesh/vk/GrVkCommandBuffer.cpp",
+        "//src/gpu/ganesh/vk/GrVkCommandPool.cpp",
+        "//src/gpu/ganesh/vk/GrVkContextThreadSafeProxy.cpp",
+        "//src/gpu/ganesh/vk/GrVkDirectContext.cpp",
+        "//src/gpu/ganesh/vk/GrVkGpu.cpp",
+        "//src/gpu/ganesh/vk/GrVkMSAALoadManager.cpp",
+        "//src/gpu/ganesh/vk/GrVkOpsRenderPass.cpp",
+        "//src/gpu/ganesh/vk/GrVkPipeline.cpp",
+        "//src/gpu/ganesh/vk/GrVkPipelineState.cpp",
+        "//src/gpu/ganesh/vk/GrVkPipelineStateBuilder.cpp",
+        "//src/gpu/ganesh/vk/GrVkPipelineStateCache.cpp",
+        "//src/gpu/ganesh/vk/GrVkPipelineStateDataManager.cpp",
+        "//src/gpu/ganesh/vk/GrVkResourceProvider.cpp",
+        "//src/gpu/ganesh/vk/GrVkUniformHandler.cpp",
+        "//src/gpu/ganesh/vk/GrVkVaryingHandler.cpp",
+      ]
+      sources += [
+        "src/rust_bridge/GaneshVkCmdPass_rust.cpp",
+        "src/rust_bridge/GaneshVkGpu_rust.cpp",
+        "src/rust_bridge/GaneshVkPipeline_rust.cpp",
+      ]
+    }
     configs += [ ":use_skia_vulkan_headers" ]
     if (is_android) {
       sources += skia_gpu_vk_android_private

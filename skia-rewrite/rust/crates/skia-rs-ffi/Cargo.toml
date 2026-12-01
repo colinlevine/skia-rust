@@ -61,3 +61,4 @@ skia-rs-ganesh-tasks = { path = "../skia-rs-ganesh-tasks" }
 skia-rs-ganesh-surface = { path = "../skia-rs-ganesh-surface" }
 skia-rs-ganesh-vk-core = { path = "../skia-rs-ganesh-vk-core" }
 skia-rs-ganesh-gl-core = { path = "../skia-rs-ganesh-gl-core" }
+skia-rs-ganesh-vk-gpu = { path = "../skia-rs-ganesh-vk-gpu" }

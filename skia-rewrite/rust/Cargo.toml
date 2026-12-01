@@ -54,6 +54,7 @@ members = [
     "crates/skia-rs-ganesh-surface",
     "crates/skia-rs-ganesh-vk-core",
     "crates/skia-rs-ganesh-gl-core",
+    "crates/skia-rs-ganesh-vk-gpu",
     "crates/skia-rs-ffi",
 ]
 
