@@ -1280,6 +1280,41 @@ optional("gpu") {
     ]
   }
 
+  if (skia_rust_ganesh_surface) {
+    sources -= [
+      "//src/gpu/ganesh/ClipStack.cpp",
+      "//src/gpu/ganesh/Device.cpp",
+      "//src/gpu/ganesh/Device_drawTexture.cpp",
+      "//src/gpu/ganesh/GrBackendTextureImageGenerator.cpp",
+      "//src/gpu/ganesh/GrBlurUtils.cpp",
+      "//src/gpu/ganesh/GrCanvas.cpp",
+      "//src/gpu/ganesh/GrFixedClip.cpp",
+      "//src/gpu/ganesh/GrPromiseImageTexture.cpp",
+      "//src/gpu/ganesh/StencilMaskHelper.cpp",
+      "//src/gpu/ganesh/SurfaceContext.cpp",
+      "//src/gpu/ganesh/SurfaceDrawContext.cpp",
+      "//src/gpu/ganesh/SurfaceFillContext.cpp",
+      "//src/gpu/ganesh/image/GrImageUtils.cpp",
+      "//src/gpu/ganesh/image/GrMippedBitmap.cpp",
+      "//src/gpu/ganesh/image/GrTextureGenerator.cpp",
+      "//src/gpu/ganesh/image/SkImage_Ganesh.cpp",
+      "//src/gpu/ganesh/image/SkImage_GaneshBase.cpp",
+      "//src/gpu/ganesh/image/SkImage_GaneshFactories.cpp",
+      "//src/gpu/ganesh/image/SkImage_GaneshYUVA.cpp",
+      "//src/gpu/ganesh/image/SkImage_LazyTexture.cpp",
+      "//src/gpu/ganesh/image/SkImage_RasterPinnable.cpp",
+      "//src/gpu/ganesh/image/SkSpecialImage_Ganesh.cpp",
+      "//src/gpu/ganesh/surface/SkSurface_Ganesh.cpp",
+    ]
+    sources += [
+      "src/rust_bridge/GaneshClipBlur_rust.cpp",
+      "src/rust_bridge/GaneshDevice_rust.cpp",
+      "src/rust_bridge/GaneshImages_rust.cpp",
+      "src/rust_bridge/GaneshSurfaceContext_rust.cpp",
+      "src/rust_bridge/GaneshSurface_rust.cpp",
+    ]
+  }
+
   libs = []
   frameworks = []
 

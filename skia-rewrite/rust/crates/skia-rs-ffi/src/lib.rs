@@ -25,6 +25,7 @@ pub mod ganesh_glsl;
 pub mod ganesh_ops_draw;
 pub mod ganesh_ops_path;
 pub mod ganesh_resources;
+pub mod ganesh_surface;
 pub mod ganesh_tasks;
 pub mod geometry;
 pub mod geometry_curves;
