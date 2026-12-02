@@ -10,6 +10,8 @@ dm_phase2_flags = "--src image colorImage --nogpu --config 8888 --images resourc
 sksl_phase3_baseline = "baselines/phase3-sksl/sksl_hashes.tsv" # 962 shaders -> 3,792 rows (2,323 ok, 1,469 err) across glsl/metal/spirv/wgsl/stage/skrp/ir
 gn_phase4a_args = "is_debug = false skia_use_fontconfig = false skia_use_system_freetype2 = false skia_enable_ganesh = true skia_enable_graphite = false skia_use_vulkan = true skia_use_gl = true skia_use_egl = true"
 dm_phase4a_env  = "LP_NUM_THREADS=1 VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json LIBGL_ALWAYS_SOFTWARE=1 EGL_PLATFORM=surfaceless"
-dm_phase4a_baselines = "baselines/phase4-gpu/{vk,gl,gles,mock}/dm.json" # 4,245 deterministic GM hashes (vk: 1067, gl: 1068, gles: 1067, mock: 1043) + 685 Ganesh GPU tests (--src tests --nocpu --match ~SkRuntimeBlender_Ganesh; excluded due to Mesa 23.2 swrast_dri.so LLVM JIT segfault)
+dm_phase4a_baselines = "baselines/phase4-gpu/{vk,gl,gles,mock}/dm.json" # 4,245 deterministic GM hashes (vk: 1067, gl: 1068, gles: 1067, mock: 1043) + 685 Ganesh GPU tests (--src tests --nocpu --nographite --match ~SkRuntimeBlender_Ganesh; excluded due to Mesa 23.2 swrast_dri.so LLVM JIT segfault)
+gn_phase4b_args = "is_debug = false skia_use_fontconfig = false skia_use_system_freetype2 = false skia_enable_ganesh = true skia_enable_graphite = true skia_use_vulkan = true skia_use_dawn = true skia_use_gl = true skia_use_egl = true"
+dm_phase4b_baselines = "baselines/phase4-gpu/{grvk,grdawn_vk}/dm.json" # 2,058 deterministic GM hashes (grvk: 1029 [4 non-det excluded: aaxfermodes, dstreadshuffle, pathops_blend, pictures], grdawn_vk: 1029 [3 non-det excluded: PlusMergesAA, aaxfermodes, pictures]) + 552 Graphite GPU tests (--src tests --nocpu --nogpu --graphite --match ~PaintParamsKeyTestReduced ~BigImageTest_Graphite)
 nanobench_flags = "" # Not run yet; will be run when benchmarking during the optimization phase
 machine         = "x86_64, Linux, avx2"

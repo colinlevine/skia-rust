@@ -32,6 +32,8 @@ struct Args {
     phase3_baseline_tsv: Option<PathBuf>,
     phase4a: bool,
     phase4a_only: bool,
+    phase4b: bool,
+    phase4b_only: bool,
     skip_protected_check: bool,
     match_filter: Option<String>,
 }
@@ -56,6 +58,8 @@ fn parse_args() -> Result<Args, String> {
         phase3_baseline_tsv: None,
         phase4a: false,
         phase4a_only: false,
+        phase4b: false,
+        phase4b_only: false,
         skip_protected_check: false,
         match_filter: None,
     };
@@ -110,6 +114,16 @@ fn parse_args() -> Result<Args, String> {
                 args.phase4a = true;
                 args.phase4a_only = true;
             }
+            "--phase4b" | "--phase4b-only" => {
+                args.phase4b = true;
+                args.phase4b_only = true;
+            }
+            "--phase4" => {
+                args.phase2 = true;
+                args.phase3 = true;
+                args.phase4a = true;
+                args.phase4b = true;
+            }
             "--skip-protected-check" => {
                 args.skip_protected_check = true;
             }
@@ -122,7 +136,7 @@ fn parse_args() -> Result<Args, String> {
                      [--baseline-json PATH] [--phase2] [--phase2-only] \
                      [--phase2-baseline-json PATH] [--phase3] [--phase3-only] \
                      [--phase3-baseline-tsv PATH] [--phase4a] [--phase4a-only] \
-                     [--match PATTERN] [--skip-protected-check]"
+                     [--phase4b] [--phase4] [--match PATTERN] [--skip-protected-check]"
                 );
                 std::process::exit(0);
             }
@@ -512,10 +526,19 @@ fn run_and_verify_suite(
 ) -> Result<(), String> {
     let tokens: Vec<&str> = raw_flags.split_whitespace().collect();
     let mut dm_flags: Vec<String> = Vec::new();
+    let mut match_args: Vec<String> = Vec::new();
     let mut i = 0;
     while i < tokens.len() {
         if tokens[i] == "--writePath" || tokens[i] == "-w" {
             i += 2;
+            continue;
+        }
+        if tokens[i] == "--match" {
+            i += 1;
+            while i < tokens.len() && !tokens[i].starts_with("--") {
+                match_args.push(tokens[i].to_string());
+                i += 1;
+            }
             continue;
         }
         dm_flags.push(tokens[i].to_string());
@@ -554,8 +577,11 @@ fn run_and_verify_suite(
     }
 
     if let Some(m) = match_filter {
+        match_args.push(m.to_string());
+    }
+    if !match_args.is_empty() {
         dm_flags.push("--match".to_string());
-        dm_flags.push(m.to_string());
+        dm_flags.extend(match_args);
     }
 
     println!("Running ({label}): {} {}", dm_bin.display(), dm_flags.join(" "));
@@ -845,7 +871,9 @@ fn run_and_verify_phase4a(
         let mut handles = Vec::new();
         for &(label, cfg) in gpu_configs {
             let h = s.spawn(move || {
-                let raw_flags = format!("--src gm --config {cfg}");
+                let raw_flags = format!(
+                    "--src gm --config {cfg} --match ~^graphite-replay$ ~^graphitestart$ ~^wacky_yuv_formats_fromimages$ ~^wacky_yuv_formats_limited_fromimages$"
+                );
                 let ref_json = repo_root.join(format!("baselines/phase4-gpu/{cfg}/dm.json"));
                 let sub_write = format!("{write_path_rel}-p4a-{cfg}");
                 run_and_verify_suite(
@@ -869,6 +897,7 @@ fn run_and_verify_phase4a(
                 "--src".to_string(),
                 "tests".to_string(),
                 "--nocpu".to_string(),
+                "--nographite".to_string(),
                 "--match".to_string(),
                 "~SkRuntimeBlender_Ganesh".to_string(),
             ];
@@ -912,6 +941,294 @@ fn run_and_verify_phase4a(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
+fn run_and_verify_sharded_suite(
+    label: &str,
+    repo_root: &Path,
+    rewrite_dir: &Path,
+    dm_bin: &Path,
+    cfg: &str,
+    excludes: &[&str],
+    shards: usize,
+    write_path_rel: &str,
+    ref_json: &Path,
+    match_filter: Option<&str>,
+    extra_env: &[(&str, &str)],
+) -> Result<(), String> {
+    let write_dir = rewrite_dir.join(write_path_rel);
+    if write_dir.starts_with(repo_root.join("skia-baseline")) {
+        return Err("--write-path must NEVER point inside skia-baseline/".to_string());
+    }
+    fs::create_dir_all(&write_dir)
+        .map_err(|e| format!("failed to create {}: {e}", write_dir.display()))?;
+
+    let ref_map = load_dm_hashes(ref_json)?;
+
+    let mut unique_hashes: BTreeSet<&str> = BTreeSet::new();
+    for md5 in ref_map.values() {
+        unique_hashes.insert(md5.as_str());
+    }
+    let hashes_file = write_dir.join("uninteresting_hashes.txt");
+    let mut buf = String::with_capacity(unique_hashes.len() * 33);
+    for h in unique_hashes {
+        buf.push_str(h);
+        buf.push('\n');
+    }
+    fs::write(&hashes_file, buf)
+        .map_err(|e| format!("failed to write {}: {e}", hashes_file.display()))?;
+
+    let actual_shards = if match_filter.is_some() { 1 } else { shards };
+    let mut cur_map: BTreeMap<DmKey, String> = BTreeMap::new();
+    let mut errors: Vec<String> = Vec::new();
+
+    println!(
+        "Running ({label}, {actual_shards} shard(s)): {} --src gm --config {cfg}",
+        dm_bin.display()
+    );
+
+    let hashes_path_str = hashes_file.to_string_lossy().into_owned();
+    std::thread::scope(|s| {
+        let mut handles = Vec::with_capacity(actual_shards);
+        for shard_idx in 0..actual_shards {
+            let sub_rel = format!("{write_path_rel}-s{shard_idx}");
+            let hashes_arg = hashes_path_str.clone();
+            let h = s.spawn(move || -> Result<BTreeMap<DmKey, String>, String> {
+                let sub_dir = rewrite_dir.join(&sub_rel);
+                fs::create_dir_all(&sub_dir)
+                    .map_err(|e| format!("failed to create {}: {e}", sub_dir.display()))?;
+                let mut dm_flags: Vec<String> = vec![
+                    "--src".to_string(),
+                    "gm".to_string(),
+                    "--config".to_string(),
+                    cfg.to_string(),
+                    "--writePath".to_string(),
+                    sub_rel,
+                    "--uninterestingHashesFile".to_string(),
+                    hashes_arg,
+                ];
+                if actual_shards > 1 {
+                    dm_flags.push("--shards".to_string());
+                    dm_flags.push(actual_shards.to_string());
+                    dm_flags.push("--shard".to_string());
+                    dm_flags.push(shard_idx.to_string());
+                }
+                if !excludes.is_empty() || match_filter.is_some() {
+                    dm_flags.push("--match".to_string());
+                    for ex in excludes {
+                        dm_flags.push((*ex).to_string());
+                    }
+                    if let Some(m) = match_filter {
+                        dm_flags.push(m.to_string());
+                    }
+                }
+                let mut cmd = Command::new(dm_bin);
+                cmd.args(&dm_flags).current_dir(rewrite_dir);
+                for (k, v) in extra_env {
+                    cmd.env(k, v);
+                }
+                let status = cmd
+                    .status()
+                    .map_err(|e| format!("failed to execute {}: {e}", dm_bin.display()))?;
+                if !status.success() {
+                    return Err(format!(
+                        "{label} shard {shard_idx}/{actual_shards}: DM exited with status {status}"
+                    ));
+                }
+                load_dm_hashes(&sub_dir.join("dm.json"))
+            });
+            handles.push(h);
+        }
+        for h in handles {
+            match h.join() {
+                Ok(Ok(part)) => cur_map.extend(part),
+                Ok(Err(e)) => errors.push(e),
+                Err(_) => errors.push(format!("{label} shard worker panicked")),
+            }
+        }
+    });
+
+    if !errors.is_empty() {
+        return Err(errors.join("\n"));
+    }
+
+    if match_filter.is_some() {
+        let mut matched = 0usize;
+        let mut mismatched = Vec::new();
+        for (k, actual) in &cur_map {
+            if let Some(expected) = ref_map.get(k) {
+                if expected == actual {
+                    matched += 1;
+                } else {
+                    mismatched.push((k, expected, actual));
+                }
+            }
+        }
+        println!("Filtered {label}: {matched}/{} match", cur_map.len());
+        if !mismatched.is_empty() {
+            for (k, expected, actual) in mismatched.iter().take(20) {
+                eprintln!("  MISMATCH {k:?}: expected {expected}, got {actual}");
+            }
+            return Err(format!("{} filtered {label} mismatches", mismatched.len()));
+        }
+        return Ok(());
+    }
+
+    let total = ref_map.len();
+    let mut matched = 0usize;
+    let mut missing = Vec::new();
+    let mut mismatched = Vec::new();
+    for (k, expected) in &ref_map {
+        match cur_map.get(k) {
+            None => missing.push(k),
+            Some(actual) if actual == expected => matched += 1,
+            Some(actual) => mismatched.push((k, expected, actual)),
+        }
+    }
+    let ref_keys: BTreeSet<&DmKey> = ref_map.keys().collect();
+    let extra: Vec<&DmKey> = cur_map.keys().filter(|k| !ref_keys.contains(k)).collect();
+
+    println!("{label}: {matched}/{total} match");
+    if !missing.is_empty() {
+        eprintln!(
+            "  MISSING ({}): {:?}",
+            missing.len(),
+            &missing[..missing.len().min(10)]
+        );
+    }
+    if !extra.is_empty() {
+        eprintln!(
+            "  EXTRA ({}): {:?}",
+            extra.len(),
+            &extra[..extra.len().min(10)]
+        );
+    }
+    if !mismatched.is_empty() {
+        eprintln!("  MISMATCHED ({}):", mismatched.len());
+        for (k, expected, actual) in mismatched.iter().take(20) {
+            eprintln!("    {k:?}: expected {expected}, got {actual}");
+        }
+    }
+
+    if matched == total && missing.is_empty() && extra.is_empty() && mismatched.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "{label} verification failed: {matched}/{total} match, {} missing, {} extra, {} mismatched",
+            missing.len(),
+            extra.len(),
+            mismatched.len()
+        ))
+    }
+}
+
+fn run_and_verify_phase4b(
+    repo_root: &Path,
+    rewrite_dir: &Path,
+    dm_bin: &Path,
+    write_path_rel: &str,
+    match_filter: Option<&str>,
+) -> Result<(), String> {
+    const GRVK_EXCLUDES: &[&str] = &[
+        "~^aaxfermodes$",
+        "~^dstreadshuffle$",
+        "~^pathops_blend$",
+        "~^pictures$",
+    ];
+    const GRDAWN_EXCLUDES: &[&str] = &[
+        "~^PlusMergesAA$",
+        "~^aaxfermodes$",
+        "~^pictures$",
+    ];
+
+    run_and_verify_sharded_suite(
+        "Phase 4B (grvk)",
+        repo_root,
+        rewrite_dir,
+        dm_bin,
+        "grvk",
+        GRVK_EXCLUDES,
+        6,
+        &format!("{write_path_rel}-p4b-grvk"),
+        &repo_root.join("baselines/phase4-gpu/grvk/dm.json"),
+        match_filter,
+        PHASE4A_GPU_ENV,
+    )?;
+
+    run_and_verify_sharded_suite(
+        "Phase 4B (grdawn_vk)",
+        repo_root,
+        rewrite_dir,
+        dm_bin,
+        "grdawn_vk",
+        GRDAWN_EXCLUDES,
+        6,
+        &format!("{write_path_rel}-p4b-grdawn_vk"),
+        &repo_root.join("baselines/phase4-gpu/grdawn_vk/dm.json"),
+        match_filter,
+        PHASE4A_GPU_ENV,
+    )?;
+
+    let test_shards = if match_filter.is_some() { 1 } else { 4 };
+    println!(
+        "Running (Phase 4B Graphite tests, {test_shards} shard(s)): {} --src tests --nocpu --nogpu --graphite",
+        dm_bin.display()
+    );
+    let mut errors: Vec<String> = Vec::new();
+    std::thread::scope(|s| {
+        let mut handles = Vec::with_capacity(test_shards);
+        for shard_idx in 0..test_shards {
+            let h = s.spawn(move || -> Result<(), String> {
+                let mut dm_flags: Vec<String> = vec![
+                    "--src".to_string(),
+                    "tests".to_string(),
+                    "--nocpu".to_string(),
+                    "--nogpu".to_string(),
+                    "--graphite".to_string(),
+                    "--match".to_string(),
+                    "~PaintParamsKeyTestReduced".to_string(),
+                    "~BigImageTest_Graphite".to_string(),
+                ];
+                if let Some(m) = match_filter {
+                    dm_flags.push(m.to_string());
+                }
+                if test_shards > 1 {
+                    dm_flags.push("--shards".to_string());
+                    dm_flags.push(test_shards.to_string());
+                    dm_flags.push("--shard".to_string());
+                    dm_flags.push(shard_idx.to_string());
+                }
+                let mut cmd = Command::new(dm_bin);
+                cmd.args(&dm_flags).current_dir(rewrite_dir);
+                for (k, v) in PHASE4A_GPU_ENV {
+                    cmd.env(k, v);
+                }
+                let status = cmd
+                    .status()
+                    .map_err(|e| format!("failed to execute {}: {e}", dm_bin.display()))?;
+                if !status.success() {
+                    return Err(format!(
+                        "Phase 4B Graphite tests shard {shard_idx}/{test_shards}: DM exited with status {status}"
+                    ));
+                }
+                Ok(())
+            });
+            handles.push(h);
+        }
+        for h in handles {
+            match h.join() {
+                Ok(Ok(())) => {}
+                Ok(Err(e)) => errors.push(e),
+                Err(_) => errors.push("Phase 4B Graphite test worker panicked".to_string()),
+            }
+        }
+    });
+    if !errors.is_empty() {
+        return Err(errors.join("\n"));
+    }
+    println!("Phase 4B (Graphite tests): passed");
+    Ok(())
+}
+
 fn run() -> Result<(), String> {
     let args = parse_args()?;
     let repo_root = fs::canonicalize(&args.repo_root)
@@ -925,8 +1242,13 @@ fn run() -> Result<(), String> {
     let dm_bin = rewrite_dir.join(&args.dm_bin);
     let baseline_toml = repo_root.join("BASELINE.toml");
 
-    if !args.phase2_only && !args.phase3_only && !args.phase4a_only {
-        let raw_flags = read_toml_str(&baseline_toml, "dm_flags")?;
+    let run_only_sub = args.phase2_only || args.phase3_only || args.phase4a_only || args.phase4b_only;
+
+    if !run_only_sub {
+        let raw_flags = format!(
+            "{} --nographite --match ~^graphite-replay$ ~^graphitestart$",
+            read_toml_str(&baseline_toml, "dm_flags")?
+        );
         let ref_json = args
             .baseline_json
             .unwrap_or_else(|| repo_root.join("skia-baseline/out/dm/dm.json"));
@@ -944,7 +1266,7 @@ fn run() -> Result<(), String> {
         )?;
     }
 
-    if args.phase2 && !args.phase3_only && !args.phase4a_only {
+    if args.phase2 && !args.phase3_only && !args.phase4a_only && !args.phase4b_only {
         let raw_flags = read_toml_str(&baseline_toml, "dm_phase2_flags")?;
         let ref_json = args
             .phase2_baseline_json
@@ -964,7 +1286,7 @@ fn run() -> Result<(), String> {
         )?;
     }
 
-    if args.phase3 && !args.phase4a_only {
+    if args.phase3 && !args.phase4a_only && !args.phase4b_only {
         let ref_tsv = args
             .phase3_baseline_tsv
             .unwrap_or_else(|| repo_root.join("baselines/phase3-sksl/sksl_hashes.tsv"));
@@ -977,8 +1299,18 @@ fn run() -> Result<(), String> {
         )?;
     }
 
-    if args.phase4a {
+    if args.phase4a && !args.phase4b_only {
         run_and_verify_phase4a(
+            &repo_root,
+            &rewrite_dir,
+            &dm_bin,
+            &args.write_path,
+            args.match_filter.as_deref(),
+        )?;
+    }
+
+    if args.phase4b {
+        run_and_verify_phase4b(
             &repo_root,
             &rewrite_dir,
             &dm_bin,

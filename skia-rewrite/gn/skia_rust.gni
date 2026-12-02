@@ -14,4 +14,30 @@
 # will add their per-module `skia_rust_<module>` toggles here while in flight.
 
 declare_args() {
+  # Phase 4B: Graphite Core, Precompile, Graphite Vulkan & Graphite Dawn (10 modules)
+  skia_rust_phase4b = false
+
+  skia_rust_graphite_geom = false
+  skia_rust_graphite_core = false
+  skia_rust_graphite_shaders = false
+  skia_rust_graphite_precompile = false
+  skia_rust_graphite_render = false
+  skia_rust_graphite_tasks = false
+  skia_rust_graphite_device = false
+  skia_rust_graphite_vk_core = false
+  skia_rust_graphite_vk_exec = false
+  skia_rust_graphite_dawn = false
+}
+
+if (skia_rust_phase4b) {
+  skia_rust_graphite_geom = true
+  skia_rust_graphite_core = true
+  skia_rust_graphite_shaders = true
+  skia_rust_graphite_precompile = true
+  skia_rust_graphite_render = true
+  skia_rust_graphite_tasks = true
+  skia_rust_graphite_device = true
+  skia_rust_graphite_vk_core = true
+  skia_rust_graphite_vk_exec = true
+  skia_rust_graphite_dawn = true
 }
