@@ -1402,6 +1402,40 @@ optional("graphite") {
       "src/rust_bridge/GraphiteTasks_rust.cpp",
     ]
   }
+  if (skia_rust_graphite_device) {
+    sources -= [
+      "//src/gpu/graphite/AtlasProvider.cpp",
+      "//src/gpu/graphite/ClipAtlasManager.cpp",
+      "//src/gpu/graphite/ClipStack.cpp",
+      "//src/gpu/graphite/ComputePathAtlas.cpp",
+      "//src/gpu/graphite/Context.cpp",
+      "//src/gpu/graphite/ContextUtils.cpp",
+      "//src/gpu/graphite/Device.cpp",
+      "//src/gpu/graphite/DrawAtlas.cpp",
+      "//src/gpu/graphite/ImageFactories.cpp",
+      "//src/gpu/graphite/Image_Base_Graphite.cpp",
+      "//src/gpu/graphite/Image_Graphite.cpp",
+      "//src/gpu/graphite/Image_YUVA_Graphite.cpp",
+      "//src/gpu/graphite/PathAtlas.cpp",
+      "//src/gpu/graphite/RasterPathAtlas.cpp",
+      "//src/gpu/graphite/RasterPathUtils.cpp",
+      "//src/gpu/graphite/Recorder.cpp",
+      "//src/gpu/graphite/Recording.cpp",
+      "//src/gpu/graphite/SpecialImage_Graphite.cpp",
+      "//src/gpu/graphite/Surface_Graphite.cpp",
+      "//src/gpu/graphite/TextureUtils.cpp",
+      "//src/gpu/graphite/text/GlyphData.cpp",
+      "//src/gpu/graphite/text/TextAtlasManager.cpp",
+      "//src/gpu/graphite/text/TextStrike.cpp",
+    ]
+    sources += [
+      "src/rust_bridge/GraphiteAtlasText_rust.cpp",
+      "src/rust_bridge/GraphiteClipStack_rust.cpp",
+      "src/rust_bridge/GraphiteContextRecorder_rust.cpp",
+      "src/rust_bridge/GraphiteDevice_rust.cpp",
+      "src/rust_bridge/GraphiteSurfaceImage_rust.cpp",
+    ]
+  }
 }
 
 skia_source_set("pathops") {

@@ -4,7 +4,7 @@ A safe Rust rewrite of Google's [Skia](https://skia.org/) 2D graphics library, v
 
 ## Progress
 
-> **Current Step:** **Phase 4B In Progress (`7/11` modules — `P4.23` `skia-rs-graphite-tasks` complete!)** — Ported all `19` Graphite draw pass, task graph, compute dispatch, command buffer, work submission, queue manager & render pass desc files into `#![forbid(unsafe_code)]` Rust (`32/32` Rust tests) with **100% bit-exact parity** (`grvk: 1028/1028`, `grdawn_vk: 1027/1027`, `552/552` Graphite tests, `2656/2656` CPU tests). **`899 / 1,427` files (`63.0%`) complete!**
+> **Current Step:** **Phase 4B In Progress (`8/11` modules — `P4.24` `skia-rs-graphite-device` complete!)** — Ported all `23` Graphite context, recorder, device, clip stack, atlas, text, surface & image files into `#![forbid(unsafe_code)]` Rust (`35/35` Rust tests) with **100% bit-exact parity** (`grvk: 1028/1028`, `grdawn_vk: 1027/1027`, `552/552` Graphite tests, `2656/2656` CPU tests). **`922 / 1,427` files (`64.6%`) complete!**
 >
 > Full dependency graph & module status: **[`PORTING.md`](PORTING.md)** | Performance A/B report: **[`BENCHMARKS.md`](BENCHMARKS.md)**
 
@@ -13,8 +13,8 @@ Phase 1 (CPU Raster 8888):  [####################]  19/19   modules (100.0%) - C
 Phase 2 (Image Codecs):     [####################]   9/9    modules (100.0%) - Complete (tagged phase2-complete)
 Phase 3 (SkSL & Runtime):   [####################]  13/13   modules (100.0%) - Complete (tagged phase3-complete)
 Phase 4A (Ganesh GPU):      [####################]  18/18   modules (100.0%) - Complete (tagged phase4a-complete)
-Phase 4B (Graphite GPU):    [#############-------]   7/11   modules ( 63.6%) - In Progress (P4.23 done)
-Overall Skia Rewrite:       [#############-------] 899/1427 files   ( 63.0%) - Phases completed: 3/6 (+4A)
+Phase 4B (Graphite GPU):    [###############-----]   8/11   modules ( 72.7%) - In Progress (P4.24 done)
+Overall Skia Rewrite:       [#############-------] 922/1427 files   ( 64.6%) - Phases completed: 3/6 (+4A)
 ```
 
 | Phase | Scope | Files Ported | Share of Skia | Status |
@@ -22,7 +22,7 @@ Overall Skia Rewrite:       [#############-------] 899/1427 files   ( 63.0%) - P
 | **Phase 1** | CPU raster backend (`config 8888`) | `314 / 314` (`19/19` modules) | `22.0%` | **Complete** (`DM: 1000/1000`, `phase1-complete`, [`BENCHMARKS.md`](BENCHMARKS.md)) |
 | **Phase 2** | Image codecs (`src/codec/`, `src/encode/`) | `60 / 62` (`9/9` modules; 50 ported + 10 pruned, 2 disabled deferred) | `4.3%` | **Complete** (`7032/7032` image hashes, `phase2-complete`, [`BENCHMARKS.md`](BENCHMARKS.md)) |
 | **Phase 3** | SkSL shader compiler & `SkRuntimeEffect` (`src/sksl/`, `SkRuntime*`) | `122 / 128` (`13/13` modules; 117 ported + 5 `sksllex` pruned, 6 disabled deferred) | `9.0%` | **Complete** (`3792/3792` SkSL hashes, `phase3-complete`, [`BENCHMARKS.md`](BENCHMARKS.md)) |
-| **Phase 4** | GPU backends (`4A` Ganesh Vk+EGL, then `4B` Graphite Vk+Dawn; `src/gpu/`, `src/text/gpu/`) | `403 / 559` (`463` Linux-active, `97` OS/disabled deferred) | `39.2%` | **In Progress (`4A` Complete: `18/18`, `phase4a-complete`; `4B`: `7/11` — `P4.23` done)** |
+| **Phase 4** | GPU backends (`4A` Ganesh Vk+EGL, then `4B` Graphite Vk+Dawn; `src/gpu/`, `src/text/gpu/`) | `426 / 559` (`463` Linux-active, `97` OS/disabled deferred) | `39.2%` | **In Progress (`4A` Complete: `18/18`, `phase4a-complete`; `4B`: `8/11` — `P4.24` done)** |
 | **Phase 5** | PDF, SVG, XML, XPS & `modules/` | `0 / 248` | `17.4%` | Pending |
 | **Phase 6** | Core runtime, SIMD opts & platform ports (`src/ports/`, `src/opts/`, remaining `src/core/` & `src/utils/`, `src/{android,capture,lazy,sfnt}/`) | `0 / 116` | `8.1%` | Pending |
 
