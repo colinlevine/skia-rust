@@ -58,6 +58,7 @@ members = [
     "crates/skia-rs-ganesh-gl-gpu",
     "crates/skia-rs-graphite-geom",
     "crates/skia-rs-graphite-core",
+    "crates/skia-rs-graphite-shaders",
     "crates/skia-rs-ffi",
 ]
 

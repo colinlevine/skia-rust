@@ -1301,6 +1301,29 @@ optional("graphite") {
       "src/rust_bridge/GraphiteSharedContext_rust.cpp",
     ]
   }
+  if (skia_rust_graphite_shaders) {
+    sources -= [
+      "//src/gpu/graphite/ComputePipeline.cpp",
+      "//src/gpu/graphite/GraphicsPipeline.cpp",
+      "//src/gpu/graphite/KeyContext.cpp",
+      "//src/gpu/graphite/KeyHelpers.cpp",
+      "//src/gpu/graphite/PaintParams.cpp",
+      "//src/gpu/graphite/PaintParamsKey.cpp",
+      "//src/gpu/graphite/PipelineManager.cpp",
+      "//src/gpu/graphite/RuntimeEffectDictionary.cpp",
+      "//src/gpu/graphite/SerializationUtils.cpp",
+      "//src/gpu/graphite/ShaderCodeDictionary.cpp",
+      "//src/gpu/graphite/ShaderInfo.cpp",
+      "//src/sksl/SkSLGraphiteModules.cpp",
+    ]
+    sources += [
+      "src/rust_bridge/GraphiteKeyHelpers_rust.cpp",
+      "src/rust_bridge/GraphitePaintKey_rust.cpp",
+      "src/rust_bridge/GraphitePipelines_rust.cpp",
+      "src/rust_bridge/GraphiteShaderDict_rust.cpp",
+      "src/rust_bridge/SkSLGraphiteModules_rust.cpp",
+    ]
+  }
 }
 
 skia_source_set("pathops") {

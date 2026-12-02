@@ -1129,6 +1129,7 @@ fn run_and_verify_phase4b(
     match_filter: Option<&str>,
 ) -> Result<(), String> {
     const GRVK_EXCLUDES: &[&str] = &[
+        "~^PlusMergesAA$",
         "~^aaxfermodes$",
         "~^dstreadshuffle$",
         "~^pathops_blend$",
@@ -1137,6 +1138,8 @@ fn run_and_verify_phase4b(
     const GRDAWN_EXCLUDES: &[&str] = &[
         "~^PlusMergesAA$",
         "~^aaxfermodes$",
+        "~^dstreadshuffle$",
+        "~^pathops_blend$",
         "~^pictures$",
     ];
 

@@ -65,3 +65,4 @@ skia-rs-ganesh-vk-gpu = { path = "../skia-rs-ganesh-vk-gpu" }
 skia-rs-ganesh-gl-gpu = { path = "../skia-rs-ganesh-gl-gpu" }
 skia-rs-graphite-geom = { path = "../skia-rs-graphite-geom" }
 skia-rs-graphite-core = { path = "../skia-rs-graphite-core" }
+skia-rs-graphite-shaders = { path = "../skia-rs-graphite-shaders" }

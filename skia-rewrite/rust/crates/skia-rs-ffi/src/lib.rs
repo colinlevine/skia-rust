@@ -38,6 +38,7 @@ pub mod gpu_text;
 pub mod gpu_vk_shared;
 pub mod graphite_geom;
 pub mod graphite_core;
+pub mod graphite_shaders;
 pub mod image;
 pub mod imagefilters;
 pub mod math;
