@@ -1373,6 +1373,35 @@ optional("graphite") {
       ]
     }
   }
+  if (skia_rust_graphite_tasks) {
+    sources -= [
+      "//src/gpu/graphite/CommandBuffer.cpp",
+      "//src/gpu/graphite/GpuWorkSubmission.cpp",
+      "//src/gpu/graphite/QueueManager.cpp",
+      "//src/gpu/graphite/RenderPassDesc.cpp",
+      "//src/gpu/graphite/compute/ComputeStep.cpp",
+      "//src/gpu/graphite/compute/DispatchGroup.cpp",
+      "//src/gpu/graphite/draw/DrawContext.cpp",
+      "//src/gpu/graphite/draw/DrawList.cpp",
+      "//src/gpu/graphite/draw/DrawListLayer.cpp",
+      "//src/gpu/graphite/draw/DrawPass.cpp",
+      "//src/gpu/graphite/draw/DrawWriter.cpp",
+      "//src/gpu/graphite/task/ClearBuffersTask.cpp",
+      "//src/gpu/graphite/task/ComputeTask.cpp",
+      "//src/gpu/graphite/task/CopyTask.cpp",
+      "//src/gpu/graphite/task/DrawTask.cpp",
+      "//src/gpu/graphite/task/RenderPassTask.cpp",
+      "//src/gpu/graphite/task/SynchronizeToCpuTask.cpp",
+      "//src/gpu/graphite/task/TaskList.cpp",
+      "//src/gpu/graphite/task/UploadTask.cpp",
+    ]
+    sources += [
+      "src/rust_bridge/GraphiteCommandQueue_rust.cpp",
+      "src/rust_bridge/GraphiteCompute_rust.cpp",
+      "src/rust_bridge/GraphiteDrawPass_rust.cpp",
+      "src/rust_bridge/GraphiteTasks_rust.cpp",
+    ]
+  }
 }
 
 skia_source_set("pathops") {

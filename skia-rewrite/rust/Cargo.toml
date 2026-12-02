@@ -61,6 +61,7 @@ members = [
     "crates/skia-rs-graphite-shaders",
     "crates/skia-rs-graphite-render",
     "crates/skia-rs-graphite-precompile",
+    "crates/skia-rs-graphite-tasks",
     "crates/skia-rs-ffi",
 ]
 

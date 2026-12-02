@@ -1,0 +1,11 @@
+[package]
+name = "skia-rs-graphite-tasks"
+version = "0.1.0"
+edition = "2021"
+license = "BSD-3-Clause"
+description = "Safe Rust port of Skia Graphite CommandBuffer, QueueManager, RenderPassDesc, Compute, DrawPass/DrawList/DrawWriter, and Task graph"
+
+[dependencies]
+skia-rs-bitmap = { path = "../skia-rs-bitmap" }
+skia-rs-geometry = { path = "../skia-rs-geometry" }
+skia-rs-gpu-shared = { path = "../skia-rs-gpu-shared" }

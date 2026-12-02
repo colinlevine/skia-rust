@@ -41,6 +41,7 @@ pub mod graphite_core;
 pub mod graphite_shaders;
 pub mod graphite_render;
 pub mod graphite_precompile;
+pub mod graphite_tasks;
 pub mod image;
 pub mod imagefilters;
 pub mod math;
