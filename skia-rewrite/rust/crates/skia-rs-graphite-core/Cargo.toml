@@ -1,0 +1,11 @@
+[package]
+name = "skia-rs-graphite-core"
+version = "0.1.0"
+edition = "2021"
+license = "BSD-3-Clause"
+
+[dependencies]
+skia-rs-math = { path = "../skia-rs-math" }
+skia-rs-geometry = { path = "../skia-rs-geometry" }
+skia-rs-color = { path = "../skia-rs-color" }
+skia-rs-gpu-shared = { path = "../skia-rs-gpu-shared" }

@@ -1272,6 +1272,35 @@ optional("graphite") {
       "src/rust_bridge/GraphiteLayout_rust.cpp",
     ]
   }
+  if (skia_rust_graphite_core) {
+    sources -= [
+      "//src/gpu/graphite/BackendSemaphore.cpp",
+      "//src/gpu/graphite/BackendTexture.cpp",
+      "//src/gpu/graphite/Caps.cpp",
+      "//src/gpu/graphite/GlobalCache.cpp",
+      "//src/gpu/graphite/GraphiteResourceKey.cpp",
+      "//src/gpu/graphite/ProxyCache.cpp",
+      "//src/gpu/graphite/Resource.cpp",
+      "//src/gpu/graphite/ResourceCache.cpp",
+      "//src/gpu/graphite/ResourceProvider.cpp",
+      "//src/gpu/graphite/Sampler.cpp",
+      "//src/gpu/graphite/ScratchResourceManager.cpp",
+      "//src/gpu/graphite/SharedContext.cpp",
+      "//src/gpu/graphite/Texture.cpp",
+      "//src/gpu/graphite/TextureFormat.cpp",
+      "//src/gpu/graphite/TextureFormatXferFn.cpp",
+      "//src/gpu/graphite/TextureInfo.cpp",
+      "//src/gpu/graphite/TextureProxy.cpp",
+      "//src/gpu/graphite/ThreadSafeResourceProvider.cpp",
+      "//src/gpu/graphite/YUVABackendTextures.cpp",
+    ]
+    sources += [
+      "src/rust_bridge/GraphiteCapsFormats_rust.cpp",
+      "src/rust_bridge/GraphiteResourceTypes_rust.cpp",
+      "src/rust_bridge/GraphiteResourceCache_rust.cpp",
+      "src/rust_bridge/GraphiteSharedContext_rust.cpp",
+    ]
+  }
 }
 
 skia_source_set("pathops") {
