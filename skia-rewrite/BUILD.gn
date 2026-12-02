@@ -1252,6 +1252,26 @@ optional("graphite") {
   if (is_debug) {
     public_defines += [ "SK_PIPELINE_LIFETIME_LOGGING" ]
   }
+  if (skia_rust_graphite_geom) {
+    sources -= [
+      "//src/gpu/graphite/buffer/Buffer.cpp",
+      "//src/gpu/graphite/buffer/BufferManager.cpp",
+      "//src/gpu/graphite/buffer/ClientMappedBufferManager.cpp",
+      "//src/gpu/graphite/buffer/UploadBufferManager.cpp",
+      "//src/gpu/graphite/geom/AnalyticBlurMask.cpp",
+      "//src/gpu/graphite/geom/AnalyticRRectBlurMask.cpp",
+      "//src/gpu/graphite/geom/IntersectionTree.cpp",
+      "//src/gpu/graphite/geom/Shape.cpp",
+      "//src/gpu/graphite/geom/Transform.cpp",
+      "//src/gpu/graphite/layout/StorageContext.cpp",
+      "//src/gpu/graphite/layout/UniformManager.cpp",
+    ]
+    sources += [
+      "src/rust_bridge/GraphiteBuffer_rust.cpp",
+      "src/rust_bridge/GraphiteGeom_rust.cpp",
+      "src/rust_bridge/GraphiteLayout_rust.cpp",
+    ]
+  }
 }
 
 skia_source_set("pathops") {

@@ -36,6 +36,7 @@ pub mod geometry_curves;
 pub mod gpu_shared;
 pub mod gpu_text;
 pub mod gpu_vk_shared;
+pub mod graphite_geom;
 pub mod image;
 pub mod imagefilters;
 pub mod math;
