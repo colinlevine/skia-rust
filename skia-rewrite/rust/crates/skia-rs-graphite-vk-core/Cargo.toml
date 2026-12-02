@@ -1,0 +1,11 @@
+[package]
+name = "skia-rs-graphite-vk-core"
+version = "0.1.0"
+edition = "2021"
+license = "BSD-3-Clause"
+description = "Safe Rust implementation of Skia Graphite Vulkan core (caps, renderpass, resources, utils, YCbCr, texture info)"
+
+[dependencies]
+skia-rs-gpu-shared = { path = "../skia-rs-gpu-shared" }
+skia-rs-gpu-vk-shared = { path = "../skia-rs-gpu-vk-shared" }
+skia-rs-graphite-core = { path = "../skia-rs-graphite-core" }

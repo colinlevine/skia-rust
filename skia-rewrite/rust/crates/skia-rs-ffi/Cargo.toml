@@ -70,3 +70,4 @@ skia-rs-graphite-render = { path = "../skia-rs-graphite-render" }
 skia-rs-graphite-precompile = { path = "../skia-rs-graphite-precompile" }
 skia-rs-graphite-tasks = { path = "../skia-rs-graphite-tasks" }
 skia-rs-graphite-device = { path = "../skia-rs-graphite-device" }
+skia-rs-graphite-vk-core = { path = "../skia-rs-graphite-vk-core" }

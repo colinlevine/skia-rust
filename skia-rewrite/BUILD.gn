@@ -1436,6 +1436,28 @@ optional("graphite") {
       "src/rust_bridge/GraphiteSurfaceImage_rust.cpp",
     ]
   }
+  if (skia_use_vulkan && skia_rust_graphite_vk_core) {
+    sources -= [
+      "//src/gpu/graphite/vk/VulkanBackendSemaphore.cpp",
+      "//src/gpu/graphite/vk/VulkanBackendTexture.cpp",
+      "//src/gpu/graphite/vk/VulkanBuffer.cpp",
+      "//src/gpu/graphite/vk/VulkanCaps.cpp",
+      "//src/gpu/graphite/vk/VulkanFramebuffer.cpp",
+      "//src/gpu/graphite/vk/VulkanGraphiteUtils.cpp",
+      "//src/gpu/graphite/vk/VulkanImageView.cpp",
+      "//src/gpu/graphite/vk/VulkanRenderPass.cpp",
+      "//src/gpu/graphite/vk/VulkanSampler.cpp",
+      "//src/gpu/graphite/vk/VulkanSharedContext.cpp",
+      "//src/gpu/graphite/vk/VulkanTexture.cpp",
+      "//src/gpu/graphite/vk/VulkanTextureInfo.cpp",
+      "//src/gpu/graphite/vk/VulkanYcbcrConversion.cpp",
+    ]
+    sources += [
+      "src/rust_bridge/GraphiteVkCaps_rust.cpp",
+      "src/rust_bridge/GraphiteVkRenderPass_rust.cpp",
+      "src/rust_bridge/GraphiteVkResources_rust.cpp",
+    ]
+  }
 }
 
 skia_source_set("pathops") {
