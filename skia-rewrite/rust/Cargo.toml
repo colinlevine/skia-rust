@@ -59,6 +59,7 @@ members = [
     "crates/skia-rs-graphite-geom",
     "crates/skia-rs-graphite-core",
     "crates/skia-rs-graphite-shaders",
+    "crates/skia-rs-graphite-render",
     "crates/skia-rs-ffi",
 ]
 
