@@ -1458,6 +1458,31 @@ optional("graphite") {
       "src/rust_bridge/GraphiteVkResources_rust.cpp",
     ]
   }
+  if (skia_use_dawn && skia_rust_graphite_dawn) {
+    sources -= [
+      "//src/gpu/graphite/dawn/DawnAsyncWait.cpp",
+      "//src/gpu/graphite/dawn/DawnBackendTexture.cpp",
+      "//src/gpu/graphite/dawn/DawnBuffer.cpp",
+      "//src/gpu/graphite/dawn/DawnCaps.cpp",
+      "//src/gpu/graphite/dawn/DawnCommandBuffer.cpp",
+      "//src/gpu/graphite/dawn/DawnComputePipeline.cpp",
+      "//src/gpu/graphite/dawn/DawnErrorChecker.cpp",
+      "//src/gpu/graphite/dawn/DawnGraphicsPipeline.cpp",
+      "//src/gpu/graphite/dawn/DawnGraphiteUtils.cpp",
+      "//src/gpu/graphite/dawn/DawnQueueManager.cpp",
+      "//src/gpu/graphite/dawn/DawnResourceProvider.cpp",
+      "//src/gpu/graphite/dawn/DawnSampler.cpp",
+      "//src/gpu/graphite/dawn/DawnSharedContext.cpp",
+      "//src/gpu/graphite/dawn/DawnTexture.cpp",
+      "//src/gpu/graphite/dawn/DawnTextureInfo.cpp",
+    ]
+    sources += [
+      "src/rust_bridge/GraphiteDawnCaps_rust.cpp",
+      "src/rust_bridge/GraphiteDawnCommandQueue_rust.cpp",
+      "src/rust_bridge/GraphiteDawnPipelines_rust.cpp",
+      "src/rust_bridge/GraphiteDawnResources_rust.cpp",
+    ]
+  }
 }
 
 skia_source_set("pathops") {

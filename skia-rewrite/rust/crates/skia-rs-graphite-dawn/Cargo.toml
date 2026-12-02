@@ -1,0 +1,10 @@
+[package]
+name = "skia-rs-graphite-dawn"
+version = "0.1.0"
+edition = "2021"
+license = "BSD-3-Clause"
+description = "Safe Rust implementation of Skia Graphite Dawn backend (caps, formats, resources, pipelines, command buffer, queue)"
+
+[dependencies]
+skia-rs-gpu-shared = { path = "../skia-rs-gpu-shared" }
+skia-rs-graphite-core = { path = "../skia-rs-graphite-core" }

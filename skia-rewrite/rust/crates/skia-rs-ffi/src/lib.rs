@@ -42,6 +42,7 @@ pub mod graphite_shaders;
 pub mod graphite_render;
 pub mod graphite_precompile;
 pub mod graphite_tasks;
+pub mod graphite_dawn;
 pub mod graphite_device;
 pub mod graphite_vk_core;
 pub mod image;
