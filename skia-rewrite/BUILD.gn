@@ -1458,6 +1458,27 @@ optional("graphite") {
       "src/rust_bridge/GraphiteVkResources_rust.cpp",
     ]
   }
+  if (skia_use_vulkan && skia_rust_graphite_vk_exec) {
+    sources -= [
+      "//src/gpu/graphite/vk/VulkanCommandBuffer.cpp",
+      "//src/gpu/graphite/vk/VulkanComputePipeline.cpp",
+      "//src/gpu/graphite/vk/VulkanDescriptorPool.cpp",
+      "//src/gpu/graphite/vk/VulkanDescriptorSet.cpp",
+      "//src/gpu/graphite/vk/VulkanGraphicsPipeline.cpp",
+      "//src/gpu/graphite/vk/VulkanQueueManager.cpp",
+      "//src/gpu/graphite/vk/VulkanResourceProvider.cpp",
+      "//src/gpu/graphite/vk/VulkanSpirvTransforms.cpp",
+    ]
+    if (skia_enable_precompile) {
+      sources -= [ "//src/gpu/graphite/vk/precompile/VulkanPrecompileShader.cpp" ]
+    }
+    sources += [
+      "src/rust_bridge/GraphiteVkCmdBuf_rust.cpp",
+      "src/rust_bridge/GraphiteVkPipelines_rust.cpp",
+      "src/rust_bridge/GraphiteVkQueueProvider_rust.cpp",
+      "src/rust_bridge/GraphiteVkSpirv_rust.cpp",
+    ]
+  }
   if (skia_use_dawn && skia_rust_graphite_dawn) {
     sources -= [
       "//src/gpu/graphite/dawn/DawnAsyncWait.cpp",

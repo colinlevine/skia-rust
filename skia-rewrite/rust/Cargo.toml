@@ -64,6 +64,7 @@ members = [
     "crates/skia-rs-graphite-tasks",
     "crates/skia-rs-graphite-device",
     "crates/skia-rs-graphite-vk-core",
+    "crates/skia-rs-graphite-vk-exec",
     "crates/skia-rs-graphite-dawn",
     "crates/skia-rs-ffi",
 ]

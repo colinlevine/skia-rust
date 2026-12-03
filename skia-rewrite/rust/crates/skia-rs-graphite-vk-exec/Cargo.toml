@@ -1,0 +1,9 @@
+[package]
+name = "skia-rs-graphite-vk-exec"
+version = "0.1.0"
+edition = "2021"
+license = "BSD-3-Clause"
+description = "Safe Rust implementation of Skia Graphite Vulkan execution (SPIR-V transforms, pipelines, descriptor pools/sets, command buffer, resource provider, queue manager, precompile shader)"
+
+[dependencies]
+skia-rs-gpu-shared = { path = "../skia-rs-gpu-shared" }
