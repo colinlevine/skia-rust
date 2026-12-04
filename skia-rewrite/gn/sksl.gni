@@ -149,7 +149,6 @@ skia_sksl_core_module_sources = [
 #  //src/sksl:sksl_graphite_modules_srcs
 #  //src/sksl:sksl_graphite_modules_hdrs
 skia_sksl_graphite_modules_sources = [
-  "$_src/sksl/SkSLGraphiteModules.cpp",
   "$_src/sksl/SkSLGraphiteModules.h",
 ]
 
