@@ -81,3 +81,4 @@ pub mod sksg;
 pub mod shaper;
 pub mod pdf_core;
 pub mod skottie_core;
+pub mod paragraph_core;

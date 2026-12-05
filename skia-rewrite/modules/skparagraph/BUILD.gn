@@ -1,6 +1,7 @@
 # Copyright 2019 Google LLC
 
 import("../../gn/skia.gni")
+import("../../gn/skia_rust.gni")
 import("../skshaper/skshaper.gni")
 import("../skunicode/skunicode.gni")
 import("skparagraph.gni")
@@ -27,6 +28,19 @@ if (skia_enable_skparagraph && skia_enable_skshaper && skia_enable_skunicode &&
     public_configs = [ ":public_config" ]
     public = skparagraph_core_public
     sources = skparagraph_core_sources
+    if (skia_rust_paragraph_core) {
+      sources -= [
+        "//modules/skparagraph/src/FontArguments.cpp",
+        "//modules/skparagraph/src/FontCollection.cpp",
+        "//modules/skparagraph/src/OneLineShaper.cpp",
+        "//modules/skparagraph/src/ParagraphCache.cpp",
+        "//modules/skparagraph/src/ParagraphStyle.cpp",
+        "//modules/skparagraph/src/TextShadow.cpp",
+        "//modules/skparagraph/src/TextStyle.cpp",
+        "//modules/skparagraph/src/TypefaceFontProvider.cpp",
+      ]
+      sources += [ "../../src/rust_bridge/skparagraph_core_rust.cpp" ]
+    }
     public_deps = [
       "../..:skia",
       "../skunicode",
@@ -44,6 +58,10 @@ if (skia_enable_skparagraph && skia_enable_skshaper && skia_enable_skunicode &&
       public_configs = [ ":utils_config" ]
       configs = [ "../../:skia_private" ]
       sources = skparagraph_utils
+      if (skia_rust_paragraph_core) {
+        sources -= [ "//modules/skparagraph/utils/TestFontCollection.cpp" ]
+        sources += [ "../../src/rust_bridge/skparagraph_utils_rust.cpp" ]
+      }
       deps = [
         "../..:skia",
         "../skshaper",

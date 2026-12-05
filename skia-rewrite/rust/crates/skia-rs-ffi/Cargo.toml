@@ -83,3 +83,4 @@ skia-rs-sksg = { path = "../skia-rs-sksg" }
 skia-rs-shaper = { path = "../skia-rs-shaper" }
 skia-rs-pdf-core = { path = "../skia-rs-pdf-core" }
 skia-rs-skottie-core = { path = "../skia-rs-skottie-core" }
+skia-rs-paragraph-core = { path = "../skia-rs-paragraph-core" }
