@@ -1,0 +1,8 @@
+[package]
+name = "skia-rs-skcms"
+version = "0.1.0"
+edition = "2021"
+license = "BSD-3-Clause"
+description = "Safe Rust implementation of Skia skcms (ICC profile parsing, transfer functions, 3x3/3x4 matrices, and color/pixel-format transforms)"
+
+[dependencies]

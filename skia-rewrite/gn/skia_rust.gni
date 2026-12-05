@@ -16,7 +16,7 @@
 # Set to true as each module is ported and verified; removed at Phase 5 cleanup.
 
 declare_args() {
-  skia_rust_skcms = false
+  skia_rust_skcms = true
   skia_rust_bentleyottmann = true
   skia_rust_xml_json = false
   skia_rust_resources = false

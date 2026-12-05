@@ -3,6 +3,7 @@
 # Use of this source code is governed by a BSD-style license that can be
 # found in the LICENSE file.
 
+import("../../gn/skia_rust.gni")
 import("skcms.gni")
 
 # Use for CPU-specific skcms transform code that needs particular compiler flags.
@@ -81,20 +82,25 @@ arch("skcms_TransformSkx") {
 }
 
 static_library("skcms") {
-  cflags = []
-  if (!is_win || is_clang) {
-    cflags += [ "-std=c11" ]
-  }
-  if (target_cpu != "x64" || target_os == "android") {
-    defines = [
-      "SKCMS_DISABLE_HSW",
-      "SKCMS_DISABLE_SKX",
+  public = skcms_public_headers
+  if (skia_rust_skcms) {
+    sources = [ "../../src/rust_bridge/skcms_rust.cpp" ]
+    deps = [ "//:skia_rs_ffi" ]
+  } else {
+    cflags = []
+    if (!is_win || is_clang) {
+      cflags += [ "-std=c11" ]
+    }
+    if (target_cpu != "x64" || target_os == "android") {
+      defines = [
+        "SKCMS_DISABLE_HSW",
+        "SKCMS_DISABLE_SKX",
+      ]
+    }
+    sources = skcms_public + skcms_TransformBaseline
+    deps = [
+      ":skcms_TransformHsw",
+      ":skcms_TransformSkx",
     ]
   }
-  public = skcms_public_headers
-  sources = skcms_public + skcms_TransformBaseline
-  deps = [
-    ":skcms_TransformHsw",
-    ":skcms_TransformSkx",
-  ]
 }

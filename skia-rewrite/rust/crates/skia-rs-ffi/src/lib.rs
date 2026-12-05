@@ -72,3 +72,4 @@ pub mod sksl_transform;
 pub mod sksl_wgsl;
 pub mod text;
 pub mod bentleyottmann;
+pub mod skcms;
