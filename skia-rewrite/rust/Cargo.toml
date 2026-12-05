@@ -70,6 +70,7 @@ members = [
     "crates/skia-rs-skcms",
     "crates/skia-rs-xml-json",
     "crates/skia-rs-resources",
+    "crates/skia-rs-unicode",
     "crates/skia-rs-ffi",
 ]
 

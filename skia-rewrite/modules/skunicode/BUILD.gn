@@ -4,6 +4,7 @@
 # found in the LICENSE file.
 
 import("../../gn/skia.gni")
+import("../../gn/skia_rust.gni")
 import("../../third_party/icu/icu.gni")
 import("skunicode.gni")
 
@@ -51,7 +52,15 @@ if (skia_use_icu || skia_use_client_icu || skia_use_libgrapheme ||
       "../../:skia_private",
       "../../third_party/icu/config:no_cxx",
     ]
-    sources = skia_unicode_sources
+    if (skia_rust_unicode) {
+      sources = [
+        "src/SkUnicode_hardcoded.h",
+        "../../src/rust_bridge/skunicode_core_rust.cpp",
+      ]
+      deps += [ "//:skia_rs_ffi" ]
+    } else {
+      sources = skia_unicode_sources
+    }
   }
 
   if (skia_use_icu) {
@@ -74,18 +83,31 @@ if (skia_use_icu || skia_use_client_icu || skia_use_libgrapheme ||
         defines += [ "U_DISABLE_RENAMING=1" ]
       }
 
-      sources = skia_unicode_icu_bidi_sources
-      sources += skia_unicode_bidi_full_sources
-      sources += skia_unicode_icu_sources
-
-      # only available for Android at the moment
-      if (skia_use_runtime_icu && (is_android || is_linux)) {
-        sources += skia_unicode_runtime_icu_sources
-        defines += [ "SK_UNICODE_RUNTIME_ICU_AVAILABLE" ]
-        deps += [ "//third_party/icu:headers" ]
+      if (skia_rust_unicode && !(skia_use_runtime_icu && (is_android || is_linux))) {
+        sources = [
+          "src/SkBidiFactory_icu_full.h",
+          "src/SkUnicode_icu_bidi.h",
+          "src/SkUnicode_icupriv.h",
+          "../../src/rust_bridge/skunicode_icu_rust.cpp",
+        ]
+        deps += [
+          "//:skia_rs_ffi",
+          "//third_party/icu",
+        ]
       } else {
-        sources += skia_unicode_builtin_icu_sources
-        deps += [ "//third_party/icu" ]
+        sources = skia_unicode_icu_bidi_sources
+        sources += skia_unicode_bidi_full_sources
+        sources += skia_unicode_icu_sources
+
+        # only available for Android at the moment
+        if (skia_use_runtime_icu && (is_android || is_linux)) {
+          sources += skia_unicode_runtime_icu_sources
+          defines += [ "SK_UNICODE_RUNTIME_ICU_AVAILABLE" ]
+          deps += [ "//third_party/icu:headers" ]
+        } else {
+          sources += skia_unicode_builtin_icu_sources
+          deps += [ "//third_party/icu" ]
+        }
       }
     }
   }
