@@ -2,7 +2,7 @@
 
 > Back to master plan: **[`PORTING.md`](../PORTING.md)** | Performance A/B report: **[`BENCHMARKS.md`](../BENCHMARKS.md)**
 >
-> **Status:** In Progress (`14/19` checkpoints — `P5.0` + `13/18` modules ported [`P5.1`–`P5.10`, `P5.13`–`P5.14`, `P5.16`]; single milestone `phase5-pre-cleanup` → `phase5-complete`).
+> **Status:** In Progress (`15/19` checkpoints — `P5.0` + `14/18` modules ported [`P5.1`–`P5.10`, `P5.13`–`P5.14`, `P5.16`–`P5.17`]; single milestone `phase5-pre-cleanup` → `phase5-complete`).
 
 ---
 
@@ -114,7 +114,7 @@ flowchart TD
 | # | Module / Crate | GN Flag | Key Skia Files Covered (78 active files, 17,403 lines) | Depends On | Parallel Group | Status |
 |---|---|---|---|---|---|---|
 | P5.16 | `skia-rs-skottie-core` | `skia_rust_skottie_core` | **22 files (`5,614` lines, 100% pure Rust):** `modules/skottie/src/` (`BlendModes`, `Camera`, `Composition`, `Layer`, `Path`, `Skottie`, `SkottieJson`, `SkottieProperty`, `SkottieTool`, `SlotManager`, `Transform`) + all `7` `src/animator/*.cpp` (`Animator`, `KeyframeAnimator`, `Scalar/Shape/Text/Vec2/VectorKeyframeAnimator`) + all `4` `utils/*.cpp` (`PreshapeTool`, `SkottieUtils`, `TextEditor`, `TextPreshape`) | P5.3, P5.4, P5.13 | Wave H (2-way w/ P5.12) | **Done** (`lottie: 187/187`, `DM: 1000/1000`, `2656/2656` CPU tests incl. all `24` Skottie tests, `skottie_tool` linked, `28/28` Rust tests) |
-| P5.17 | `skia-rs-skottie-layers` | `skia_rust_skottie_layers` | **25 files (`5,944` lines, 100% pure Rust):** all `6` `src/layers/*.cpp` (`AudioLayer`, `FootageLayer`, `NullLayer`, `PrecompLayer`, `SolidLayer`, `TextLayer`) + all `12` `src/layers/shapelayer/*.cpp` (`Ellipse`, `FillStroke`, `Gradient`, `MergePaths`, `OffsetPaths`, `Polystar`, `PuckerBloat`, `Rectangle`, `Repeater`, `RoundCorners`, `ShapeLayer`, `TrimPaths`) + all `7` `src/text/*.cpp` (`Font`, `RangeSelector`, `TextAdapter`, `TextAnimator`, `TextShaper`, `TextValue`, `Unicode`) | P5.16, P5.6, P5.7 | Wave I (2-way) | **Pending** |
+| P5.17 | `skia-rs-skottie-layers` | `skia_rust_skottie_layers` | **25 files (`5,944` lines, 100% pure Rust):** all `6` `src/layers/*.cpp` (`AudioLayer`, `FootageLayer`, `NullLayer`, `PrecompLayer`, `SolidLayer`, `TextLayer`) + all `12` `src/layers/shapelayer/*.cpp` (`Ellipse`, `FillStroke`, `Gradient`, `MergePaths`, `OffsetPaths`, `Polystar`, `PuckerBloat`, `Rectangle`, `Repeater`, `RoundCorners`, `ShapeLayer`, `TrimPaths`) + all `7` `src/text/*.cpp` (`Font`, `RangeSelector`, `TextAdapter`, `TextAnimator`, `TextShaper`, `TextValue`, `Unicode`) | P5.16, P5.6, P5.7 | Wave I (2-way) | **Done** (`P5: 2159/2159 [lottie 187/187, svg-dom 14/14, pdf 979/979, svg-write 979/979]`, `DM: 1000/1000`, `2656/2656` CPU tests incl. `Skottie*`, `skottie_tool` linked, `23/23` Rust tests) |
 | P5.18 | `skia-rs-skottie-effects` | `skia_rust_skottie_effects` | **31 files (`5,845` lines, 100% pure Rust):** `modules/skottie/src/effects/`: `Effects.cpp` + all `30` Lottie effect implementations (`BlackAndWhite`, `BrightnessContrast`, `Bulge`, `CCToner`, `ColorOverlayStyles`, `CornerPin`, `DirectionalBlur`, `DisplacementMap`, `DropShadow`, `Fill`, `FractalNoise`, `GaussianBlur`, `GlowStyles`, `Gradient`, `HueSaturation`, `Invert`, `Levels`, `LinearWipe`, `MotionTile`, `RadialWipe`, `ShadowStyles`, `Sharpen`, `ShiftChannels`, `SkSL`, `Sphere`, `Threshold`, `Tint`, `Transform`, `Tritone`, `VenetianBlinds`) | P5.16 | Wave I (2-way) | **Pending** |
 
 ---

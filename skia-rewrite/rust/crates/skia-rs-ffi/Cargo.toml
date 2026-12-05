@@ -86,3 +86,4 @@ skia-rs-skottie-core = { path = "../skia-rs-skottie-core" }
 skia-rs-paragraph-core = { path = "../skia-rs-paragraph-core" }
 skia-rs-pdf-device = { path = "../skia-rs-pdf-device" }
 skia-rs-svg-dom = { path = "../skia-rs-svg-dom" }
+skia-rs-skottie-layers = { path = "../skia-rs-skottie-layers" }

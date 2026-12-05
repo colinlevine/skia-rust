@@ -43,6 +43,36 @@ if (skia_enable_skottie) {
       ]
       sources += [ "../../src/rust_bridge/skottie_core_rust.cpp" ]
     }
+    if (skia_rust_skottie_layers) {
+      sources -= [
+        "//modules/skottie/src/layers/AudioLayer.cpp",
+        "//modules/skottie/src/layers/FootageLayer.cpp",
+        "//modules/skottie/src/layers/NullLayer.cpp",
+        "//modules/skottie/src/layers/PrecompLayer.cpp",
+        "//modules/skottie/src/layers/SolidLayer.cpp",
+        "//modules/skottie/src/layers/TextLayer.cpp",
+        "//modules/skottie/src/layers/shapelayer/Ellipse.cpp",
+        "//modules/skottie/src/layers/shapelayer/FillStroke.cpp",
+        "//modules/skottie/src/layers/shapelayer/Gradient.cpp",
+        "//modules/skottie/src/layers/shapelayer/MergePaths.cpp",
+        "//modules/skottie/src/layers/shapelayer/OffsetPaths.cpp",
+        "//modules/skottie/src/layers/shapelayer/Polystar.cpp",
+        "//modules/skottie/src/layers/shapelayer/PuckerBloat.cpp",
+        "//modules/skottie/src/layers/shapelayer/Rectangle.cpp",
+        "//modules/skottie/src/layers/shapelayer/Repeater.cpp",
+        "//modules/skottie/src/layers/shapelayer/RoundCorners.cpp",
+        "//modules/skottie/src/layers/shapelayer/ShapeLayer.cpp",
+        "//modules/skottie/src/layers/shapelayer/TrimPaths.cpp",
+        "//modules/skottie/src/text/Font.cpp",
+        "//modules/skottie/src/text/RangeSelector.cpp",
+        "//modules/skottie/src/text/TextAdapter.cpp",
+        "//modules/skottie/src/text/TextAnimator.cpp",
+        "//modules/skottie/src/text/TextShaper.cpp",
+        "//modules/skottie/src/text/TextValue.cpp",
+        "//modules/skottie/src/text/Unicode.cpp",
+      ]
+      sources += [ "../../src/rust_bridge/skottie_layers_rust.cpp" ]
+    }
     configs = [ "../../:skia_private" ]
     deps = [
       "../..:pathops",
