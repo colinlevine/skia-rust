@@ -76,3 +76,4 @@ pub mod skcms;
 pub mod xml_json;
 pub mod resources;
 pub mod unicode;
+pub mod svg_writer;

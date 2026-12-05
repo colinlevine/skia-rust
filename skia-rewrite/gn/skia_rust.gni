@@ -20,7 +20,7 @@ declare_args() {
   skia_rust_bentleyottmann = true
   skia_rust_xml_json = true
   skia_rust_resources = true
-  skia_rust_svg_writer = false
+  skia_rust_svg_writer = true
   skia_rust_unicode = true
   skia_rust_shaper = false
   skia_rust_pdf_core = false

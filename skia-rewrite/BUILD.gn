@@ -2103,7 +2103,14 @@ optional("xml") {
     sources = skia_xml_sources
   }
   sources += [ "src/rust_bridge/SkXmp_rust.cpp" ]
-  sources += skia_svg_writer_sources
+  if (skia_rust_svg_writer) {
+    sources += [
+      "src/rust_bridge/svg_writer_rust.cpp",
+      "src/svg/SkSVGDevice.h",
+    ]
+  } else {
+    sources += skia_svg_writer_sources
+  }
   sources += skia_svg_writer_public
 
   # TODO(lukasza, kjlubick, bungeman): Remove the `deps` below once the legacy

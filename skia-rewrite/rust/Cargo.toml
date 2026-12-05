@@ -71,6 +71,7 @@ members = [
     "crates/skia-rs-xml-json",
     "crates/skia-rs-resources",
     "crates/skia-rs-unicode",
+    "crates/skia-rs-svg-writer",
     "crates/skia-rs-ffi",
 ]
 
