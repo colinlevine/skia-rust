@@ -4,10 +4,6 @@ A safe Rust rewrite of Google's [Skia](https://skia.org/) 2D graphics library, v
 
 ## Progress
 
-> **Current Step:** **Phase 4 Complete (`29/29` modules: `4A` Ganesh + `4B` Graphite — tagged `phase4-complete`!)** — Deleted all `149` ported Phase 4B Graphite C++ files & `10` toggles (`463/463` Linux-active Phase 4 GPU files unconditional in `27` `#![forbid(unsafe_code)]` safe Rust crates; `65` safe crates + `skia-rs-ffi` = `66` total), verified clean rebuild with **100% bit-exact parity** across Phases 1–4 (`DM: 1000/1000`, `P2: 7032/7032`, `P3: 3792/3792`, `P4A: 4245/4245 + 685 GPU tests`, `P4B: grvk 1028/1028, grdawn_vk 1027/1027 + 552 Graphite tests`, `2656/2656` CPU tests, `1545/1545` Rust tests), and logged full Phase 4 A/B benchmarks in **[`BENCHMARKS.md`](BENCHMARKS.md)** (`-13.3%` clean `libskia.a` build time incl. Dawn, `-28.4%` `libskia.a` size, `-0.5%` Graphite `grvk`, `-1.6%` Ganesh `vk`, `-1.1%` CPU `8888`). **`959 / 1,427` files (`67.2%`) complete!**
->
-> Full dependency graph & module status: **[`PORTING.md`](PORTING.md)** | Performance A/B report: **[`BENCHMARKS.md`](BENCHMARKS.md)**
-
 ```text
 Phase 1 (CPU Raster 8888):  [####################]  19/19   modules (100.0%) - Complete (tagged phase1-complete)
 Phase 2 (Image Codecs):     [####################]   9/9    modules (100.0%) - Complete (tagged phase2-complete)
@@ -16,6 +12,10 @@ Phase 4A (Ganesh GPU):      [####################]  18/18   modules (100.0%) - C
 Phase 4B (Graphite GPU):    [####################]  11/11   modules (100.0%) - Complete (tagged phase4-complete)
 Overall Skia Rewrite:       [#############-------] 959/1427 files   ( 67.2%) - Phases completed: 4/6
 ```
+
+> **Current Step:** **Phase 4 Complete (`29/29` modules: `4A` Ganesh + `4B` Graphite — tagged `phase4-complete`!)** — All `463/463` Linux-active Phase 4 GPU files (`314` Ganesh + `149` Graphite) now run unconditionally in `27` `#![forbid(unsafe_code)]` safe Rust crates (`65` safe crates + `skia-rs-ffi` = `66` total), verified on a clean build with **100% bit-exact parity** across Phases 1–4 (`DM: 1,000/1,000`, `P2: 7,032/7,032`, `P3: 3,792/3,792`, `P4A: 4,245/4,245 + 685 GPU tests`, `P4B: grvk 1,028/1,028, grdawn_vk 1,027/1,027 + 552 Graphite tests`, `2,656/2,656` CPU tests, `1,545/1,545` Rust tests). Unified cross-phase benchmarks in **[`BENCHMARKS.md`](BENCHMARKS.md)** show **`-41.0%`** clean combined `libskia.a` build time (`320.47s → 188.94s`, `--profile full`), **`-28.3%`** archive size (`1,448.11 MB → 1,038.66 MB`), and runtime parity/wins (`-0.5%` Graphite `grvk`, `-1.6%` Ganesh `vk`, `-1.1%` CPU `8888`). **`959 / 1,427` files (`67.2%`) complete!**
+>
+> Full dependency graph & module status: **[`PORTING.md`](PORTING.md)** | Performance A/B report: **[`BENCHMARKS.md`](BENCHMARKS.md)**
 
 | Phase | Scope | Files Ported | Share of Skia | Status |
 |---|---|---|---|---|

@@ -5,21 +5,80 @@ This file records reproducible A/B performance comparisons between the untouched
 Reproduce anytime with the safe Rust benchmark harness ([`tools/bench_ab/`](tools/bench_ab/)):
 
 ```bash
-cargo run --release --manifest-path tools/bench_ab/Cargo.toml -- --all
+# Cross-phase clean libskia.a progression sweeps (baseline + all milestone tags via /tmp worktrees)
+cargo run --release --manifest-path tools/bench_ab/Cargo.toml -- --profile full --sweep-all
+cargo run --release --manifest-path tools/bench_ab/Cargo.toml -- --profile cpu --sweep-all
+cargo run --release --manifest-path tools/bench_ab/Cargo.toml -- --profile ganesh --sweep-tags phase4a-complete
+
+# Full single-point A/B benchmark (sizes, runtime, clean libskia.a, incremental)
+cargo run --release --manifest-path tools/bench_ab/Cargo.toml -- --profile full --all
 ```
 
 ---
 
-## Machine & Build Configuration
+## Machine, Build Profiles & Methodology
 
 - **Pinned Upstream Skia:** `67badb88843a848541ffb57fb0e7a3fc88c48051` (`main`, `2026-11-25`)
 - **Rust Toolchain:** `1.100.0` (`rust-toolchain.toml`, `profile.release`: `opt-level = 3`, `lto = "thin"`, `codegen-units = 1`, `panic = "abort"`)
-- **GN Args:** `is_debug=false skia_use_fontconfig=false skia_use_system_freetype2=false skia_use_gl=false`
 - **Host:** `x86_64`, Linux, AVX2, 20 CPU cores, 15 GiB RAM
+
+### What `ninja libskia.a` Builds
+`libskia.a` is Skia's single combined core static library (everything a downstream app links for Skia itself). Running `ninja libskia.a` compiles all enabled Skia core/codec/SkSL/GPU/PDF sources plus the small bundled `third_party/` C dependencies `libskia.a` directly depends on (`freetype`, `zlib`, `libpng`, `libjpeg-turbo`, `libwebp`, `expat`, `wuffs`, `vulkanmemoryallocator`, ~15–20s total, identical on both Baseline and Rust). It **excludes** `gm/`, `tests/`, the `dm` test binary, and separate `modules/` archives (`libskottie.a`, `libskparagraph.a`, `libsvg.a`).
+
+### Named `bench_ab` Build Profiles
+
+| Profile | GN Args | What It Includes / Excludes | Purpose |
+|---|---|---|---|
+| **`cpu`** *(default)* | `is_debug=false skia_use_fontconfig=false skia_use_system_freetype2=false skia_use_gl=false` | CPU raster + Codecs + SkSL + Ganesh core/mock + PDF/SVG (**no** Vulkan, OpenGL/EGL, Graphite, or Dawn) | Lightweight CPU-only ruler matching [`BASELINE.toml`](BASELINE.toml) and Phases 1–3 |
+| **`ganesh`** | `is_debug=false skia_use_fontconfig=false skia_use_system_freetype2=false skia_enable_ganesh=true skia_enable_graphite=false skia_use_vulkan=true skia_use_gl=true skia_use_egl=true` | CPU + Codecs + SkSL + **Ganesh (Vulkan + OpenGL/EGL)** (**no** Graphite or Dawn) | Exact Phase 4A GN configuration for Ganesh-only comparison |
+| **`full`** | `is_debug=false skia_use_fontconfig=false skia_use_system_freetype2=false skia_enable_ganesh=true skia_enable_graphite=true skia_use_vulkan=true skia_use_gl=true skia_use_egl=true skia_use_dawn=false` | **Combined CPU + GPU `libskia.a`**: CPU + Codecs + SkSL + **Ganesh (Vk/GL/EGL)** + **Graphite (Vk)** + PDF/SVG (**excludes** only third-party Dawn CMake) | **Primary cross-phase ruler (Phases 1 → 6)** — measures all native Linux Skia backends without ~450s of third-party Dawn CMake overhead |
+| **`full-dawn`** | Same as `full` with **`skia_use_dawn=true`** | Everything in `full` **plus** Google's third-party C++ WebGPU implementation (`third_party/externals/dawn/`, ~450s CMake build) and our 15 Graphite Dawn bridge files | Benchmarking Graphite WebGPU/Dawn runtime (`--config grdawn_vk`) and full-feature binary sizes |
+
+*Measurement methodology (unified `bench_ab` sweeps):* Every clean build runs inside a fresh `/tmp` symlink mirror or temporary detached `/tmp` `git worktree` (so `skia-baseline/` and `main` remain 100% untouched), runs `gn gen` followed by a **single real `ninja libskia.a`** (allowing Ninja to overlap Cargo and C++ compilation naturally), records standalone clean `cargo build --release --package skia-rs-ffi` separately, and enforces a 15-second cooldown between consecutive clean builds to prevent thermal throttling skew.
 
 ---
 
-## Phase 1 — CPU Raster Backend (`config 8888`)
+## Cross-Phase Progression (`tools/bench_ab` Unified Sweep, `2026-12-04`)
+
+All three tables below were measured back-to-back in a single clean session using the exact same [`tools/bench_ab`](tools/bench_ab/src/main.rs) binary against untouched `skia-baseline` and detached `/tmp` worktrees of each milestone tag (`phase1-complete` → `phase4-complete`).
+
+### 1. Combined CPU + GPU `libskia.a` (`--profile full`, no Dawn) — Primary Cross-Phase Ruler
+
+| Stage / Tag | Files Ported | Clean `libskia.a` (parallel) | vs. Baseline | Standalone Rust (`cargo --release`) | `libskia.a` (+ `libskia_rs_ffi.a`) | Size vs. Baseline |
+|---|---:|---:|---:|---:|---:|---:|
+| **`Baseline C++`** | `0` | `320.47s` *(gn `0.14s` + ninja `320.34s`)* | `—` | — | `1,448.11 MB` | `—` |
+| **`phase1-complete`** *(CPU)* | `314` | `275.86s` *(gn `0.13s` + ninja `275.73s`)* | **`-13.9%`** | `11.11s` | `1,356.41 MB` *(`1,343.41` + `13.00`)* | **`-6.3%`** |
+| **`phase2-complete`** *(+Codecs)* | `374` | `275.94s` *(gn `0.12s` + ninja `275.83s`)* | **`-13.9%`** | `12.12s` | `1,342.60 MB` *(`1,328.88` + `13.72`)* | **`-7.3%`** |
+| **`phase3-complete`** *(+SkSL)* | `496` | `257.31s` *(gn `0.12s` + ninja `257.20s`)* | **`-19.7%`** | `18.46s` | `1,267.50 MB` *(`1,250.43` + `17.07`)* | **`-12.5%`** |
+| **`phase4a-complete`** *(+Ganesh)* | `810` | `209.56s` *(gn `0.12s` + ninja `209.43s`)* | **`-34.6%`** | `26.71s` | `1,124.60 MB` *(`1,104.31` + `20.29`)* | **`-22.3%`** |
+| **`phase4-complete`** *(+Graphite)* | **`959`** | **`188.94s`** *(gn `0.11s` + ninja `188.83s`)* | **`-41.0%`** | **`31.73s`** | **`1,038.66 MB`** *(`1,016.85` + `21.81`)* | **`-28.3%`** |
+
+### 2. CPU-Only Subset `libskia.a` (`--profile cpu`, `skia_use_gl=false`)
+
+| Stage / Tag | Clean `libskia.a` (parallel) | vs. Baseline | Standalone Rust (`cargo --release`) | `libskia.a` (+ `libskia_rs_ffi.a`) | Size vs. Baseline |
+|---|---:|---:|---:|---:|---:|
+| **`Baseline C++`** | `246.27s` *(gn `0.14s` + ninja `246.13s`)* | `—` | — | `1,171.55 MB` | `—` |
+| **`phase1-complete`** | `218.03s` *(gn `0.14s` + ninja `217.90s`)* | **`-11.5%`** | `10.31s` | `1,079.84 MB` *(`1,066.84` + `13.00`)* | **`-7.8%`** |
+| **`phase2-complete`** | `207.50s` *(gn `0.10s` + ninja `207.40s`)* | **`-15.7%`** | `12.18s` | `1,066.03 MB` *(`1,052.31` + `13.72`)* | **`-9.0%`** |
+| **`phase3-complete`** | `195.08s` *(gn `0.10s` + ninja `194.98s`)* | **`-20.8%`** | `18.45s` | `990.93 MB` *(`973.86` + `17.07`)* | **`-15.4%`** |
+| **`phase4a-complete`** | **`158.23s`** *(gn `0.11s` + ninja `158.12s`)* | **`-35.7%`** | `27.10s` | **`876.44 MB`** *(`856.15` + `20.29`)* | **`-25.2%`** |
+| **`phase4-complete`** | `164.10s` *(gn `0.11s` + ninja `163.99s`)* | **`-33.4%`** | `31.54s` | `877.96 MB` *(`856.15` + `21.81`)* | **`-25.1%`** |
+
+### 3. Ganesh-Only GPU `libskia.a` (`--profile ganesh`, Phase 4A GN Args)
+
+| Stage / Tag | Clean `libskia.a` (parallel) | vs. Baseline | Standalone Rust (`cargo --release`) | `libskia.a` (+ `libskia_rs_ffi.a`) | Size vs. Baseline |
+|---|---:|---:|---:|---:|---:|
+| **`Baseline C++`** | `281.60s` *(gn `0.13s` + ninja `281.47s`)* | `—` | — | `1,244.58 MB` | `—` |
+| **`phase4a-complete`** | **`190.27s`** *(gn `0.12s` + ninja `190.15s`)* | **`-32.4%`** | `29.32s` | **`921.06 MB`** *(`900.77` + `20.29`)* | **`-26.0%`** |
+
+*Cross-phase sweep notes:*
+- **Combined `[full]` build speedup hits `-41.0%` (`1.70×` faster):** Replacing `959` Skia C++ files across Phases 1–4 cuts clean combined `libskia.a` compilation from `320.47s` down to **`188.94s`** while shrinking total archive size by **`-28.3%`** (`-409.45 MB`). All `66` Rust crates compile cleanly from scratch in **`31.73s`**.
+- **Why `[cpu]` ticks from `-35.7%` (`4a`) to `-33.4%` (`4b`):** Under `--profile cpu`, Graphite is disabled in GN so Phase 4B removes `0` additional C++ files from `libskia.a`, while `skia-rs-ffi` currently compiles all 10 Phase 4B Graphite crates unconditionally (`+5.87s` / `+1.52 MB`). Feature-gating GPU crates in `skia-rs-ffi` via Cargo features would recover that delta on CPU-only builds.
+- **Note on historical per-phase sections below:** The per-phase tables below preserve the exact point-in-time measurements captured when each phase completed. Prior to the `2026-12-04` unification of `tools/bench_ab`, Phase 1–3 clean builds serialized `ninja skia_rs_ffi` ahead of `ninja libskia.a`, Phase 4A's compile run (`1,195.91s` vs `777.79s`) occurred under heavy thermal throttling (superseded by the clean `-32.4%` `[ganesh]` sweep above), and Phase 4A/4B GPU runtime suites were captured via one-off runs (all of which are now natively supported by `bench_ab --profile full --exec` / `--profile full-dawn --exec`).
+
+---
+
+## Phase 1 — CPU Raster Backend (`config 8888`) `[profile: cpu]`
 
 - **Date:** `2026-11-26`
 - **Scope Ported & Cleaned Up:** `19/19` modules (`314` C++ files deleted from `skia-rewrite/src/` and replaced unconditionally by `18` `#![forbid(unsafe_code)]` Rust crates + `skia-rs-ffi` + `80` thin C++ bridge shims; pre-cleanup toggleable state tagged at `phase1-pre-cleanup`).
@@ -68,7 +127,7 @@ cargo run --release --manifest-path tools/bench_ab/Cargo.toml -- --all
 
 ---
 
-## Phase 2 — Image Codecs & Encoders (`src/codec/`, `src/encode/`)
+## Phase 2 — Image Codecs & Encoders (`src/codec/`, `src/encode/`) `[profile: cpu]`
 
 - **Date:** `2026-11-27`
 - **Scope Ported & Cleaned Up:** `9/9` modules (`60` C++ files deleted from `skia-rewrite/src/{codec,encode}/`: `50` ported active files + `3` `*_none.cpp` stubs + `7` superseded upstream Bazel-Rust wrappers; replaced unconditionally by `8` new `#![forbid(unsafe_code)]` Rust crates — `26` safe Rust crates total + `skia-rs-ffi` + `17` thin Phase 2 C++ bridge shims; pre-cleanup toggleable state tagged at `phase2-pre-cleanup`).
@@ -115,7 +174,7 @@ cargo run --release --manifest-path tools/bench_ab/Cargo.toml -- --all
 
 ---
 
-## Phase 3 — SkSL Compiler & `SkRuntimeEffect` (`src/sksl/`, `SkRuntime*`)
+## Phase 3 — SkSL Compiler & `SkRuntimeEffect` (`src/sksl/`, `SkRuntime*`) `[profile: cpu]`
 
 - **Date:** `2026-11-28`
 - **Scope Ported & Cleaned Up:** `13/13` modules (`122` C++ files deleted from `skia-rewrite/src/`: `117` ported active SkSL & `SkRuntime*` files + `5` superseded offline `src/sksl/lex/*.cpp` lexer-generator tool files; replaced unconditionally by `12` new `#![forbid(unsafe_code)]` Rust crates with zero `third_party/` dependencies — `38` safe Rust crates total + `skia-rs-ffi` + `27` thin Phase 3 C++ bridge shims; pre-cleanup toggleable state tagged at `phase3-pre-cleanup`).
@@ -161,7 +220,7 @@ cargo run --release --manifest-path tools/bench_ab/Cargo.toml -- --all
 
 ---
 
-## Phase 4A — Ganesh GPU Backends (`src/gpu/`, `src/text/gpu/`, `src/gpu/ganesh/`, `vk/`, `gl/`)
+## Phase 4A — Ganesh GPU Backends (`src/gpu/`, `src/text/gpu/`, `src/gpu/ganesh/`, `vk/`, `gl/`) `[profile: ganesh]`
 
 - **Date:** `2026-12-01`
 - **GN Args (Phase 4A Baseline & Rewrite):** `is_debug=false skia_use_fontconfig=false skia_use_system_freetype2=false skia_enable_ganesh=true skia_enable_graphite=false skia_use_vulkan=true skia_use_gl=true skia_use_egl=true`
@@ -216,7 +275,7 @@ cargo run --release --manifest-path tools/bench_ab/Cargo.toml -- --all
 
 ---
 
-## Phase 4B — Full Phase 4 GPU Complete: Graphite Vulkan + Dawn & Ganesh Vulkan + OpenGL/EGL
+## Phase 4B — Full Phase 4 GPU Complete: Graphite Vulkan + Dawn & Ganesh Vulkan + OpenGL/EGL `[profile: full-dawn]`
 
 - **Date:** `2026-12-03`
 - **GN Args (Phase 4B Baseline & Rewrite):** `is_debug=false skia_use_fontconfig=false skia_use_system_freetype2=false skia_enable_ganesh=true skia_enable_graphite=true skia_use_vulkan=true skia_use_dawn=true skia_use_gl=true skia_use_egl=true`
