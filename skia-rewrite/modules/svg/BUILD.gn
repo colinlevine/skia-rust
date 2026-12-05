@@ -4,7 +4,6 @@
 # found in the LICENSE file.
 
 import("../../gn/skia.gni")
-import("../../gn/skia_rust.gni")
 
 if (skia_enable_svg && skia_use_expat) {
   config("public_config") {
@@ -17,61 +16,10 @@ if (skia_enable_svg && skia_use_expat) {
     import("svg.gni")
     public_configs = [ ":public_config" ]
     public = skia_svg_renderer_public
-    sources = skia_svg_renderer_sources
-    if (skia_rust_svg_dom) {
-      sources -= [
-        "//modules/svg/src/SkSVGAttribute.cpp",
-        "//modules/svg/src/SkSVGAttributeParser.cpp",
-        "//modules/svg/src/SkSVGCircle.cpp",
-        "//modules/svg/src/SkSVGClipPath.cpp",
-        "//modules/svg/src/SkSVGContainer.cpp",
-        "//modules/svg/src/SkSVGDOM.cpp",
-        "//modules/svg/src/SkSVGEllipse.cpp",
-        "//modules/svg/src/SkSVGGradient.cpp",
-        "//modules/svg/src/SkSVGImage.cpp",
-        "//modules/svg/src/SkSVGLine.cpp",
-        "//modules/svg/src/SkSVGLinearGradient.cpp",
-        "//modules/svg/src/SkSVGMask.cpp",
-        "//modules/svg/src/SkSVGNode.cpp",
-        "//modules/svg/src/SkSVGOpenTypeSVGDecoder.cpp",
-        "//modules/svg/src/SkSVGPath.cpp",
-        "//modules/svg/src/SkSVGPattern.cpp",
-        "//modules/svg/src/SkSVGPoly.cpp",
-        "//modules/svg/src/SkSVGRadialGradient.cpp",
-        "//modules/svg/src/SkSVGRect.cpp",
-        "//modules/svg/src/SkSVGRenderContext.cpp",
-        "//modules/svg/src/SkSVGSVG.cpp",
-        "//modules/svg/src/SkSVGShape.cpp",
-        "//modules/svg/src/SkSVGStop.cpp",
-        "//modules/svg/src/SkSVGText.cpp",
-        "//modules/svg/src/SkSVGTransformableNode.cpp",
-        "//modules/svg/src/SkSVGUse.cpp",
-        "//modules/svg/src/SkSVGValue.cpp",
-      ]
-      sources += [ "../../src/rust_bridge/svg_dom_rust.cpp" ]
-    }
-    if (skia_rust_svg_filters) {
-      sources -= [
-        "//modules/svg/src/SkSVGFe.cpp",
-        "//modules/svg/src/SkSVGFeBlend.cpp",
-        "//modules/svg/src/SkSVGFeColorMatrix.cpp",
-        "//modules/svg/src/SkSVGFeComponentTransfer.cpp",
-        "//modules/svg/src/SkSVGFeComposite.cpp",
-        "//modules/svg/src/SkSVGFeDisplacementMap.cpp",
-        "//modules/svg/src/SkSVGFeFlood.cpp",
-        "//modules/svg/src/SkSVGFeGaussianBlur.cpp",
-        "//modules/svg/src/SkSVGFeImage.cpp",
-        "//modules/svg/src/SkSVGFeLightSource.cpp",
-        "//modules/svg/src/SkSVGFeLighting.cpp",
-        "//modules/svg/src/SkSVGFeMerge.cpp",
-        "//modules/svg/src/SkSVGFeMorphology.cpp",
-        "//modules/svg/src/SkSVGFeOffset.cpp",
-        "//modules/svg/src/SkSVGFeTurbulence.cpp",
-        "//modules/svg/src/SkSVGFilter.cpp",
-        "//modules/svg/src/SkSVGFilterContext.cpp",
-      ]
-      sources += [ "../../src/rust_bridge/svg_filters_rust.cpp" ]
-    }
+    sources = skia_svg_renderer_sources + [
+      "../../src/rust_bridge/svg_dom_rust.cpp",
+      "../../src/rust_bridge/svg_filters_rust.cpp",
+    ]
     configs = [ "../../:skia_private" ]
     deps = [
       "../..:pathops",
@@ -89,11 +37,7 @@ if (skia_enable_svg && skia_use_expat) {
         testonly = true
 
         configs = [ "../..:skia_private" ]
-        if (skia_rust_svg_dom) {
-          sources = [ "../../src/rust_bridge/svg_tool_rust.cpp" ]
-        } else {
-          sources = [ "utils/SvgTool.cpp" ]
-        }
+        sources = [ "../../src/rust_bridge/svg_tool_rust.cpp" ]
 
         deps = [
           "../..:flags",

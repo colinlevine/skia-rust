@@ -1338,43 +1338,12 @@ optional("pdf") {
     "//third_party/zlib",
   ]
   public = skia_pdf_public
-  sources = skia_pdf_sources
-  if (skia_rust_pdf_core) {
-    sources -= [
-      "//src/pdf/SkClusterator.cpp",
-      "//src/pdf/SkDeflate.cpp",
-      "//src/pdf/SkKeyedImage.cpp",
-      "//src/pdf/SkPDFTypes.cpp",
-      "//src/pdf/SkPDFUtils.cpp",
-      "//src/pdf/SkPDFMetadata.cpp",
-      "//src/pdf/SkPDFResourceDict.cpp",
-      "//src/pdf/SkPDFTag.cpp",
-      "//src/pdf/SkPDFFont.cpp",
-      "//src/pdf/SkPDFType1Font.cpp",
-      "//src/pdf/SkPDFSubsetFont.cpp",
-      "//src/pdf/SkPDFMakeCIDGlyphWidthsArray.cpp",
-      "//src/pdf/SkPDFMakeToUnicodeCmap.cpp",
-    ]
-    sources += [ "src/rust_bridge/pdf_core_rust.cpp" ]
-    deps += [ ":skia_rs_ffi" ]
-  }
-  if (skia_rust_pdf_device) {
-    sources -= [
-      "//src/pdf/SkPDFBitmap.cpp",
-      "//src/pdf/SkPDFDevice.cpp",
-      "//src/pdf/SkPDFDocument.cpp",
-      "//src/pdf/SkPDFFormXObject.cpp",
-      "//src/pdf/SkPDFGradientShader.cpp",
-      "//src/pdf/SkPDFGraphicStackState.cpp",
-      "//src/pdf/SkPDFGraphicState.cpp",
-      "//src/pdf/SkPDFShader.cpp",
-    ]
-    sources += [ "src/rust_bridge/pdf_device_rust.cpp" ]
-    if (!skia_rust_pdf_core) {
-      deps += [ ":skia_rs_ffi" ]
-    }
-  }
-  sources_when_disabled = [ "src/pdf/SkDocument_PDF_None.cpp" ]
+  sources = skia_pdf_sources + [
+    "src/rust_bridge/pdf_core_rust.cpp",
+    "src/rust_bridge/pdf_device_rust.cpp",
+  ]
+  deps += [ ":skia_rs_ffi" ]
+  sources_when_disabled = []
   if (skia_pdf_subset_harfbuzz) {
     deps += [ "//third_party/harfbuzz" ]
     defines = [ "SK_PDF_USE_HARFBUZZ_SUBSET" ]
@@ -2127,25 +2096,12 @@ optional("xml") {
     ":core",
     "//third_party/expat",
   ]
-  if (skia_rust_xml_json) {
-    sources = [
-      "src/rust_bridge/xml_rust.cpp",
-      "src/xml/SkDOM.h",
-      "src/xml/SkXMLParser.h",
-      "src/xml/SkXMLWriter.h",
-    ]
-  } else {
-    sources = skia_xml_sources
-  }
-  sources += [ "src/rust_bridge/SkXmp_rust.cpp" ]
-  if (skia_rust_svg_writer) {
-    sources += [
-      "src/rust_bridge/svg_writer_rust.cpp",
-      "src/svg/SkSVGDevice.h",
-    ]
-  } else {
-    sources += skia_svg_writer_sources
-  }
+  sources = skia_xml_sources + [
+    "src/rust_bridge/xml_rust.cpp",
+    "src/rust_bridge/SkXmp_rust.cpp",
+    "src/rust_bridge/svg_writer_rust.cpp",
+  ]
+  sources += skia_svg_writer_sources
   sources += skia_svg_writer_public
 
   # TODO(lukasza, kjlubick, bungeman): Remove the `deps` below once the legacy

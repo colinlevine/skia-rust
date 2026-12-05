@@ -4,17 +4,9 @@
 # found in the LICENSE file.
 
 import("../../gn/skia.gni")
-import("../../gn/skia_rust.gni")
 
 skia_component("jsonreader") {
   import("jsonreader.gni")
-  if (skia_rust_xml_json) {
-    sources = [
-      "../../src/rust_bridge/jsonreader_rust.cpp",
-      "SkJSONReader.h",
-    ]
-  } else {
-    sources = skia_jsonreader_sources
-  }
+  sources = skia_jsonreader_sources + [ "../../src/rust_bridge/jsonreader_rust.cpp" ]
   deps = [ "../..:skia" ]
 }

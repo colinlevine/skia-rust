@@ -1,7 +1,6 @@
 # Copyright 2023 Google LLC
 
 import("../../gn/skia.gni")
-import("../../gn/skia_rust.gni")
 import("bentleyottmann.gni")
 
 declare_args() {
@@ -17,11 +16,7 @@ if (skia_enable_bentleyottmann) {
     import("bentleyottmann.gni")
     public_configs = [ ":public_config" ]
     public = bentleyottmann_public
-    if (skia_rust_bentleyottmann) {
-      sources = [ "../../src/rust_bridge/bentleyottmann_rust.cpp" ]
-    } else {
-      sources = bentleyottmann_sources
-    }
+    sources = [ "../../src/rust_bridge/bentleyottmann_rust.cpp" ]
     deps = [ "../..:skia" ]
   }
 

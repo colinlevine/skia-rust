@@ -4,16 +4,15 @@
 # found in the LICENSE file.
 
 import("../../gn/skia.gni")
-import("../../gn/skia_rust.gni")
 
 skia_component("audioplayer") {
   public = [ "SkAudioPlayer.h" ]
   deps = [ "../..:skia" ]
 
-  if (skia_rust_resources && !is_mac && !(is_linux && skia_use_sfml) && !is_android) {
+  if (!is_mac && !(is_linux && skia_use_sfml) && !is_android) {
     sources = [ "../../src/rust_bridge/audioplayer_rust.cpp" ]
   } else {
-    sources = [ "SkAudioPlayer.cpp" ]
+    sources = [ "../../src/rust_bridge/audioplayer_rust.cpp" ]
     if (is_mac) {
       sources += [ "SkAudioPlayer_mac.mm" ]
       frameworks = [ "AVFoundation.framework" ]
@@ -27,8 +26,6 @@ skia_component("audioplayer") {
       sources += [ "SkAudioPlayer_oboe.cpp" ]
       deps += [ "../../third_party/oboe" ]
       libs = [ "OpenSLES" ]
-    } else {
-      sources += [ "SkAudioPlayer_none.cpp" ]
     }
   }
 }

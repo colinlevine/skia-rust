@@ -4,7 +4,6 @@
 # found in the LICENSE file.
 
 import("../../gn/skia.gni")
-import("../../gn/skia_rust.gni")
 
 config("public_config") {
   include_dirs = [ "include" ]
@@ -14,11 +13,7 @@ skia_component("sksg") {
   check_includes = false
   import("sksg.gni")
   public_configs = [ ":public_config" ]
-  if (skia_rust_sksg) {
-    sources = [ "../../src/rust_bridge/sksg_rust.cpp" ]
-  } else {
-    sources = skia_sksg_sources
-  }
+  sources = skia_sksg_sources + [ "../../src/rust_bridge/sksg_rust.cpp" ]
   configs = [ "../../:skia_private" ]
   deps = [
     "../..:pathops",

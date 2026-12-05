@@ -4,7 +4,6 @@
 # found in the LICENSE file.
 
 import("../../gn/skia.gni")
-import("../../gn/skia_rust.gni")
 
 if (skia_enable_skottie) {
   config("public_config") {
@@ -20,95 +19,11 @@ if (skia_enable_skottie) {
     import("skottie.gni")
     public_configs = [ ":public_config" ]
     public = skia_skottie_public
-    sources = skia_skottie_sources
-    if (skia_rust_skottie_core) {
-      sources -= [
-        "//modules/skottie/src/BlendModes.cpp",
-        "//modules/skottie/src/Camera.cpp",
-        "//modules/skottie/src/Composition.cpp",
-        "//modules/skottie/src/Layer.cpp",
-        "//modules/skottie/src/Path.cpp",
-        "//modules/skottie/src/Skottie.cpp",
-        "//modules/skottie/src/SkottieJson.cpp",
-        "//modules/skottie/src/SkottieProperty.cpp",
-        "//modules/skottie/src/SlotManager.cpp",
-        "//modules/skottie/src/Transform.cpp",
-        "//modules/skottie/src/animator/Animator.cpp",
-        "//modules/skottie/src/animator/KeyframeAnimator.cpp",
-        "//modules/skottie/src/animator/ScalarKeyframeAnimator.cpp",
-        "//modules/skottie/src/animator/ShapeKeyframeAnimator.cpp",
-        "//modules/skottie/src/animator/TextKeyframeAnimator.cpp",
-        "//modules/skottie/src/animator/Vec2KeyframeAnimator.cpp",
-        "//modules/skottie/src/animator/VectorKeyframeAnimator.cpp",
-      ]
-      sources += [ "../../src/rust_bridge/skottie_core_rust.cpp" ]
-    }
-    if (skia_rust_skottie_layers) {
-      sources -= [
-        "//modules/skottie/src/layers/AudioLayer.cpp",
-        "//modules/skottie/src/layers/FootageLayer.cpp",
-        "//modules/skottie/src/layers/NullLayer.cpp",
-        "//modules/skottie/src/layers/PrecompLayer.cpp",
-        "//modules/skottie/src/layers/SolidLayer.cpp",
-        "//modules/skottie/src/layers/TextLayer.cpp",
-        "//modules/skottie/src/layers/shapelayer/Ellipse.cpp",
-        "//modules/skottie/src/layers/shapelayer/FillStroke.cpp",
-        "//modules/skottie/src/layers/shapelayer/Gradient.cpp",
-        "//modules/skottie/src/layers/shapelayer/MergePaths.cpp",
-        "//modules/skottie/src/layers/shapelayer/OffsetPaths.cpp",
-        "//modules/skottie/src/layers/shapelayer/Polystar.cpp",
-        "//modules/skottie/src/layers/shapelayer/PuckerBloat.cpp",
-        "//modules/skottie/src/layers/shapelayer/Rectangle.cpp",
-        "//modules/skottie/src/layers/shapelayer/Repeater.cpp",
-        "//modules/skottie/src/layers/shapelayer/RoundCorners.cpp",
-        "//modules/skottie/src/layers/shapelayer/ShapeLayer.cpp",
-        "//modules/skottie/src/layers/shapelayer/TrimPaths.cpp",
-        "//modules/skottie/src/text/Font.cpp",
-        "//modules/skottie/src/text/RangeSelector.cpp",
-        "//modules/skottie/src/text/TextAdapter.cpp",
-        "//modules/skottie/src/text/TextAnimator.cpp",
-        "//modules/skottie/src/text/TextShaper.cpp",
-        "//modules/skottie/src/text/TextValue.cpp",
-        "//modules/skottie/src/text/Unicode.cpp",
-      ]
-      sources += [ "../../src/rust_bridge/skottie_layers_rust.cpp" ]
-    }
-    if (skia_rust_skottie_effects) {
-      sources -= [
-        "//modules/skottie/src/effects/BlackAndWhiteEffect.cpp",
-        "//modules/skottie/src/effects/BrightnessContrastEffect.cpp",
-        "//modules/skottie/src/effects/BulgeEffect.cpp",
-        "//modules/skottie/src/effects/CCTonerEffect.cpp",
-        "//modules/skottie/src/effects/ColorOverlayStyles.cpp",
-        "//modules/skottie/src/effects/CornerPinEffect.cpp",
-        "//modules/skottie/src/effects/DirectionalBlur.cpp",
-        "//modules/skottie/src/effects/DisplacementMapEffect.cpp",
-        "//modules/skottie/src/effects/DropShadowEffect.cpp",
-        "//modules/skottie/src/effects/Effects.cpp",
-        "//modules/skottie/src/effects/FillEffect.cpp",
-        "//modules/skottie/src/effects/FractalNoiseEffect.cpp",
-        "//modules/skottie/src/effects/GaussianBlurEffect.cpp",
-        "//modules/skottie/src/effects/GlowStyles.cpp",
-        "//modules/skottie/src/effects/GradientEffect.cpp",
-        "//modules/skottie/src/effects/HueSaturationEffect.cpp",
-        "//modules/skottie/src/effects/InvertEffect.cpp",
-        "//modules/skottie/src/effects/LevelsEffect.cpp",
-        "//modules/skottie/src/effects/LinearWipeEffect.cpp",
-        "//modules/skottie/src/effects/MotionTileEffect.cpp",
-        "//modules/skottie/src/effects/RadialWipeEffect.cpp",
-        "//modules/skottie/src/effects/ShadowStyles.cpp",
-        "//modules/skottie/src/effects/SharpenEffect.cpp",
-        "//modules/skottie/src/effects/ShiftChannelsEffect.cpp",
-        "//modules/skottie/src/effects/SkSLEffect.cpp",
-        "//modules/skottie/src/effects/SphereEffect.cpp",
-        "//modules/skottie/src/effects/ThresholdEffect.cpp",
-        "//modules/skottie/src/effects/TintEffect.cpp",
-        "//modules/skottie/src/effects/TransformEffect.cpp",
-        "//modules/skottie/src/effects/TritoneEffect.cpp",
-        "//modules/skottie/src/effects/VenetianBlindsEffect.cpp",
-      ]
-      sources += [ "../../src/rust_bridge/skottie_effects_rust.cpp" ]
-    }
+    sources = skia_skottie_sources + [
+      "../../src/rust_bridge/skottie_core_rust.cpp",
+      "../../src/rust_bridge/skottie_layers_rust.cpp",
+      "../../src/rust_bridge/skottie_effects_rust.cpp",
+    ]
     configs = [ "../../:skia_private" ]
     deps = [
       "../..:pathops",
@@ -132,15 +47,7 @@ if (skia_enable_skottie) {
       public_configs = [ ":utils_config" ]
       configs = [ "../../:skia_private" ]
 
-      if (skia_rust_skottie_core) {
-        sources = [ "../../src/rust_bridge/skottie_utils_rust.cpp" ]
-      } else {
-        sources = [
-          "utils/SkottieUtils.cpp",
-          "utils/TextEditor.cpp",
-          "utils/TextPreshape.cpp",
-        ]
-      }
+      sources = [ "../../src/rust_bridge/skottie_utils_rust.cpp" ]
       deps = [
         ":skottie",
         "../..:skia",
@@ -203,11 +110,7 @@ if (skia_enable_skottie) {
         testonly = true
 
         configs = [ "../..:skia_private" ]
-        if (skia_rust_skottie_core) {
-          sources = [ "../../src/rust_bridge/skottie_tool_rust.cpp" ]
-        } else {
-          sources = [ "src/SkottieTool.cpp" ]
-        }
+        sources = [ "../../src/rust_bridge/skottie_tool_rust.cpp" ]
 
         deps = [
           "../..:flags",
@@ -231,11 +134,7 @@ if (skia_enable_skottie) {
         testonly = true
 
         configs = [ "../..:skia_private" ]
-        if (skia_rust_skottie_core) {
-          sources = [ "../../src/rust_bridge/skottie_tool_rust.cpp" ]
-        } else {
-          sources = [ "src/SkottieTool.cpp" ]
-        }
+        sources = [ "../../src/rust_bridge/skottie_tool_rust.cpp" ]
         defines = [ "CPU_ONLY" ]
 
         deps = [
@@ -257,11 +156,7 @@ if (skia_enable_skottie) {
           testonly = true
 
           configs = [ "../..:skia_private" ]
-          if (skia_rust_skottie_core) {
-            sources = [ "../../src/rust_bridge/skottie_tool_rust.cpp" ]
-          } else {
-            sources = [ "src/SkottieTool.cpp" ]
-          }
+          sources = [ "../../src/rust_bridge/skottie_tool_rust.cpp" ]
           defines = [ "GPU_ONLY" ]
 
           deps = [
@@ -284,11 +179,7 @@ if (skia_enable_skottie) {
         testonly = true
 
         configs = [ "../..:skia_private" ]
-        if (skia_rust_skottie_core) {
-          sources = [ "../../src/rust_bridge/preshape_tool_rust.cpp" ]
-        } else {
-          sources = [ "utils/PreshapeTool.cpp" ]
-        }
+        sources = [ "../../src/rust_bridge/preshape_tool_rust.cpp" ]
 
         deps = [
           "../..:flags",

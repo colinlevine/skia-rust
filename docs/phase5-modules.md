@@ -2,7 +2,7 @@
 
 > Back to master plan: **[`PORTING.md`](../PORTING.md)** | Performance A/B report: **[`BENCHMARKS.md`](../BENCHMARKS.md)**
 >
-> **Status:** Porting Complete (`19/19` checkpoints — `P5.0` + `18/18` modules ported; ready for `phase5-pre-cleanup` → cleanup → `BENCHMARKS.md` → `phase5-complete`).
+> **Status:** Cleaned Up & Verified (`19/19` checkpoints — `18/18` modules unconditional in Rust; `222` replaced/stub C++ files & `18` GN toggles removed; `phase5-pre-cleanup` tagged; running `tools/bench_ab` into [`BENCHMARKS.md`](../BENCHMARKS.md) → `phase5-complete`).
 
 ---
 

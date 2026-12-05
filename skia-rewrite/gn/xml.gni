@@ -11,10 +11,7 @@ _src = get_path_info("../src", "abspath")
 #  //src/xml:_xml_hdrs
 #  //src/xml:_xml_srcs
 skia_xml_sources = [
-  "$_src/xml/SkDOM.cpp",
   "$_src/xml/SkDOM.h",
-  "$_src/xml/SkXMLParser.cpp",
   "$_src/xml/SkXMLParser.h",
-  "$_src/xml/SkXMLWriter.cpp",
   "$_src/xml/SkXMLWriter.h",
 ]
