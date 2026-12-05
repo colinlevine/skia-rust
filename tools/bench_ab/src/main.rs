@@ -55,6 +55,7 @@ const DEFAULT_SWEEP_TAGS: &[&str] = &[
     "phase3-complete",
     "phase4a-complete",
     "phase4-complete",
+    "phase5-complete",
 ];
 
 const EXTERNAL_SYMLINK_PATHS: &[&str] = &[
@@ -76,6 +77,30 @@ const GPU_ENV: &[(&str, &str)] = &[
 ];
 
 const EXCLUDES_CPU: &[&str] = &["~^graphite-replay$", "~^graphitestart$"];
+
+const EXCLUDES_PHASE5_SINK: &[&str] = &[
+    "~^graphite-replay$",
+    "~^graphitestart$",
+    "~^rectangle_texture$",
+    "~^render_to_mipmapped_yuv_image_planes$",
+    "~^wacky_yuv_formats_fromimages$",
+    "~^wacky_yuv_formats_limited_fromimages$",
+    "~^ycbcrimage$",
+];
+
+const PHASE5_MODULE_ARCHIVES: &[&str] = &[
+    "libskcms.a",
+    "libbentleyottmann.a",
+    "libjsonreader.a",
+    "libskresources.a",
+    "libskunicode_core.a",
+    "libskunicode_icu.a",
+    "libskshaper.a",
+    "libskparagraph.a",
+    "libsksg.a",
+    "libsvg.a",
+    "libskottie.a",
+];
 
 const EXCLUDES_GANESH: &[&str] = &[
     "~^graphite-replay$",
@@ -144,6 +169,7 @@ struct Config {
     standalone_rust: bool,
     run_sizes: bool,
     run_exec: bool,
+    run_phase5_exec: bool,
     run_clean_libskia: bool,
     run_clean_dm: bool,
     run_incr: bool,
@@ -168,6 +194,7 @@ fn parse_args() -> Result<Config, String> {
         standalone_rust: true,
         run_sizes: false,
         run_exec: false,
+        run_phase5_exec: false,
         run_clean_libskia: false,
         run_clean_dm: false,
         run_incr: false,
@@ -226,6 +253,10 @@ fn parse_args() -> Result<Config, String> {
             }
             "--exec" => {
                 cfg.run_exec = true;
+                any_section = true;
+            }
+            "--phase5-exec" => {
+                cfg.run_phase5_exec = true;
                 any_section = true;
             }
             "--clean-libskia" => {
@@ -295,8 +326,9 @@ fn print_help() {
            --gn-args STRING       Override GN args directly (marks profile as custom)\n\
          \n\
          Sections (default if none specified: --sizes --exec --clean-libskia --incr):\n\
-           --sizes                Compare unstripped/stripped dm, libskia.a, and libskia_rs_ffi.a\n\
+           --sizes                Compare unstripped/stripped dm, libskia.a, libskia_rs_ffi.a, and Phase 5 module archives\n\
            --exec                 Run execution time & peak RSS benchmarks for active profile\n\
+           --phase5-exec          Run Phase 5 execution workloads (lottie, svg-dom, pdf, svg-write, paragraph)\n\
            --clean-libskia        Clean parallel gn + ninja libskia.a build time & archive sizes\n\
            --clean-dm             Clean parallel gn + ninja dm build time\n\
            --incr                 Incremental single-file dm rebuild times (.cpp vs root/leaf .rs)\n\
@@ -917,6 +949,36 @@ fn bench_sizes(cfg: &Config, matched: &MatchedOutDirs) -> Result<(), String> {
         format_mb(ffi_a),
         format_delta(base_libskia as f64, rust_total_lib as f64)
     );
+
+    let mut base_mod_total = 0u64;
+    let mut rust_mod_total = 0u64;
+    let mut mod_count = 0usize;
+    for name in PHASE5_MODULE_ARCHIVES {
+        if let (Ok(bm), Ok(rm)) = (
+            fs::metadata(base_out.join(name)),
+            fs::metadata(rust_out.join(name)),
+        ) {
+            base_mod_total += bm.len();
+            rust_mod_total += rm.len();
+            mod_count += 1;
+        }
+    }
+    if mod_count == PHASE5_MODULE_ARCHIVES.len() {
+        let base_combined = base_libskia + base_mod_total;
+        let rust_combined = rust_total_lib + rust_mod_total;
+        println!(
+            "| Phase 5 module archives ({mod_count} `lib*.a`) | {} | {} | {} |",
+            format_mb(base_mod_total),
+            format_mb(rust_mod_total),
+            format_delta(base_mod_total as f64, rust_mod_total as f64)
+        );
+        println!(
+            "| `libskia.a` + all Phase 5 modules (+ `libskia_rs_ffi.a`) | {} | {} | {} |",
+            format_mb(base_combined),
+            format_mb(rust_combined),
+            format_delta(base_combined as f64, rust_combined as f64)
+        );
+    }
     Ok(())
 }
 
@@ -1131,6 +1193,128 @@ fn bench_exec(cfg: &Config, matched: &MatchedOutDirs) -> Result<(), String> {
     Ok(())
 }
 
+fn bench_phase5_exec(cfg: &Config, matched: &MatchedOutDirs) -> Result<(), String> {
+    let base_dm = matched.base_out.join("dm");
+    let rust_dm = matched.rust_out.join("dm");
+    let res_path = cfg.repo_root.join("skia-rewrite/resources");
+    let lotties_dir = res_path.join("skottie");
+    let svg_fonts_dir = res_path.join("fonts/svg");
+    let svg_planets_dir = res_path.join("fonts/svg/planets");
+
+    println!(
+        "\n### Phase 5 Execution Time & Peak Memory [profile: {}] (Median of {} Runs)\n",
+        cfg.profile.label(),
+        cfg.runs
+    );
+    println!("| Workload | Baseline C++ | Rust Rewrite | Delta |");
+    println!("|---|---:|---:|---:|");
+
+    let lottie_args: Vec<String> = vec![
+        "--src".into(),
+        "lottie".into(),
+        "--lotties".into(),
+        lotties_dir.display().to_string(),
+        "--config".into(),
+        "8888".into(),
+        "--nogpu".into(),
+        "--nographite".into(),
+    ];
+    let svg_dom_args: Vec<String> = vec![
+        "--src".into(),
+        "svg".into(),
+        "--svgs".into(),
+        res_path.display().to_string(),
+        svg_fonts_dir.display().to_string(),
+        svg_planets_dir.display().to_string(),
+        "--config".into(),
+        "8888".into(),
+        "--nogpu".into(),
+        "--nographite".into(),
+    ];
+    let mut pdf_args: Vec<String> = vec![
+        "--src".into(),
+        "gm".into(),
+        "--config".into(),
+        "pdf".into(),
+        "--nogpu".into(),
+        "--nographite".into(),
+        "--match".into(),
+    ];
+    pdf_args.extend(EXCLUDES_PHASE5_SINK.iter().map(|s| (*s).to_string()));
+
+    let mut svg_write_args: Vec<String> = vec![
+        "--threads".into(),
+        "0".into(),
+        "--src".into(),
+        "gm".into(),
+        "--config".into(),
+        "svg".into(),
+        "--nogpu".into(),
+        "--nographite".into(),
+        "--match".into(),
+    ];
+    svg_write_args.extend(EXCLUDES_PHASE5_SINK.iter().map(|s| (*s).to_string()));
+
+    let para_args: Vec<String> = vec![
+        "--src".into(),
+        "tests".into(),
+        "--match".into(),
+        "Paragraph".into(),
+        "--nogpu".into(),
+        "--nographite".into(),
+    ];
+
+    let workloads: Vec<(&str, Vec<String>, usize)> = vec![
+        ("--src lottie --config 8888 (187 Lottie animations)", lottie_args, cfg.runs),
+        ("--src svg --config 8888 (14 SVG DOM renders)", svg_dom_args, cfg.runs),
+        ("--src gm --config pdf (979 PDF GM streams)", pdf_args, cfg.runs),
+        ("--threads 0 --src gm --config svg (979 SVG XML streams)", svg_write_args, cfg.runs),
+        ("--src tests --match Paragraph (253 Paragraph tests)", para_args, cfg.runs),
+    ];
+
+    for (label, extra_args, n_runs) in workloads {
+        let mut b_times = Vec::with_capacity(n_runs);
+        let mut r_times = Vec::with_capacity(n_runs);
+        let mut b_peak = 0u64;
+        let mut r_peak = 0u64;
+
+        for _ in 0..n_runs {
+            let (dt, out) = run_capture(
+                Command::new(&base_dm)
+                    .current_dir("/tmp")
+                    .arg("--resourcePath")
+                    .arg(&res_path)
+                    .args(&extra_args),
+            )?;
+            b_times.push(dt);
+            b_peak = b_peak.max(parse_peak_mb(&out));
+
+            let (dt, out) = run_capture(
+                Command::new(&rust_dm)
+                    .current_dir("/tmp")
+                    .arg("--resourcePath")
+                    .arg(&res_path)
+                    .args(&extra_args),
+            )?;
+            r_times.push(dt);
+            r_peak = r_peak.max(parse_peak_mb(&out));
+        }
+
+        let b_med = median(b_times);
+        let r_med = median(r_times);
+        println!(
+            "| `{label}` (wall) | `{b_med:.2}s` | `{r_med:.2}s` | `{}` |",
+            format_delta(b_med, r_med)
+        );
+        println!(
+            "| `{label}` (peak RSS) | `{b_peak} MB` | `{r_peak} MB` | `{}` |",
+            format_delta(b_peak as f64, r_peak as f64)
+        );
+    }
+
+    Ok(())
+}
+
 fn bench_compile(cfg: &Config) -> Result<(), String> {
     let base_dir = cfg.repo_root.join("skia-baseline");
     let rust_dir = cfg.repo_root.join("skia-rewrite");
@@ -1216,7 +1400,9 @@ fn bench_compile(cfg: &Config) -> Result<(), String> {
         let path_env = build_path_env(&cfg.repo_root);
         let cpp_path = rust_dir.join("src/rust_bridge/SkMath_rust.cpp");
         let root_rs = rust_dir.join("rust/crates/skia-rs-math/src/lib.rs");
-        let leaf_rs = if rust_dir.join("rust/crates/skia-rs-graphite-vk-exec/src/lib.rs").exists() {
+        let leaf_rs = if rust_dir.join("rust/crates/skia-rs-skottie-effects/src/lib.rs").exists() {
+            rust_dir.join("rust/crates/skia-rs-skottie-effects/src/lib.rs")
+        } else if rust_dir.join("rust/crates/skia-rs-graphite-vk-exec/src/lib.rs").exists() {
             rust_dir.join("rust/crates/skia-rs-graphite-vk-exec/src/lib.rs")
         } else {
             rust_dir.join("rust/crates/skia-rs-canvas/src/lib.rs")
@@ -1364,7 +1550,7 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     }
-    let matched_outs = if cfg.run_sizes || cfg.run_exec {
+    let matched_outs = if cfg.run_sizes || cfg.run_exec || cfg.run_phase5_exec {
         match ensure_matched_dm_outs(&cfg) {
             Ok(m) => Some(m),
             Err(e) => {
@@ -1386,6 +1572,13 @@ fn main() -> ExitCode {
     if cfg.run_exec {
         if let Err(e) = bench_exec(&cfg, matched_outs.as_ref().expect("matched outs")) {
             eprintln!("ERROR (exec): {e}");
+            let _ = fs::remove_dir_all(&cfg.tmp_root);
+            return ExitCode::FAILURE;
+        }
+    }
+    if cfg.run_phase5_exec {
+        if let Err(e) = bench_phase5_exec(&cfg, matched_outs.as_ref().expect("matched outs")) {
+            eprintln!("ERROR (phase5-exec): {e}");
             let _ = fs::remove_dir_all(&cfg.tmp_root);
             return ExitCode::FAILURE;
         }

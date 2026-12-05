@@ -10,11 +10,11 @@ Phase 2 (Image Codecs):     [####################]   9/9    modules (100.0%) - C
 Phase 3 (SkSL & Runtime):   [####################]  13/13   modules (100.0%) - Complete (tagged phase3-complete)
 Phase 4A (Ganesh GPU):      [####################]  18/18   modules (100.0%) - Complete (tagged phase4a-complete)
 Phase 4B (Graphite GPU):    [####################]  11/11   modules (100.0%) - Complete (tagged phase4-complete)
-Phase 5 (PDF/SVG/Modules):  [####################]  18/18   modules (100.0%) - Cleaned up & verified (BENCHMARKS.md next)
-Overall Skia Rewrite:       [#################---] 1181/1427 files  ( 82.8%) - Phases completed: 4/6
+Phase 5 (PDF/SVG/Modules):  [####################]  18/18   modules (100.0%) - Complete (tagged phase5-complete)
+Overall Skia Rewrite:       [#################---] 1181/1427 files  ( 82.8%) - Phases completed: 5/6
 ```
 
-> **Current Step:** **Phase 5 Cleanup Complete & 100% Verified (`18/18` modules unconditional in Rust!)** — **`1,181 / 1,427` files (`82.8%`)** across `83` `#![forbid(unsafe_code)]` safe Rust crates (+ `skia-rs-ffi`)! Verified across `20,283/20,283` bit-exact hashes (Phases 1–5 + Ganesh & Graphite GPU) and `1,950/1,950` Rust tests. Running `tools/bench_ab` into [`BENCHMARKS.md`](BENCHMARKS.md) → `phase5-complete`.
+> **Current Step:** **Phase 5 Complete (`18/18` modules, `phase5-complete`)** — **`1,181 / 1,427` files (`82.8%`)** across `83` `#![forbid(unsafe_code)]` safe Rust crates (+ `skia-rs-ffi`)! Verified across **`20,283 / 20,283`** bit-exact hashes (Phases 1–5 + Ganesh & Graphite GPU) and **`1,950 / 1,950`** Rust tests; benchmarked in [`BENCHMARKS.md`](BENCHMARKS.md) (`-43.3%` clean `[full]` `libskia.a`, `-29.2%` archive size, `-27.2%` Phase 5 module archives). Next: **Phase 6** (Core runtime, SIMD opts & cross-platform ports).
 >
 > Full dependency graph & module status: **[`PORTING.md`](PORTING.md)** | Phase 5 tracker: **[`docs/phase5-modules.md`](docs/phase5-modules.md)** | Performance A/B report: **[`BENCHMARKS.md`](BENCHMARKS.md)**
 
@@ -24,7 +24,7 @@ Overall Skia Rewrite:       [#################---] 1181/1427 files  ( 82.8%) - P
 | **Phase 2** | Image codecs (`src/codec/`, `src/encode/`) | `60 / 62` (`9/9` modules; 50 ported + 10 pruned, 2 disabled deferred) | `4.3%` | **Complete** (`7032/7032` image hashes, `phase2-complete`, [`BENCHMARKS.md`](BENCHMARKS.md)) |
 | **Phase 3** | SkSL shader compiler & `SkRuntimeEffect` (`src/sksl/`, `SkRuntime*`) | `122 / 128` (`13/13` modules; 117 ported + 5 `sksllex` pruned, 6 disabled deferred) | `9.0%` | **Complete** (`3792/3792` SkSL hashes, `phase3-complete`, [`BENCHMARKS.md`](BENCHMARKS.md)) |
 | **Phase 4** | GPU backends (`4A` Ganesh Vk+EGL + `4B` Graphite Vk+Dawn; `src/gpu/`, `src/text/gpu/`) | `463 / 559` (`463` Linux-active, `97` OS/disabled deferred) | `39.2%` | **Complete** (`4A`: `4245/4245` + `685` tests; `4B`: `2055/2055` + `552` tests, `phase4-complete`, [`BENCHMARKS.md`](BENCHMARKS.md)) |
-| **Phase 5** | PDF, SVG, XML, `skcms`, Text, SkSG & Skottie (`src/{pdf,svg,xml,xps}/`, `modules/`) | `222 / 247` (`18/18` modules; `221` ported + `1` pruned, `25` deferred) | `17.3%` | **Cleaned Up & Verified** ([`docs/phase5-modules.md`](docs/phase5-modules.md)) |
+| **Phase 5** | PDF, SVG, XML, `skcms`, Text, SkSG & Skottie (`src/{pdf,svg,xml,xps}/`, `modules/`) | `222 / 247` (`18/18` modules; `221` ported + `1` pruned, `25` deferred) | `17.3%` | **Complete** (`2159/2159` P5 hashes, `phase5-complete`, [`BENCHMARKS.md`](BENCHMARKS.md)) |
 | **Phase 6** | Core runtime, SIMD opts & platform ports (`src/ports/`, `src/opts/`, remaining `src/core/` & `src/utils/`, `src/{android,capture,lazy,sfnt}/`) | `0 / 116` | `8.1%` | Pending |
 
 ## How It's Being Ported
