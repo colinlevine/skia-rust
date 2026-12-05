@@ -81,6 +81,7 @@ members = [
     "crates/skia-rs-svg-dom",
     "crates/skia-rs-skottie-layers",
     "crates/skia-rs-paragraph-layout",
+    "crates/skia-rs-svg-filters",
     "crates/skia-rs-ffi",
 ]
 

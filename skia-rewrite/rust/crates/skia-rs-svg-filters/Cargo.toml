@@ -1,0 +1,8 @@
+[package]
+name = "skia-rs-svg-filters"
+version = "0.1.0"
+edition = "2021"
+license = "BSD-3-Clause"
+description = "Safe Rust implementation of Skia SVG filter graph, context, subregion, colorspace, attribute parsers, and all 14 filter effect primitives"
+
+[dependencies]
