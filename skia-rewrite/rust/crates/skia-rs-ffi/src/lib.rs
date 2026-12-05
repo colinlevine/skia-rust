@@ -73,3 +73,4 @@ pub mod sksl_wgsl;
 pub mod text;
 pub mod bentleyottmann;
 pub mod skcms;
+pub mod xml_json;

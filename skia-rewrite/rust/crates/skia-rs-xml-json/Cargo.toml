@@ -1,0 +1,8 @@
+[package]
+name = "skia-rs-xml-json"
+version = "0.1.0"
+edition = "2021"
+license = "BSD-3-Clause"
+description = "Safe Rust implementation of Skia XML (SkDOM, SkXMLParser helpers, SkXMLWriter) and JSON (skjson) modules"
+
+[dependencies]

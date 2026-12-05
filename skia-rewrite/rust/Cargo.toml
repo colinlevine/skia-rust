@@ -68,6 +68,7 @@ members = [
     "crates/skia-rs-graphite-dawn",
     "crates/skia-rs-bentleyottmann",
     "crates/skia-rs-skcms",
+    "crates/skia-rs-xml-json",
     "crates/skia-rs-ffi",
 ]
 

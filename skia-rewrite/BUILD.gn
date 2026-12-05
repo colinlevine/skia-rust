@@ -2092,7 +2092,16 @@ optional("xml") {
     ":core",
     "//third_party/expat",
   ]
-  sources = skia_xml_sources
+  if (skia_rust_xml_json) {
+    sources = [
+      "src/rust_bridge/xml_rust.cpp",
+      "src/xml/SkDOM.h",
+      "src/xml/SkXMLParser.h",
+      "src/xml/SkXMLWriter.h",
+    ]
+  } else {
+    sources = skia_xml_sources
+  }
   sources += [ "src/rust_bridge/SkXmp_rust.cpp" ]
   sources += skia_svg_writer_sources
   sources += skia_svg_writer_public
