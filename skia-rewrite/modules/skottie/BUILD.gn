@@ -73,6 +73,42 @@ if (skia_enable_skottie) {
       ]
       sources += [ "../../src/rust_bridge/skottie_layers_rust.cpp" ]
     }
+    if (skia_rust_skottie_effects) {
+      sources -= [
+        "//modules/skottie/src/effects/BlackAndWhiteEffect.cpp",
+        "//modules/skottie/src/effects/BrightnessContrastEffect.cpp",
+        "//modules/skottie/src/effects/BulgeEffect.cpp",
+        "//modules/skottie/src/effects/CCTonerEffect.cpp",
+        "//modules/skottie/src/effects/ColorOverlayStyles.cpp",
+        "//modules/skottie/src/effects/CornerPinEffect.cpp",
+        "//modules/skottie/src/effects/DirectionalBlur.cpp",
+        "//modules/skottie/src/effects/DisplacementMapEffect.cpp",
+        "//modules/skottie/src/effects/DropShadowEffect.cpp",
+        "//modules/skottie/src/effects/Effects.cpp",
+        "//modules/skottie/src/effects/FillEffect.cpp",
+        "//modules/skottie/src/effects/FractalNoiseEffect.cpp",
+        "//modules/skottie/src/effects/GaussianBlurEffect.cpp",
+        "//modules/skottie/src/effects/GlowStyles.cpp",
+        "//modules/skottie/src/effects/GradientEffect.cpp",
+        "//modules/skottie/src/effects/HueSaturationEffect.cpp",
+        "//modules/skottie/src/effects/InvertEffect.cpp",
+        "//modules/skottie/src/effects/LevelsEffect.cpp",
+        "//modules/skottie/src/effects/LinearWipeEffect.cpp",
+        "//modules/skottie/src/effects/MotionTileEffect.cpp",
+        "//modules/skottie/src/effects/RadialWipeEffect.cpp",
+        "//modules/skottie/src/effects/ShadowStyles.cpp",
+        "//modules/skottie/src/effects/SharpenEffect.cpp",
+        "//modules/skottie/src/effects/ShiftChannelsEffect.cpp",
+        "//modules/skottie/src/effects/SkSLEffect.cpp",
+        "//modules/skottie/src/effects/SphereEffect.cpp",
+        "//modules/skottie/src/effects/ThresholdEffect.cpp",
+        "//modules/skottie/src/effects/TintEffect.cpp",
+        "//modules/skottie/src/effects/TransformEffect.cpp",
+        "//modules/skottie/src/effects/TritoneEffect.cpp",
+        "//modules/skottie/src/effects/VenetianBlindsEffect.cpp",
+      ]
+      sources += [ "../../src/rust_bridge/skottie_effects_rust.cpp" ]
+    }
     configs = [ "../../:skia_private" ]
     deps = [
       "../..:pathops",

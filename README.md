@@ -10,11 +10,11 @@ Phase 2 (Image Codecs):     [####################]   9/9    modules (100.0%) - C
 Phase 3 (SkSL & Runtime):   [####################]  13/13   modules (100.0%) - Complete (tagged phase3-complete)
 Phase 4A (Ganesh GPU):      [####################]  18/18   modules (100.0%) - Complete (tagged phase4a-complete)
 Phase 4B (Graphite GPU):    [####################]  11/11   modules (100.0%) - Complete (tagged phase4-complete)
-Phase 5 (PDF/SVG/Modules):  [##################--]  16/18   modules ( 88.9%) - In Progress (P5.1-P5.11, P5.13-P5.17 done)
-Overall Skia Rewrite:       [################----] 1145/1427 files  ( 80.2%) - Phases completed: 4/6
+Phase 5 (PDF/SVG/Modules):  [###################-]  17/18   modules ( 94.4%) - In Progress (P5.1-P5.11, P5.13-P5.18 done)
+Overall Skia Rewrite:       [################----] 1176/1427 files  ( 82.4%) - Phases completed: 4/6
 ```
 
-> **Current Step:** **Phase 5 In Progress (`16/18` modules ported — full `modules/svg/` + `sksg` 100% Rust, crossed 80% of Skia!)** — **`1,145 / 1,427` files (`80.2%`)** across `81` `#![forbid(unsafe_code)]` safe Rust crates (+ `skia-rs-ffi`)! Wiring final 2 modules (`P5.18` `skia-rs-skottie-effects` & `P5.12` `skia-rs-editor`).
+> **Current Step:** **Phase 5 In Progress (`17/18` modules ported — full `modules/skottie/` Lottie engine 100% Rust!)** — **`1,176 / 1,427` files (`82.4%`)** across `82` `#![forbid(unsafe_code)]` safe Rust crates (+ `skia-rs-ffi`)! Wiring final Phase 5 module `P5.12` (`skia-rs-editor`, 4 files).
 >
 > Full dependency graph & module status: **[`PORTING.md`](PORTING.md)** | Phase 5 tracker: **[`docs/phase5-modules.md`](docs/phase5-modules.md)** | Performance A/B report: **[`BENCHMARKS.md`](BENCHMARKS.md)**
 
@@ -24,7 +24,7 @@ Overall Skia Rewrite:       [################----] 1145/1427 files  ( 80.2%) - P
 | **Phase 2** | Image codecs (`src/codec/`, `src/encode/`) | `60 / 62` (`9/9` modules; 50 ported + 10 pruned, 2 disabled deferred) | `4.3%` | **Complete** (`7032/7032` image hashes, `phase2-complete`, [`BENCHMARKS.md`](BENCHMARKS.md)) |
 | **Phase 3** | SkSL shader compiler & `SkRuntimeEffect` (`src/sksl/`, `SkRuntime*`) | `122 / 128` (`13/13` modules; 117 ported + 5 `sksllex` pruned, 6 disabled deferred) | `9.0%` | **Complete** (`3792/3792` SkSL hashes, `phase3-complete`, [`BENCHMARKS.md`](BENCHMARKS.md)) |
 | **Phase 4** | GPU backends (`4A` Ganesh Vk+EGL + `4B` Graphite Vk+Dawn; `src/gpu/`, `src/text/gpu/`) | `463 / 559` (`463` Linux-active, `97` OS/disabled deferred) | `39.2%` | **Complete** (`4A`: `4245/4245` + `685` tests; `4B`: `2055/2055` + `552` tests, `phase4-complete`, [`BENCHMARKS.md`](BENCHMARKS.md)) |
-| **Phase 5** | PDF, SVG, XML, `skcms`, Text, SkSG & Skottie (`src/{pdf,svg,xml,xps}/`, `modules/`) | `186 / 247` (`16/18` modules; `222` Linux-active/pruned, `25` deferred) | `17.3%` | **In Progress** ([`docs/phase5-modules.md`](docs/phase5-modules.md)) |
+| **Phase 5** | PDF, SVG, XML, `skcms`, Text, SkSG & Skottie (`src/{pdf,svg,xml,xps}/`, `modules/`) | `217 / 247` (`17/18` modules; `222` Linux-active/pruned, `25` deferred) | `17.3%` | **In Progress** ([`docs/phase5-modules.md`](docs/phase5-modules.md)) |
 | **Phase 6** | Core runtime, SIMD opts & platform ports (`src/ports/`, `src/opts/`, remaining `src/core/` & `src/utils/`, `src/{android,capture,lazy,sfnt}/`) | `0 / 116` | `8.1%` | Pending |
 
 ## How It's Being Ported
