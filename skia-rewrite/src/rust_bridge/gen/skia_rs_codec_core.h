@@ -48,10 +48,6 @@ typedef struct IRect IRect;
 #define SKIA_RS_FWD_ISize_DEFINED
 typedef struct ISize ISize;
 #endif
-#ifndef SKIA_RS_FWD_MaskSwizzlerInit_DEFINED
-#define SKIA_RS_FWD_MaskSwizzlerInit_DEFINED
-typedef struct MaskSwizzlerInit MaskSwizzlerInit;
-#endif
 #ifndef SKIA_RS_FWD_Masks_DEFINED
 #define SKIA_RS_FWD_Masks_DEFINED
 typedef struct Masks Masks;
@@ -68,9 +64,13 @@ typedef struct SampledDecodeParams SampledDecodeParams;
 #define SKIA_RS_FWD_ScaledSubsetPlan_DEFINED
 typedef struct ScaledSubsetPlan ScaledSubsetPlan;
 #endif
-#ifndef SKIA_RS_FWD_SwizzlerInit_DEFINED
-#define SKIA_RS_FWD_SwizzlerInit_DEFINED
-typedef struct SwizzlerInit SwizzlerInit;
+#ifndef SKIA_RS_FWD_SkiaRsMaskSwizzlerInit_DEFINED
+#define SKIA_RS_FWD_SkiaRsMaskSwizzlerInit_DEFINED
+typedef struct SkiaRsMaskSwizzlerInit SkiaRsMaskSwizzlerInit;
+#endif
+#ifndef SKIA_RS_FWD_SkiaRsSwizzlerInit_DEFINED
+#define SKIA_RS_FWD_SkiaRsSwizzlerInit_DEFINED
+typedef struct SkiaRsSwizzlerInit SkiaRsSwizzlerInit;
 #endif
 #ifndef SKIA_RS_FWD_SwizzlerSampleXResult_DEFINED
 #define SKIA_RS_FWD_SwizzlerSampleXResult_DEFINED
@@ -220,6 +220,29 @@ struct ScaledSubsetPlan {
 };
 #endif
 
+#ifndef SKIA_RS_TYPE_SkiaRsMaskSwizzlerInit_DEFINED
+#define SKIA_RS_TYPE_SkiaRsMaskSwizzlerInit_DEFINED
+struct SkiaRsMaskSwizzlerInit {
+    int32_t proc_id;
+    int32_t src_offset;
+    int32_t subset_width;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsSwizzlerInit_DEFINED
+#define SKIA_RS_TYPE_SkiaRsSwizzlerInit_DEFINED
+struct SkiaRsSwizzlerInit {
+    int32_t fast_proc_id;
+    int32_t slow_proc_id;
+    int32_t src_offset;
+    int32_t src_width;
+    int32_t dst_offset;
+    int32_t dst_width;
+    int32_t src_bpp;
+    int32_t dst_bpp;
+};
+#endif
+
 #ifndef SKIA_RS_TYPE_SwizzlerSampleXResult_DEFINED
 #define SKIA_RS_TYPE_SwizzlerSampleXResult_DEFINED
 struct SwizzlerSampleXResult {
@@ -246,11 +269,11 @@ bool skia_rs_color_palette_copy(uint32_t* dst, const uint32_t* src, int32_t coun
 bool skia_rs_encoded_info_make_image_info_types(int32_t color, int32_t alpha, bool pmcolor_is_bgra, int32_t* out_ct, int32_t* out_at);
 bool skia_rs_encoded_info_verify_color(int32_t color, int32_t alpha, int32_t bits_per_component);
 void skia_rs_sampler_fill(int32_t color_type, int32_t width, int32_t num_rows, uint8_t* dst, size_t row_bytes, int32_t zero_init);
-bool skia_rs_swizzler_select_simple(int32_t src_bpp, int32_t dst_ct, int32_t dst_width, const IRect* subset, const IRect* frame, SwizzlerInit* out_init);
-bool skia_rs_swizzler_select(int32_t encoded_color, int32_t encoded_alpha, uint8_t encoded_bpc, bool has_ctable, int32_t dst_ct, int32_t dst_at, int32_t dst_width, int32_t zero_init, const IRect* subset, const IRect* frame, SwizzlerInit* out_init);
+bool skia_rs_swizzler_select_simple(int32_t src_bpp, int32_t dst_ct, int32_t dst_width, const IRect* subset, const IRect* frame, SkiaRsSwizzlerInit* out_init);
+bool skia_rs_swizzler_select(int32_t encoded_color, int32_t encoded_alpha, uint8_t encoded_bpc, bool has_ctable, int32_t dst_ct, int32_t dst_at, int32_t dst_width, int32_t zero_init, const IRect* subset, const IRect* frame, SkiaRsSwizzlerInit* out_init);
 SwizzlerSampleXResult skia_rs_swizzler_compute_sample_x(int32_t sample_x, int32_t src_offset, int32_t dst_offset, int32_t src_width, int32_t dst_width, int32_t src_bpp, int32_t dst_bpp, bool has_fast_proc);
 void skia_rs_swizzler_run(int32_t proc_id, uint8_t* dst, const uint8_t* src, int32_t dst_width, int32_t bpp, int32_t delta_src, int32_t offset, const uint32_t* ctable, bool pmcolor_is_bgra);
-bool skia_rs_mask_swizzler_select(int32_t dst_ct, int32_t dst_at, int32_t dst_width, bool src_is_opaque, uint32_t bits_per_pixel, const IRect* subset, MaskSwizzlerInit* out_init);
+bool skia_rs_mask_swizzler_select(int32_t dst_ct, int32_t dst_at, int32_t dst_width, bool src_is_opaque, uint32_t bits_per_pixel, const IRect* subset, SkiaRsMaskSwizzlerInit* out_init);
 void skia_rs_mask_swizzler_compute_sample_x(int32_t src_offset, int32_t subset_width, int32_t sample_x, int32_t* out_x0, int32_t* out_dst_width);
 void skia_rs_mask_swizzler_run(int32_t proc_id, uint8_t* dst, const uint8_t* src, int32_t width, const Masks* masks, uint32_t start_x, uint32_t sample_x);
 const char* skia_rs_codec_result_to_string(int32_t result);

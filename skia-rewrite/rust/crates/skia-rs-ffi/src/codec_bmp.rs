@@ -3,17 +3,58 @@
 use std::ffi::c_void;
 
 use skia_rs_codec_bmp::{
-    bmp_header::{self, BmpHeaderInfo},
-    bmp_mask::{self, MaskSwizzlerTargetInfo},
+    bmp_header, bmp_mask,
     bmp_rle::{self, BmpRleCursor, RleSkipPlan, RLE_BUFFER_SIZE},
-    bmp_standard::{self, StandardSwizzlerEncodedInfo},
-    ico::{self, IcoEntry},
+    bmp_standard, ico,
     stream::ByteReader,
     wbmp,
 };
 use skia_rs_codec_core::types::{CodecResult, EncodedAlpha, EncodedColor, ScanlineOrder};
 use skia_rs_color::image_info::{AlphaType, ColorType};
 use skia_rs_geometry::ISize;
+
+#[repr(C)]
+#[derive(Copy, Clone, Default)]
+pub struct SkiaRsBmpHeaderInfo {
+    pub input_format: i32,
+    pub width: i32,
+    pub height: i32,
+    pub encoded_color: i32,
+    pub encoded_alpha: i32,
+    pub bits_per_component: u8,
+    pub bits_per_pixel: u16,
+    pub row_order: i32,
+    pub num_colors: u32,
+    pub bytes_per_color: u32,
+    pub pixel_data_offset: u32,
+    pub is_opaque: bool,
+    pub red_mask: u32,
+    pub green_mask: u32,
+    pub blue_mask: u32,
+    pub alpha_mask: u32,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone, Default)]
+pub struct SkiaRsStandardSwizzlerEncodedInfo {
+    pub color: i32,
+    pub alpha: i32,
+    pub bits_per_component: u8,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone, Default)]
+pub struct SkiaRsMaskSwizzlerTargetInfo {
+    pub color_type: i32,
+    pub alpha_type: i32,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone, Default)]
+pub struct SkiaRsIcoEntry {
+    pub offset: u32,
+    pub size: u32,
+}
 
 pub type ReadStreamFn = unsafe extern "C" fn(ctx: *mut c_void, dst: *mut u8, size: usize) -> usize;
 pub type SkipStreamFn = unsafe extern "C" fn(ctx: *mut c_void, count: usize) -> usize;
@@ -62,7 +103,7 @@ pub unsafe extern "C" fn skia_rs_bmp_read_header(
     skip_fn: SkipStreamFn,
     in_ico: bool,
     validate_masks: bool,
-    out_info: *mut BmpHeaderInfo,
+    out_info: *mut SkiaRsBmpHeaderInfo,
 ) -> i32 {
     if ctx.is_null() {
         return CodecResult::InvalidInput as i32;
@@ -75,7 +116,24 @@ pub unsafe extern "C" fn skia_rs_bmp_read_header(
     match bmp_header::read_bmp_header(&mut reader, in_ico, validate_masks) {
         Ok(info) => {
             if !out_info.is_null() {
-                *out_info = info;
+                *out_info = SkiaRsBmpHeaderInfo {
+                    input_format: info.input_format as i32,
+                    width: info.width,
+                    height: info.height,
+                    encoded_color: info.encoded_color as i32,
+                    encoded_alpha: info.encoded_alpha as i32,
+                    bits_per_component: info.bits_per_component,
+                    bits_per_pixel: info.bits_per_pixel,
+                    row_order: info.row_order as i32,
+                    num_colors: info.num_colors,
+                    bytes_per_color: info.bytes_per_color,
+                    pixel_data_offset: info.pixel_data_offset,
+                    is_opaque: info.is_opaque,
+                    red_mask: info.input_masks.red,
+                    green_mask: info.input_masks.green,
+                    blue_mask: info.input_masks.blue,
+                    alpha_mask: info.input_masks.alpha,
+                };
             }
             CodecResult::Success as i32
         }
@@ -178,7 +236,7 @@ pub unsafe extern "C" fn skia_rs_bmp_standard_swizzler_info(
     encoded_color: i32,
     encoded_alpha: i32,
     encoded_bpc: u8,
-    out_info: *mut StandardSwizzlerEncodedInfo,
+    out_info: *mut SkiaRsStandardSwizzlerEncodedInfo,
 ) -> bool {
     let (Some(color), Some(alpha)) = (
         EncodedColor::from_i32(encoded_color),
@@ -189,7 +247,11 @@ pub unsafe extern "C" fn skia_rs_bmp_standard_swizzler_info(
     let info =
         bmp_standard::standard_swizzler_info(in_ico, bits_per_pixel, color, alpha, encoded_bpc);
     if !out_info.is_null() {
-        *out_info = info;
+        *out_info = SkiaRsStandardSwizzlerEncodedInfo {
+            color: info.color as i32,
+            alpha: info.alpha as i32,
+            bits_per_component: info.bits_per_component,
+        };
     }
     true
 }
@@ -298,7 +360,7 @@ pub unsafe extern "C" fn skia_rs_bmp_mask_prepare_swizzler_info(
     dst_color_type: i32,
     dst_alpha_type: i32,
     has_color_xform: bool,
-    out_info: *mut MaskSwizzlerTargetInfo,
+    out_info: *mut SkiaRsMaskSwizzlerTargetInfo,
 ) -> bool {
     let (Some(ct), Some(at)) = (
         ColorType::from_i32(dst_color_type),
@@ -308,7 +370,10 @@ pub unsafe extern "C" fn skia_rs_bmp_mask_prepare_swizzler_info(
     };
     let info = bmp_mask::prepare_mask_swizzler_info(ct, at, has_color_xform);
     if !out_info.is_null() {
-        *out_info = info;
+        *out_info = SkiaRsMaskSwizzlerTargetInfo {
+            color_type: info.color_type as i32,
+            alpha_type: info.alpha_type as i32,
+        };
     }
     true
 }
@@ -724,7 +789,7 @@ pub unsafe extern "C" fn skia_rs_ico_is_ico(buf: *const u8, len: usize) -> bool 
 pub unsafe extern "C" fn skia_rs_ico_parse_directory(
     data: *const u8,
     len: usize,
-    out_entries: *mut *mut IcoEntry,
+    out_entries: *mut *mut SkiaRsIcoEntry,
     out_count: *mut usize,
     out_default_result: *mut i32,
 ) -> i32 {
@@ -735,12 +800,20 @@ pub unsafe extern "C" fn skia_rs_ico_parse_directory(
     };
     match ico::parse_ico_directory(slice) {
         Ok(dir) => {
-            let boxed: Box<[IcoEntry]> = dir.entries.into_boxed_slice();
+            let entries: Vec<SkiaRsIcoEntry> = dir
+                .entries
+                .into_iter()
+                .map(|e| SkiaRsIcoEntry {
+                    offset: e.offset,
+                    size: e.size,
+                })
+                .collect();
+            let boxed: Box<[SkiaRsIcoEntry]> = entries.into_boxed_slice();
             let count = boxed.len();
             let ptr = if count == 0 {
                 std::ptr::null_mut()
             } else {
-                Box::into_raw(boxed) as *mut IcoEntry
+                Box::into_raw(boxed) as *mut SkiaRsIcoEntry
             };
             if !out_entries.is_null() {
                 *out_entries = ptr;
@@ -758,7 +831,7 @@ pub unsafe extern "C" fn skia_rs_ico_parse_directory(
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_ico_free_entries(entries: *mut IcoEntry, count: usize) {
+pub unsafe extern "C" fn skia_rs_ico_free_entries(entries: *mut SkiaRsIcoEntry, count: usize) {
     if entries.is_null() || count == 0 {
         return;
     }

@@ -12,9 +12,17 @@
 extern "C" {
 #endif
 
+#ifndef SKIA_RS_FWD_SkiaRsSvgCircleResult_DEFINED
+#define SKIA_RS_FWD_SkiaRsSvgCircleResult_DEFINED
+typedef struct SkiaRsSvgCircleResult SkiaRsSvgCircleResult;
+#endif
 #ifndef SKIA_RS_FWD_SkiaRsSvgLength_DEFINED
 #define SKIA_RS_FWD_SkiaRsSvgLength_DEFINED
 typedef struct SkiaRsSvgLength SkiaRsSvgLength;
+#endif
+#ifndef SKIA_RS_FWD_SkiaRsSvgLineResult_DEFINED
+#define SKIA_RS_FWD_SkiaRsSvgLineResult_DEFINED
+typedef struct SkiaRsSvgLineResult SkiaRsSvgLineResult;
 #endif
 #ifndef SKIA_RS_FWD_SkiaRsSvgMatrix3_DEFINED
 #define SKIA_RS_FWD_SkiaRsSvgMatrix3_DEFINED
@@ -23,6 +31,10 @@ typedef struct SkiaRsSvgMatrix3 SkiaRsSvgMatrix3;
 #ifndef SKIA_RS_FWD_SkiaRsSvgObbTransform_DEFINED
 #define SKIA_RS_FWD_SkiaRsSvgObbTransform_DEFINED
 typedef struct SkiaRsSvgObbTransform SkiaRsSvgObbTransform;
+#endif
+#ifndef SKIA_RS_FWD_SkiaRsSvgOptLength_DEFINED
+#define SKIA_RS_FWD_SkiaRsSvgOptLength_DEFINED
+typedef struct SkiaRsSvgOptLength SkiaRsSvgOptLength;
 #endif
 #ifndef SKIA_RS_FWD_SkiaRsSvgPoint_DEFINED
 #define SKIA_RS_FWD_SkiaRsSvgPoint_DEFINED
@@ -44,18 +56,39 @@ typedef struct SkiaRsSvgPreserveAspectRatio SkiaRsSvgPreserveAspectRatio;
 #define SKIA_RS_FWD_SkiaRsSvgRSXform_DEFINED
 typedef struct SkiaRsSvgRSXform SkiaRsSvgRSXform;
 #endif
+#ifndef SKIA_RS_FWD_SkiaRsSvgRadialResult_DEFINED
+#define SKIA_RS_FWD_SkiaRsSvgRadialResult_DEFINED
+typedef struct SkiaRsSvgRadialResult SkiaRsSvgRadialResult;
+#endif
 #ifndef SKIA_RS_FWD_SkiaRsSvgRect_DEFINED
 #define SKIA_RS_FWD_SkiaRsSvgRect_DEFINED
 typedef struct SkiaRsSvgRect SkiaRsSvgRect;
+#endif
+#ifndef SKIA_RS_FWD_SkiaRsSvgRectResult_DEFINED
+#define SKIA_RS_FWD_SkiaRsSvgRectResult_DEFINED
+typedef struct SkiaRsSvgRectResult SkiaRsSvgRectResult;
 #endif
 #ifndef SKIA_RS_FWD_SkiaRsSvgSize_DEFINED
 #define SKIA_RS_FWD_SkiaRsSvgSize_DEFINED
 typedef struct SkiaRsSvgSize SkiaRsSvgSize;
 #endif
+#ifndef SKIA_RS_FWD_SkiaRsSvgViewportResult_DEFINED
+#define SKIA_RS_FWD_SkiaRsSvgViewportResult_DEFINED
+typedef struct SkiaRsSvgViewportResult SkiaRsSvgViewportResult;
+#endif
 
 #ifndef SKIA_RS_TYPE_SkiaRsSvgBytesCb_DEFINED
 #define SKIA_RS_TYPE_SkiaRsSvgBytesCb_DEFINED
 typedef void (*SkiaRsSvgBytesCb)(void* ctx, const uint8_t* data, size_t len);
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsSvgCircleResult_DEFINED
+#define SKIA_RS_TYPE_SkiaRsSvgCircleResult_DEFINED
+struct SkiaRsSvgCircleResult {
+    float cx;
+    float cy;
+    float r;
+};
 #endif
 
 #ifndef SKIA_RS_TYPE_SkiaRsSvgFloatCb_DEFINED
@@ -76,6 +109,22 @@ struct SkiaRsSvgLength {
 typedef void (*SkiaRsSvgLengthCb)(void* ctx, float value, uint8_t unit);
 #endif
 
+#ifndef SKIA_RS_TYPE_SkiaRsSvgPoint_DEFINED
+#define SKIA_RS_TYPE_SkiaRsSvgPoint_DEFINED
+struct SkiaRsSvgPoint {
+    float x;
+    float y;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsSvgLineResult_DEFINED
+#define SKIA_RS_TYPE_SkiaRsSvgLineResult_DEFINED
+struct SkiaRsSvgLineResult {
+    SkiaRsSvgPoint p0;
+    SkiaRsSvgPoint p1;
+};
+#endif
+
 #ifndef SKIA_RS_TYPE_SkiaRsSvgMatrix3_DEFINED
 #define SKIA_RS_TYPE_SkiaRsSvgMatrix3_DEFINED
 struct SkiaRsSvgMatrix3 {
@@ -93,11 +142,12 @@ struct SkiaRsSvgObbTransform {
 };
 #endif
 
-#ifndef SKIA_RS_TYPE_SkiaRsSvgPoint_DEFINED
-#define SKIA_RS_TYPE_SkiaRsSvgPoint_DEFINED
-struct SkiaRsSvgPoint {
-    float x;
-    float y;
+#ifndef SKIA_RS_TYPE_SkiaRsSvgOptLength_DEFINED
+#define SKIA_RS_TYPE_SkiaRsSvgOptLength_DEFINED
+struct SkiaRsSvgOptLength {
+    bool has;
+    float value;
+    uint8_t unit;
 };
 #endif
 
@@ -145,6 +195,17 @@ struct SkiaRsSvgRSXform {
 };
 #endif
 
+#ifndef SKIA_RS_TYPE_SkiaRsSvgRadialResult_DEFINED
+#define SKIA_RS_TYPE_SkiaRsSvgRadialResult_DEFINED
+struct SkiaRsSvgRadialResult {
+    SkiaRsSvgPoint center;
+    SkiaRsSvgPoint focal;
+    float radius;
+    bool use_solid;
+    bool use_conical;
+};
+#endif
+
 #ifndef SKIA_RS_TYPE_SkiaRsSvgRect_DEFINED
 #define SKIA_RS_TYPE_SkiaRsSvgRect_DEFINED
 struct SkiaRsSvgRect {
@@ -152,6 +213,15 @@ struct SkiaRsSvgRect {
     float top;
     float right;
     float bottom;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsSvgRectResult_DEFINED
+#define SKIA_RS_TYPE_SkiaRsSvgRectResult_DEFINED
+struct SkiaRsSvgRectResult {
+    SkiaRsSvgRect rect;
+    float rx;
+    float ry;
 };
 #endif
 
@@ -168,78 +238,53 @@ struct SkiaRsSvgSize {
 typedef void (*SkiaRsSvgStylePairCb)(void* ctx, const uint8_t* name, size_t name_len, const uint8_t* val, size_t val_len);
 #endif
 
+#ifndef SKIA_RS_TYPE_SkiaRsSvgViewportResult_DEFINED
+#define SKIA_RS_TYPE_SkiaRsSvgViewportResult_DEFINED
+struct SkiaRsSvgViewportResult {
+    bool should_render;
+    SkiaRsSvgMatrix3 content_matrix;
+    SkiaRsSvgSize new_viewport;
+};
+#endif
+
 bool skia_rs_svg_dom_match_string_token(const uint8_t* input, size_t len, const uint8_t* token, size_t token_len, size_t* out_consumed);
 bool skia_rs_svg_dom_match_hex_token(const uint8_t* input, size_t len, size_t* out_consumed);
-bool skia_rs_svg_dom_parse_ws_token(const uint8_t* input, size_t len, size_t* out_consumed);
-bool skia_rs_svg_dom_parse_sep_token(const uint8_t* input, size_t len, size_t* out_consumed);
-bool skia_rs_svg_dom_parse_comma_wsp_token(const uint8_t* input, size_t len, size_t* out_consumed);
 bool skia_rs_svg_dom_parse_expected_string_token(const uint8_t* input, size_t len, const uint8_t* expected, size_t expected_len, size_t* out_consumed);
-bool skia_rs_svg_dom_parse_scalar_token(const uint8_t* input, size_t len, float* out_val, size_t* out_consumed);
-bool skia_rs_svg_dom_parse_int32_token(const uint8_t* input, size_t len, int32_t* out_val, size_t* out_consumed);
-bool skia_rs_svg_dom_parse_escape(const uint8_t* input, size_t len, int32_t* out_cp, size_t* out_consumed);
+bool skia_rs_svg_dom_parse_token_bool(uint8_t kind, const uint8_t* input, size_t len, size_t* out_consumed);
+bool skia_rs_svg_dom_parse_f32(uint8_t kind, const uint8_t* input, size_t len, float* out_val, size_t* out_consumed);
+bool skia_rs_svg_dom_parse_i32(uint8_t kind, const uint8_t* input, size_t len, int32_t* out_val, size_t* out_consumed);
+bool skia_rs_svg_dom_parse_color_u32(uint8_t kind, const uint8_t* input, size_t len, uint32_t* out_color, size_t* out_consumed);
+bool skia_rs_svg_dom_parse_enum(uint8_t kind, const uint8_t* input, size_t len, uint8_t* out_val, size_t* out_consumed);
+bool skia_rs_svg_dom_parse_matrix(uint8_t kind, const uint8_t* input, size_t len, SkiaRsSvgMatrix3* out_mat, size_t* out_consumed);
 bool skia_rs_svg_dom_parse_ident_token(const uint8_t* input, size_t len, SkiaRsSvgBytesCb cb, void* cb_ctx, size_t* out_consumed);
-bool skia_rs_svg_dom_parse_length_unit_token(const uint8_t* input, size_t len, uint8_t* out_unit, size_t* out_consumed);
-bool skia_rs_svg_dom_parse_named_color_token(const uint8_t* input, size_t len, uint32_t* out_color, size_t* out_consumed);
-bool skia_rs_svg_dom_parse_hex_color_token(const uint8_t* input, size_t len, uint32_t* out_color, size_t* out_consumed);
-bool skia_rs_svg_dom_parse_color_component_integral_token(const uint8_t* input, size_t len, int32_t* out_val, size_t* out_consumed);
-bool skia_rs_svg_dom_parse_color_component_fractional_token(const uint8_t* input, size_t len, int32_t* out_val, size_t* out_consumed);
-bool skia_rs_svg_dom_parse_color_component_scalar_token(const uint8_t* input, size_t len, int32_t* out_val, size_t* out_consumed);
-bool skia_rs_svg_dom_parse_color_component_token(const uint8_t* input, size_t len, int32_t* out_val, size_t* out_consumed);
-bool skia_rs_svg_dom_parse_rgb_color_token(const uint8_t* input, size_t len, uint32_t* out_color, size_t* out_consumed);
-bool skia_rs_svg_dom_parse_rgba_color_token(const uint8_t* input, size_t len, uint32_t* out_color, size_t* out_consumed);
-bool skia_rs_svg_dom_parse_color_token(const uint8_t* input, size_t len, uint32_t* out_color, size_t* out_consumed);
-bool skia_rs_svg_dom_parse_color_type(const uint8_t* input, size_t len, uint32_t* out_color, size_t* out_consumed);
-bool skia_rs_svg_dom_parse_svg_color_inner(const uint8_t* input, size_t len, uint8_t* out_kind, uint32_t* out_color, SkiaRsSvgBytesCb var_cb, void* var_ctx, size_t* out_consumed);
-bool skia_rs_svg_dom_parse_svg_color(const uint8_t* input, size_t len, uint8_t* out_kind, uint32_t* out_color, SkiaRsSvgBytesCb var_cb, void* var_ctx, size_t* out_consumed);
+bool skia_rs_svg_dom_parse_svg_color(bool inner, const uint8_t* input, size_t len, uint8_t* out_kind, uint32_t* out_color, SkiaRsSvgBytesCb var_cb, void* var_ctx, size_t* out_consumed);
 bool skia_rs_svg_dom_parse_iri(const uint8_t* input, size_t len, uint8_t* out_kind, SkiaRsSvgBytesCb str_cb, void* str_ctx, size_t* out_consumed);
-bool skia_rs_svg_dom_parse_func_iri_token(const uint8_t* input, size_t len, uint8_t* out_iri_kind, SkiaRsSvgBytesCb str_cb, void* str_ctx, size_t* out_consumed);
-bool skia_rs_svg_dom_parse_func_iri(const uint8_t* input, size_t len, uint8_t* out_func_kind, uint8_t* out_iri_kind, SkiaRsSvgBytesCb str_cb, void* str_ctx, size_t* out_consumed);
-bool skia_rs_svg_dom_parse_number(const uint8_t* input, size_t len, float* out_val, size_t* out_consumed);
-bool skia_rs_svg_dom_parse_integer(const uint8_t* input, size_t len, int32_t* out_val, size_t* out_consumed);
+bool skia_rs_svg_dom_parse_func_iri(bool token_only, const uint8_t* input, size_t len, uint8_t* out_func_kind, uint8_t* out_iri_kind, SkiaRsSvgBytesCb str_cb, void* str_ctx, size_t* out_consumed);
 bool skia_rs_svg_dom_parse_length(const uint8_t* input, size_t len, SkiaRsSvgLength* out_len, size_t* out_consumed);
 bool skia_rs_svg_dom_parse_view_box(const uint8_t* input, size_t len, SkiaRsSvgRect* out_rect, size_t* out_consumed);
-bool skia_rs_svg_dom_parse_matrix_token(const uint8_t* input, size_t len, SkiaRsSvgMatrix3* out_mat, size_t* out_consumed);
-bool skia_rs_svg_dom_parse_translate_token(const uint8_t* input, size_t len, SkiaRsSvgMatrix3* out_mat, size_t* out_consumed);
-bool skia_rs_svg_dom_parse_scale_token(const uint8_t* input, size_t len, SkiaRsSvgMatrix3* out_mat, size_t* out_consumed);
-bool skia_rs_svg_dom_parse_rotate_token(const uint8_t* input, size_t len, SkiaRsSvgMatrix3* out_mat, size_t* out_consumed);
-bool skia_rs_svg_dom_parse_skew_x_token(const uint8_t* input, size_t len, SkiaRsSvgMatrix3* out_mat, size_t* out_consumed);
-bool skia_rs_svg_dom_parse_skew_y_token(const uint8_t* input, size_t len, SkiaRsSvgMatrix3* out_mat, size_t* out_consumed);
-bool skia_rs_svg_dom_parse_transform(const uint8_t* input, size_t len, SkiaRsSvgMatrix3* out_mat, size_t* out_consumed);
 bool skia_rs_svg_dom_parse_paint(const uint8_t* input, size_t len, uint8_t* out_paint_kind, uint8_t* out_color_kind, uint32_t* out_color, uint8_t* out_iri_kind, SkiaRsSvgBytesCb iri_cb, void* iri_ctx, SkiaRsSvgBytesCb var_cb, void* var_ctx, size_t* out_consumed);
-bool skia_rs_svg_dom_parse_line_cap(const uint8_t* input, size_t len, uint8_t* out_val, size_t* out_consumed);
-bool skia_rs_svg_dom_parse_line_join(const uint8_t* input, size_t len, uint8_t* out_val, size_t* out_consumed);
-bool skia_rs_svg_dom_parse_obb_units(const uint8_t* input, size_t len, uint8_t* out_val, size_t* out_consumed);
 bool skia_rs_svg_dom_parse_points(const uint8_t* input, size_t len, SkiaRsSvgPointCb cb, void* cb_ctx, size_t* out_consumed);
-bool skia_rs_svg_dom_parse_fill_rule(const uint8_t* input, size_t len, uint8_t* out_val, size_t* out_consumed);
-bool skia_rs_svg_dom_parse_visibility(const uint8_t* input, size_t len, uint8_t* out_val, size_t* out_consumed);
 bool skia_rs_svg_dom_parse_dash_array(const uint8_t* input, size_t len, uint8_t* out_kind, SkiaRsSvgLengthCb cb, void* cb_ctx, size_t* out_consumed);
 bool skia_rs_svg_dom_parse_font_family(const uint8_t* input, size_t len, uint8_t* out_kind, SkiaRsSvgBytesCb cb, void* cb_ctx, size_t* out_consumed);
 bool skia_rs_svg_dom_parse_font_size(const uint8_t* input, size_t len, uint8_t* out_kind, SkiaRsSvgLength* out_len, size_t* out_consumed);
-bool skia_rs_svg_dom_parse_font_style(const uint8_t* input, size_t len, uint8_t* out_val, size_t* out_consumed);
-bool skia_rs_svg_dom_parse_font_weight(const uint8_t* input, size_t len, uint8_t* out_val, size_t* out_consumed);
-bool skia_rs_svg_dom_parse_text_anchor(const uint8_t* input, size_t len, uint8_t* out_val, size_t* out_consumed);
 bool skia_rs_svg_dom_parse_preserve_aspect_ratio(const uint8_t* input, size_t len, SkiaRsSvgPreserveAspectRatio* in_out_par, size_t* out_consumed);
 bool skia_rs_svg_dom_parse_length_list(const uint8_t* input, size_t len, SkiaRsSvgLengthCb cb, void* cb_ctx, size_t* out_consumed);
 bool skia_rs_svg_dom_parse_number_list(const uint8_t* input, size_t len, SkiaRsSvgFloatCb cb, void* cb_ctx, size_t* out_consumed);
-bool skia_rs_svg_dom_parse_colorspace(const uint8_t* input, size_t len, uint8_t* out_val, size_t* out_consumed);
-bool skia_rs_svg_dom_parse_display(const uint8_t* input, size_t len, uint8_t* out_val, size_t* out_consumed);
-bool skia_rs_svg_dom_parse_spread_method(const uint8_t* input, size_t len, uint8_t* out_val, size_t* out_consumed);
-bool skia_rs_svg_dom_parse_xml_space(const uint8_t* input, size_t len, uint8_t* out_val, size_t* out_consumed);
 void skia_rs_svg_dom_parse_style(const uint8_t* input, size_t len, SkiaRsSvgStylePairCb cb, void* cb_ctx);
 float skia_rs_svg_dom_resolve_length(SkiaRsSvgSize viewport, float dpi, SkiaRsSvgLength length, uint8_t length_type);
 SkiaRsSvgRect skia_rs_svg_dom_resolve_rect(SkiaRsSvgSize viewport, float dpi, SkiaRsSvgLength x, SkiaRsSvgLength y, SkiaRsSvgLength w, SkiaRsSvgLength h);
 SkiaRsSvgRect skia_rs_svg_dom_resolve_obb_rect(SkiaRsSvgSize viewport, float dpi, SkiaRsSvgLength x, SkiaRsSvgLength y, SkiaRsSvgLength w, SkiaRsSvgLength h, uint8_t units, SkiaRsSvgObbTransform obbt);
 SkiaRsSvgMatrix3 skia_rs_svg_dom_compute_viewbox_matrix(SkiaRsSvgRect view_box, SkiaRsSvgRect view_port, SkiaRsSvgPreserveAspectRatio par);
-bool skia_rs_svg_dom_resolve_svg_viewport(bool is_inner, SkiaRsSvgLength x, SkiaRsSvgLength y, SkiaRsSvgLength w, SkiaRsSvgLength h, bool has_view_box, SkiaRsSvgRect view_box, SkiaRsSvgPreserveAspectRatio par, SkiaRsSvgSize viewport, float dpi, SkiaRsSvgMatrix3* out_matrix, SkiaRsSvgSize* out_viewport);
+SkiaRsSvgViewportResult skia_rs_svg_dom_resolve_svg_viewport(bool is_inner, SkiaRsSvgLength x, SkiaRsSvgLength y, SkiaRsSvgLength w, SkiaRsSvgLength h, bool has_view_box, SkiaRsSvgRect view_box, SkiaRsSvgPreserveAspectRatio par, SkiaRsSvgSize viewport, float dpi);
 SkiaRsSvgSize skia_rs_svg_dom_resolve_svg_intrinsic_size(SkiaRsSvgLength w, SkiaRsSvgLength h, SkiaRsSvgSize viewport, float dpi);
 SkiaRsSvgRect skia_rs_svg_dom_resolve_image_dst_rect(SkiaRsSvgRect image_bounds, SkiaRsSvgRect view_port, SkiaRsSvgPreserveAspectRatio par);
-void skia_rs_svg_dom_resolve_optional_radii(bool has_rx, SkiaRsSvgLength rx, bool has_ry, SkiaRsSvgLength ry, SkiaRsSvgSize viewport, float dpi, float* out_rx, float* out_ry);
-void skia_rs_svg_dom_resolve_svg_rect(SkiaRsSvgLength x, SkiaRsSvgLength y, SkiaRsSvgLength w, SkiaRsSvgLength h, bool has_rx, SkiaRsSvgLength rx, bool has_ry, SkiaRsSvgLength ry, SkiaRsSvgSize viewport, float dpi, SkiaRsSvgRect* out_rect, float* out_rx, float* out_ry);
-void skia_rs_svg_dom_resolve_circle(SkiaRsSvgLength cx, SkiaRsSvgLength cy, SkiaRsSvgLength r, SkiaRsSvgSize viewport, float dpi, float* out_cx, float* out_cy, float* out_r);
-SkiaRsSvgRect skia_rs_svg_dom_resolve_ellipse(SkiaRsSvgLength cx, SkiaRsSvgLength cy, bool has_rx, SkiaRsSvgLength rx, bool has_ry, SkiaRsSvgLength ry, SkiaRsSvgSize viewport, float dpi);
-void skia_rs_svg_dom_resolve_line(SkiaRsSvgLength x1, SkiaRsSvgLength y1, SkiaRsSvgLength x2, SkiaRsSvgLength y2, SkiaRsSvgSize viewport, float dpi, SkiaRsSvgPoint* out_p0, SkiaRsSvgPoint* out_p1);
+SkiaRsSvgPoint skia_rs_svg_dom_resolve_optional_radii(SkiaRsSvgOptLength rx, SkiaRsSvgOptLength ry, SkiaRsSvgSize viewport, float dpi);
+SkiaRsSvgRectResult skia_rs_svg_dom_resolve_svg_rect(SkiaRsSvgLength x, SkiaRsSvgLength y, SkiaRsSvgLength w, SkiaRsSvgLength h, SkiaRsSvgOptLength rx, SkiaRsSvgOptLength ry, SkiaRsSvgSize viewport, float dpi);
+SkiaRsSvgCircleResult skia_rs_svg_dom_resolve_circle(SkiaRsSvgLength cx, SkiaRsSvgLength cy, SkiaRsSvgLength r, SkiaRsSvgSize viewport, float dpi);
+SkiaRsSvgRect skia_rs_svg_dom_resolve_ellipse(SkiaRsSvgLength cx, SkiaRsSvgLength cy, SkiaRsSvgOptLength rx, SkiaRsSvgOptLength ry, SkiaRsSvgSize viewport, float dpi);
+SkiaRsSvgLineResult skia_rs_svg_dom_resolve_line(SkiaRsSvgLength x1, SkiaRsSvgLength y1, SkiaRsSvgLength x2, SkiaRsSvgLength y2, SkiaRsSvgSize viewport, float dpi);
 SkiaRsSvgMatrix3 skia_rs_svg_dom_resolve_clip_matrix(SkiaRsSvgObbTransform obbt);
-bool skia_rs_svg_dom_image_should_prepare(bool href_non_empty, float width_val, float height_val);
+bool skia_rs_svg_dom_image_should_prepare(bool href_non_empty, float w, float h);
 bool skia_rs_svg_dom_use_needs_translate(float x_val, float y_val);
 SkiaRsSvgRect skia_rs_svg_dom_resolve_use_obb(SkiaRsSvgRect ref_bounds, SkiaRsSvgLength x, SkiaRsSvgLength y, SkiaRsSvgSize viewport, float dpi);
 bool skia_rs_svg_dom_should_render_node(uint8_t visibility, bool has_display, uint8_t display);
@@ -249,15 +294,14 @@ void skia_rs_svg_dom_resolve_dash_effect(const SkiaRsSvgLength* dashes, size_t d
 float skia_rs_svg_dom_resolve_stop_offset(SkiaRsSvgLength offset);
 void skia_rs_svg_dom_resolve_stop_color4f(uint32_t argb, float stop_opacity, float* out_rgba);
 SkiaRsSvgMatrix3 skia_rs_svg_dom_resolve_gradient_local_matrix(SkiaRsSvgObbTransform obbt, SkiaRsSvgMatrix3 grad_transform);
-void skia_rs_svg_dom_resolve_linear_gradient(SkiaRsSvgLength x1, SkiaRsSvgLength y1, SkiaRsSvgLength x2, SkiaRsSvgLength y2, uint8_t units, SkiaRsSvgSize viewport, float dpi, SkiaRsSvgPoint* out_p0, SkiaRsSvgPoint* out_p1);
-void skia_rs_svg_dom_resolve_radial_gradient(SkiaRsSvgLength cx, SkiaRsSvgLength cy, SkiaRsSvgLength r, bool has_fx, SkiaRsSvgLength fx, bool has_fy, SkiaRsSvgLength fy, uint8_t units, SkiaRsSvgSize viewport, float dpi, SkiaRsSvgPoint* out_center, SkiaRsSvgPoint* out_focal, float* out_radius, bool* out_use_solid, bool* out_use_conical);
+SkiaRsSvgLineResult skia_rs_svg_dom_resolve_linear_gradient(SkiaRsSvgLength x1, SkiaRsSvgLength y1, SkiaRsSvgLength x2, SkiaRsSvgLength y2, uint8_t units, SkiaRsSvgSize viewport, float dpi);
+SkiaRsSvgRadialResult skia_rs_svg_dom_resolve_radial_gradient(SkiaRsSvgLength cx, SkiaRsSvgLength cy, SkiaRsSvgLength r, SkiaRsSvgOptLength fx, SkiaRsSvgOptLength fy, uint8_t units, SkiaRsSvgSize viewport, float dpi);
 bool skia_rs_svg_dom_mask_needs_srgb_to_linear(uint8_t color_interpolation);
-SkiaRsSvgRect skia_rs_svg_dom_resolve_pattern_tile(bool has_x, SkiaRsSvgLength x, bool has_y, SkiaRsSvgLength y, bool has_w, SkiaRsSvgLength w, bool has_h, SkiaRsSvgLength h, SkiaRsSvgSize viewport, float dpi);
+SkiaRsSvgRect skia_rs_svg_dom_resolve_pattern_tile(SkiaRsSvgOptLength x, SkiaRsSvgOptLength y, SkiaRsSvgOptLength w, SkiaRsSvgOptLength h, SkiaRsSvgSize viewport, float dpi);
 bool skia_rs_svg_dom_lookup_tag(const uint8_t* name, size_t len, uint8_t* out_tag);
 bool skia_rs_svg_dom_lookup_legacy_attr(const uint8_t* name, size_t len, uint8_t* out_attr_id, uint8_t* out_kind);
 bool skia_rs_svg_dom_extract_data_uri_base64(const uint8_t* prefix, size_t prefix_len, const uint8_t* uri, size_t uri_len, size_t* out_offset, size_t* out_len);
-void skia_rs_svg_dom_format_opentype_color_id(uint32_t index, SkiaRsSvgBytesCb cb, void* cb_ctx);
-void skia_rs_svg_dom_format_opentype_glyph_id(uint32_t glyph_id, SkiaRsSvgBytesCb cb, void* cb_ctx);
+void skia_rs_svg_dom_format_opentype_id(bool is_glyph, uint32_t index, SkiaRsSvgBytesCb cb, void* cb_ctx);
 int32_t skia_rs_svg_dom_resolve_font_weight(uint8_t weight);
 int32_t skia_rs_svg_dom_resolve_font_slant(uint8_t style);
 float skia_rs_svg_dom_compute_alignment_factor(uint8_t anchor);

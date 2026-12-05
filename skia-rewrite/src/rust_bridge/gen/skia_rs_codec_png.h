@@ -28,6 +28,10 @@ typedef struct InterlacedOutputSchedule InterlacedOutputSchedule;
 #define SKIA_RS_FWD_InterlacedRowAction_DEFINED
 typedef struct InterlacedRowAction InterlacedRowAction;
 #endif
+#ifndef SKIA_RS_FWD_Matrix3x3_DEFINED
+#define SKIA_RS_FWD_Matrix3x3_DEFINED
+typedef struct Matrix3x3 Matrix3x3;
+#endif
 #ifndef SKIA_RS_FWD_NormalDecodeState_DEFINED
 #define SKIA_RS_FWD_NormalDecodeState_DEFINED
 typedef struct NormalDecodeState NormalDecodeState;
@@ -44,6 +48,10 @@ typedef struct PngDecodeHeaderPlan PngDecodeHeaderPlan;
 #define SKIA_RS_FWD_PngEncodeHeaderPlan_DEFINED
 typedef struct PngEncodeHeaderPlan PngEncodeHeaderPlan;
 #endif
+#ifndef SKIA_RS_FWD_PngSigBit_DEFINED
+#define SKIA_RS_FWD_PngSigBit_DEFINED
+typedef struct PngSigBit PngSigBit;
+#endif
 #ifndef SKIA_RS_FWD_PngTargetInfoPlan_DEFINED
 #define SKIA_RS_FWD_PngTargetInfoPlan_DEFINED
 typedef struct PngTargetInfoPlan PngTargetInfoPlan;
@@ -52,25 +60,316 @@ typedef struct PngTargetInfoPlan PngTargetInfoPlan;
 #define SKIA_RS_FWD_SwizzlerPlan_DEFINED
 typedef struct SwizzlerPlan SwizzlerPlan;
 #endif
+#ifndef SKIA_RS_FWD_TransferFunction_DEFINED
+#define SKIA_RS_FWD_TransferFunction_DEFINED
+typedef struct TransferFunction TransferFunction;
+#endif
 #ifndef SKIA_RS_FWD_XformInitPlan_DEFINED
 #define SKIA_RS_FWD_XformInitPlan_DEFINED
 typedef struct XformInitPlan XformInitPlan;
 #endif
 
+#ifndef SKIA_RS_TYPE_AlphaType_DEFINED
+#define SKIA_RS_TYPE_AlphaType_DEFINED
+typedef int32_t AlphaType;
+enum {
+    AlphaType_Unknown = 0,
+    AlphaType_Opaque = 1,
+    AlphaType_Premul = 2,
+    AlphaType_Unpremul = 3,
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_CodecResult_DEFINED
+#define SKIA_RS_TYPE_CodecResult_DEFINED
+typedef int32_t CodecResult;
+enum {
+    CodecResult_Success = 0,
+    CodecResult_IncompleteInput = 1,
+    CodecResult_ErrorInInput = 2,
+    CodecResult_InvalidConversion = 3,
+    CodecResult_InvalidScale = 4,
+    CodecResult_InvalidParameters = 5,
+    CodecResult_InvalidInput = 6,
+    CodecResult_CouldNotRewind = 7,
+    CodecResult_InternalError = 8,
+    CodecResult_Unimplemented = 9,
+    CodecResult_OutOfMemory = 10,
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_ColorType_DEFINED
+#define SKIA_RS_TYPE_ColorType_DEFINED
+typedef int32_t ColorType;
+enum {
+    ColorType_Unknown = 0,
+    ColorType_Alpha8 = 1,
+    ColorType_Rgb565 = 2,
+    ColorType_Argb4444 = 3,
+    ColorType_Rgba8888 = 4,
+    ColorType_Rgb888x = 5,
+    ColorType_Bgra8888 = 6,
+    ColorType_Rgba1010102 = 7,
+    ColorType_Bgra1010102 = 8,
+    ColorType_Rgb101010x = 9,
+    ColorType_Bgr101010x = 10,
+    ColorType_Bgr101010xXr = 11,
+    ColorType_Bgra10101010Xr = 12,
+    ColorType_Rgba10x6 = 13,
+    ColorType_Gray8 = 14,
+    ColorType_RgbaF16Norm = 15,
+    ColorType_RgbaF16 = 16,
+    ColorType_RgbF16F16F16x = 17,
+    ColorType_RgbaF32 = 18,
+    ColorType_R8G8Unorm = 19,
+    ColorType_A16Float = 20,
+    ColorType_R16Float = 21,
+    ColorType_R16G16Float = 22,
+    ColorType_A16Unorm = 23,
+    ColorType_R16Unorm = 24,
+    ColorType_R16G16Unorm = 25,
+    ColorType_R16G16B16A16Unorm = 26,
+    ColorType_Srgba8888 = 27,
+    ColorType_R8Unorm = 28,
+    ColorType_Bgr888x = 29,
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_EncodedAlpha_DEFINED
+#define SKIA_RS_TYPE_EncodedAlpha_DEFINED
+typedef int32_t EncodedAlpha;
+enum {
+    EncodedAlpha_Opaque = 0,
+    EncodedAlpha_Unpremul = 1,
+    EncodedAlpha_Binary = 2,
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_EncodedColor_DEFINED
+#define SKIA_RS_TYPE_EncodedColor_DEFINED
+typedef int32_t EncodedColor;
+enum {
+    EncodedColor_Gray = 0,
+    EncodedColor_GrayAlpha = 1,
+    EncodedColor_XAlpha = 2,
+    EncodedColor_Rgb565 = 3,
+    EncodedColor_Palette = 4,
+    EncodedColor_Rgb = 5,
+    EncodedColor_Rgba = 6,
+    EncodedColor_Bgr = 7,
+    EncodedColor_Bgrx = 8,
+    EncodedColor_Bgra = 9,
+    EncodedColor_Yuv = 10,
+    EncodedColor_Yuva = 11,
+    EncodedColor_InvertedCmyk = 12,
+    EncodedColor_Ycck = 13,
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_PngColorProfileKind_DEFINED
+#define SKIA_RS_TYPE_PngColorProfileKind_DEFINED
+typedef int32_t PngColorProfileKind;
+enum {
+    PngColorProfileKind_UseIcc = 0,
+    PngColorProfileKind_UseSrgbNull = 1,
+    PngColorProfileKind_UseCustomTfAndMatrix = 2,
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_XformMode_DEFINED
+#define SKIA_RS_TYPE_XformMode_DEFINED
+typedef int32_t XformMode;
+enum {
+    XformMode_SwizzleOnly = 0,
+    XformMode_ColorOnly = 1,
+    XformMode_SwizzleColor = 2,
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_ZeroInitialized_DEFINED
+#define SKIA_RS_TYPE_ZeroInitialized_DEFINED
+typedef int32_t ZeroInitialized;
+enum {
+    ZeroInitialized_Yes = 0,
+    ZeroInitialized_No = 1,
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_ColorTablePopulateResult_DEFINED
+#define SKIA_RS_TYPE_ColorTablePopulateResult_DEFINED
+struct ColorTablePopulateResult {
+    size_t num_colors;
+    size_t max_colors;
+    bool should_xform_table;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_InterlacedDecodeState_DEFINED
+#define SKIA_RS_TYPE_InterlacedDecodeState_DEFINED
+struct InterlacedDecodeState {
+    int32_t number_passes;
+    int32_t image_height;
+    int32_t first_row;
+    int32_t last_row;
+    int32_t lines_decoded;
+    bool interlaced_complete;
+    size_t png_rowbytes;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_InterlacedOutputSchedule_DEFINED
+#define SKIA_RS_TYPE_InterlacedOutputSchedule_DEFINED
+struct InterlacedOutputSchedule {
+    bool has_lines;
+    int32_t start_src_row;
+    int32_t step;
+    int32_t rows_to_write;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_InterlacedRowAction_DEFINED
+#define SKIA_RS_TYPE_InterlacedRowAction_DEFINED
+struct InterlacedRowAction {
+    bool ignore;
+    size_t buffer_offset;
+    bool stop_decoding;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_Matrix3x3_DEFINED
+#define SKIA_RS_TYPE_Matrix3x3_DEFINED
+struct Matrix3x3 {
+    float vals[3][3];
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_NormalDecodeState_DEFINED
+#define SKIA_RS_TYPE_NormalDecodeState_DEFINED
+struct NormalDecodeState {
+    int32_t rows_written;
+    int32_t first_row;
+    int32_t last_row;
+    int32_t rows_needed;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_TransferFunction_DEFINED
+#define SKIA_RS_TYPE_TransferFunction_DEFINED
+struct TransferFunction {
+    float g;
+    float a;
+    float b;
+    float c;
+    float d;
+    float e;
+    float f;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_PngColorProfilePlan_DEFINED
+#define SKIA_RS_TYPE_PngColorProfilePlan_DEFINED
+struct PngColorProfilePlan {
+    PngColorProfileKind kind;
+    TransferFunction transfer_fn;
+    Matrix3x3 to_xyzd50;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_PngDecodeHeaderPlan_DEFINED
+#define SKIA_RS_TYPE_PngDecodeHeaderPlan_DEFINED
+struct PngDecodeHeaderPlan {
+    bool strip_16;
+    bool set_packing;
+    bool expand_gray_1_2_4_to_8;
+    bool trns_to_alpha;
+    int32_t output_bit_depth;
+    EncodedColor profile_check_color;
+    EncodedColor final_encoded_color;
+    EncodedAlpha encoded_alpha;
+    bool android_565_sbit_warning;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_PngSigBit_DEFINED
+#define SKIA_RS_TYPE_PngSigBit_DEFINED
+struct PngSigBit {
+    bool set;
+    uint8_t red;
+    uint8_t green;
+    uint8_t blue;
+    uint8_t gray;
+    uint8_t alpha;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_PngEncodeHeaderPlan_DEFINED
+#define SKIA_RS_TYPE_PngEncodeHeaderPlan_DEFINED
+struct PngEncodeHeaderPlan {
+    bool valid;
+    int32_t png_color_type;
+    PngSigBit sig_bit;
+    int32_t filters;
+    bool filters_exact;
+    int32_t zlib_level;
+    bool zlib_level_exact;
+    bool needs_filler_after;
+    bool needs_byte_swap;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_PngTargetInfoPlan_DEFINED
+#define SKIA_RS_TYPE_PngTargetInfoPlan_DEFINED
+struct PngTargetInfoPlan {
+    bool valid;
+    bool is_alpha8;
+    EncodedColor dst_encoded_color;
+    EncodedAlpha dst_encoded_alpha;
+    int32_t dst_bits_per_component;
+    ColorType dst_row_ct;
+    AlphaType dst_row_at;
+    size_t dst_row_size;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_SwizzlerPlan_DEFINED
+#define SKIA_RS_TYPE_SwizzlerPlan_DEFINED
+struct SwizzlerPlan {
+    XformMode xform_mode;
+    ColorType swizzler_ct;
+    AlphaType swizzler_at;
+    ZeroInitialized swizzler_zero_init;
+    bool use_frame_rect;
+    bool use_simple_swizzler;
+    int32_t simple_src_bpp;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_XformInitPlan_DEFINED
+#define SKIA_RS_TYPE_XformInitPlan_DEFINED
+struct XformInitPlan {
+    CodecResult result;
+    size_t encoded_row_bytes;
+    bool skip_format_conversion;
+    bool color_only_mode;
+    bool need_color_table;
+};
+#endif
+
 bool skia_rs_png_is_png(const uint8_t* buf, size_t len);
 bool skia_rs_png_is_compatible_color_profile(bool has_profile, int32_t data_space, int32_t encoded_color);
 int32_t skia_rs_png_to_skcms_pixel_format(int32_t encoded_color, uint8_t bits_per_component);
-bool skia_rs_png_plan_xform_init(int32_t encoded_color, uint8_t encoded_bpc, uint32_t encoded_bpp, int32_t dst_width, int32_t frame_width, bool has_subset, bool has_color_xform, XformInitPlan* out_plan);
-bool skia_rs_png_plan_swizzler(int32_t encoded_color, uint8_t encoded_bpc, int32_t dst_ct, int32_t dst_at, int32_t zero_init, bool has_color_xform, bool xform_on_decode, bool skip_format_conversion, bool has_subset, SwizzlerPlan* out_plan);
+XformInitPlan skia_rs_png_plan_xform_init(int32_t encoded_color, uint8_t encoded_bpc, uint32_t encoded_bpp, int32_t dst_width, int32_t frame_width, bool has_subset, bool has_color_xform);
+SwizzlerPlan skia_rs_png_plan_swizzler(int32_t encoded_color, uint8_t encoded_bpc, int32_t dst_ct, int32_t dst_at, int32_t zero_init, bool has_color_xform, bool xform_on_decode, bool skip_format_conversion, bool has_subset);
 bool skia_rs_png_compute_dst_row_size(int32_t xform_width, uint32_t dst_bytes_per_pixel, size_t* out_size);
 size_t skia_rs_png_compute_storage_bytes(int32_t xform_mode, uint32_t encoded_bpp, int32_t dst_width);
-bool skia_rs_png_populate_color_table(const uint8_t* plte_rgb, size_t plte_entries, const uint8_t* trns_alphas, size_t trns_len, uint8_t bits_per_component, int32_t encoded_alpha, int32_t dst_ct, int32_t dst_at, bool has_color_xform, bool xform_on_decode, bool pmcolor_is_rgba, uint32_t* out_table, ColorTablePopulateResult* out_result);
+ColorTablePopulateResult skia_rs_png_populate_color_table(const uint8_t* plte_rgb, size_t plte_entries, const uint8_t* trns_alphas, size_t trns_len, uint8_t bits_per_component, int32_t encoded_alpha, int32_t dst_ct, int32_t dst_at, bool has_color_xform, bool xform_on_decode, bool pmcolor_is_rgba, uint32_t* out_table);
 void skia_rs_png_pad_color_table(uint32_t* table, size_t num_colors, size_t max_colors);
 int32_t skia_rs_png_classify_unknown_chunk(const char* tag, bool data_is_null, size_t data_len);
 bool skia_rs_png_parse_chunk_header(const uint8_t* bytes, size_t len, uint32_t* out_length, bool* out_is_idat, bool* out_is_iend, size_t* out_payload_plus_crc);
 void skia_rs_png_encode_idat_header(uint32_t length, uint8_t* out_buf);
-void skia_rs_png_plan_color_profile(bool has_iccp, bool has_srgb, bool has_chrm, const int32_t* chrm_fixed, bool has_gama, int32_t gama_fixed, PngColorProfilePlan* out_plan);
-void skia_rs_png_plan_decode_header(int32_t encoded_color_type, int32_t bit_depth, bool has_trns, bool has_sbit, uint8_t sbit_red, uint8_t sbit_green, uint8_t sbit_blue, uint8_t sbit_gray, uint8_t sbit_alpha, PngDecodeHeaderPlan* out_plan);
+PngColorProfilePlan skia_rs_png_plan_color_profile(bool has_iccp, bool has_srgb, bool has_chrm, const int32_t* chrm_fixed, bool has_gama, int32_t gama_fixed);
+PngDecodeHeaderPlan skia_rs_png_plan_decode_header(int32_t encoded_color_type, int32_t bit_depth, bool has_trns, bool has_sbit, uint8_t sbit_red, uint8_t sbit_green, uint8_t sbit_blue, uint8_t sbit_gray, uint8_t sbit_alpha);
+NormalDecodeState skia_rs_png_normal_new(void);
 void skia_rs_png_normal_start_all_rows(NormalDecodeState* state, int32_t height);
 void skia_rs_png_normal_on_all_rows(NormalDecodeState* state, int32_t row_num);
 int32_t skia_rs_png_normal_finish_all_rows(const NormalDecodeState* state, bool process_succeeded, int32_t height, int32_t* out_rows_decoded);
@@ -79,17 +378,17 @@ void skia_rs_png_normal_prepare_decode(NormalDecodeState* state, bool has_swizzl
 bool skia_rs_png_normal_relative_row(const NormalDecodeState* state, int32_t row_num, int32_t* out_rel_row);
 int32_t skia_rs_png_normal_on_row(NormalDecodeState* state, int32_t row_num, bool row_needed);
 int32_t skia_rs_png_normal_finish_decode(const NormalDecodeState* state, bool process_succeeded, int32_t* out_rows_decoded);
-void skia_rs_png_interlaced_init(InterlacedDecodeState* state, int32_t number_passes, int32_t image_height);
+InterlacedDecodeState skia_rs_png_interlaced_new(int32_t number_passes, int32_t image_height);
 bool skia_rs_png_interlaced_buffer_size(size_t png_rowbytes, int32_t height, size_t* out_size);
 void skia_rs_png_interlaced_reset_range(InterlacedDecodeState* state, int32_t first_row, int32_t last_row, size_t png_rowbytes);
-void skia_rs_png_interlaced_on_row(InterlacedDecodeState* state, int32_t row_num, int32_t pass, int32_t sample_y, InterlacedRowAction* out_action);
-void skia_rs_png_interlaced_output_schedule(const InterlacedDecodeState* state, int32_t sample_y, InterlacedOutputSchedule* out_schedule);
+InterlacedRowAction skia_rs_png_interlaced_on_row(InterlacedDecodeState* state, int32_t row_num, int32_t pass, int32_t sample_y);
+InterlacedOutputSchedule skia_rs_png_interlaced_output_schedule(const InterlacedDecodeState* state, int32_t sample_y);
 int32_t skia_rs_png_interlaced_finish(const InterlacedDecodeState* state, bool process_succeeded, int32_t rows_written, int32_t* out_rows_decoded);
-bool skia_rs_png_encoder_get_target_info(int32_t width, int32_t src_ct, int32_t src_at, PngTargetInfoPlan* out_plan);
+PngTargetInfoPlan skia_rs_png_encoder_get_target_info(int32_t width, int32_t src_ct, int32_t src_at);
 bool skia_rs_png_encoder_validate_rows_args(int32_t width, int32_t height, int32_t num_rows);
 void skia_rs_png_transform_a8_to_gray_alpha(uint8_t* dst, const uint8_t* src, int32_t width);
 bool skia_rs_png_encoder_validate_pixmap(int32_t width, int32_t height, int32_t ct, int32_t at, bool has_addr, size_t row_bytes);
-bool skia_rs_png_encoder_plan_header(int32_t dst_color, int32_t dst_bpc, bool dst_row_is_opaque, int32_t src_ct, int32_t filter_flags, int32_t zlib_level, PngEncodeHeaderPlan* out_plan);
+PngEncodeHeaderPlan skia_rs_png_encoder_plan_header(int32_t dst_color, int32_t dst_bpc, bool dst_row_is_opaque, int32_t src_ct, int32_t filter_flags, int32_t zlib_level);
 bool skia_rs_png_encoder_validate_comments_count(int32_t count);
 size_t skia_rs_png_encoder_clip_keyword_len(size_t keyword_len);
 int32_t skia_rs_png_encoder_plan_color_space(bool has_cs, bool cs_is_srgb, bool has_hdr_metadata);

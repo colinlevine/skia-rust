@@ -16,6 +16,14 @@ extern "C" {
 #define SKIA_RS_FWD_SkiaRsSvgClipDiff_DEFINED
 typedef struct SkiaRsSvgClipDiff SkiaRsSvgClipDiff;
 #endif
+#ifndef SKIA_RS_FWD_SkiaRsSvgClipElemDesc_DEFINED
+#define SKIA_RS_FWD_SkiaRsSvgClipElemDesc_DEFINED
+typedef struct SkiaRsSvgClipElemDesc SkiaRsSvgClipElemDesc;
+#endif
+#ifndef SKIA_RS_FWD_SkiaRsSvgGradientDesc_DEFINED
+#define SKIA_RS_FWD_SkiaRsSvgGradientDesc_DEFINED
+typedef struct SkiaRsSvgGradientDesc SkiaRsSvgGradientDesc;
+#endif
 #ifndef SKIA_RS_FWD_SkiaRsSvgMatrixDesc_DEFINED
 #define SKIA_RS_FWD_SkiaRsSvgMatrixDesc_DEFINED
 typedef struct SkiaRsSvgMatrixDesc SkiaRsSvgMatrixDesc;
@@ -45,6 +53,23 @@ struct SkiaRsSvgClipDiff {
 };
 #endif
 
+#ifndef SKIA_RS_TYPE_SkiaRsSvgClipElemDesc_DEFINED
+#define SKIA_RS_TYPE_SkiaRsSvgClipElemDesc_DEFINED
+struct SkiaRsSvgClipElemDesc {
+    uint32_t gen_id;
+    uint32_t kind;
+    float x;
+    float y;
+    float width;
+    float height;
+    float rx;
+    float ry;
+    const uint8_t* path_d;
+    size_t path_d_len;
+    bool is_even_odd;
+};
+#endif
+
 #ifndef SKIA_RS_TYPE_SkiaRsSvgMatrixDesc_DEFINED
 #define SKIA_RS_TYPE_SkiaRsSvgMatrixDesc_DEFINED
 struct SkiaRsSvgMatrixDesc {
@@ -55,6 +80,23 @@ struct SkiaRsSvgMatrixDesc {
     float sy;
     float tx;
     float ty;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsSvgGradientDesc_DEFINED
+#define SKIA_RS_TYPE_SkiaRsSvgGradientDesc_DEFINED
+struct SkiaRsSvgGradientDesc {
+    uint32_t kind;
+    float p0_x;
+    float p0_y;
+    float p1_x;
+    float p1_y;
+    float r0;
+    float r1;
+    SkiaRsSvgMatrixDesc local_matrix;
+    const uint32_t* stop_colors;
+    const float* stop_offsets;
+    size_t stop_count;
 };
 #endif
 
@@ -109,11 +151,11 @@ void skia_rs_svg_writer_emit_viewport_reset_rect_attrs(const SkiaRsSvgXmlSink* s
 void skia_rs_svg_writer_emit_oval_attrs(const SkiaRsSvgXmlSink* sink, float cx, float cy, float rx, float ry);
 void skia_rs_svg_writer_emit_annotation(const SkiaRsSvgXmlSink* sink, const uint8_t* url, size_t url_len, float x, float y, float width, float height);
 bool skia_rs_svg_writer_emit_color_filter(SkiaRsSvgWriterState* state, const SkiaRsSvgXmlSink* sink, uint32_t filter_color, uint32_t blend_mode, SkiaRsSvgWriterBytes* out_url);
-bool skia_rs_svg_writer_emit_gradient_def(SkiaRsSvgWriterState* state, const SkiaRsSvgXmlSink* sink, uint32_t kind, float p0_x, float p0_y, float p1_x, float p1_y, float r0, float r1, const SkiaRsSvgMatrixDesc* local_matrix, const uint32_t* stop_colors, const float* stop_offsets, size_t stop_count, SkiaRsSvgWriterBytes* out_url);
+bool skia_rs_svg_writer_emit_gradient_def(SkiaRsSvgWriterState* state, const SkiaRsSvgXmlSink* sink, const SkiaRsSvgGradientDesc* desc, SkiaRsSvgWriterBytes* out_url);
 void skia_rs_svg_writer_emit_image_pattern(SkiaRsSvgWriterState* state, const SkiaRsSvgXmlSink* sink, int32_t image_width, int32_t image_height, uint32_t tile_x, uint32_t tile_y, const uint8_t* data_uri, size_t data_uri_len, SkiaRsSvgWriterBytes* out_url);
 void skia_rs_svg_writer_emit_bitmap_def(SkiaRsSvgWriterState* state, const SkiaRsSvgXmlSink* sink, int32_t width, int32_t height, const uint8_t* png_data, size_t png_len, SkiaRsSvgWriterBytes* out_href);
 void skia_rs_svg_writer_sync_clip_stack(SkiaRsSvgWriterState* state, const uint32_t* gen_ids, size_t count, SkiaRsSvgClipDiff* out_diff);
-void skia_rs_svg_writer_emit_clip_path_def(const SkiaRsSvgXmlSink* sink, uint32_t gen_id, uint32_t kind, float x, float y, float width, float height, float rx, float ry, const uint8_t* path_d, size_t path_d_len, bool is_even_odd, SkiaRsSvgWriterBytes* out_url);
+void skia_rs_svg_writer_emit_clip_path_def(const SkiaRsSvgXmlSink* sink, const SkiaRsSvgClipElemDesc* elem, SkiaRsSvgWriterBytes* out_url);
 void skia_rs_svg_writer_emit_text_font_attrs(const SkiaRsSvgXmlSink* sink, float font_size, int32_t weight, int32_t width, uint32_t slant, const uint8_t** const family_ptrs, const size_t* family_lens, size_t family_count);
 void skia_rs_svg_writer_emit_text_run(const SkiaRsSvgXmlSink* sink, float origin_x, float origin_y, const int32_t* unichars, const float* positions_xy, size_t count);
 

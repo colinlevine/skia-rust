@@ -12,10 +12,6 @@
 extern "C" {
 #endif
 
-#ifndef SKIA_RS_FWD_ColorFilterUniforms_DEFINED
-#define SKIA_RS_FWD_ColorFilterUniforms_DEFINED
-typedef struct ColorFilterUniforms ColorFilterUniforms;
-#endif
 #ifndef SKIA_RS_FWD_ColorSpacePrimaries_DEFINED
 #define SKIA_RS_FWD_ColorSpacePrimaries_DEFINED
 typedef struct ColorSpacePrimaries ColorSpacePrimaries;
@@ -51,6 +47,10 @@ typedef struct SkiaRsAgtmAlternateImage SkiaRsAgtmAlternateImage;
 #ifndef SKIA_RS_FWD_SkiaRsAgtmHatm_DEFINED
 #define SKIA_RS_FWD_SkiaRsAgtmHatm_DEFINED
 typedef struct SkiaRsAgtmHatm SkiaRsAgtmHatm;
+#endif
+#ifndef SKIA_RS_FWD_SkiaRsColorFilterUniforms_DEFINED
+#define SKIA_RS_FWD_SkiaRsColorFilterUniforms_DEFINED
+typedef struct SkiaRsColorFilterUniforms SkiaRsColorFilterUniforms;
 #endif
 #ifndef SKIA_RS_FWD_SkiaRsExifMetadata_DEFINED
 #define SKIA_RS_FWD_SkiaRsExifMetadata_DEFINED
@@ -157,6 +157,20 @@ struct SkiaRsAgtm {
     float hdr_reference_white;
     bool has_hatm;
     SkiaRsAgtmHatm hatm;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsColorFilterUniforms_DEFINED
+#define SKIA_RS_TYPE_SkiaRsColorFilterUniforms_DEFINED
+struct SkiaRsColorFilterUniforms {
+    float scale_factor;
+    float weight[2];
+    float mix_rgbx[2][4];
+    float mix_mmcx[2][4];
+    float curve_texcoord_y[2];
+    float curve_n_cp[2];
+    Matrix3x3 gain_application_to_xyzd50;
+    bool has_gain_application_space;
 };
 #endif
 
@@ -299,7 +313,8 @@ void skia_rs_agtm_populate_rwtmo(SkiaRsAgtmHatm* inout_hatm);
 void skia_rs_agtm_compute_weighting(const SkiaRsAgtmHatm* hatm, float targeted_hdr_headroom, Weighting* out_weighting);
 void skia_rs_agtm_apply_gain(const SkiaRsAgtmHatm* hatm, float* colors, size_t count, float targeted_hdr_headroom);
 bool skia_rs_agtm_build_xym_pixels(const SkiaRsAgtmHatm* hatm, size_t* out_width, size_t* out_height, SkiaRsMetaBytes* out_pixels);
-void skia_rs_agtm_compute_color_filter_uniforms(const SkiaRsAgtmHatm* hatm, float targeted_hdr_headroom, float scale_factor, ColorFilterUniforms* out_uniforms);
+const char* skia_rs_agtm_sksl_source(void);
+void skia_rs_agtm_compute_color_filter_uniforms(const SkiaRsAgtmHatm* hatm, float targeted_hdr_headroom, float scale_factor, SkiaRsColorFilterUniforms* out_uniforms);
 bool skia_rs_agtm_populate_tone_map_params(bool has_clli, const ContentLightLevelInformation* clli, bool has_mdcv, const MasteringDisplayColorVolume* mdcv, bool has_agtm, const SkiaRsAgtm* agtm, bool input_is_pq_or_hlg, float input_pq_or_hlg_white, SkiaRsAgtm* out_agtm, float* out_scale_factor);
 bool skia_rs_agtm_validate_agtm(const SkiaRsAgtm* agtm);
 bool skia_rs_agtm_validate_hatm(const SkiaRsAgtmHatm* hatm);

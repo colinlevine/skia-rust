@@ -2,7 +2,7 @@
 
 use std::ffi::{c_char, CStr};
 
-use skia_rs_codec_core::types::{EncodedAlpha, EncodedColor, ZeroInitialized};
+use skia_rs_codec_core::types::{CodecResult, EncodedAlpha, EncodedColor, ZeroInitialized};
 use skia_rs_codec_meta::color_profile::DataSpace;
 use skia_rs_codec_png::{
     chunks::{self, PngColorProfilePlan, UnknownChunkKind},
@@ -36,11 +36,7 @@ const fn data_space_from_i32(v: i32) -> Option<DataSpace> {
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_png_is_png(buf: *const u8, len: usize) -> bool {
-    if buf.is_null() || len == 0 {
-        return false;
-    }
-    let slice = std::slice::from_raw_parts(buf, len);
-    chunks::is_png(slice)
+    !buf.is_null() && len > 0 && chunks::is_png(std::slice::from_raw_parts(buf, len))
 }
 
 #[no_mangle]
@@ -70,7 +66,7 @@ pub extern "C" fn skia_rs_png_to_skcms_pixel_format(
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_png_plan_xform_init(
+pub extern "C" fn skia_rs_png_plan_xform_init(
     encoded_color: i32,
     encoded_bpc: u8,
     encoded_bpp: u32,
@@ -78,15 +74,17 @@ pub unsafe extern "C" fn skia_rs_png_plan_xform_init(
     frame_width: i32,
     has_subset: bool,
     has_color_xform: bool,
-    out_plan: *mut XformInitPlan,
-) -> bool {
-    if out_plan.is_null() {
-        return false;
-    }
+) -> XformInitPlan {
     let Some(color) = EncodedColor::from_i32(encoded_color) else {
-        return false;
+        return XformInitPlan {
+            result: CodecResult::InvalidInput,
+            encoded_row_bytes: 0,
+            skip_format_conversion: false,
+            color_only_mode: false,
+            need_color_table: false,
+        };
     };
-    *out_plan = codec_base::plan_xform_init(
+    codec_base::plan_xform_init(
         color,
         encoded_bpc,
         encoded_bpp,
@@ -94,12 +92,11 @@ pub unsafe extern "C" fn skia_rs_png_plan_xform_init(
         frame_width,
         has_subset,
         has_color_xform,
-    );
-    true
+    )
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_png_plan_swizzler(
+pub extern "C" fn skia_rs_png_plan_swizzler(
     encoded_color: i32,
     encoded_bpc: u8,
     dst_ct: i32,
@@ -109,20 +106,12 @@ pub unsafe extern "C" fn skia_rs_png_plan_swizzler(
     xform_on_decode: bool,
     skip_format_conversion: bool,
     has_subset: bool,
-    out_plan: *mut SwizzlerPlan,
-) -> bool {
-    if out_plan.is_null() {
-        return false;
-    }
-    let (Some(color), Some(ct), Some(at), Some(zi)) = (
-        EncodedColor::from_i32(encoded_color),
-        ColorType::from_i32(dst_ct),
-        AlphaType::from_i32(dst_at),
-        ZeroInitialized::from_i32(zero_init),
-    ) else {
-        return false;
-    };
-    *out_plan = codec_base::plan_swizzler(
+) -> SwizzlerPlan {
+    let color = EncodedColor::from_i32(encoded_color).unwrap_or(EncodedColor::Rgba);
+    let ct = ColorType::from_i32(dst_ct).unwrap_or(ColorType::Unknown);
+    let at = AlphaType::from_i32(dst_at).unwrap_or(AlphaType::Unknown);
+    let zi = ZeroInitialized::from_i32(zero_init).unwrap_or(ZeroInitialized::No);
+    codec_base::plan_swizzler(
         color,
         encoded_bpc,
         ct,
@@ -132,8 +121,7 @@ pub unsafe extern "C" fn skia_rs_png_plan_swizzler(
         xform_on_decode,
         skip_format_conversion,
         has_subset,
-    );
-    true
+    )
 }
 
 #[no_mangle]
@@ -160,10 +148,10 @@ pub extern "C" fn skia_rs_png_compute_storage_bytes(
     encoded_bpp: u32,
     dst_width: i32,
 ) -> usize {
-    let Some(mode) = XformMode::from_i32(xform_mode) else {
-        return 0;
-    };
-    codec_base::compute_storage_bytes(mode, encoded_bpp, dst_width)
+    match XformMode::from_i32(xform_mode) {
+        Some(mode) => codec_base::compute_storage_bytes(mode, encoded_bpp, dst_width),
+        None => 0,
+    }
 }
 
 #[no_mangle]
@@ -180,23 +168,27 @@ pub unsafe extern "C" fn skia_rs_png_populate_color_table(
     xform_on_decode: bool,
     pmcolor_is_rgba: bool,
     out_table: *mut u32,
-    out_result: *mut ColorTablePopulateResult,
-) -> bool {
-    if out_table.is_null() || out_result.is_null() {
-        return false;
+) -> ColorTablePopulateResult {
+    let empty = ColorTablePopulateResult {
+        num_colors: 0,
+        max_colors: 0,
+        should_xform_table: false,
+    };
+    if out_table.is_null() {
+        return empty;
     }
     let (Some(e_alpha), Some(ct), Some(at)) = (
         EncodedAlpha::from_i32(encoded_alpha),
         ColorType::from_i32(dst_ct),
         AlphaType::from_i32(dst_at),
     ) else {
-        return false;
+        return empty;
     };
-    let clamped_entries = plte_entries.min(MAX_PALETTE_ENTRIES);
-    let plte_slice = if clamped_entries == 0 || plte_rgb.is_null() {
+    let clamped = plte_entries.min(MAX_PALETTE_ENTRIES);
+    let plte_slice = if clamped == 0 || plte_rgb.is_null() {
         &[][..]
     } else {
-        std::slice::from_raw_parts(plte_rgb, clamped_entries * 3)
+        std::slice::from_raw_parts(plte_rgb, clamped * 3)
     };
     let trns_opt = if trns_alphas.is_null() {
         None
@@ -205,7 +197,7 @@ pub unsafe extern "C" fn skia_rs_png_populate_color_table(
     };
     let table_arr: &mut [u32; MAX_PALETTE_ENTRIES] =
         &mut *(out_table as *mut [u32; MAX_PALETTE_ENTRIES]);
-    *out_result = codec_base::populate_color_table_entries(
+    codec_base::populate_color_table_entries(
         plte_slice,
         trns_opt,
         bits_per_component,
@@ -216,8 +208,7 @@ pub unsafe extern "C" fn skia_rs_png_populate_color_table(
         xform_on_decode,
         pmcolor_is_rgba,
         table_arr,
-    );
-    true
+    )
 }
 
 #[no_mangle]
@@ -226,12 +217,11 @@ pub unsafe extern "C" fn skia_rs_png_pad_color_table(
     num_colors: usize,
     max_colors: usize,
 ) {
-    if table.is_null() {
-        return;
+    if !table.is_null() {
+        let table_arr: &mut [u32; MAX_PALETTE_ENTRIES] =
+            &mut *(table as *mut [u32; MAX_PALETTE_ENTRIES]);
+        codec_base::pad_color_table(table_arr, num_colors, max_colors);
     }
-    let table_arr: &mut [u32; MAX_PALETTE_ENTRIES] =
-        &mut *(table as *mut [u32; MAX_PALETTE_ENTRIES]);
-    codec_base::pad_color_table(table_arr, num_colors, max_colors);
 }
 
 #[no_mangle]
@@ -243,8 +233,7 @@ pub unsafe extern "C" fn skia_rs_png_classify_unknown_chunk(
     if tag.is_null() || data_is_null || data_len == 0 {
         return UnknownChunkKind::Ignored as i32;
     }
-    let tag_bytes = CStr::from_ptr(tag).to_bytes();
-    chunks::classify_unknown_chunk(tag_bytes, data_len) as i32
+    chunks::classify_unknown_chunk(CStr::from_ptr(tag).to_bytes(), data_len) as i32
 }
 
 // ============================================================================
@@ -263,8 +252,7 @@ pub unsafe extern "C" fn skia_rs_png_parse_chunk_header(
     if bytes.is_null() || len < 8 {
         return false;
     }
-    let slice = std::slice::from_raw_parts(bytes, len);
-    let Some(hdr) = chunks::parse_chunk_header(slice) else {
+    let Some(hdr) = chunks::parse_chunk_header(std::slice::from_raw_parts(bytes, len)) else {
         return false;
     };
     let Some(total) = hdr.payload_plus_crc_len() else {
@@ -287,11 +275,10 @@ pub unsafe extern "C" fn skia_rs_png_parse_chunk_header(
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_png_encode_idat_header(length: u32, out_buf: *mut u8) {
-    if out_buf.is_null() {
-        return;
+    if !out_buf.is_null() {
+        let header = chunks::encode_idat_header(length);
+        std::ptr::copy_nonoverlapping(header.as_ptr(), out_buf, 8);
     }
-    let header = chunks::encode_idat_header(length);
-    std::ptr::copy_nonoverlapping(header.as_ptr(), out_buf, 8);
 }
 
 #[no_mangle]
@@ -302,28 +289,23 @@ pub unsafe extern "C" fn skia_rs_png_plan_color_profile(
     chrm_fixed: *const i32,
     has_gama: bool,
     gama_fixed: i32,
-    out_plan: *mut PngColorProfilePlan,
-) {
-    if out_plan.is_null() {
-        return;
-    }
+) -> PngColorProfilePlan {
     let mut chrm = [0i32; 8];
     if has_chrm && !chrm_fixed.is_null() {
-        let src = std::slice::from_raw_parts(chrm_fixed, 8);
-        chrm.copy_from_slice(src);
+        chrm.copy_from_slice(std::slice::from_raw_parts(chrm_fixed, 8));
     }
-    *out_plan = chunks::plan_color_profile(
+    chunks::plan_color_profile(
         has_iccp,
         has_srgb,
         has_chrm && !chrm_fixed.is_null(),
         &chrm,
         has_gama,
         gama_fixed,
-    );
+    )
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_png_plan_decode_header(
+pub extern "C" fn skia_rs_png_plan_decode_header(
     encoded_color_type: i32,
     bit_depth: i32,
     has_trns: bool,
@@ -333,12 +315,8 @@ pub unsafe extern "C" fn skia_rs_png_plan_decode_header(
     sbit_blue: u8,
     sbit_gray: u8,
     sbit_alpha: u8,
-    out_plan: *mut PngDecodeHeaderPlan,
-) {
-    if out_plan.is_null() {
-        return;
-    }
-    *out_plan = decoder::plan_decode_header(
+) -> PngDecodeHeaderPlan {
+    decoder::plan_decode_header(
         encoded_color_type,
         bit_depth,
         has_trns,
@@ -348,7 +326,12 @@ pub unsafe extern "C" fn skia_rs_png_plan_decode_header(
         sbit_blue,
         sbit_gray,
         sbit_alpha,
-    );
+    )
+}
+
+#[no_mangle]
+pub extern "C" fn skia_rs_png_normal_new() -> NormalDecodeState {
+    NormalDecodeState::default()
 }
 
 #[no_mangle]
@@ -436,10 +419,10 @@ pub unsafe extern "C" fn skia_rs_png_normal_on_row(
     row_num: i32,
     row_needed: bool,
 ) -> i32 {
-    let Some(st) = state.as_mut() else {
-        return 0;
-    };
-    st.on_row_callback(row_num, row_needed) as i32
+    match state.as_mut() {
+        Some(st) => st.on_row_callback(row_num, row_needed) as i32,
+        None => 0,
+    }
 }
 
 #[no_mangle]
@@ -459,14 +442,11 @@ pub unsafe extern "C" fn skia_rs_png_normal_finish_decode(
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_png_interlaced_init(
-    state: *mut InterlacedDecodeState,
+pub extern "C" fn skia_rs_png_interlaced_new(
     number_passes: i32,
     image_height: i32,
-) {
-    if let Some(st) = state.as_mut() {
-        *st = InterlacedDecodeState::new(number_passes, image_height);
-    }
+) -> InterlacedDecodeState {
+    InterlacedDecodeState::new(number_passes, image_height)
 }
 
 #[no_mangle]
@@ -505,41 +485,31 @@ pub unsafe extern "C" fn skia_rs_png_interlaced_on_row(
     row_num: i32,
     pass: i32,
     sample_y: i32,
-    out_action: *mut InterlacedRowAction,
-) {
-    if out_action.is_null() {
-        return;
-    }
-    let Some(st) = state.as_mut() else {
-        *out_action = InterlacedRowAction {
+) -> InterlacedRowAction {
+    match state.as_mut() {
+        Some(st) => st.on_row(row_num, pass, sample_y),
+        None => InterlacedRowAction {
             ignore: true,
             buffer_offset: 0,
             stop_decoding: false,
-        };
-        return;
-    };
-    *out_action = st.on_row(row_num, pass, sample_y);
+        },
+    }
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_png_interlaced_output_schedule(
     state: *const InterlacedDecodeState,
     sample_y: i32,
-    out_schedule: *mut InterlacedOutputSchedule,
-) {
-    if out_schedule.is_null() {
-        return;
-    }
-    let Some(st) = state.as_ref() else {
-        *out_schedule = InterlacedOutputSchedule {
+) -> InterlacedOutputSchedule {
+    match state.as_ref() {
+        Some(st) => st.output_schedule(sample_y),
+        None => InterlacedOutputSchedule {
             has_lines: false,
             start_src_row: 0,
             step: sample_y,
             rows_to_write: 0,
-        };
-        return;
-    };
-    *out_schedule = st.output_schedule(sample_y);
+        },
+    }
 }
 
 #[no_mangle]
@@ -560,25 +530,28 @@ pub unsafe extern "C" fn skia_rs_png_interlaced_finish(
 }
 
 // ============================================================================
-// SkPngEncoderBase (png_encode_common)
+// SkPngEncoderBase & SkPngEncoderImpl
 // ============================================================================
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_png_encoder_get_target_info(
+pub extern "C" fn skia_rs_png_encoder_get_target_info(
     width: i32,
     src_ct: i32,
     src_at: i32,
-    out_plan: *mut PngTargetInfoPlan,
-) -> bool {
-    if out_plan.is_null() {
-        return false;
-    }
+) -> PngTargetInfoPlan {
     let (Some(ct), Some(at)) = (ColorType::from_i32(src_ct), AlphaType::from_i32(src_at)) else {
-        return false;
+        return PngTargetInfoPlan {
+            valid: false,
+            is_alpha8: false,
+            dst_encoded_color: EncodedColor::Gray,
+            dst_encoded_alpha: EncodedAlpha::Opaque,
+            dst_bits_per_component: 0,
+            dst_row_ct: ColorType::Unknown,
+            dst_row_at: AlphaType::Unknown,
+            dst_row_size: 0,
+        };
     };
-    let plan = encoder_base::get_target_info(width, ct, at);
-    *out_plan = plan;
-    plan.valid
+    encoder_base::get_target_info(width, ct, at)
 }
 
 #[no_mangle]
@@ -596,18 +569,14 @@ pub unsafe extern "C" fn skia_rs_png_transform_a8_to_gray_alpha(
     src: *const u8,
     width: i32,
 ) {
-    if dst.is_null() || src.is_null() || width <= 0 {
-        return;
+    if !dst.is_null() && !src.is_null() && width > 0 {
+        let w = width as usize;
+        encoder_base::transform_scanline_a8_to_gray_alpha(
+            std::slice::from_raw_parts_mut(dst, w * 2),
+            std::slice::from_raw_parts(src, w),
+        );
     }
-    let w = width as usize;
-    let src_slice = std::slice::from_raw_parts(src, w);
-    let dst_slice = std::slice::from_raw_parts_mut(dst, w * 2);
-    encoder_base::transform_scanline_a8_to_gray_alpha(dst_slice, src_slice);
 }
-
-// ============================================================================
-// SkPngEncoderImpl (png_encode_libpng)
-// ============================================================================
 
 #[no_mangle]
 pub extern "C" fn skia_rs_png_encoder_validate_pixmap(
@@ -626,32 +595,36 @@ pub extern "C" fn skia_rs_png_encoder_validate_pixmap(
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_png_encoder_plan_header(
+pub extern "C" fn skia_rs_png_encoder_plan_header(
     dst_color: i32,
     dst_bpc: i32,
     dst_row_is_opaque: bool,
     src_ct: i32,
     filter_flags: i32,
     zlib_level: i32,
-    out_plan: *mut PngEncodeHeaderPlan,
-) -> bool {
-    if out_plan.is_null() {
-        return false;
-    }
+) -> PngEncodeHeaderPlan {
     let (Some(dc), Some(ct)) = (EncodedColor::from_i32(dst_color), ColorType::from_i32(src_ct))
     else {
-        return false;
+        return PngEncodeHeaderPlan {
+            valid: false,
+            png_color_type: 0,
+            sig_bit: Default::default(),
+            filters: 0,
+            filters_exact: false,
+            zlib_level: 0,
+            zlib_level_exact: false,
+            needs_filler_after: false,
+            needs_byte_swap: false,
+        };
     };
-    let plan = encoder::plan_encode_header(
+    encoder::plan_encode_header(
         dc,
         dst_bpc,
         dst_row_is_opaque,
         ct,
         filter_flags,
         zlib_level,
-    );
-    *out_plan = plan;
-    plan.valid
+    )
 }
 
 #[no_mangle]
@@ -683,8 +656,5 @@ pub extern "C" fn skia_rs_png_encoder_plan_gainmap(
 
 #[no_mangle]
 pub extern "C" fn skia_rs_png_encoder_gainmap_supports_rgb_icc(dst_color: i32) -> bool {
-    match EncodedColor::from_i32(dst_color) {
-        Some(c) => encoder::gainmap_supports_rgb_icc(c),
-        None => false,
-    }
+    EncodedColor::from_i32(dst_color).is_some_and(encoder::gainmap_supports_rgb_icc)
 }

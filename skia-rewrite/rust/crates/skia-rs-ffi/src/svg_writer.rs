@@ -14,10 +14,6 @@ use skia_rs_svg_writer::{
     SvgWriterState,
 };
 
-// ============================================================================
-// Owned byte buffer helper
-// ============================================================================
-
 #[repr(C)]
 pub struct SkiaRsSvgWriterBytes {
     pub ptr: *mut u8,
@@ -47,6 +43,12 @@ impl SkiaRsSvgWriterBytes {
             cap: 0,
         }
     }
+
+    unsafe fn write_string(out: *mut Self, s: String) {
+        if !out.is_null() {
+            *out = Self::from_string(s);
+        }
+    }
 }
 
 #[no_mangle]
@@ -70,10 +72,6 @@ unsafe fn str_from_raw<'a>(ptr: *const u8, len: usize) -> &'a str {
     std::str::from_utf8(slice_from_raw(ptr, len)).unwrap_or("")
 }
 
-// ============================================================================
-// XML writer callback sink
-// ============================================================================
-
 #[repr(C)]
 pub struct SkiaRsSvgXmlSink {
     pub ctx: *mut c_void,
@@ -86,8 +84,6 @@ pub struct SkiaRsSvgXmlSink {
     pub end_element: unsafe extern "C" fn(ctx: *mut c_void),
 }
 
-/// Writes a static ASCII SVG element/attribute name into a null-terminated stack buffer and
-/// passes it to `f`. All SVG tag/attr names are < 32 bytes.
 #[inline]
 unsafe fn with_c_name<F: FnOnce(*const c_char)>(name: &str, f: F) {
     let bytes = name.as_bytes();
@@ -104,41 +100,36 @@ unsafe fn with_c_name<F: FnOnce(*const c_char)>(name: &str, f: F) {
     }
 }
 
-unsafe fn replay_ops(ops: &XmlOpList, sink: *const SkiaRsSvgXmlSink) {
-    if sink.is_null() {
-        return;
-    }
-    let s = &*sink;
-    for op in ops.ops() {
-        match op {
-            XmlOp::StartElement(name) => {
-                with_c_name(name, |cname| (s.start_element)(s.ctx, cname));
-            }
-            XmlOp::AttrStr { name, value } => {
-                let vb = value.as_bytes();
-                with_c_name(name, |cname| {
-                    (s.attr_str)(s.ctx, cname, vb.as_ptr(), vb.len());
-                });
-            }
-            XmlOp::AttrS32 { name, value } => {
-                with_c_name(name, |cname| (s.attr_s32)(s.ctx, cname, *value));
-            }
-            XmlOp::AttrScalar { name, value } => {
-                with_c_name(name, |cname| (s.attr_scalar)(s.ctx, cname, *value));
-            }
-            XmlOp::Text(bytes) => {
-                (s.text)(s.ctx, bytes.as_ptr(), bytes.len());
-            }
-            XmlOp::EndElement => {
-                (s.end_element)(s.ctx);
+unsafe fn emit_with_sink<R, F: FnOnce(&mut XmlOpList) -> R>(
+    sink: *const SkiaRsSvgXmlSink,
+    f: F,
+) -> R {
+    let mut ops = XmlOpList::new();
+    let res = f(&mut ops);
+    if !sink.is_null() {
+        let s = &*sink;
+        for op in ops.ops() {
+            match op {
+                XmlOp::StartElement(name) => {
+                    with_c_name(name, |c| (s.start_element)(s.ctx, c));
+                }
+                XmlOp::AttrStr { name, value } => {
+                    let vb = value.as_bytes();
+                    with_c_name(name, |c| (s.attr_str)(s.ctx, c, vb.as_ptr(), vb.len()));
+                }
+                XmlOp::AttrS32 { name, value } => {
+                    with_c_name(name, |c| (s.attr_s32)(s.ctx, c, *value));
+                }
+                XmlOp::AttrScalar { name, value } => {
+                    with_c_name(name, |c| (s.attr_scalar)(s.ctx, c, *value));
+                }
+                XmlOp::Text(bytes) => (s.text)(s.ctx, bytes.as_ptr(), bytes.len()),
+                XmlOp::EndElement => (s.end_element)(s.ctx),
             }
         }
     }
+    res
 }
-
-// ============================================================================
-// Per-device mutable state (`ResourceBucket` + `ClipStackTracker`)
-// ============================================================================
 
 pub struct SkiaRsSvgWriterState {
     inner: SvgWriterState,
@@ -157,10 +148,6 @@ pub unsafe extern "C" fn skia_rs_svg_writer_state_destroy(state: *mut SkiaRsSvgW
         drop(Box::from_raw(state));
     }
 }
-
-// ============================================================================
-// POD descriptors
-// ============================================================================
 
 #[repr(C)]
 pub struct SkiaRsSvgPaintDesc {
@@ -198,14 +185,40 @@ impl SkiaRsSvgMatrixDesc {
 }
 
 #[repr(C)]
+pub struct SkiaRsSvgGradientDesc {
+    pub kind: u32,
+    pub p0_x: f32,
+    pub p0_y: f32,
+    pub p1_x: f32,
+    pub p1_y: f32,
+    pub r0: f32,
+    pub r1: f32,
+    pub local_matrix: SkiaRsSvgMatrixDesc,
+    pub stop_colors: *const u32,
+    pub stop_offsets: *const f32,
+    pub stop_count: usize,
+}
+
+#[repr(C)]
+pub struct SkiaRsSvgClipElemDesc {
+    pub gen_id: u32,
+    pub kind: u32,
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+    pub rx: f32,
+    pub ry: f32,
+    pub path_d: *const u8,
+    pub path_d_len: usize,
+    pub is_even_odd: bool,
+}
+
+#[repr(C)]
 pub struct SkiaRsSvgClipDiff {
     pub pop_count: usize,
     pub push_start_index: usize,
 }
-
-// ============================================================================
-// Flag, color, signature, and data URI helpers
-// ============================================================================
 
 #[no_mangle]
 pub extern "C" fn skia_rs_svg_writer_xml_flags(canvas_flags: u32) -> u32 {
@@ -245,24 +258,13 @@ pub unsafe extern "C" fn skia_rs_svg_writer_encode_data_uri(
     is_jpeg: bool,
     out: *mut SkiaRsSvgWriterBytes,
 ) {
-    if out.is_null() {
-        return;
-    }
-    let uri = format::encode_data_uri(slice_from_raw(data, len), is_jpeg);
-    *out = SkiaRsSvgWriterBytes::from_string(uri);
+    SkiaRsSvgWriterBytes::write_string(out, format::encode_data_uri(slice_from_raw(data, len), is_jpeg));
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_svg_writer_color(argb: u32, out: *mut SkiaRsSvgWriterBytes) {
-    if out.is_null() {
-        return;
-    }
-    *out = SkiaRsSvgWriterBytes::from_string(format::svg_color(argb));
+    SkiaRsSvgWriterBytes::write_string(out, format::svg_color(argb));
 }
-
-// ============================================================================
-// Root, paint, geometry, and annotation emitters
-// ============================================================================
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_svg_writer_emit_root_attrs(
@@ -270,9 +272,7 @@ pub unsafe extern "C" fn skia_rs_svg_writer_emit_root_attrs(
     width: i32,
     height: i32,
 ) {
-    let mut ops = XmlOpList::new();
-    paint::emit_root_svg_attrs(&mut ops, width, height);
-    replay_ops(&ops, sink);
+    emit_with_sink(sink, |ops| paint::emit_root_svg_attrs(ops, width, height));
 }
 
 #[no_mangle]
@@ -298,12 +298,15 @@ pub unsafe extern "C" fn skia_rs_svg_writer_emit_paint_and_transform(
         stroke_join: p.stroke_join,
         stroke_miter: p.stroke_miter,
     };
-    let ps = str_from_raw(paint_server, paint_server_len);
-    let cf = str_from_raw(color_filter, color_filter_len);
-
-    let mut ops = XmlOpList::new();
-    paint::emit_paint_and_transform_attrs(&mut ops, &rust_paint, ps, cf, &m);
-    replay_ops(&ops, sink);
+    emit_with_sink(sink, |ops| {
+        paint::emit_paint_and_transform_attrs(
+            ops,
+            &rust_paint,
+            str_from_raw(paint_server, paint_server_len),
+            str_from_raw(color_filter, color_filter_len),
+            &m,
+        );
+    });
 }
 
 #[no_mangle]
@@ -314,18 +317,14 @@ pub unsafe extern "C" fn skia_rs_svg_writer_emit_rect_attrs(
     width: f32,
     height: f32,
 ) {
-    let mut ops = XmlOpList::new();
-    paint::emit_rect_attrs(&mut ops, x, y, width, height);
-    replay_ops(&ops, sink);
+    emit_with_sink(sink, |ops| paint::emit_rect_attrs(ops, x, y, width, height));
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_svg_writer_emit_viewport_reset_rect_attrs(
     sink: *const SkiaRsSvgXmlSink,
 ) {
-    let mut ops = XmlOpList::new();
-    paint::emit_viewport_reset_rect_attrs(&mut ops);
-    replay_ops(&ops, sink);
+    emit_with_sink(sink, paint::emit_viewport_reset_rect_attrs);
 }
 
 #[no_mangle]
@@ -336,9 +335,7 @@ pub unsafe extern "C" fn skia_rs_svg_writer_emit_oval_attrs(
     rx: f32,
     ry: f32,
 ) {
-    let mut ops = XmlOpList::new();
-    paint::emit_oval_attrs(&mut ops, cx, cy, rx, ry);
-    replay_ops(&ops, sink);
+    emit_with_sink(sink, |ops| paint::emit_oval_attrs(ops, cx, cy, rx, ry));
 }
 
 #[no_mangle]
@@ -351,14 +348,10 @@ pub unsafe extern "C" fn skia_rs_svg_writer_emit_annotation(
     width: f32,
     height: f32,
 ) {
-    let mut ops = XmlOpList::new();
-    paint::emit_annotation_ops(&mut ops, str_from_raw(url, url_len), x, y, width, height);
-    replay_ops(&ops, sink);
+    emit_with_sink(sink, |ops| {
+        paint::emit_annotation_ops(ops, str_from_raw(url, url_len), x, y, width, height);
+    });
 }
-
-// ============================================================================
-// Resource emitters (color filters, gradients, image patterns, bitmap defs)
-// ============================================================================
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_svg_writer_emit_color_filter(
@@ -371,18 +364,12 @@ pub unsafe extern "C" fn skia_rs_svg_writer_emit_color_filter(
     if state.is_null() {
         return false;
     }
-    let mut ops = XmlOpList::new();
-    match paint::emit_color_filter_ops(
-        &mut ops,
-        &mut (*state).inner.resources,
-        filter_color,
-        blend_mode,
-    ) {
-        Some(url) => {
-            replay_ops(&ops, sink);
-            if !out_url.is_null() {
-                *out_url = SkiaRsSvgWriterBytes::from_string(url);
-            }
+    let url = emit_with_sink(sink, |ops| {
+        paint::emit_color_filter_ops(ops, &mut (*state).inner.resources, filter_color, blend_mode)
+    });
+    match url {
+        Some(u) => {
+            SkiaRsSvgWriterBytes::write_string(out_url, u);
             true
         }
         None => {
@@ -398,53 +385,40 @@ pub unsafe extern "C" fn skia_rs_svg_writer_emit_color_filter(
 pub unsafe extern "C" fn skia_rs_svg_writer_emit_gradient_def(
     state: *mut SkiaRsSvgWriterState,
     sink: *const SkiaRsSvgXmlSink,
-    kind: u32,
-    p0_x: f32,
-    p0_y: f32,
-    p1_x: f32,
-    p1_y: f32,
-    r0: f32,
-    r1: f32,
-    local_matrix: *const SkiaRsSvgMatrixDesc,
-    stop_colors: *const u32,
-    stop_offsets: *const f32,
-    stop_count: usize,
+    desc: *const SkiaRsSvgGradientDesc,
     out_url: *mut SkiaRsSvgWriterBytes,
 ) -> bool {
-    if state.is_null() || local_matrix.is_null() || stop_colors.is_null() || stop_offsets.is_null()
-    {
+    if state.is_null() || desc.is_null() {
         return false;
     }
-    let Some(gkind) = GradientKind::from_u32(kind) else {
+    let d = &*desc;
+    if d.stop_colors.is_null() || d.stop_offsets.is_null() {
+        return false;
+    }
+    let Some(gkind) = GradientKind::from_u32(d.kind) else {
         return false;
     };
-
-    let colors = slice::from_raw_parts(stop_colors, stop_count);
-    let offsets = slice::from_raw_parts(stop_offsets, stop_count);
-    let mut stops = Vec::with_capacity(stop_count);
-    for i in 0..stop_count {
-        stops.push(GradientStop {
+    let colors = slice::from_raw_parts(d.stop_colors, d.stop_count);
+    let offsets = slice::from_raw_parts(d.stop_offsets, d.stop_count);
+    let stops: Vec<GradientStop> = (0..d.stop_count)
+        .map(|i| GradientStop {
             color: colors[i],
             offset: offsets[i],
-        });
-    }
-
-    let desc = GradientDesc {
+        })
+        .collect();
+    let rust_desc = GradientDesc {
         kind: gkind,
-        p0: [p0_x, p0_y],
-        p1: [p1_x, p1_y],
-        r0,
-        r1,
-        local_matrix: (&*local_matrix).to_rust(),
+        p0: [d.p0_x, d.p0_y],
+        p1: [d.p1_x, d.p1_y],
+        r0: d.r0,
+        r1: d.r1,
+        local_matrix: d.local_matrix.to_rust(),
         stops: &stops,
     };
-
-    let mut ops = XmlOpList::new();
-    let url = paint::emit_gradient_def_ops(&mut ops, &mut (*state).inner.resources, &desc);
-    replay_ops(&ops, sink);
-    if !out_url.is_null() {
-        *out_url = SkiaRsSvgWriterBytes::from_string(url);
-    }
+    let url = emit_with_sink(sink, |ops| {
+        paint::emit_gradient_def_ops(ops, &mut (*state).inner.resources, &rust_desc)
+    });
+    SkiaRsSvgWriterBytes::write_string(out_url, url);
     true
 }
 
@@ -463,20 +437,18 @@ pub unsafe extern "C" fn skia_rs_svg_writer_emit_image_pattern(
     if state.is_null() {
         return;
     }
-    let mut ops = XmlOpList::new();
-    let url = paint::emit_image_pattern_ops(
-        &mut ops,
-        &mut (*state).inner.resources,
-        image_width,
-        image_height,
-        tile_x,
-        tile_y,
-        str_from_raw(data_uri, data_uri_len),
-    );
-    replay_ops(&ops, sink);
-    if !out_url.is_null() {
-        *out_url = SkiaRsSvgWriterBytes::from_string(url);
-    }
+    let url = emit_with_sink(sink, |ops| {
+        paint::emit_image_pattern_ops(
+            ops,
+            &mut (*state).inner.resources,
+            image_width,
+            image_height,
+            tile_x,
+            tile_y,
+            str_from_raw(data_uri, data_uri_len),
+        )
+    });
+    SkiaRsSvgWriterBytes::write_string(out_url, url);
 }
 
 #[no_mangle]
@@ -492,23 +464,17 @@ pub unsafe extern "C" fn skia_rs_svg_writer_emit_bitmap_def(
     if state.is_null() {
         return;
     }
-    let mut ops = XmlOpList::new();
-    let href = paint::emit_bitmap_def_ops(
-        &mut ops,
-        &mut (*state).inner.resources,
-        width,
-        height,
-        slice_from_raw(png_data, png_len),
-    );
-    replay_ops(&ops, sink);
-    if !out_href.is_null() {
-        *out_href = SkiaRsSvgWriterBytes::from_string(href);
-    }
+    let href = emit_with_sink(sink, |ops| {
+        paint::emit_bitmap_def_ops(
+            ops,
+            &mut (*state).inner.resources,
+            width,
+            height,
+            slice_from_raw(png_data, png_len),
+        )
+    });
+    SkiaRsSvgWriterBytes::write_string(out_href, href);
 }
-
-// ============================================================================
-// Clip stack diffing and `<clipPath>` emission
-// ============================================================================
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_svg_writer_sync_clip_stack(
@@ -535,53 +501,38 @@ pub unsafe extern "C" fn skia_rs_svg_writer_sync_clip_stack(
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_svg_writer_emit_clip_path_def(
     sink: *const SkiaRsSvgXmlSink,
-    gen_id: u32,
-    kind: u32,
-    x: f32,
-    y: f32,
-    width: f32,
-    height: f32,
-    rx: f32,
-    ry: f32,
-    path_d: *const u8,
-    path_d_len: usize,
-    is_even_odd: bool,
+    elem: *const SkiaRsSvgClipElemDesc,
     out_url: *mut SkiaRsSvgWriterBytes,
 ) {
-    let elem_kind = match kind {
+    if elem.is_null() {
+        return;
+    }
+    let e = &*elem;
+    let elem_kind = match e.kind {
         0 => ClipElementKind::Empty,
         1 => ClipElementKind::Rect {
-            x,
-            y,
-            width,
-            height,
+            x: e.x,
+            y: e.y,
+            width: e.width,
+            height: e.height,
         },
         2 => ClipElementKind::RRect {
-            x,
-            y,
-            width,
-            height,
-            rx,
-            ry,
+            x: e.x,
+            y: e.y,
+            width: e.width,
+            height: e.height,
+            rx: e.rx,
+            ry: e.ry,
         },
         3 => ClipElementKind::Path {
-            d: str_from_raw(path_d, path_d_len),
-            is_even_odd,
+            d: str_from_raw(e.path_d, e.path_d_len),
+            is_even_odd: e.is_even_odd,
         },
         _ => ClipElementKind::Shader,
     };
-
-    let mut ops = XmlOpList::new();
-    let url = clip::emit_clip_path_def_ops(&mut ops, gen_id, elem_kind);
-    replay_ops(&ops, sink);
-    if !out_url.is_null() {
-        *out_url = SkiaRsSvgWriterBytes::from_string(url);
-    }
+    let url = emit_with_sink(sink, |ops| clip::emit_clip_path_def_ops(ops, e.gen_id, elem_kind));
+    SkiaRsSvgWriterBytes::write_string(out_url, url);
 }
-
-// ============================================================================
-// Text font attributes & glyph-run builder
-// ============================================================================
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_svg_writer_emit_text_font_attrs(
@@ -602,10 +553,9 @@ pub unsafe extern "C" fn skia_rs_svg_writer_emit_text_font_attrs(
             families.push(str_from_raw(ptrs[i], lens[i]));
         }
     }
-
-    let mut ops = XmlOpList::new();
-    paint::emit_text_font_attrs(&mut ops, font_size, weight, width, slant, &families);
-    replay_ops(&ops, sink);
+    emit_with_sink(sink, |ops| {
+        paint::emit_text_font_attrs(ops, font_size, weight, width, slant, &families);
+    });
 }
 
 #[no_mangle]
@@ -625,10 +575,9 @@ pub unsafe extern "C" fn skia_rs_svg_writer_emit_text_run(
             builder.append_unichar(chars[i], coords[2 * i], coords[2 * i + 1]);
         }
     }
-
-    let mut ops = XmlOpList::new();
-    ops.attr_str("x", builder.pos_x());
-    ops.attr_str("y", builder.pos_y());
-    ops.text_bytes(builder.text_bytes().to_vec());
-    replay_ops(&ops, sink);
+    emit_with_sink(sink, |ops| {
+        ops.attr_str("x", builder.pos_x());
+        ops.attr_str("y", builder.pos_y());
+        ops.text_bytes(builder.text_bytes().to_vec());
+    });
 }

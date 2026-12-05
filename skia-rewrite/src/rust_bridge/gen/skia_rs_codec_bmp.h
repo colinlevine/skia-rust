@@ -12,29 +12,29 @@
 extern "C" {
 #endif
 
-#ifndef SKIA_RS_FWD_BmpHeaderInfo_DEFINED
-#define SKIA_RS_FWD_BmpHeaderInfo_DEFINED
-typedef struct BmpHeaderInfo BmpHeaderInfo;
-#endif
 #ifndef SKIA_RS_FWD_ISize_DEFINED
 #define SKIA_RS_FWD_ISize_DEFINED
 typedef struct ISize ISize;
-#endif
-#ifndef SKIA_RS_FWD_IcoEntry_DEFINED
-#define SKIA_RS_FWD_IcoEntry_DEFINED
-typedef struct IcoEntry IcoEntry;
-#endif
-#ifndef SKIA_RS_FWD_MaskSwizzlerTargetInfo_DEFINED
-#define SKIA_RS_FWD_MaskSwizzlerTargetInfo_DEFINED
-typedef struct MaskSwizzlerTargetInfo MaskSwizzlerTargetInfo;
 #endif
 #ifndef SKIA_RS_FWD_RleSkipPlan_DEFINED
 #define SKIA_RS_FWD_RleSkipPlan_DEFINED
 typedef struct RleSkipPlan RleSkipPlan;
 #endif
-#ifndef SKIA_RS_FWD_StandardSwizzlerEncodedInfo_DEFINED
-#define SKIA_RS_FWD_StandardSwizzlerEncodedInfo_DEFINED
-typedef struct StandardSwizzlerEncodedInfo StandardSwizzlerEncodedInfo;
+#ifndef SKIA_RS_FWD_SkiaRsBmpHeaderInfo_DEFINED
+#define SKIA_RS_FWD_SkiaRsBmpHeaderInfo_DEFINED
+typedef struct SkiaRsBmpHeaderInfo SkiaRsBmpHeaderInfo;
+#endif
+#ifndef SKIA_RS_FWD_SkiaRsIcoEntry_DEFINED
+#define SKIA_RS_FWD_SkiaRsIcoEntry_DEFINED
+typedef struct SkiaRsIcoEntry SkiaRsIcoEntry;
+#endif
+#ifndef SKIA_RS_FWD_SkiaRsMaskSwizzlerTargetInfo_DEFINED
+#define SKIA_RS_FWD_SkiaRsMaskSwizzlerTargetInfo_DEFINED
+typedef struct SkiaRsMaskSwizzlerTargetInfo SkiaRsMaskSwizzlerTargetInfo;
+#endif
+#ifndef SKIA_RS_FWD_SkiaRsStandardSwizzlerEncodedInfo_DEFINED
+#define SKIA_RS_FWD_SkiaRsStandardSwizzlerEncodedInfo_DEFINED
+typedef struct SkiaRsStandardSwizzlerEncodedInfo SkiaRsStandardSwizzlerEncodedInfo;
 #endif
 
 #ifndef SKIA_RS_TYPE_ISize_DEFINED
@@ -59,23 +59,70 @@ struct RleSkipPlan {
 };
 #endif
 
+#ifndef SKIA_RS_TYPE_SkiaRsBmpHeaderInfo_DEFINED
+#define SKIA_RS_TYPE_SkiaRsBmpHeaderInfo_DEFINED
+struct SkiaRsBmpHeaderInfo {
+    int32_t input_format;
+    int32_t width;
+    int32_t height;
+    int32_t encoded_color;
+    int32_t encoded_alpha;
+    uint8_t bits_per_component;
+    uint16_t bits_per_pixel;
+    int32_t row_order;
+    uint32_t num_colors;
+    uint32_t bytes_per_color;
+    uint32_t pixel_data_offset;
+    bool is_opaque;
+    uint32_t red_mask;
+    uint32_t green_mask;
+    uint32_t blue_mask;
+    uint32_t alpha_mask;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsIcoEntry_DEFINED
+#define SKIA_RS_TYPE_SkiaRsIcoEntry_DEFINED
+struct SkiaRsIcoEntry {
+    uint32_t offset;
+    uint32_t size;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsMaskSwizzlerTargetInfo_DEFINED
+#define SKIA_RS_TYPE_SkiaRsMaskSwizzlerTargetInfo_DEFINED
+struct SkiaRsMaskSwizzlerTargetInfo {
+    int32_t color_type;
+    int32_t alpha_type;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsStandardSwizzlerEncodedInfo_DEFINED
+#define SKIA_RS_TYPE_SkiaRsStandardSwizzlerEncodedInfo_DEFINED
+struct SkiaRsStandardSwizzlerEncodedInfo {
+    int32_t color;
+    int32_t alpha;
+    uint8_t bits_per_component;
+};
+#endif
+
 #ifndef SKIA_RS_TYPE_SkipStreamFn_DEFINED
 #define SKIA_RS_TYPE_SkipStreamFn_DEFINED
 typedef size_t (*SkipStreamFn)(void* ctx, size_t count);
 #endif
 
 bool skia_rs_bmp_is_bmp(const uint8_t* buf, size_t len);
-int32_t skia_rs_bmp_read_header(void* ctx, ReadStreamFn read_fn, SkipStreamFn skip_fn, bool in_ico, bool validate_masks, BmpHeaderInfo* out_info);
+int32_t skia_rs_bmp_read_header(void* ctx, ReadStreamFn read_fn, SkipStreamFn skip_fn, bool in_ico, bool validate_masks, SkiaRsBmpHeaderInfo* out_info);
 size_t skia_rs_bmp_src_row_bytes(int32_t width, uint16_t bits_per_pixel);
 size_t skia_rs_bmp_and_mask_row_bytes(int32_t width);
 int32_t skia_rs_bmp_get_dst_row(int32_t row_order, int32_t y, int32_t height);
 int32_t skia_rs_bmp_standard_validate_get_pixels(bool has_subset, ISize dst_dims, ISize src_dims);
 bool skia_rs_bmp_standard_build_color_table(uint16_t bits_per_pixel, uint32_t num_colors, uint32_t bytes_per_color, uint32_t offset, bool is_opaque, bool in_ico, int32_t dst_color_type, int32_t dst_alpha_type, bool has_color_xform, bool pmcolor_is_bgra, void* ctx, ReadStreamFn read_fn, SkipStreamFn skip_fn, uint32_t* out_colors, uint32_t* out_max_colors);
-bool skia_rs_bmp_standard_swizzler_info(bool in_ico, uint16_t bits_per_pixel, int32_t encoded_color, int32_t encoded_alpha, uint8_t encoded_bpc, StandardSwizzlerEncodedInfo* out_info);
+bool skia_rs_bmp_standard_swizzler_info(bool in_ico, uint16_t bits_per_pixel, int32_t encoded_color, int32_t encoded_alpha, uint8_t encoded_bpc, SkiaRsStandardSwizzlerEncodedInfo* out_info);
 bool skia_rs_bmp_standard_ico_and_mask_substream(int32_t total_height, int32_t start_scanline, int32_t count, size_t src_row_bytes, size_t and_mask_row_bytes, size_t curr_position, size_t stream_length, size_t* out_start, size_t* out_length);
 void skia_rs_bmp_standard_decode_ico_mask(void* ctx, ReadStreamFn read_fn, SkipStreamFn skip_fn, uint8_t* mask_buf, size_t and_mask_row_bytes, uint8_t* dst, size_t dst_row_bytes, int32_t dst_height, int32_t dst_color_type, int32_t row_order, int32_t sample_x, int32_t swizzle_width, int32_t src_offset);
 int32_t skia_rs_bmp_mask_validate_get_pixels(bool has_subset, ISize dst_dims, ISize src_dims);
-bool skia_rs_bmp_mask_prepare_swizzler_info(int32_t dst_color_type, int32_t dst_alpha_type, bool has_color_xform, MaskSwizzlerTargetInfo* out_info);
+bool skia_rs_bmp_mask_prepare_swizzler_info(int32_t dst_color_type, int32_t dst_alpha_type, bool has_color_xform, SkiaRsMaskSwizzlerTargetInfo* out_info);
 bool skia_rs_bmp_rle_build_color_table(uint16_t bits_per_pixel, uint32_t num_colors, uint32_t bytes_per_color, uint32_t offset, int32_t dst_color_type, bool has_color_xform, bool pmcolor_is_bgra, void* ctx, ReadStreamFn read_fn, SkipStreamFn skip_fn, uint32_t* out_colors, uint32_t* out_max_colors);
 bool skia_rs_bmp_rle_init_stream_buffer(void* ctx, ReadStreamFn read_fn, SkipStreamFn skip_fn, uint8_t* stream_buf, size_t* bytes_buffered, uint32_t* curr_rle_byte);
 size_t skia_rs_bmp_rle_check_for_more_data(void* ctx, ReadStreamFn read_fn, SkipStreamFn skip_fn, uint8_t* stream_buf, size_t* bytes_buffered, uint32_t* curr_rle_byte);
@@ -90,8 +137,8 @@ bool skia_rs_wbmp_read_header(void* ctx, ReadStreamFn read_fn, SkipStreamFn skip
 size_t skia_rs_wbmp_src_row_bytes(int32_t width);
 bool skia_rs_wbmp_conversion_supported(int32_t dst_color_type, int32_t dst_alpha_type, bool has_color_space, bool src_is_opaque);
 bool skia_rs_ico_is_ico(const uint8_t* buf, size_t len);
-int32_t skia_rs_ico_parse_directory(const uint8_t* data, size_t len, IcoEntry**out_entries, size_t* out_count, int32_t* out_default_result);
-void skia_rs_ico_free_entries(IcoEntry* entries, size_t count);
+int32_t skia_rs_ico_parse_directory(const uint8_t* data, size_t len, SkiaRsIcoEntry**out_entries, size_t* out_count, int32_t* out_default_result);
+void skia_rs_ico_free_entries(SkiaRsIcoEntry* entries, size_t count);
 size_t skia_rs_ico_select_largest_codec(const size_t* min_byte_sizes, size_t count);
 ISize skia_rs_ico_get_scaled_dimensions(ISize orig, float desired_scale, const ISize* embedded_dims, size_t count);
 int32_t skia_rs_ico_choose_codec(const ISize* embedded_dims, size_t count, ISize requested, int32_t start_index);

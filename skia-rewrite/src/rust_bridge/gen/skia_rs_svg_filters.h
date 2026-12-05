@@ -12,9 +12,17 @@
 extern "C" {
 #endif
 
+#ifndef SKIA_RS_FWD_SkiaRsSvgFilterBoundaries_DEFINED
+#define SKIA_RS_FWD_SkiaRsSvgFilterBoundaries_DEFINED
+typedef struct SkiaRsSvgFilterBoundaries SkiaRsSvgFilterBoundaries;
+#endif
 #ifndef SKIA_RS_FWD_SkiaRsSvgFilterLength_DEFINED
 #define SKIA_RS_FWD_SkiaRsSvgFilterLength_DEFINED
 typedef struct SkiaRsSvgFilterLength SkiaRsSvgFilterLength;
+#endif
+#ifndef SKIA_RS_FWD_SkiaRsSvgFilterOptLength_DEFINED
+#define SKIA_RS_FWD_SkiaRsSvgFilterOptLength_DEFINED
+typedef struct SkiaRsSvgFilterOptLength SkiaRsSvgFilterOptLength;
 #endif
 #ifndef SKIA_RS_FWD_SkiaRsSvgFilterPoint3_DEFINED
 #define SKIA_RS_FWD_SkiaRsSvgFilterPoint3_DEFINED
@@ -24,10 +32,33 @@ typedef struct SkiaRsSvgFilterPoint3 SkiaRsSvgFilterPoint3;
 #define SKIA_RS_FWD_SkiaRsSvgFilterRect_DEFINED
 typedef struct SkiaRsSvgFilterRect SkiaRsSvgFilterRect;
 #endif
+#ifndef SKIA_RS_FWD_SkiaRsSvgFilterVec2_DEFINED
+#define SKIA_RS_FWD_SkiaRsSvgFilterVec2_DEFINED
+typedef struct SkiaRsSvgFilterVec2 SkiaRsSvgFilterVec2;
+#endif
 
 #ifndef SKIA_RS_TYPE_SkiaRsSvgFilterLength_DEFINED
 #define SKIA_RS_TYPE_SkiaRsSvgFilterLength_DEFINED
 struct SkiaRsSvgFilterLength {
+    float value;
+    uint8_t unit;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsSvgFilterBoundaries_DEFINED
+#define SKIA_RS_TYPE_SkiaRsSvgFilterBoundaries_DEFINED
+struct SkiaRsSvgFilterBoundaries {
+    SkiaRsSvgFilterLength x;
+    SkiaRsSvgFilterLength y;
+    SkiaRsSvgFilterLength w;
+    SkiaRsSvgFilterLength h;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsSvgFilterOptLength_DEFINED
+#define SKIA_RS_TYPE_SkiaRsSvgFilterOptLength_DEFINED
+struct SkiaRsSvgFilterOptLength {
+    bool has;
     float value;
     uint8_t unit;
 };
@@ -52,45 +83,41 @@ struct SkiaRsSvgFilterRect {
 };
 #endif
 
-void skia_rs_svg_filters_resolve_boundary_lengths(bool has_x, SkiaRsSvgFilterLength x, bool has_y, SkiaRsSvgFilterLength y, bool has_w, SkiaRsSvgFilterLength w, bool has_h, SkiaRsSvgFilterLength h, SkiaRsSvgFilterLength* out_x, SkiaRsSvgFilterLength* out_y, SkiaRsSvgFilterLength* out_w, SkiaRsSvgFilterLength* out_h);
-bool skia_rs_svg_filters_any_is_standard_input(const uint8_t* kinds_ptr, size_t count, bool previous_result_is_source_graphic);
+#ifndef SKIA_RS_TYPE_SkiaRsSvgFilterVec2_DEFINED
+#define SKIA_RS_TYPE_SkiaRsSvgFilterVec2_DEFINED
+struct SkiaRsSvgFilterVec2 {
+    float x;
+    float y;
+};
+#endif
+
+SkiaRsSvgFilterBoundaries skia_rs_svg_filters_resolve_boundary_lengths(SkiaRsSvgFilterOptLength x, SkiaRsSvgFilterOptLength y, SkiaRsSvgFilterOptLength w, SkiaRsSvgFilterOptLength h);
 SkiaRsSvgFilterRect skia_rs_svg_filters_resolve_subregion(SkiaRsSvgFilterRect filter_effects_region, const uint8_t* kinds_ptr, const SkiaRsSvgFilterRect* subregions_ptr, size_t count, bool previous_result_is_source_graphic, SkiaRsSvgFilterRect boundaries, bool has_x, bool has_y, bool has_width, bool has_height);
 uint8_t skia_rs_svg_filters_resolve_fe_colorspace(uint8_t inherited);
 bool skia_rs_svg_filters_needs_final_linear_to_srgb(uint8_t final_cs);
 uint8_t skia_rs_svg_filters_colorspace_conversion(uint8_t src, uint8_t dst);
 uint8_t skia_rs_svg_filters_subregion_lookup_kind(uint8_t input_kind);
 uint8_t skia_rs_svg_filters_resolve_input_action(uint8_t input_kind);
-void skia_rs_svg_filters_source_alpha_matrix(float* out_mat);
 uint8_t skia_rs_svg_filters_paint_shader_base(bool has_shader, float alpha);
 uint8_t skia_rs_svg_filters_blend_mode_for_fe_blend(uint8_t mode);
-void skia_rs_svg_filters_make_color_matrix(uint8_t matrix_type, const float* values_ptr, size_t count, float* out_mat);
-void skia_rs_svg_filters_make_saturate(float s, float* out_mat);
-void skia_rs_svg_filters_make_hue_rotate(float degrees, float* out_mat);
-void skia_rs_svg_filters_make_luminance_to_alpha(float* out_mat);
+void skia_rs_svg_filters_make_color_matrix(uint8_t kind, const float* values_ptr, size_t count, float* out_mat);
 bool skia_rs_svg_filters_compute_fe_func_table(uint8_t func_type, float slope, float intercept, float amplitude, float exponent, float offset, const float* table_values_ptr, size_t table_count, uint8_t* out_lut);
 uint8_t skia_rs_svg_filters_blend_mode_for_fe_composite(uint8_t op);
 bool skia_rs_svg_filters_is_arithmetic_composite(uint8_t op);
 float skia_rs_svg_filters_resolve_displacement_scale(float scale, uint8_t primitive_units, float obb_scale_x, float obb_scale_y);
 uint32_t skia_rs_svg_filters_resolve_flood_color(bool has_color, bool has_opacity, uint32_t resolved_color, float flood_opacity);
-void skia_rs_svg_filters_resolve_blur_sigma(float std_dev_x, float std_dev_y, float obb_scale_x, float obb_scale_y, float* out_x, float* out_y);
+SkiaRsSvgFilterVec2 skia_rs_svg_filters_resolve_blur_sigma(float std_dev_x, float std_dev_y, float obb_scale_x, float obb_scale_y);
 SkiaRsSvgFilterPoint3 skia_rs_svg_filters_compute_distant_light_direction(float azimuth_deg, float elevation_deg);
 uint32_t skia_rs_svg_filters_resolve_lighting_color(bool has_color, uint32_t resolved_color);
 SkiaRsSvgFilterPoint3 skia_rs_svg_filters_resolve_lighting_xyz(float x, float y, float z, float obb_scale_x, float obb_scale_y, float obb_offset_x, float obb_offset_y);
 float skia_rs_svg_filters_spot_light_cutoff_angle(bool has_angle, float angle);
-void skia_rs_svg_filters_resolve_morphology_radius(float rx, float ry, float obb_scale_x, float obb_scale_y, float* out_x, float* out_y);
+SkiaRsSvgFilterVec2 skia_rs_svg_filters_resolve_morphology_radius(float rx, float ry, float obb_scale_x, float obb_scale_y);
 bool skia_rs_svg_filters_morphology_is_dilate(uint8_t op);
-void skia_rs_svg_filters_resolve_offset_delta(float dx, float dy, float obb_scale_x, float obb_scale_y, float* out_x, float* out_y);
+SkiaRsSvgFilterVec2 skia_rs_svg_filters_resolve_offset_delta(float dx, float dy, float obb_scale_x, float obb_scale_y);
 bool skia_rs_svg_filters_turbulence_is_fractal_noise(uint8_t ty);
 bool skia_rs_svg_filters_parse_fe_input_type(const uint8_t* ptr, size_t len, uint8_t* out_kind, size_t* out_ref_len, size_t* out_consumed);
-bool skia_rs_svg_filters_parse_fe_blend_mode(const uint8_t* ptr, size_t len, uint8_t* out_mode, size_t* out_consumed);
-bool skia_rs_svg_filters_parse_fe_color_matrix_type(const uint8_t* ptr, size_t len, uint8_t* out_type, size_t* out_consumed);
-bool skia_rs_svg_filters_parse_fe_func_type(const uint8_t* ptr, size_t len, uint8_t* out_type, size_t* out_consumed);
-bool skia_rs_svg_filters_parse_fe_composite_operator(const uint8_t* ptr, size_t len, uint8_t* out_op, size_t* out_consumed);
-bool skia_rs_svg_filters_parse_fe_channel_selector(const uint8_t* ptr, size_t len, uint8_t* out_ch, size_t* out_consumed);
-bool skia_rs_svg_filters_parse_fe_morphology_operator(const uint8_t* ptr, size_t len, uint8_t* out_op, size_t* out_consumed);
-bool skia_rs_svg_filters_parse_fe_turbulence_type(const uint8_t* ptr, size_t len, uint8_t* out_type, size_t* out_consumed);
-bool skia_rs_svg_filters_parse_fe_turbulence_base_frequency(const uint8_t* ptr, size_t len, float* out_fx, float* out_fy, size_t* out_consumed);
-bool skia_rs_svg_filters_parse_number_pair(const uint8_t* ptr, size_t len, float* out_x, float* out_y, size_t* out_consumed);
+bool skia_rs_svg_filters_parse_enum(uint8_t kind, const uint8_t* ptr, size_t len, uint8_t* out_val, size_t* out_consumed);
+bool skia_rs_svg_filters_parse_pair(bool is_turbulence_freq, const uint8_t* ptr, size_t len, float* out_x, float* out_y, size_t* out_consumed);
 
 #ifdef __cplusplus
 }  // extern "C"

@@ -921,19 +921,47 @@ pub unsafe extern "C" fn skia_rs_agtm_build_xym_pixels(
     }
 }
 
+#[repr(C)]
+#[derive(Copy, Clone, Default)]
+pub struct SkiaRsColorFilterUniforms {
+    pub scale_factor: f32,
+    pub weight: [f32; 2],
+    pub mix_rgbx: [[f32; 4]; 2],
+    pub mix_mmcx: [[f32; 4]; 2],
+    pub curve_texcoord_y: [f32; 2],
+    pub curve_n_cp: [f32; 2],
+    pub gain_application_to_xyzd50: Matrix3x3,
+    pub has_gain_application_space: bool,
+}
+
+#[no_mangle]
+pub extern "C" fn skia_rs_agtm_sksl_source() -> *const c_char {
+    hdr_agtm::AGTM_SKSL_CSTR.as_ptr().cast()
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_agtm_compute_color_filter_uniforms(
     hatm: *const SkiaRsAgtmHatm,
     targeted_hdr_headroom: f32,
     scale_factor: f32,
-    out_uniforms: *mut ColorFilterUniforms,
+    out_uniforms: *mut SkiaRsColorFilterUniforms,
 ) {
     if hatm.is_null() || out_uniforms.is_null() {
         return;
     }
     let r = (*hatm).to_rust();
-    *out_uniforms =
+    let u: ColorFilterUniforms =
         hdr_agtm::compute_color_filter_uniforms(&r, targeted_hdr_headroom, scale_factor);
+    *out_uniforms = SkiaRsColorFilterUniforms {
+        scale_factor: u.scale_factor,
+        weight: u.weight,
+        mix_rgbx: u.mix_rgbx,
+        mix_mmcx: u.mix_mmcx,
+        curve_texcoord_y: u.curve_texcoord_y,
+        curve_n_cp: u.curve_n_cp,
+        gain_application_to_xyzd50: u.gain_application_to_xyzd50,
+        has_gain_application_space: u.has_gain_application_space,
+    };
 }
 
 #[no_mangle]

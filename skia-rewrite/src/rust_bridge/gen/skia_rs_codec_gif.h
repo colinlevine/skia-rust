@@ -12,104 +12,133 @@
 extern "C" {
 #endif
 
-#ifndef SKIA_RS_FWD_CompactPlan_DEFINED
-#define SKIA_RS_FWD_CompactPlan_DEFINED
-typedef struct CompactPlan CompactPlan;
+#ifndef SKIA_RS_FWD_SkiaRsGifDecoder_DEFINED
+#define SKIA_RS_FWD_SkiaRsGifDecoder_DEFINED
+typedef struct SkiaRsGifDecoder SkiaRsGifDecoder;
 #endif
-#ifndef SKIA_RS_FWD_FrameCountStepResult_DEFINED
-#define SKIA_RS_FWD_FrameCountStepResult_DEFINED
-typedef struct FrameCountStepResult FrameCountStepResult;
+#ifndef SKIA_RS_FWD_SkiaRsGifFrameDesc_DEFINED
+#define SKIA_RS_FWD_SkiaRsGifFrameDesc_DEFINED
+typedef struct SkiaRsGifFrameDesc SkiaRsGifFrameDesc;
 #endif
-#ifndef SKIA_RS_FWD_FrameInfoFields_DEFINED
-#define SKIA_RS_FWD_FrameInfoFields_DEFINED
-typedef struct FrameInfoFields FrameInfoFields;
+#ifndef SKIA_RS_FWD_SkiaRsGifFrameInfoOut_DEFINED
+#define SKIA_RS_FWD_SkiaRsGifFrameInfoOut_DEFINED
+typedef struct SkiaRsGifFrameInfoOut SkiaRsGifFrameInfoOut;
 #endif
-#ifndef SKIA_RS_FWD_GetFrameCountPlan_DEFINED
-#define SKIA_RS_FWD_GetFrameCountPlan_DEFINED
-typedef struct GetFrameCountPlan GetFrameCountPlan;
+#ifndef SKIA_RS_FWD_SkiaRsGifHeaderInfo_DEFINED
+#define SKIA_RS_FWD_SkiaRsGifHeaderInfo_DEFINED
+typedef struct SkiaRsGifHeaderInfo SkiaRsGifHeaderInfo;
 #endif
-#ifndef SKIA_RS_FWD_GifCodecState_DEFINED
-#define SKIA_RS_FWD_GifCodecState_DEFINED
-typedef struct GifCodecState GifCodecState;
+#ifndef SKIA_RS_FWD_SkiaRsGifStreamOps_DEFINED
+#define SKIA_RS_FWD_SkiaRsGifStreamOps_DEFINED
+typedef struct SkiaRsGifStreamOps SkiaRsGifStreamOps;
 #endif
-#ifndef SKIA_RS_FWD_GifEncodedInfo_DEFINED
-#define SKIA_RS_FWD_GifEncodedInfo_DEFINED
-typedef struct GifEncodedInfo GifEncodedInfo;
-#endif
-#ifndef SKIA_RS_FWD_IoBufferMeta_DEFINED
-#define SKIA_RS_FWD_IoBufferMeta_DEFINED
-typedef struct IoBufferMeta IoBufferMeta;
-#endif
-#ifndef SKIA_RS_FWD_SeekBufferPlan_DEFINED
-#define SKIA_RS_FWD_SeekBufferPlan_DEFINED
-typedef struct SeekBufferPlan SeekBufferPlan;
-#endif
-#ifndef SKIA_RS_FWD_StartIncrDecodePlan_DEFINED
-#define SKIA_RS_FWD_StartIncrDecodePlan_DEFINED
-typedef struct StartIncrDecodePlan StartIncrDecodePlan;
-#endif
-#ifndef SKIA_RS_FWD_TwoPassClearPlan_DEFINED
-#define SKIA_RS_FWD_TwoPassClearPlan_DEFINED
-typedef struct TwoPassClearPlan TwoPassClearPlan;
-#endif
-#ifndef SKIA_RS_FWD_TwoPassDecodePlan_DEFINED
-#define SKIA_RS_FWD_TwoPassDecodePlan_DEFINED
-typedef struct TwoPassDecodePlan TwoPassDecodePlan;
-#endif
-#ifndef SKIA_RS_FWD_WuffsFrameConfigInput_DEFINED
-#define SKIA_RS_FWD_WuffsFrameConfigInput_DEFINED
-typedef struct WuffsFrameConfigInput WuffsFrameConfigInput;
-#endif
-#ifndef SKIA_RS_FWD_WuffsRectU32_DEFINED
-#define SKIA_RS_FWD_WuffsRectU32_DEFINED
-typedef struct WuffsRectU32 WuffsRectU32;
+#ifndef SKIA_RS_FWD_SkiaRsGifTwoPassOut_DEFINED
+#define SKIA_RS_FWD_SkiaRsGifTwoPassOut_DEFINED
+typedef struct SkiaRsGifTwoPassOut SkiaRsGifTwoPassOut;
 #endif
 
-#ifndef SKIA_RS_TYPE_WuffsRectU32_DEFINED
-#define SKIA_RS_TYPE_WuffsRectU32_DEFINED
-struct WuffsRectU32 {
-    uint32_t min_incl_x;
-    uint32_t min_incl_y;
-    uint32_t max_excl_x;
-    uint32_t max_excl_y;
+#ifndef SKIA_RS_TYPE_SkiaRsGifFrameDesc_DEFINED
+#define SKIA_RS_TYPE_SkiaRsGifFrameDesc_DEFINED
+struct SkiaRsGifFrameDesc {
+    int32_t frame_id;
+    int32_t reported_alpha;
+    bool has_alpha;
+    int32_t required_frame;
+    int32_t left;
+    int32_t top;
+    int32_t right;
+    int32_t bottom;
+    int32_t disposal_method;
+    int32_t duration_ms;
+    int32_t blend;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsGifFrameInfoOut_DEFINED
+#define SKIA_RS_TYPE_SkiaRsGifFrameInfoOut_DEFINED
+struct SkiaRsGifFrameInfoOut {
+    int32_t required_frame;
+    int32_t duration;
+    bool fully_received;
+    int32_t alpha_type;
+    bool has_alpha_within_bounds;
+    int32_t disposal_method;
+    int32_t blend;
+    int32_t left;
+    int32_t top;
+    int32_t right;
+    int32_t bottom;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsGifHeaderInfo_DEFINED
+#define SKIA_RS_TYPE_SkiaRsGifHeaderInfo_DEFINED
+struct SkiaRsGifHeaderInfo {
+    int32_t result;
+    int32_t width;
+    int32_t height;
+    int32_t color;
+    int32_t alpha;
+    uint8_t bits_per_component;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsGifReadFn_DEFINED
+#define SKIA_RS_TYPE_SkiaRsGifReadFn_DEFINED
+typedef size_t (*SkiaRsGifReadFn)(void* ctx, uint8_t* buf, size_t len);
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsGifRewindFn_DEFINED
+#define SKIA_RS_TYPE_SkiaRsGifRewindFn_DEFINED
+typedef bool (*SkiaRsGifRewindFn)(void* ctx);
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsGifSeekFn_DEFINED
+#define SKIA_RS_TYPE_SkiaRsGifSeekFn_DEFINED
+typedef bool (*SkiaRsGifSeekFn)(void* ctx, size_t pos);
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsGifStreamOps_DEFINED
+#define SKIA_RS_TYPE_SkiaRsGifStreamOps_DEFINED
+struct SkiaRsGifStreamOps {
+    void* ctx;
+    SkiaRsGifReadFn read_fn;
+    SkiaRsGifSeekFn seek_fn;
+    SkiaRsGifRewindFn rewind_fn;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsGifTwoPassOut_DEFINED
+#define SKIA_RS_TYPE_SkiaRsGifTwoPassOut_DEFINED
+struct SkiaRsGifTwoPassOut {
+    int32_t result;
+    bool should_fill_dst;
+    bool should_draw;
+    bool should_release_two_pass;
+    const uint8_t* src_ptr;
+    size_t src_stride;
+    int32_t dirty_width;
+    int32_t dirty_height;
+    int32_t translate_x;
+    int32_t translate_y;
+    int32_t src_alpha_type;
+    bool use_blend_src;
 };
 #endif
 
 bool skia_rs_gif_is_gif(const uint8_t* buf, size_t len);
 bool skia_rs_gif_should_copy_stream_to_memory(int32_t selection_policy, bool can_seek);
-int32_t skia_rs_gif_n32_wuffs_pixfmt(int32_t n32_ct, uint32_t* out_pixfmt);
-int32_t skia_rs_gif_classify_encoded_info(uint32_t width, uint32_t height, uint32_t pixfmt, bool first_frame_is_opaque, GifEncodedInfo* out_info);
-int32_t skia_rs_gif_validate_buffer_len(uint64_t len_u64, size_t* out_len);
-int32_t skia_rs_gif_map_wuffs_decode_status(int32_t status_kind);
-int32_t skia_rs_gif_loops_to_repetition_count(uint32_t num_animation_loops);
 void skia_rs_gif_scaled_dimensions(int32_t codec_w, int32_t codec_h, float desired_scale, int32_t* out_w, int32_t* out_h);
 bool skia_rs_gif_dimensions_supported(int32_t codec_w, int32_t codec_h, int32_t req_w, int32_t req_h);
-bool skia_rs_gif_io_buffer_plan_seek(IoBufferMeta* meta, uint64_t target_pos, SeekBufferPlan* out_plan);
-void skia_rs_gif_io_buffer_apply_stream_seek(IoBufferMeta* meta, uint64_t target_pos);
-bool skia_rs_gif_io_buffer_on_bytes_read(IoBufferMeta* meta, size_t num_read);
-bool skia_rs_gif_io_buffer_compact(IoBufferMeta* meta, CompactPlan* out_plan);
-GifCodecState* skia_rs_gif_state_new(int32_t width, int32_t height, bool can_seek, uint64_t first_frame_io_pos);
-void skia_rs_gif_state_free(GifCodecState* state);
-bool skia_rs_gif_state_decoder_is_suspended(const GifCodecState* state);
-void skia_rs_gif_state_on_decode_step_finished(GifCodecState* state, bool is_complete, uint64_t num_decoded_frames);
-void skia_rs_gif_state_update_num_fully_received_frames(GifCodecState* state, uint64_t num_decoded_frames);
-int32_t skia_rs_gif_state_on_reset_decoder_result(GifCodecState* state, int32_t reset_result);
-int32_t skia_rs_gif_state_resolve_frame_io_position(const GifCodecState* state, int32_t frame_index, uint64_t* out_pos);
-bool skia_rs_gif_state_plan_get_frame_count(const GifCodecState* state, GetFrameCountPlan* out_plan);
-bool skia_rs_gif_state_on_frame_count_step(GifCodecState* state, int32_t index, int32_t status_kind, const WuffsFrameConfigInput* fc, FrameCountStepResult* out_step);
-void skia_rs_gif_state_mark_frames_complete(GifCodecState* state);
-int32_t skia_rs_gif_state_frame_count(const GifCodecState* state);
-bool skia_rs_gif_state_get_frame_info(const GifCodecState* state, int32_t index, FrameInfoFields* out_info);
-int32_t skia_rs_gif_state_is_animated(const GifCodecState* state);
-int32_t skia_rs_gif_validate_start_incremental_decode(bool has_dst, bool has_subset);
-bool skia_rs_gif_state_begin_start_incremental_decode(GifCodecState* state, int32_t dst_ct, int32_t dst_w, int32_t dst_h, bool has_color_profile, int32_t frame_index, StartIncrDecodePlan* out_plan);
-bool skia_rs_gif_plan_two_pass_clear(uint32_t src_bits_per_pixel, WuffsRectU32 frame_rect, size_t pixels_width_bytes, size_t pixels_height, size_t pixels_stride, TwoPassClearPlan* out_plan);
-void skia_rs_gif_state_commit_start_incremental_decode(GifCodecState* state);
-int32_t skia_rs_gif_state_check_incremental_decode_active(const GifCodecState* state);
-bool skia_rs_gif_state_is_one_pass(const GifCodecState* state);
-uint8_t skia_rs_gif_state_pixel_blend(const GifCodecState* state);
-bool skia_rs_gif_state_plan_two_pass_decode(GifCodecState* state, int32_t status_kind, int32_t frame_index, bool encoded_info_opaque, uint32_t src_bits_per_pixel, WuffsRectU32 frame_rect, WuffsRectU32 dirty_rect, size_t pixels_width_bytes, size_t pixels_height, size_t pixels_stride, TwoPassDecodePlan* out_plan);
-void skia_rs_gif_state_finish_incremental_decode(GifCodecState* state, int32_t result);
+SkiaRsGifDecoder* skia_rs_gif_decoder_create(int32_t n32_ct, bool can_seek, uint32_t init_flags, SkiaRsGifStreamOps stream, SkiaRsGifHeaderInfo* out_hdr);
+void skia_rs_gif_decoder_free(SkiaRsGifDecoder* dec);
+int32_t skia_rs_gif_decoder_repetition_count(const SkiaRsGifDecoder* dec);
+int32_t skia_rs_gif_decoder_is_animated(const SkiaRsGifDecoder* dec);
+bool skia_rs_gif_decoder_get_frame_info(const SkiaRsGifDecoder* dec, int32_t index, SkiaRsGifFrameInfoOut* out_info);
+int32_t skia_rs_gif_decoder_get_frame_count(SkiaRsGifDecoder* dec, SkiaRsGifStreamOps stream, const SkiaRsGifFrameDesc**out_added_ptr, size_t* out_added_count);
+int32_t skia_rs_gif_decoder_start_incremental(SkiaRsGifDecoder* dec, SkiaRsGifStreamOps stream, uint8_t* dst, size_t row_bytes, int32_t dst_ct, int32_t dst_w, int32_t dst_h, bool has_color_profile, int32_t frame_index, bool has_subset, bool* out_should_fill_dst);
+int32_t skia_rs_gif_decoder_incremental_decode(SkiaRsGifDecoder* dec, SkiaRsGifStreamOps stream, int32_t frame_index, bool encoded_info_opaque, SkiaRsGifTwoPassOut* out);
+void skia_rs_gif_decoder_release_two_pass(SkiaRsGifDecoder* dec);
 
 #ifdef __cplusplus
 }  // extern "C"

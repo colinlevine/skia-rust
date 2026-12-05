@@ -159,6 +159,20 @@ struct RgbEncodePlan {
 };
 #endif
 
+#ifndef SKIA_RS_TYPE_SegmentScannerState_DEFINED
+#define SKIA_RS_TYPE_SegmentScannerState_DEFINED
+struct SegmentScannerState {
+    int32_t state;
+    uint8_t stop_marker;
+    uint8_t segment_param_length_byte0;
+    uint8_t current_segment_marker;
+    uint8_t _pad;
+    size_t offset;
+    size_t segment_param_bytes_remaining;
+    size_t current_segment_offset;
+};
+#endif
+
 #ifndef SKIA_RS_TYPE_SkiaRsJpegBytes_DEFINED
 #define SKIA_RS_TYPE_SkiaRsJpegBytes_DEFINED
 struct SkiaRsJpegBytes {
@@ -275,6 +289,7 @@ struct YuvaQueryPlan {
 #endif
 
 void skia_rs_jpeg_free_bytes(SkiaRsJpegBytes buf);
+SegmentScannerState skia_rs_jpeg_scanner_state_init(uint8_t stop_marker);
 void skia_rs_jpeg_scanner_on_bytes(SegmentScannerState* state, const uint8_t* data, size_t size, void (*emit_cb)(void*, JpegSegment), void* ctx);
 void skia_rs_jpeg_scanner_on_byte(SegmentScannerState* state, uint8_t byte, void (*emit_cb)(void*, JpegSegment), void* ctx);
 void skia_rs_jpeg_scanner_on_marker_second_byte(SegmentScannerState* state, uint8_t byte, void (*emit_cb)(void*, JpegSegment), void* ctx);

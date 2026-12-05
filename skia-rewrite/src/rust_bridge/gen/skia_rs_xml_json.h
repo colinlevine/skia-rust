@@ -20,21 +20,21 @@ typedef struct SkiaRsDomAttr SkiaRsDomAttr;
 #define SKIA_RS_FWD_SkiaRsDomNode_DEFINED
 typedef struct SkiaRsDomNode SkiaRsDomNode;
 #endif
+#ifndef SKIA_RS_FWD_SkiaRsXmlAttrSlice_DEFINED
+#define SKIA_RS_FWD_SkiaRsXmlAttrSlice_DEFINED
+typedef struct SkiaRsXmlAttrSlice SkiaRsXmlAttrSlice;
+#endif
 #ifndef SKIA_RS_FWD_SkiaRsXmlDom_DEFINED
 #define SKIA_RS_FWD_SkiaRsXmlDom_DEFINED
 typedef struct SkiaRsXmlDom SkiaRsXmlDom;
-#endif
-#ifndef SKIA_RS_FWD_SkiaRsXmlDomBuilder_DEFINED
-#define SKIA_RS_FWD_SkiaRsXmlDomBuilder_DEFINED
-typedef struct SkiaRsXmlDomBuilder SkiaRsXmlDomBuilder;
 #endif
 #ifndef SKIA_RS_FWD_SkiaRsXmlJsonBytes_DEFINED
 #define SKIA_RS_FWD_SkiaRsXmlJsonBytes_DEFINED
 typedef struct SkiaRsXmlJsonBytes SkiaRsXmlJsonBytes;
 #endif
-#ifndef SKIA_RS_FWD_SkiaRsXmlParserState_DEFINED
-#define SKIA_RS_FWD_SkiaRsXmlParserState_DEFINED
-typedef struct SkiaRsXmlParserState SkiaRsXmlParserState;
+#ifndef SKIA_RS_FWD_SkiaRsXmlParseCallbacks_DEFINED
+#define SKIA_RS_FWD_SkiaRsXmlParseCallbacks_DEFINED
+typedef struct SkiaRsXmlParseCallbacks SkiaRsXmlParseCallbacks;
 #endif
 
 #ifndef SKIA_RS_TYPE_SkiaRsDomAttr_DEFINED
@@ -53,6 +53,16 @@ struct SkiaRsDomNode {
 };
 #endif
 
+#ifndef SKIA_RS_TYPE_SkiaRsXmlAttrSlice_DEFINED
+#define SKIA_RS_TYPE_SkiaRsXmlAttrSlice_DEFINED
+struct SkiaRsXmlAttrSlice {
+    const uint8_t* name;
+    size_t name_len;
+    const uint8_t* value;
+    size_t value_len;
+};
+#endif
+
 #ifndef SKIA_RS_TYPE_SkiaRsXmlJsonBytes_DEFINED
 #define SKIA_RS_TYPE_SkiaRsXmlJsonBytes_DEFINED
 struct SkiaRsXmlJsonBytes {
@@ -62,24 +72,25 @@ struct SkiaRsXmlJsonBytes {
 };
 #endif
 
+#ifndef SKIA_RS_TYPE_SkiaRsXmlParseCallbacks_DEFINED
+#define SKIA_RS_TYPE_SkiaRsXmlParseCallbacks_DEFINED
+struct SkiaRsXmlParseCallbacks {
+    void* ctx;
+    void (*on_start)(void* ctx, const uint8_t* name, size_t name_len, const SkiaRsXmlAttrSlice* attrs, size_t attr_count);
+    void (*on_end)(void* ctx, const uint8_t* name, size_t name_len);
+    void (*on_text)(void* ctx, const uint8_t* text, size_t text_len);
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsXmlStreamReadFn_DEFINED
+#define SKIA_RS_TYPE_SkiaRsXmlStreamReadFn_DEFINED
+typedef size_t (*SkiaRsXmlStreamReadFn)(void* ctx, uint8_t* buf, size_t max_len, bool* out_eof);
+#endif
+
 void skia_rs_xml_json_free_bytes(SkiaRsXmlJsonBytes buf);
 void skia_rs_xml_error_format(int32_t code, const uint8_t* noun, size_t noun_len, SkiaRsXmlJsonBytes* out);
-void skia_rs_xml_hash_salt_16(uint64_t time_bits, uint8_t* out16);
-uint32_t skia_rs_xml_hash_salt_u32(uint64_t time_bits);
-SkiaRsXmlParserState* skia_rs_xml_parser_state_new(void);
-void skia_rs_xml_parser_state_destroy(SkiaRsXmlParserState* state);
-void skia_rs_xml_parser_state_append_text(SkiaRsXmlParserState* state, const uint8_t* data, size_t len);
-bool skia_rs_xml_parser_state_has_text(const SkiaRsXmlParserState* state);
-const uint8_t* skia_rs_xml_parser_state_text_ptr(const SkiaRsXmlParserState* state, size_t* out_len);
-void skia_rs_xml_parser_state_clear_text(SkiaRsXmlParserState* state);
-bool skia_rs_xml_parser_state_on_entity_decl(SkiaRsXmlParserState* state);
-void skia_rs_xml_parser_state_record_error(SkiaRsXmlParserState* state, int32_t native_code, int32_t line, int32_t column);
-SkiaRsXmlDomBuilder* skia_rs_xml_dom_builder_new(void);
-void skia_rs_xml_dom_builder_destroy(SkiaRsXmlDomBuilder* b);
-void skia_rs_xml_dom_builder_start_element(SkiaRsXmlDomBuilder* b, const uint8_t* elem, size_t elem_len, const uint8_t** const attr_names, const size_t* attr_name_lens, const uint8_t** const attr_vals, const size_t* attr_val_lens, size_t attr_count);
-void skia_rs_xml_dom_builder_end_element(SkiaRsXmlDomBuilder* b);
-void skia_rs_xml_dom_builder_on_text(SkiaRsXmlDomBuilder* b, const uint8_t* text, size_t text_len);
-SkiaRsXmlDom* skia_rs_xml_dom_builder_finish(SkiaRsXmlDomBuilder* b);
+bool skia_rs_xml_parse(const uint8_t* mem_data, size_t mem_len, SkiaRsXmlStreamReadFn read_cb, void* read_ctx, const SkiaRsXmlParseCallbacks* callbacks);
+SkiaRsXmlDom* skia_rs_xml_dom_build(const uint8_t* mem_data, size_t mem_len, SkiaRsXmlStreamReadFn read_cb, void* read_ctx);
 void skia_rs_xml_dom_destroy(SkiaRsXmlDom* dom);
 const SkiaRsDomNode* skia_rs_xml_dom_get_root(const SkiaRsXmlDom* dom);
 uint8_t skia_rs_xml_dom_node_type(const SkiaRsDomNode* node);

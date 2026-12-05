@@ -18,6 +18,7 @@
 #include "modules/skresources/include/SkResources.h"
 #include "modules/skshaper/utils/FactoryHelpers.h"
 #include "modules/svg/include/SkSVGDOM.h"
+#include "src/rust_bridge/gen/skia_rs_svg_dom.h"
 #include "src/utils/SkOSPath.h"
 #include "tools/CodecUtils.h"
 #include "tools/flags/CommandLineFlags.h"
@@ -28,11 +29,6 @@
 #else
 #include "include/ports/SkFontMgr_empty.h"
 #endif
-
-extern "C" {
-uint8_t skia_rs_svg_dom_validate_tool_args(bool has_input, bool has_output,
-                                           int32_t width, int32_t height);
-}
 
 static DEFINE_string2(input , i, nullptr, "Input SVG file.");
 static DEFINE_string2(output, o, nullptr, "Output PNG file.");

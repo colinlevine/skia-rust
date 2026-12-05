@@ -1,9 +1,5 @@
 /*
- * Safe Rust bridge for:
- *   src/codec/SkAndroidCodec.cpp
- *   src/codec/SkAndroidCodecAdapter.cpp
- *   src/codec/SkSampledCodec.cpp
- * (Phase 2 Module P2.1: skia-rs-codec-core).
+ * Thin C++ bridge for `SkAndroidCodec`, `SkAndroidCodecAdapter`, `SkSampledCodec`.
  */
 
 #include "include/codec/SkAndroidCodec.h"
@@ -24,6 +20,7 @@
 #include "src/codec/SkSampledCodec.h"
 #include "src/codec/SkSampler.h"
 #include "src/core/SkColorPriv.h"
+#include "src/rust_bridge/gen/skia_rs_codec_core.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -40,107 +37,41 @@ constexpr bool kPmColorIsBgra = true;
 constexpr bool kPmColorIsBgra = false;
 #endif
 
-struct RustAndroidPixelsValidation {
-    int32_t result;
-    bool strip_full_subset;
-};
+inline ISize to_rs_size(SkISize s) { return {s.fWidth, s.fHeight}; }
+inline IRect to_rs_rect(SkIRect r) { return {r.fLeft, r.fTop, r.fRight, r.fBottom}; }
+inline SkIRect from_rs_rect(IRect r) { return SkIRect::MakeLTRB(r.left, r.top, r.right, r.bottom); }
 
-struct RustNativeScalingPlan {
-    bool use_native_scale;
-    float scale;
-    int32_t remaining_sample_size;
-    int32_t native_sample_size;
-};
+inline const IRect* opt_rs_rect(const SkIRect* r, IRect* storage) {
+    if (!r) {
+        return nullptr;
+    }
+    *storage = to_rs_rect(*r);
+    return storage;
+}
 
-struct RustScaledSubsetPlan {
-    int32_t scaled_subset_x;
-    int32_t scaled_subset_y;
-    SkIRect incremental_subset;
-    SkIRect scanline_subset;
-};
+bool is_animated_webp_cb(const void* ctx) {
+    return static_cast<const SkAndroidCodec*>(ctx)->codec()->getFrameCount() > 1;
+}
 
-struct RustSampledDecodeParams {
-    int32_t subset_y;
-    int32_t subset_width;
-    int32_t subset_height;
-    SkIRect scanline_subset;
-    SkIRect incremental_subset;
-    int32_t sample_x;
-    int32_t sample_y;
-    int32_t start_y;
-};
-
-using RustIsAnimatedWebpFn = bool (*)(const void* ctx);
-using RustGetSampledDimsFn = SkISize (*)(const void* ctx, int32_t sample_size);
+ISize get_sampled_dims_cb(const void* ctx, int32_t sampleSize) {
+    return to_rs_size(static_cast<const SkAndroidCodec*>(ctx)->getSampledDimensions(sampleSize));
+}
 
 }  // namespace
 
-extern "C" {
-
-int32_t skia_rs_android_codec_select_kind(int32_t format);
-int32_t skia_rs_android_codec_compute_output_color_type(int32_t requested_ct,
-                                                        int32_t info_ct,
-                                                        int32_t info_at,
-                                                        uint8_t bits_per_component,
-                                                        uint8_t color_depth,
-                                                        bool pmcolor_is_bgra);
-int32_t skia_rs_android_codec_compute_output_alpha_type(int32_t info_at, bool requested_unpremul);
-bool skia_rs_android_codec_supports_output_color_space(int32_t output_ct);
-int32_t skia_rs_android_codec_compute_sample_size(SkISize orig_dims,
-                                                  SkISize* desired_size,
-                                                  bool is_webp,
-                                                  const void* ctx,
-                                                  RustIsAnimatedWebpFn is_animated_webp,
-                                                  RustGetSampledDimsFn get_sampled_dims);
-bool skia_rs_android_codec_is_valid_sample_size(int32_t sample_size);
-int32_t skia_rs_android_codec_get_sampled_dimension(int32_t src_dimension, int32_t sample_size);
-float skia_rs_android_codec_get_scale_from_sample_size(int32_t sample_size);
-bool skia_rs_android_codec_is_valid_subset(SkIRect subset, SkISize image_dims);
-RustAndroidPixelsValidation skia_rs_android_codec_validate_pixels(bool has_pixels,
-                                                                  size_t row_bytes,
-                                                                  size_t min_row_bytes,
-                                                                  SkISize codec_dims,
-                                                                  const SkIRect* subset);
-
-RustNativeScalingPlan skia_rs_sampled_codec_plan_native_scaling(int32_t format,
-                                                                int32_t sample_size);
-RustScaledSubsetPlan skia_rs_sampled_codec_compute_scaled_subset(SkIRect subset,
-                                                                 int32_t sample_size,
-                                                                 SkISize dst_dims,
-                                                                 SkISize scaled_size);
-RustSampledDecodeParams skia_rs_sampled_codec_compute_decode_params(SkISize native_size,
-                                                                    SkISize dst_dims,
-                                                                    int32_t native_sample_size,
-                                                                    const SkIRect* subset);
-bool skia_rs_sampled_codec_is_coord_necessary(int32_t src_coord,
-                                              int32_t sample_factor,
-                                              int32_t scaled_dim);
-int32_t skia_rs_sampled_codec_get_dst_coord(int32_t src_coord, int32_t sample_factor);
-
-}  // extern "C"
-
-// ============================================================================
-// SkAndroidCodec.cpp
-// ============================================================================
-
-SkAndroidCodec::SkAndroidCodec(SkCodec* codec)
-        : fInfo(codec->getInfo()), fCodec(codec) {}
-
+SkAndroidCodec::SkAndroidCodec(SkCodec* codec) : fInfo(codec->getInfo()), fCodec(codec) {}
 SkAndroidCodec::~SkAndroidCodec() {}
 
 std::unique_ptr<SkAndroidCodec> SkAndroidCodec::MakeFromStream(std::unique_ptr<SkStream> stream,
                                                                SkPngChunkReader* chunkReader) {
-    auto codec = SkCodec::MakeFromStream(std::move(stream), nullptr, chunkReader);
-    return MakeFromCodec(std::move(codec));
+    return MakeFromCodec(SkCodec::MakeFromStream(std::move(stream), nullptr, chunkReader));
 }
 
 std::unique_ptr<SkAndroidCodec> SkAndroidCodec::MakeFromCodec(std::unique_ptr<SkCodec> codec) {
-    if (nullptr == codec) {
+    if (!codec) {
         return nullptr;
     }
-
-    int32_t kind = skia_rs_android_codec_select_kind(
-            static_cast<int32_t>(codec->getEncodedFormat()));
+    int32_t kind = skia_rs_android_codec_select_kind(static_cast<int32_t>(codec->getEncodedFormat()));
     if (kind == 1) {
         return std::make_unique<SkSampledCodec>(codec.release());
     }
@@ -152,10 +83,7 @@ std::unique_ptr<SkAndroidCodec> SkAndroidCodec::MakeFromCodec(std::unique_ptr<Sk
 
 std::unique_ptr<SkAndroidCodec> SkAndroidCodec::MakeFromData(sk_sp<const SkData> data,
                                                              SkPngChunkReader* chunkReader) {
-    if (!data) {
-        return nullptr;
-    }
-    return MakeFromStream(SkMemoryStream::Make(std::move(data)), chunkReader);
+    return data ? MakeFromStream(SkMemoryStream::Make(std::move(data)), chunkReader) : nullptr;
 }
 
 SkColorType SkAndroidCodec::computeOutputColorType(SkColorType requestedColorType) {
@@ -187,43 +115,34 @@ sk_sp<SkColorSpace> SkAndroidCodec::computeOutputColorSpace(SkColorType outputCo
     return SkColorSpace::MakeSRGB();
 }
 
-static bool android_codec_is_animated_webp_cb(const void* ctx) {
-    const auto* self = static_cast<const SkAndroidCodec*>(ctx);
-    return self->codec()->getFrameCount() > 1;
-}
-
-static SkISize android_codec_get_sampled_dims_cb(const void* ctx, int32_t sampleSize) {
-    const auto* self = static_cast<const SkAndroidCodec*>(ctx);
-    return self->getSampledDimensions(sampleSize);
-}
-
 int SkAndroidCodec::computeSampleSize(SkISize* desiredSize) const {
     SkASSERT(desiredSize);
     if (!desiredSize) {
         return 1;
     }
-    const bool isWebp = (fCodec->getEncodedFormat() == SkEncodedImageFormat::kWEBP);
-    return skia_rs_android_codec_compute_sample_size(fCodec->dimensions(),
-                                                     desiredSize,
-                                                     isWebp,
-                                                     this,
-                                                     &android_codec_is_animated_webp_cb,
-                                                     &android_codec_get_sampled_dims_cb);
+    ISize desired = to_rs_size(*desiredSize);
+    int sampleSize = skia_rs_android_codec_compute_sample_size(
+            to_rs_size(fCodec->dimensions()),
+            &desired,
+            fCodec->getEncodedFormat() == SkEncodedImageFormat::kWEBP,
+            this,
+            &is_animated_webp_cb,
+            &get_sampled_dims_cb);
+    *desiredSize = SkISize::Make(desired.width, desired.height);
+    return sampleSize;
 }
 
 SkISize SkAndroidCodec::getSampledDimensions(int sampleSize) const {
     if (!skia_rs_android_codec_is_valid_sample_size(sampleSize)) {
         return {0, 0};
     }
-    if (1 == sampleSize) {
-        return fCodec->dimensions();
-    }
-    return this->onGetSampledDimensions(sampleSize);
+    return (1 == sampleSize) ? fCodec->dimensions() : this->onGetSampledDimensions(sampleSize);
 }
 
 bool SkAndroidCodec::getSupportedSubset(SkIRect* desiredSubset) const {
     if (!desiredSubset ||
-        !skia_rs_android_codec_is_valid_subset(*desiredSubset, fCodec->dimensions())) {
+        !skia_rs_android_codec_is_valid_subset(
+                to_rs_rect(*desiredSubset), to_rs_size(fCodec->dimensions()))) {
         return false;
     }
     return this->onGetSupportedSubset(desiredSubset);
@@ -233,16 +152,13 @@ SkISize SkAndroidCodec::getSampledSubsetDimensions(int sampleSize, const SkIRect
     if (!skia_rs_android_codec_is_valid_sample_size(sampleSize)) {
         return {0, 0};
     }
-
     SkIRect copySubset = subset;
     if (!this->getSupportedSubset(&copySubset) || copySubset != subset) {
         return {0, 0};
     }
-
     if (fCodec->dimensions() == subset.size()) {
         return this->getSampledDimensions(sampleSize);
     }
-
     return {skia_rs_android_codec_get_sampled_dimension(subset.width(), sampleSize),
             skia_rs_android_codec_get_sampled_dimension(subset.height(), sampleSize)};
 }
@@ -255,13 +171,13 @@ SkCodec::Result SkAndroidCodec::getAndroidPixels(const SkImageInfo& requestInfo,
     if (!options) {
         options = &defaultOptions;
     }
-
-    RustAndroidPixelsValidation check = skia_rs_android_codec_validate_pixels(
+    IRect subBuf{};
+    AndroidPixelsValidation check = skia_rs_android_codec_validate_pixels(
             requestPixels != nullptr,
             requestRowBytes,
             requestInfo.minRowBytes(),
-            fCodec->dimensions(),
-            options->fSubset);
+            to_rs_size(fCodec->dimensions()),
+            opt_rs_rect(options->fSubset, &subBuf));
     if (check.result != static_cast<int32_t>(SkCodec::kSuccess)) {
         return static_cast<SkCodec::Result>(check.result);
     }
@@ -276,17 +192,16 @@ SkCodec::Result SkAndroidCodec::getAndroidPixels(const SkImageInfo& requestInfo,
                            size_t rowBytes,
                            const SkCodec::Options& opts,
                            int requiredFrame) -> SkCodec::Result {
-        SkAndroidCodec::AndroidOptions prevFrameOptions(
+        SkAndroidCodec::AndroidOptions prevOpts(
                 reinterpret_cast<const SkAndroidCodec::AndroidOptions&>(opts));
-        prevFrameOptions.fFrameIndex = requiredFrame;
-        return this->getAndroidPixels(info, pixels, rowBytes, &prevFrameOptions);
+        prevOpts.fFrameIndex = requiredFrame;
+        return this->getAndroidPixels(info, pixels, rowBytes, &prevOpts);
     };
     if (auto result = fCodec->handleFrameIndex(
                 requestInfo, requestPixels, requestRowBytes, *options, getPixelsFn);
         result != SkCodec::kSuccess) {
         return result;
     }
-
     return this->onGetAndroidPixels(requestInfo, requestPixels, requestRowBytes, *options);
 }
 
@@ -298,15 +213,15 @@ SkCodec::Result SkAndroidCodec::getAndroidPixels(const SkImageInfo& info,
 
 bool SkAndroidCodec::getGainmapAndroidCodec(SkGainmapInfo* info,
                                             std::unique_ptr<SkAndroidCodec>* outCodec) {
-    if (outCodec) {
-        std::unique_ptr<SkCodec> gainmapCodec;
-        if (!fCodec->onGetGainmapCodec(info, &gainmapCodec)) {
-            return false;
-        }
-        *outCodec = MakeFromCodec(std::move(gainmapCodec));
-        return true;
+    if (!outCodec) {
+        return fCodec->onGetGainmapCodec(info, nullptr);
     }
-    return fCodec->onGetGainmapCodec(info, nullptr);
+    std::unique_ptr<SkCodec> gainmapCodec;
+    if (!fCodec->onGetGainmapCodec(info, &gainmapCodec)) {
+        return false;
+    }
+    *outCodec = MakeFromCodec(std::move(gainmapCodec));
+    return true;
 }
 
 bool SkAndroidCodec::getAndroidGainmap(SkGainmapInfo* info,
@@ -314,15 +229,11 @@ bool SkAndroidCodec::getAndroidGainmap(SkGainmapInfo* info,
     return fCodec->onGetGainmapInfo(info, outGainmapImageStream);
 }
 
-// ============================================================================
-// SkAndroidCodecAdapter.cpp
-// ============================================================================
-
 SkAndroidCodecAdapter::SkAndroidCodecAdapter(SkCodec* codec) : INHERITED(codec) {}
 
 SkISize SkAndroidCodecAdapter::onGetSampledDimensions(int sampleSize) const {
-    float scale = skia_rs_android_codec_get_scale_from_sample_size(sampleSize);
-    return this->codec()->getScaledDimensions(scale);
+    return this->codec()->getScaledDimensions(
+            skia_rs_android_codec_get_scale_from_sample_size(sampleSize));
 }
 
 bool SkAndroidCodecAdapter::onGetSupportedSubset(SkIRect* desiredSubset) const {
@@ -336,26 +247,18 @@ SkCodec::Result SkAndroidCodecAdapter::onGetAndroidPixels(const SkImageInfo& inf
     return this->codec()->getPixels(info, pixels, rowBytes, &options);
 }
 
-// ============================================================================
-// SkSampledCodec.cpp
-// ============================================================================
-
 SkSampledCodec::SkSampledCodec(SkCodec* codec) : INHERITED(codec) {}
 
 SkISize SkSampledCodec::accountForNativeScaling(int* sampleSizePtr, int* nativeSampleSize) const {
-    int sampleSize = *sampleSizePtr;
-    SkASSERT(sampleSize > 1);
-
-    RustNativeScalingPlan plan = skia_rs_sampled_codec_plan_native_scaling(
-            static_cast<int32_t>(this->codec()->getEncodedFormat()), sampleSize);
+    SkASSERT(*sampleSizePtr > 1);
+    NativeScalingPlan plan = skia_rs_sampled_codec_plan_native_scaling(
+            static_cast<int32_t>(this->codec()->getEncodedFormat()), *sampleSizePtr);
     *sampleSizePtr = plan.remaining_sample_size;
     if (nativeSampleSize) {
         *nativeSampleSize = plan.native_sample_size;
     }
-    if (plan.use_native_scale) {
-        return this->codec()->getScaledDimensions(plan.scale);
-    }
-    return this->codec()->dimensions();
+    return plan.use_native_scale ? this->codec()->getScaledDimensions(plan.scale)
+                                 : this->codec()->dimensions();
 }
 
 SkISize SkSampledCodec::onGetSampledDimensions(int sampleSize) const {
@@ -370,10 +273,9 @@ SkCodec::Result SkSampledCodec::onGetAndroidPixels(const SkImageInfo& info,
                                                    const AndroidOptions& options) {
     const SkIRect* subset = options.fSubset;
     if (!subset || subset->size() == this->codec()->dimensions()) {
-        if (this->codec()->dimensionsSupported(info.dimensions())) {
-            return this->codec()->getPixels(info, pixels, rowBytes, &options);
-        }
-        return this->sampledDecode(info, pixels, rowBytes, options);
+        return this->codec()->dimensionsSupported(info.dimensions())
+                       ? this->codec()->getPixels(info, pixels, rowBytes, &options)
+                       : this->sampledDecode(info, pixels, rowBytes, options);
     }
 
     int sampleSize = options.fSampleSize;
@@ -382,57 +284,43 @@ SkCodec::Result SkSampledCodec::onGetAndroidPixels(const SkImageInfo& info,
         return this->sampledDecode(info, pixels, rowBytes, options);
     }
 
-    RustScaledSubsetPlan plan = skia_rs_sampled_codec_compute_scaled_subset(
-            *subset, sampleSize, info.dimensions(), scaledSize);
+    ScaledSubsetPlan plan = skia_rs_sampled_codec_compute_scaled_subset(
+            to_rs_rect(*subset), sampleSize, to_rs_size(info.dimensions()), to_rs_size(scaledSize));
     const int scaledSubsetHeight = info.height();
     const SkImageInfo scaledInfo = info.makeDimensions(scaledSize);
 
     AndroidOptions subsetOptions = options;
-    {
-        SkIRect incrementalSubset = plan.incremental_subset;
-        subsetOptions.fSubset = &incrementalSubset;
-        const SkCodec::Result startResult = this->codec()->startIncrementalDecode(
-                scaledInfo, pixels, rowBytes, &subsetOptions);
-        if (SkCodec::kSuccess == startResult) {
-            int rowsDecoded = 0;
-            const SkCodec::Result incResult = this->codec()->incrementalDecode(&rowsDecoded);
-            if (incResult == SkCodec::kSuccess) {
-                return SkCodec::kSuccess;
-            }
-            if (incResult == SkCodec::kIncompleteInput || incResult == SkCodec::kErrorInInput) {
-                this->codec()->fillIncompleteImage(scaledInfo,
-                                                   pixels,
-                                                   rowBytes,
-                                                   this->codec()->options().fZeroInitialized,
-                                                   scaledSubsetHeight,
-                                                   rowsDecoded);
-            }
-            return incResult;
-        } else if (startResult != SkCodec::kUnimplemented) {
-            return startResult;
+    SkIRect incSubset = from_rs_rect(plan.incremental_subset);
+    subsetOptions.fSubset = &incSubset;
+    const SkCodec::Result startResult =
+            this->codec()->startIncrementalDecode(scaledInfo, pixels, rowBytes, &subsetOptions);
+    if (SkCodec::kSuccess == startResult) {
+        int rowsDecoded = 0;
+        const SkCodec::Result incResult = this->codec()->incrementalDecode(&rowsDecoded);
+        if (incResult == SkCodec::kIncompleteInput || incResult == SkCodec::kErrorInInput) {
+            this->codec()->fillIncompleteImage(scaledInfo, pixels, rowBytes,
+                                               this->codec()->options().fZeroInitialized,
+                                               scaledSubsetHeight, rowsDecoded);
         }
+        return incResult;
+    } else if (startResult != SkCodec::kUnimplemented) {
+        return startResult;
     }
 
-    SkIRect scanlineSubset = plan.scanline_subset;
-    subsetOptions.fSubset = &scanlineSubset;
-
+    SkIRect scanSubset = from_rs_rect(plan.scanline_subset);
+    subsetOptions.fSubset = &scanSubset;
     SkCodec::Result result = this->codec()->startScanlineDecode(scaledInfo, &subsetOptions);
     if (SkCodec::kSuccess != result) {
         return result;
     }
-
-    SkASSERT(this->codec()->getScanlineOrder() == SkCodec::kTopDown_SkScanlineOrder);
     if (!this->codec()->skipScanlines(plan.scaled_subset_y)) {
         this->codec()->fillIncompleteImage(
                 info, pixels, rowBytes, options.fZeroInitialized, scaledSubsetHeight, 0);
         return SkCodec::kIncompleteInput;
     }
-
-    int decodedLines = this->codec()->getScanlines(pixels, scaledSubsetHeight, rowBytes);
-    if (decodedLines != scaledSubsetHeight) {
-        return SkCodec::kIncompleteInput;
-    }
-    return SkCodec::kSuccess;
+    return (this->codec()->getScanlines(pixels, scaledSubsetHeight, rowBytes) == scaledSubsetHeight)
+                   ? SkCodec::kSuccess
+                   : SkCodec::kIncompleteInput;
 }
 
 SkCodec::Result SkSampledCodec::sampledDecode(const SkImageInfo& info,
@@ -440,57 +328,47 @@ SkCodec::Result SkSampledCodec::sampledDecode(const SkImageInfo& info,
                                               size_t rowBytes,
                                               const AndroidOptions& options) {
     SkASSERT(options.fSampleSize > 1);
-
     int sampleSize = options.fSampleSize;
-    int nativeSampleSize;
+    int nativeSampleSize = 1;
     SkISize nativeSize = this->accountForNativeScaling(&sampleSize, &nativeSampleSize);
 
-    RustSampledDecodeParams params = skia_rs_sampled_codec_compute_decode_params(
-            nativeSize, info.dimensions(), nativeSampleSize, options.fSubset);
+    IRect subBuf{};
+    SampledDecodeParams params = skia_rs_sampled_codec_compute_decode_params(
+            to_rs_size(nativeSize),
+            to_rs_size(info.dimensions()),
+            nativeSampleSize,
+            opt_rs_rect(options.fSubset, &subBuf));
 
     const int sampleX = params.sample_x;
     const int sampleY = params.sample_y;
-    const int startY = params.start_y;
     const int dstHeight = info.height();
     const SkImageInfo nativeInfo = info.makeDimensions(nativeSize);
 
     {
-        AndroidOptions incrementalOptions = options;
-        SkIRect incrementalSubset = params.incremental_subset;
+        AndroidOptions incOpts = options;
+        SkIRect incSub = from_rs_rect(params.incremental_subset);
         if (options.fSubset) {
-            incrementalOptions.fSubset = &incrementalSubset;
+            incOpts.fSubset = &incSub;
         }
-        const SkCodec::Result startResult = this->codec()->startIncrementalDecode(
-                nativeInfo, pixels, rowBytes, &incrementalOptions);
+        const SkCodec::Result startResult =
+                this->codec()->startIncrementalDecode(nativeInfo, pixels, rowBytes, &incOpts);
         if (SkCodec::kSuccess == startResult) {
             SkSampler* sampler = this->codec()->getSampler(true);
             if (!sampler) {
                 return SkCodec::kUnimplemented;
             }
-
-            if (sampler->setSampleX(sampleX) != info.width()) {
+            if (sampler->setSampleX(sampleX) != info.width() ||
+                skia_rs_android_codec_get_sampled_dimension(params.subset_height, sampleY) !=
+                        dstHeight) {
                 return SkCodec::kInvalidScale;
             }
-            if (skia_rs_android_codec_get_sampled_dimension(params.subset_height, sampleY) !=
-                info.height()) {
-                return SkCodec::kInvalidScale;
-            }
-
             sampler->setSampleY(sampleY);
-
             int rowsDecoded = 0;
             const SkCodec::Result incResult = this->codec()->incrementalDecode(&rowsDecoded);
-            if (incResult == SkCodec::kSuccess) {
-                return SkCodec::kSuccess;
-            }
             if (incResult == SkCodec::kIncompleteInput || incResult == SkCodec::kErrorInInput) {
-                SkASSERT(rowsDecoded <= info.height());
-                this->codec()->fillIncompleteImage(info,
-                                                   pixels,
-                                                   rowBytes,
+                this->codec()->fillIncompleteImage(info, pixels, rowBytes,
                                                    this->codec()->options().fZeroInitialized,
-                                                   info.height(),
-                                                   rowsDecoded);
+                                                   dstHeight, rowsDecoded);
             }
             return incResult;
         } else if (startResult == SkCodec::kIncompleteInput ||
@@ -501,12 +379,12 @@ SkCodec::Result SkSampledCodec::sampledDecode(const SkImageInfo& info,
         }
     }
 
-    AndroidOptions sampledOptions = options;
-    SkIRect subset = params.scanline_subset;
+    AndroidOptions sampledOpts = options;
+    SkIRect scanSub = from_rs_rect(params.scanline_subset);
     if (options.fSubset) {
-        sampledOptions.fSubset = &subset;
+        sampledOpts.fSubset = &scanSub;
     }
-    SkCodec::Result result = this->codec()->startScanlineDecode(nativeInfo, &sampledOptions);
+    SkCodec::Result result = this->codec()->startScanlineDecode(nativeInfo, &sampledOpts);
     if (SkCodec::kIncompleteInput == result || SkCodec::kErrorInInput == result) {
         return SkCodec::kInvalidInput;
     } else if (SkCodec::kSuccess != result) {
@@ -517,72 +395,55 @@ SkCodec::Result SkSampledCodec::sampledDecode(const SkImageInfo& info,
     if (!sampler) {
         return SkCodec::kInternalError;
     }
-
-    if (sampler->setSampleX(sampleX) != info.width()) {
-        return SkCodec::kInvalidScale;
-    }
-    if (skia_rs_android_codec_get_sampled_dimension(params.subset_height, sampleY) !=
-        info.height()) {
+    if (sampler->setSampleX(sampleX) != info.width() ||
+        skia_rs_android_codec_get_sampled_dimension(params.subset_height, sampleY) != dstHeight) {
         return SkCodec::kInvalidScale;
     }
 
     switch (this->codec()->getScanlineOrder()) {
         case SkCodec::kTopDown_SkScanlineOrder: {
-            if (!this->codec()->skipScanlines(startY)) {
+            if (!this->codec()->skipScanlines(params.start_y)) {
                 this->codec()->fillIncompleteImage(
                         info, pixels, rowBytes, options.fZeroInitialized, dstHeight, 0);
                 return SkCodec::kIncompleteInput;
             }
             void* pixelPtr = pixels;
-            for (int y = 0; y < dstHeight; y++) {
-                if (1 != this->codec()->getScanlines(pixelPtr, 1, rowBytes)) {
+            for (int y = 0; y < dstHeight; ++y) {
+                if (1 != this->codec()->getScanlines(pixelPtr, 1, rowBytes) ||
+                    (y < dstHeight - 1 && !this->codec()->skipScanlines(sampleY - 1))) {
                     this->codec()->fillIncompleteImage(
                             info, pixels, rowBytes, options.fZeroInitialized, dstHeight, y + 1);
                     return SkCodec::kIncompleteInput;
-                }
-                if (y < dstHeight - 1) {
-                    if (!this->codec()->skipScanlines(sampleY - 1)) {
-                        this->codec()->fillIncompleteImage(
-                                info, pixels, rowBytes, options.fZeroInitialized, dstHeight, y + 1);
-                        return SkCodec::kIncompleteInput;
-                    }
                 }
                 pixelPtr = SkTAddOffset<void>(pixelPtr, rowBytes);
             }
             return SkCodec::kSuccess;
         }
         case SkCodec::kBottomUp_SkScanlineOrder: {
-            SkASSERT(0 == params.subset_y && nativeSize.height() == params.subset_height);
-            int y;
-            for (y = 0; y < nativeSize.height(); y++) {
+            int y = 0;
+            for (; y < nativeSize.height(); ++y) {
                 int srcY = this->codec()->nextScanline();
                 if (skia_rs_sampled_codec_is_coord_necessary(srcY, sampleY, dstHeight)) {
-                    void* pixelPtr = SkTAddOffset<void>(
-                            pixels,
-                            rowBytes * skia_rs_sampled_codec_get_dst_coord(srcY, sampleY));
-                    if (1 != this->codec()->getScanlines(pixelPtr, 1, rowBytes)) {
+                    void* ptr = SkTAddOffset<void>(
+                            pixels, rowBytes * skia_rs_sampled_codec_get_dst_coord(srcY, sampleY));
+                    if (1 != this->codec()->getScanlines(ptr, 1, rowBytes)) {
                         break;
                     }
-                } else {
-                    if (!this->codec()->skipScanlines(1)) {
-                        break;
-                    }
+                } else if (!this->codec()->skipScanlines(1)) {
+                    break;
                 }
             }
-
             if (nativeSize.height() == y) {
                 return SkCodec::kSuccess;
             }
-
             const SkImageInfo fillInfo = info.makeWH(info.width(), 1);
-            for (; y < nativeSize.height(); y++) {
+            for (; y < nativeSize.height(); ++y) {
                 int srcY = this->codec()->outputScanline(y);
-                if (!skia_rs_sampled_codec_is_coord_necessary(srcY, sampleY, dstHeight)) {
-                    continue;
+                if (skia_rs_sampled_codec_is_coord_necessary(srcY, sampleY, dstHeight)) {
+                    void* rowPtr = SkTAddOffset<void>(
+                            pixels, rowBytes * skia_rs_sampled_codec_get_dst_coord(srcY, sampleY));
+                    SkSampler::Fill(fillInfo, rowPtr, rowBytes, options.fZeroInitialized);
                 }
-                void* rowPtr = SkTAddOffset<void>(
-                        pixels, rowBytes * skia_rs_sampled_codec_get_dst_coord(srcY, sampleY));
-                SkSampler::Fill(fillInfo, rowPtr, rowBytes, options.fZeroInitialized);
             }
             return SkCodec::kIncompleteInput;
         }

@@ -20,6 +20,10 @@ typedef struct BufferMorePlan BufferMorePlan;
 #define SKIA_RS_FWD_BufferedTransferPlan_DEFINED
 typedef struct BufferedTransferPlan BufferedTransferPlan;
 #endif
+#ifndef SKIA_RS_FWD_DngPixelBufferLayout_DEFINED
+#define SKIA_RS_FWD_DngPixelBufferLayout_DEFINED
+typedef struct DngPixelBufferLayout DngPixelBufferLayout;
+#endif
 #ifndef SKIA_RS_FWD_DngPoint_DEFINED
 #define SKIA_RS_FWD_DngPoint_DEFINED
 typedef struct DngPoint DngPoint;
@@ -53,6 +57,40 @@ typedef struct RawImageMeta RawImageMeta;
 typedef struct RawTaskAreas RawTaskAreas;
 #endif
 
+#ifndef SKIA_RS_TYPE_BufferMorePlan_DEFINED
+#define SKIA_RS_TYPE_BufferMorePlan_DEFINED
+struct BufferMorePlan {
+    int32_t kind;
+    size_t size_requested;
+    size_t size_to_read;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_BufferedTransferPlan_DEFINED
+#define SKIA_RS_TYPE_BufferedTransferPlan_DEFINED
+struct BufferedTransferPlan {
+    int32_t kind;
+    size_t skip_length;
+    size_t copy_offset;
+    size_t already_buffered;
+    size_t remaining;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_DngPixelBufferLayout_DEFINED
+#define SKIA_RS_TYPE_DngPixelBufferLayout_DEFINED
+struct DngPixelBufferLayout {
+    uint32_t plane;
+    uint32_t planes;
+    int32_t col_step;
+    int32_t plane_step;
+    uint32_t pixel_type;
+    uint32_t pixel_size;
+    int32_t row_step;
+    size_t src_row_bytes;
+};
+#endif
+
 #ifndef SKIA_RS_TYPE_DngPoint_DEFINED
 #define SKIA_RS_TYPE_DngPoint_DEFINED
 struct DngPoint {
@@ -71,17 +109,68 @@ struct DngRect {
 };
 #endif
 
+#ifndef SKIA_RS_TYPE_PiexPreviewPlan_DEFINED
+#define SKIA_RS_TYPE_PiexPreviewPlan_DEFINED
+struct PiexPreviewPlan {
+    int32_t decision;
+    int32_t result;
+    uint32_t preview_offset;
+    uint32_t preview_length;
+    bool use_adobe_rgb;
+    int32_t origin;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_RawEncodedInfoSpec_DEFINED
+#define SKIA_RS_TYPE_RawEncodedInfoSpec_DEFINED
+struct RawEncodedInfoSpec {
+    int32_t width;
+    int32_t height;
+    int32_t encoded_color;
+    int32_t encoded_alpha;
+    uint8_t bits_per_component;
+    int32_t codec_xform_format;
+    int32_t encoded_format;
+    bool uses_color_xform;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_RawGetPixelsPlan_DEFINED
+#define SKIA_RS_TYPE_RawGetPixelsPlan_DEFINED
+struct RawGetPixelsPlan {
+    int32_t result;
+    int32_t src_format;
+    int32_t dst_format;
+    int32_t src_alpha_format;
+    int32_t dst_alpha_format;
+    int32_t row_count;
+    int32_t pixel_count;
+    DngPixelBufferLayout buffer_layout;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_RawImageMeta_DEFINED
+#define SKIA_RS_TYPE_RawImageMeta_DEFINED
+struct RawImageMeta {
+    int32_t width;
+    int32_t height;
+    bool is_scalable;
+    bool is_xtrans_image;
+    bool valid;
+};
+#endif
+
 bool skia_rs_raw_is_tiff_header_valid(const uint8_t* header_ptr, size_t len);
 int32_t skia_rs_raw_exif_orientation_to_origin(uint32_t exif_orientation);
-bool skia_rs_raw_evaluate_piex_preview(int32_t error, int32_t color_space, uint32_t preview_offset, uint32_t preview_length, int32_t preview_format, uint32_t exif_orientation, PiexPreviewPlan* out_plan);
-bool skia_rs_raw_init_image_meta(int32_t width, int32_t height, int32_t cfa_pattern_v, int32_t cfa_pattern_h, RawImageMeta* out_meta);
-bool skia_rs_raw_encoded_info_spec(int32_t width, int32_t height, RawEncodedInfoSpec* out_spec);
+PiexPreviewPlan skia_rs_raw_evaluate_piex_preview(int32_t error, int32_t color_space, uint32_t preview_offset, uint32_t preview_length, int32_t preview_format, uint32_t exif_orientation);
+RawImageMeta skia_rs_raw_init_image_meta(int32_t width, int32_t height, int32_t cfa_pattern_v, int32_t cfa_pattern_h);
+RawEncodedInfoSpec skia_rs_raw_encoded_info_spec(int32_t width, int32_t height);
 int32_t skia_rs_raw_preferred_render_size(int32_t width, int32_t height);
 int32_t skia_rs_raw_max_render_size(int32_t stage3_h, int32_t stage3_v);
 bool skia_rs_raw_get_scaled_dimensions(int32_t width, int32_t height, float desired_scale, bool is_scalable, bool is_xtrans_image, int32_t* out_width, int32_t* out_height);
 bool skia_rs_raw_dimensions_supported(int32_t full_width, int32_t full_height, int32_t target_width, int32_t target_height, bool is_scalable, bool is_xtrans_image);
-bool skia_rs_raw_plan_get_pixels(int32_t rendered_h, int32_t rendered_v, int32_t dst_width, int32_t dst_height, int32_t dst_color_type, bool pmcolor_is_rgba, RawGetPixelsPlan* out_plan);
-bool skia_rs_raw_row_area(int32_t row_index, int32_t width, DngRect* out_rect);
+RawGetPixelsPlan skia_rs_raw_plan_get_pixels(int32_t rendered_h, int32_t rendered_v, int32_t dst_width, int32_t dst_height, int32_t dst_color_type, bool pmcolor_is_rgba);
+DngRect skia_rs_raw_row_area(int32_t row_index, int32_t width);
 bool skia_rs_raw_is_asset_stream(bool has_length, bool has_position);
 bool skia_rs_raw_safe_add_usize(size_t arg1, size_t arg2, size_t* out_sum);
 bool skia_rs_raw_validate_dng_read(uint32_t count, uint64_t offset, size_t* out_offset, size_t* out_count);
@@ -93,9 +182,9 @@ size_t skia_rs_raw_buffered_stream_bytes_written(const RawBufferedStream* state)
 bool skia_rs_raw_buffered_stream_write(RawBufferedStream* state, const uint8_t* data, size_t len);
 void skia_rs_raw_buffered_stream_mark_eof(RawBufferedStream* state);
 bool skia_rs_raw_buffered_stream_read_buffered(const RawBufferedStream* state, size_t offset, uint8_t* dst, size_t len);
-bool skia_rs_raw_buffered_stream_plan_buffer_more(const RawBufferedStream* state, size_t new_size, BufferMorePlan* out_plan);
+BufferMorePlan skia_rs_raw_buffered_stream_plan_buffer_more(const RawBufferedStream* state, size_t new_size);
 bool skia_rs_raw_buffered_stream_commit_chunk(RawBufferedStream* state, const uint8_t* data, size_t len, size_t size_requested);
-bool skia_rs_raw_buffered_stream_plan_transfer(const RawBufferedStream* state, size_t offset, size_t size, BufferedTransferPlan* out_plan);
+BufferedTransferPlan skia_rs_raw_buffered_stream_plan_transfer(const RawBufferedStream* state, size_t offset, size_t size);
 bool skia_rs_raw_buffered_stream_finalize_transfer_size(size_t already_buffered, size_t remaining, size_t bytes_read, size_t* out_size);
 uint32_t skia_rs_raw_perform_area_task_threads(bool is_android, uint32_t max_mp_threads);
 RawTaskAreas* skia_rs_raw_task_areas_compute(int32_t max_tasks, DngRect area, DngPoint tile_size);

@@ -3,7 +3,10 @@
 use skia_rs_codec_core::types::{CodecResult, EncodedOrigin};
 use skia_rs_codec_raw::{
     header, scaling,
-    stream::{self, BufferMorePlan, BufferedTransferPlan, RawBufferedStream},
+    stream::{
+        self, BufferMoreActionKind, BufferMorePlan, BufferedTransferKind, BufferedTransferPlan,
+        RawBufferedStream,
+    },
     tiling,
     types::{
         DngPoint, DngRect, PiexColorSpace, PiexDecisionKind, PiexError, PiexImageFormat,
@@ -27,8 +30,7 @@ pub unsafe extern "C" fn skia_rs_raw_is_tiff_header_valid(header_ptr: *const u8,
     if header_ptr.is_null() || len == 0 {
         return false;
     }
-    let slice = std::slice::from_raw_parts(header_ptr, len);
-    header::is_tiff_header_valid(slice)
+    header::is_tiff_header_valid(std::slice::from_raw_parts(header_ptr, len))
 }
 
 #[no_mangle]
@@ -37,20 +39,16 @@ pub extern "C" fn skia_rs_raw_exif_orientation_to_origin(exif_orientation: u32) 
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_raw_evaluate_piex_preview(
+pub extern "C" fn skia_rs_raw_evaluate_piex_preview(
     error: i32,
     color_space: i32,
     preview_offset: u32,
     preview_length: u32,
     preview_format: i32,
     exif_orientation: u32,
-    out_plan: *mut PiexPreviewPlan,
-) -> bool {
-    if out_plan.is_null() {
-        return false;
-    }
+) -> PiexPreviewPlan {
     let Some(err) = PiexError::from_i32(error) else {
-        *out_plan = PiexPreviewPlan {
+        return PiexPreviewPlan {
             decision: PiexDecisionKind::Fail as i32,
             result: CodecResult::InvalidInput as i32,
             preview_offset: 0,
@@ -58,48 +56,25 @@ pub unsafe extern "C" fn skia_rs_raw_evaluate_piex_preview(
             use_adobe_rgb: false,
             origin: EncodedOrigin::TopLeft as i32,
         };
-        return true;
     };
     let cs = PiexColorSpace::from_i32(color_space).unwrap_or(PiexColorSpace::Srgb);
     let fmt = PiexImageFormat::from_i32(preview_format).unwrap_or(PiexImageFormat::UncompressedRgb);
-    *out_plan = header::evaluate_piex_preview(
-        err,
-        cs,
-        preview_offset,
-        preview_length,
-        fmt,
-        exif_orientation,
-    );
-    true
+    header::evaluate_piex_preview(err, cs, preview_offset, preview_length, fmt, exif_orientation)
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_raw_init_image_meta(
+pub extern "C" fn skia_rs_raw_init_image_meta(
     width: i32,
     height: i32,
     cfa_pattern_v: i32,
     cfa_pattern_h: i32,
-    out_meta: *mut RawImageMeta,
-) -> bool {
-    if out_meta.is_null() {
-        return false;
-    }
-    let meta = header::init_raw_image_meta(width, height, cfa_pattern_v, cfa_pattern_h);
-    *out_meta = meta;
-    meta.valid
+) -> RawImageMeta {
+    header::init_raw_image_meta(width, height, cfa_pattern_v, cfa_pattern_h)
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_raw_encoded_info_spec(
-    width: i32,
-    height: i32,
-    out_spec: *mut RawEncodedInfoSpec,
-) -> bool {
-    if out_spec.is_null() {
-        return false;
-    }
-    *out_spec = header::encoded_info_spec(width, height);
-    true
+pub extern "C" fn skia_rs_raw_encoded_info_spec(width: i32, height: i32) -> RawEncodedInfoSpec {
+    header::encoded_info_spec(width, height)
 }
 
 // ============================================================================
@@ -164,41 +139,21 @@ pub extern "C" fn skia_rs_raw_dimensions_supported(
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_raw_plan_get_pixels(
+pub extern "C" fn skia_rs_raw_plan_get_pixels(
     rendered_h: i32,
     rendered_v: i32,
     dst_width: i32,
     dst_height: i32,
     dst_color_type: i32,
     pmcolor_is_rgba: bool,
-    out_plan: *mut RawGetPixelsPlan,
-) -> bool {
-    if out_plan.is_null() {
-        return false;
-    }
+) -> RawGetPixelsPlan {
     let ct = ColorType::from_i32(dst_color_type).unwrap_or(ColorType::Unknown);
-    *out_plan = scaling::plan_get_pixels(
-        rendered_h,
-        rendered_v,
-        dst_width,
-        dst_height,
-        ct,
-        pmcolor_is_rgba,
-    );
-    true
+    scaling::plan_get_pixels(rendered_h, rendered_v, dst_width, dst_height, ct, pmcolor_is_rgba)
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_raw_row_area(
-    row_index: i32,
-    width: i32,
-    out_rect: *mut DngRect,
-) -> bool {
-    if out_rect.is_null() {
-        return false;
-    }
-    *out_rect = scaling::row_area(row_index, width);
-    true
+pub extern "C" fn skia_rs_raw_row_area(row_index: i32, width: i32) -> DngRect {
+    scaling::row_area(row_index, width)
 }
 
 // ============================================================================
@@ -309,8 +264,7 @@ pub unsafe extern "C" fn skia_rs_raw_buffered_stream_write(
     if data.is_null() {
         return false;
     }
-    let slice = std::slice::from_raw_parts(data, len);
-    (*state).write(slice)
+    (*state).write(std::slice::from_raw_parts(data, len))
 }
 
 #[no_mangle]
@@ -336,21 +290,22 @@ pub unsafe extern "C" fn skia_rs_raw_buffered_stream_read_buffered(
     if dst.is_null() {
         return false;
     }
-    let out = std::slice::from_raw_parts_mut(dst, len);
-    (*state).read_buffered(offset, out)
+    (*state).read_buffered(offset, std::slice::from_raw_parts_mut(dst, len))
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_raw_buffered_stream_plan_buffer_more(
     state: *const RawBufferedStream,
     new_size: usize,
-    out_plan: *mut BufferMorePlan,
-) -> bool {
-    if state.is_null() || out_plan.is_null() {
-        return false;
+) -> BufferMorePlan {
+    if state.is_null() {
+        return BufferMorePlan {
+            kind: BufferMoreActionKind::Failed as i32,
+            size_requested: 0,
+            size_to_read: 0,
+        };
     }
-    *out_plan = (*state).plan_buffer_more(new_size);
-    true
+    (*state).plan_buffer_more(new_size)
 }
 
 #[no_mangle]
@@ -376,13 +331,17 @@ pub unsafe extern "C" fn skia_rs_raw_buffered_stream_plan_transfer(
     state: *const RawBufferedStream,
     offset: usize,
     size: usize,
-    out_plan: *mut BufferedTransferPlan,
-) -> bool {
-    if state.is_null() || out_plan.is_null() {
-        return false;
+) -> BufferedTransferPlan {
+    if state.is_null() {
+        return BufferedTransferPlan {
+            kind: BufferedTransferKind::SkipAndRead as i32,
+            skip_length: 0,
+            copy_offset: 0,
+            already_buffered: 0,
+            remaining: 0,
+        };
     }
-    *out_plan = (*state).plan_transfer(offset, size);
-    true
+    (*state).plan_transfer(offset, size)
 }
 
 #[no_mangle]
@@ -431,17 +390,19 @@ pub extern "C" fn skia_rs_raw_task_areas_compute(
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_raw_task_areas_len(areas: *const RawTaskAreas) -> usize {
     if areas.is_null() {
-        return 0;
+        0
+    } else {
+        (*areas).rects.len()
     }
-    (*areas).rects.len()
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_raw_task_areas_data(areas: *const RawTaskAreas) -> *const DngRect {
     if areas.is_null() {
-        return std::ptr::null();
+        std::ptr::null()
+    } else {
+        (*areas).rects.as_ptr()
     }
-    (*areas).rects.as_ptr()
 }
 
 #[no_mangle]

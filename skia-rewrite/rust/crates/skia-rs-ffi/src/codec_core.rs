@@ -9,9 +9,9 @@ use skia_rs_codec_core::{
     codec::{self, ColorXformPlan, FillIncompletePlan, GeneratorInfoAdjust, ZeroRectPlan},
     encoded_info, encoder,
     frame_holder::{self, FrameDependencyResult, FrameInfoFields, FrameSummary},
-    mask_swizzler::{self, MaskSwizzleProcId, MaskSwizzlerInit},
+    mask_swizzler::{self, MaskSwizzleProcId},
     palette, pixmap_utils, sampler,
-    swizzler::{self, SwizzleProcId, SwizzlerInit, SwizzlerSampleXResult},
+    swizzler::{self, SwizzleProcId, SwizzlerSampleXResult},
     types::{
         CodecResult, DisposalMethod, EncodedAlpha, EncodedColor, EncodedImageFormat, EncodedOrigin,
         ScanlineOrder, ZeroInitialized,
@@ -122,6 +122,27 @@ pub unsafe extern "C" fn skia_rs_sampler_fill(
 // SkSwizzler
 // ============================================================================
 
+#[repr(C)]
+#[derive(Copy, Clone, Default)]
+pub struct SkiaRsSwizzlerInit {
+    pub fast_proc_id: i32,
+    pub slow_proc_id: i32,
+    pub src_offset: i32,
+    pub src_width: i32,
+    pub dst_offset: i32,
+    pub dst_width: i32,
+    pub src_bpp: i32,
+    pub dst_bpp: i32,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone, Default)]
+pub struct SkiaRsMaskSwizzlerInit {
+    pub proc_id: i32,
+    pub src_offset: i32,
+    pub subset_width: i32,
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_swizzler_select_simple(
     src_bpp: i32,
@@ -129,7 +150,7 @@ pub unsafe extern "C" fn skia_rs_swizzler_select_simple(
     dst_width: i32,
     subset: *const IRect,
     frame: *const IRect,
-    out_init: *mut SwizzlerInit,
+    out_init: *mut SkiaRsSwizzlerInit,
 ) -> bool {
     let Some(ct) = ColorType::from_i32(dst_ct) else {
         return false;
@@ -144,7 +165,16 @@ pub unsafe extern "C" fn skia_rs_swizzler_select_simple(
         return false;
     };
     if !out_init.is_null() {
-        *out_init = init;
+        *out_init = SkiaRsSwizzlerInit {
+            fast_proc_id: init.fast_proc_id,
+            slow_proc_id: init.slow_proc_id,
+            src_offset: init.src_offset,
+            src_width: init.src_width,
+            dst_offset: init.dst_offset,
+            dst_width: init.dst_width,
+            src_bpp: init.src_bpp,
+            dst_bpp: init.dst_bpp,
+        };
     }
     true
 }
@@ -161,7 +191,7 @@ pub unsafe extern "C" fn skia_rs_swizzler_select(
     zero_init: i32,
     subset: *const IRect,
     frame: *const IRect,
-    out_init: *mut SwizzlerInit,
+    out_init: *mut SkiaRsSwizzlerInit,
 ) -> bool {
     let (Some(ec), Some(ea), Some(ct), Some(at), Some(zi)) = (
         EncodedColor::from_i32(encoded_color),
@@ -187,7 +217,16 @@ pub unsafe extern "C" fn skia_rs_swizzler_select(
         return false;
     };
     if !out_init.is_null() {
-        *out_init = init;
+        *out_init = SkiaRsSwizzlerInit {
+            fast_proc_id: init.fast_proc_id,
+            slow_proc_id: init.slow_proc_id,
+            src_offset: init.src_offset,
+            src_width: init.src_width,
+            dst_offset: init.dst_offset,
+            dst_width: init.dst_width,
+            src_bpp: init.src_bpp,
+            dst_bpp: init.dst_bpp,
+        };
     }
     true
 }
@@ -279,7 +318,7 @@ pub unsafe extern "C" fn skia_rs_mask_swizzler_select(
     src_is_opaque: bool,
     bits_per_pixel: u32,
     subset: *const IRect,
-    out_init: *mut MaskSwizzlerInit,
+    out_init: *mut SkiaRsMaskSwizzlerInit,
 ) -> bool {
     let (Some(ct), Some(at)) = (ColorType::from_i32(dst_ct), AlphaType::from_i32(dst_at)) else {
         return false;
@@ -295,7 +334,11 @@ pub unsafe extern "C" fn skia_rs_mask_swizzler_select(
         return false;
     };
     if !out_init.is_null() {
-        *out_init = init;
+        *out_init = SkiaRsMaskSwizzlerInit {
+            proc_id: init.proc_id,
+            src_offset: init.src_offset,
+            subset_width: init.subset_width,
+        };
     }
     true
 }

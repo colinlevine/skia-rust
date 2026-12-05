@@ -178,6 +178,11 @@ unsafe fn collect_marker_views<'a>(
 // ============================================================================
 
 #[no_mangle]
+pub extern "C" fn skia_rs_jpeg_scanner_state_init(stop_marker: u8) -> SegmentScannerState {
+    SegmentScannerState::new(stop_marker)
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn skia_rs_jpeg_scanner_on_bytes(
     state: *mut SegmentScannerState,
     data: *const u8,

@@ -12,61 +12,113 @@
 extern "C" {
 #endif
 
-#ifndef SKIA_RS_FWD_RiffHeaderReader_DEFINED
-#define SKIA_RS_FWD_RiffHeaderReader_DEFINED
-typedef struct RiffHeaderReader RiffHeaderReader;
+#ifndef SKIA_RS_FWD_SkiaRsWebpAnimEncoder_DEFINED
+#define SKIA_RS_FWD_SkiaRsWebpAnimEncoder_DEFINED
+typedef struct SkiaRsWebpAnimEncoder SkiaRsWebpAnimEncoder;
 #endif
-#ifndef SKIA_RS_FWD_RiffReadStep_DEFINED
-#define SKIA_RS_FWD_RiffReadStep_DEFINED
-typedef struct RiffReadStep RiffReadStep;
+#ifndef SKIA_RS_FWD_SkiaRsWebpDecodeOutcome_DEFINED
+#define SKIA_RS_FWD_SkiaRsWebpDecodeOutcome_DEFINED
+typedef struct SkiaRsWebpDecodeOutcome SkiaRsWebpDecodeOutcome;
 #endif
-#ifndef SKIA_RS_FWD_WebpAnimatedEncodeState_DEFINED
-#define SKIA_RS_FWD_WebpAnimatedEncodeState_DEFINED
-typedef struct WebpAnimatedEncodeState WebpAnimatedEncodeState;
+#ifndef SKIA_RS_FWD_SkiaRsWebpDecoder_DEFINED
+#define SKIA_RS_FWD_SkiaRsWebpDecoder_DEFINED
+typedef struct SkiaRsWebpDecoder SkiaRsWebpDecoder;
 #endif
-#ifndef SKIA_RS_FWD_WebpEncodePlan_DEFINED
-#define SKIA_RS_FWD_WebpEncodePlan_DEFINED
-typedef struct WebpEncodePlan WebpEncodePlan;
+#ifndef SKIA_RS_FWD_SkiaRsWebpFrameDesc_DEFINED
+#define SKIA_RS_FWD_SkiaRsWebpFrameDesc_DEFINED
+typedef struct SkiaRsWebpFrameDesc SkiaRsWebpFrameDesc;
 #endif
-#ifndef SKIA_RS_FWD_WebpFrameMeta_DEFINED
-#define SKIA_RS_FWD_WebpFrameMeta_DEFINED
-typedef struct WebpFrameMeta WebpFrameMeta;
+#ifndef SKIA_RS_FWD_SkiaRsWebpHeaderInfo_DEFINED
+#define SKIA_RS_FWD_SkiaRsWebpHeaderInfo_DEFINED
+typedef struct SkiaRsWebpHeaderInfo SkiaRsWebpHeaderInfo;
 #endif
-#ifndef SKIA_RS_FWD_WebpGetPixelsPlan_DEFINED
-#define SKIA_RS_FWD_WebpGetPixelsPlan_DEFINED
-typedef struct WebpGetPixelsPlan WebpGetPixelsPlan;
+
+#ifndef SKIA_RS_TYPE_SkiaRsWebpDecodeOutcome_DEFINED
+#define SKIA_RS_TYPE_SkiaRsWebpDecodeOutcome_DEFINED
+struct SkiaRsWebpDecodeOutcome {
+    int32_t result;
+    int32_t rows_decoded;
+    bool write_rows_decoded_ptr;
+    int32_t rows_decoded_out;
+    int32_t scaled_width;
+    size_t dst_byte_offset;
+    const uint8_t* src_ptr;
+    size_t src_row_bytes;
+    bool blend_active;
+    bool blend_use_tmp_xform_row;
+    int32_t blend_src_ct;
+    bool blend_premul_dst;
+    bool blend_premul_src;
+    bool blend_unpremul_dst;
+};
 #endif
-#ifndef SKIA_RS_FWD_WebpIdecUpdateOutcome_DEFINED
-#define SKIA_RS_FWD_WebpIdecUpdateOutcome_DEFINED
-typedef struct WebpIdecUpdateOutcome WebpIdecUpdateOutcome;
+
+#ifndef SKIA_RS_TYPE_SkiaRsWebpFillBgFn_DEFINED
+#define SKIA_RS_TYPE_SkiaRsWebpFillBgFn_DEFINED
+typedef void (*SkiaRsWebpFillBgFn)(void* ctx);
 #endif
-#ifndef SKIA_RS_FWD_WebpMuxPlan_DEFINED
-#define SKIA_RS_FWD_WebpMuxPlan_DEFINED
-typedef struct WebpMuxPlan WebpMuxPlan;
+
+#ifndef SKIA_RS_TYPE_SkiaRsWebpFrameDesc_DEFINED
+#define SKIA_RS_TYPE_SkiaRsWebpFrameDesc_DEFINED
+struct SkiaRsWebpFrameDesc {
+    int32_t x_offset;
+    int32_t y_offset;
+    int32_t width;
+    int32_t height;
+    int32_t duration;
+    int32_t reported_alpha;
+    int32_t disposal_method;
+    int32_t blend;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsWebpHeaderInfo_DEFINED
+#define SKIA_RS_TYPE_SkiaRsWebpHeaderInfo_DEFINED
+struct SkiaRsWebpHeaderInfo {
+    int32_t result;
+    int32_t width;
+    int32_t height;
+    int32_t encoded_color;
+    int32_t encoded_alpha;
+    int32_t origin;
+    const uint8_t* icc_ptr;
+    size_t icc_len;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsWebpIsAtEndFn_DEFINED
+#define SKIA_RS_TYPE_SkiaRsWebpIsAtEndFn_DEFINED
+typedef bool (*SkiaRsWebpIsAtEndFn)(void* ctx);
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsWebpReadFn_DEFINED
+#define SKIA_RS_TYPE_SkiaRsWebpReadFn_DEFINED
+typedef size_t (*SkiaRsWebpReadFn)(void* ctx, uint8_t* buf, size_t len);
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsWebpWriteFn_DEFINED
+#define SKIA_RS_TYPE_SkiaRsWebpWriteFn_DEFINED
+typedef bool (*SkiaRsWebpWriteFn)(void* ctx, const uint8_t* data, size_t len);
 #endif
 
 bool skia_rs_webp_is_webp(const uint8_t* buf, size_t len);
-RiffHeaderReader* skia_rs_webp_riff_reader_new(void);
-void skia_rs_webp_riff_reader_free(RiffHeaderReader* reader);
-bool skia_rs_webp_riff_reader_next_step(RiffHeaderReader* reader, bool stream_at_end, RiffReadStep* out_step);
-bool skia_rs_webp_riff_reader_feed(RiffHeaderReader* reader, const uint8_t* bytes, size_t len, bool stream_at_end, RiffReadStep* out_step);
-int32_t skia_rs_webp_map_demux_state(int32_t state);
-bool skia_rs_webp_validate_canvas_dimensions(int32_t width, int32_t height);
 bool skia_rs_webp_should_keep_color_profile(int32_t data_space);
-int32_t skia_rs_webp_map_features_status(int32_t status);
-bool skia_rs_webp_classify_encoded_info(int32_t canvas_width, int32_t canvas_height, int32_t frame_width, int32_t frame_height, bool frame_has_alpha, int32_t bitstream_format, int32_t* out_color, int32_t* out_alpha);
-int32_t skia_rs_webp_decode_mode(int32_t dst_ct, bool premultiply);
+bool skia_rs_webp_read_header_from_stream(SkiaRsWebpReadFn read_fn, SkiaRsWebpIsAtEndFn is_at_end_fn, void* stream_ctx, SkiaRsWebpWriteFn write_fn, void* out_ctx, bool* out_only_header_parsed);
+SkiaRsWebpDecoder* skia_rs_webp_decoder_create(const uint8_t* data_ptr, size_t data_len, SkiaRsWebpHeaderInfo* out_hdr);
+void skia_rs_webp_decoder_free(SkiaRsWebpDecoder* dec);
+bool skia_rs_webp_decoder_update_data(SkiaRsWebpDecoder* dec, const uint8_t* data_ptr, size_t data_len);
+bool skia_rs_webp_decoder_is_animated(const SkiaRsWebpDecoder* dec);
+int32_t skia_rs_webp_decoder_repetition_count(const SkiaRsWebpDecoder* dec);
+bool skia_rs_webp_decoder_has_failed(const SkiaRsWebpDecoder* dec);
+void skia_rs_webp_decoder_populate_frames(SkiaRsWebpDecoder* dec, size_t old_count, const SkiaRsWebpFrameDesc**out_ptr, size_t* out_new_count);
 bool skia_rs_webp_get_valid_subset(int32_t bounds_w, int32_t bounds_h, int32_t* left, int32_t* top, int32_t* right, int32_t* bottom);
-bool skia_rs_webp_is_animated(uint32_t format_flags);
-int32_t skia_rs_webp_repetition_count(uint32_t format_flags, int32_t loop_count);
-bool skia_rs_webp_map_frame_metadata(bool has_alpha, int32_t dispose_method, int32_t blend_method, WebpFrameMeta* out_meta);
-bool skia_rs_webp_plan_get_pixels(int32_t canvas_w, int32_t canvas_h, int32_t frame_x, int32_t frame_y, int32_t frame_w, int32_t frame_h, bool frame_has_alpha, int32_t frame_blend_method, bool independent, bool has_subset, int32_t subset_left, int32_t subset_top, int32_t subset_right, int32_t subset_bottom, int32_t dst_w, int32_t dst_h, int32_t dst_ct, int32_t dst_at, size_t dst_row_bytes, bool has_color_xform, WebpGetPixelsPlan* out_plan);
-bool skia_rs_webp_interpret_idec_update(int32_t status, int32_t scaled_height, int32_t dst_y, bool got_rgb, int32_t idec_rows_decoded, WebpIdecUpdateOutcome* out_outcome);
-bool skia_rs_webp_encoder_plan_picture(int32_t width, int32_t height, int32_t ct, int32_t at, bool has_addr, size_t row_bytes, int32_t compression, float quality, int32_t opt_method, bool use_default_method_macro, bool has_import_bgra_macro, WebpEncodePlan* out_plan);
-bool skia_rs_webp_encoder_convert_image_to_rgba8888(int32_t convert_kind, uint8_t* dst, size_t dst_len, size_t dst_row_bytes, const uint8_t* src, size_t src_len, size_t src_row_bytes, size_t width, size_t height);
-bool skia_rs_webp_encoder_plan_mux(bool has_icc, bool has_exif, bool has_xmp, WebpMuxPlan* out_plan);
-bool skia_rs_webp_encoder_anim_init(int32_t canvas_width, int32_t canvas_height, WebpAnimatedEncodeState* out_state);
-bool skia_rs_webp_encoder_anim_next_frame(WebpAnimatedEncodeState* state, int32_t frame_w, int32_t frame_h, int32_t duration, int32_t* out_timestamp);
+int32_t skia_rs_webp_decoder_decode_frame(SkiaRsWebpDecoder* dec, int32_t frame_index, bool independent, bool has_subset, int32_t subset_left, int32_t subset_top, int32_t subset_right, int32_t subset_bottom, int32_t dst_w, int32_t dst_h, int32_t dst_ct, int32_t dst_at, uint8_t* dst_ptr, size_t dst_row_bytes, size_t dst_byte_size, bool has_color_xform, SkiaRsWebpFillBgFn fill_bg_fn, void* fill_bg_ctx, SkiaRsWebpDecodeOutcome* out);
+bool skia_rs_webp_encoder_needs_read_pixels(int32_t width, int32_t height, int32_t ct, int32_t at, bool has_addr, size_t row_bytes, int32_t compression, float quality, int32_t opt_method, bool use_default_method_macro);
+bool skia_rs_webp_encode_image(int32_t width, int32_t height, int32_t ct, int32_t at, const uint8_t* pixels, size_t byte_size, size_t row_bytes, int32_t compression, float quality, int32_t opt_method, bool use_default_method_macro, const uint8_t* icc_ptr, size_t icc_len, SkiaRsWebpWriteFn write_fn, void* write_ctx);
+SkiaRsWebpAnimEncoder* skia_rs_webp_anim_encoder_new(int32_t canvas_width, int32_t canvas_height);
+void skia_rs_webp_anim_encoder_free(SkiaRsWebpAnimEncoder* enc);
+bool skia_rs_webp_anim_encoder_add_frame(SkiaRsWebpAnimEncoder* enc, int32_t width, int32_t height, int32_t ct, int32_t at, const uint8_t* pixels, size_t byte_size, size_t row_bytes, int32_t duration, int32_t compression, float quality, int32_t opt_method, bool use_default_method_macro);
+bool skia_rs_webp_anim_encoder_finish(SkiaRsWebpAnimEncoder* enc, SkiaRsWebpWriteFn write_fn, void* write_ctx);
 
 #ifdef __cplusplus
 }  // extern "C"
