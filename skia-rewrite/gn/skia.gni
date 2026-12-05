@@ -240,7 +240,58 @@ assert(!skia_use_perfetto || !skia_android_framework_use_perfetto)
 # In the Skia build these configs apply many warnings as errors.
 # Other projects may optionally set these configs as they see fit.
 template("skia_target") {
-  target(invoker._skia_target_type, target_name) {
+  _main_target = target_name
+  _bridge_sources = []
+  _split_bridge = false
+  if (defined(invoker.sources) && !is_debug && !is_official_build && !is_win) {
+    _bridge_sources = filter_include(invoker.sources, [ "*src/rust_bridge/*" ])
+    if (_bridge_sources != []) {
+      _non_bridge_sources =
+          filter_exclude(invoker.sources, [ "*src/rust_bridge/*" ])
+      if (_non_bridge_sources != []) {
+        _split_bridge = true
+      }
+    }
+  }
+  if (_split_bridge) {
+    source_set("${_main_target}__rust_bridge") {
+      visibility = [ ":${_main_target}" ]
+      if (!defined(configs)) {
+        configs = []
+      }
+      if (defined(skia_target_default_configs)) {
+        configs += skia_target_default_configs
+      }
+      forward_variables_from(invoker,
+                             [
+                               "all_dependent_configs",
+                               "asmflags",
+                               "cflags",
+                               "cflags_c",
+                               "cflags_cc",
+                               "cflags_objc",
+                               "cflags_objcc",
+                               "check_includes",
+                               "defines",
+                               "deps",
+                               "include_dirs",
+                               "public_configs",
+                               "public_deps",
+                               "testonly",
+                             ])
+      if (defined(invoker.configs)) {
+        configs += invoker.configs
+      }
+      configs += [ "//gn/skia:rust_bridge_debug_symbols" ]
+      sources = _bridge_sources
+      if (!defined(deps)) {
+        deps = []
+      }
+      deps += [ "$skia_root/src/partition_alloc:raw_ptr" ]
+    }
+  }
+
+  target(invoker._skia_target_type, _main_target) {
     # set_defaults(invoker._skia_target_type) might not exist or set configs
     if (!defined(configs)) {
       configs = []
@@ -253,9 +304,22 @@ template("skia_target") {
     }
 
     # "*" clobbers the current scope; append to existing configs
-    forward_variables_from(invoker, "*", [ "configs" ])
+    if (_split_bridge) {
+      forward_variables_from(invoker,
+                             "*",
+                             [
+                               "configs",
+                               "sources",
+                             ])
+      sources = _non_bridge_sources
+    } else {
+      forward_variables_from(invoker, "*", [ "configs" ])
+    }
     if (defined(invoker.configs)) {
       configs += invoker.configs
+    }
+    if (!_split_bridge && _bridge_sources != []) {
+      configs += [ "//gn/skia:rust_bridge_debug_symbols" ]
     }
 
     # Inject partition_alloc's raw_ptr dependency to all Skia targets.
@@ -275,6 +339,9 @@ template("skia_target") {
       deps = []
     }
     deps += [ "$skia_root/src/partition_alloc:raw_ptr" ]
+    if (_split_bridge) {
+      deps += [ ":${_main_target}__rust_bridge" ]
+    }
   }
 }
 

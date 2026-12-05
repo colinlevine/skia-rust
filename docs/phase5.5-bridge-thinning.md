@@ -2,7 +2,7 @@
 
 > Back to master plan: **[`PORTING.md`](../PORTING.md)** | Performance A/B report: **[`BENCHMARKS.md`](../BENCHMARKS.md)**
 >
-> **Status:** Planned (`0/15` checkpoints — `P5.5.0`–`P5.5.14`; all-in architectural thinning pass between Phase 5 and Phase 6; milestone `phase5.5-complete`).
+> **Status:** In Progress (`1/15` checkpoints — `P5.5.0` complete; all-in architectural thinning pass between Phase 5 and Phase 6; milestone `phase5.5-complete`).
 
 ---
 
@@ -86,7 +86,7 @@ flowchart TD
 ### Layer 0 — Build Hygiene, Shared FFI Headers & Zero-C++ `skcms` (Coordinator, 0 Subagents)
 | # | Checkpoint | Scope & Deliverables | Depends On | Parallel Group | Status |
 |---|---|---|---|---|---|
-| P5.5.0 | `build-hygiene-and-ffi-headers` | (1) Decouple `:skia_rs_ffi_build` from `core`'s `public_deps` in `BUILD.gn` so Cargo overlaps with all `1,726` C++ compile edges (`-20–35s` clean build); (2) apply `-g1` (`-gline-tables-only`) to `src/rust_bridge/` release compiles (`-25%` bridge compile time, `-470 MB` DWARF); (3) add deterministic FFI header generator (`tools/gen_ffi_headers/`, zero external deps) emitting per-subsystem `src/rust_bridge/gen/skia_rs_*.h` headers from `skia-rs-ffi` (eliminates `~30–35K` LOC of duplicated `extern "C"` blocks & mirror structs); (4) export `skcms_*` directly from Rust (`skcms_rust.cpp`: `321 → 0` LOC, deleted); (5) plumb GN `skia_use_*` flags into `gn/build_rust_skia.py` Cargo `--features` for optional direct-C `third_party/` calls; verify `DM: 1000/1000` + `P2: 7032/7032` + `P5: 2159/2159` | Phase 5 (`phase5-complete`) | Solo | **Pending** |
+| P5.5.0 | `build-hygiene-and-ffi-headers` | (1) Decouple `:skia_rs_ffi_build` from `core`'s `public_deps` in `BUILD.gn` (`data_deps`, `0` C++ compile edges blocked); (2) apply `-g1` (`-gline-tables-only`) to `src/rust_bridge/` release compiles (`libskia.a` `1,001 → 562 MB` `-44%`); (3) add deterministic `#![forbid(unsafe_code)]` FFI header generator (`tools/gen_ffi_headers/`, zero deps) emitting `85` `src/rust_bridge/gen/skia_rs_*.h` headers (`5,234` fns, `0` C++20 warnings/errors both individually and combined); (4) export all 38 `skcms_*`/`powf_` + `skcms_252_random_bytes` directly from Rust (`skcms_rust.cpp`: `321 → 0` LOC, deleted); (5) plumb GN `skia_use_*` flags into `gn/build_rust_skia.py` Cargo `--features`; verified `DM: 1000/1000` + `P2: 7032/7032` + `P3: 3792/3792` + `P5: 2159/2159` | Phase 5 (`phase5-complete`) | Solo | **Done** |
 
 ### Layer 1 — Self-Contained High-ROI Subsystem Collapse (`5` Subagents, max 2 Concurrent — `~73K → ~9.3K` C++ LOC!)
 | # | Checkpoint | Target Bridges & Rust FFI Scope | Expected C++ Reduction | Depends On | Parallel Group | Status |

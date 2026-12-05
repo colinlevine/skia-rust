@@ -11,7 +11,7 @@ use skia_rs_skcms::{
     disable_runtime_cpu_detection, get_chad, get_input_channel_count, get_tag_by_index,
     get_tag_by_signature, get_wtpt, make_usable_as_destination,
     make_usable_as_destination_with_single_curve, max_roundtrip_error, parse_with_a2b_priority,
-    powf_, primaries_to_xyzd50, transform, trcs_are_approximate_inverse, A2BRef, AlphaFormat,
+    powf_ as powf_impl, primaries_to_xyzd50, transform, trcs_are_approximate_inverse, A2BRef, AlphaFormat,
     B2ARef, CurveRef, DestinationUsability, Matrix3x3, Matrix3x4, ParsedA2B, ParsedB2A,
     ParsedCurve, ParsedProfile, PixelBuffers, PixelFormat, ProfileRef, TransferFunction, CICP,
     IDENTITY_3X3, IDENTITY_TRANSFER_FUNCTION, MAX_GRID_POINTS, MAX_TABLE_ENTRIES,
@@ -557,21 +557,55 @@ unsafe fn write_parsed_profile(parsed: &ParsedProfile, base: *const u8, out: &mu
 }
 
 // ============================================================================
-// Exported `skia_rs_skcms_*` C FFI Shims
+// Compile-time ABI layout verification matching `skcms_public.h`
+// ============================================================================
+
+const _: () = {
+    assert!(std::mem::size_of::<Matrix3x3>() == 36);
+    assert!(std::mem::size_of::<Matrix3x4>() == 48);
+    assert!(std::mem::size_of::<TransferFunction>() == 28);
+    assert!(std::mem::size_of::<CICP>() == 4);
+    assert!(std::mem::offset_of!(SkcmsCurveTable, table_entries) == 0);
+    assert!(std::mem::offset_of!(SkcmsCurveParametric, parametric) == 4);
+};
+
+// ============================================================================
+// Direct C ABI exports (`modules/skcms/src/skcms_public.h` & `skcms_internals.h`)
 // ============================================================================
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_skcms_powf(x: f32, y: f32) -> f32 {
-    powf_(x, y)
+#[allow(non_upper_case_globals)]
+pub static skcms_252_random_bytes: [u8; 252] = [
+    8, 179, 128, 204, 253, 38, 134, 184, 68, 102, 32, 138, 99, 39, 169, 215, 119, 26, 3, 223, 95,
+    239, 52, 132, 114, 74, 81, 234, 97, 116, 244, 205, 30, 154, 173, 12, 51, 159, 122, 153, 61,
+    226, 236, 178, 229, 55, 181, 220, 191, 194, 160, 126, 168, 82, 131, 18, 180, 245, 163, 22, 246,
+    69, 235, 252, 57, 108, 14, 6, 152, 240, 255, 171, 242, 20, 227, 177, 238, 96, 85, 16, 211, 70,
+    200, 149, 155, 146, 127, 145, 100, 151, 109, 19, 165, 208, 195, 164, 137, 254, 182, 248, 64,
+    201, 45, 209, 5, 147, 207, 210, 113, 162, 83, 225, 9, 31, 15, 231, 115, 37, 58, 53, 24, 49,
+    197, 56, 120, 172, 48, 21, 214, 129, 111, 11, 50, 187, 196, 34, 60, 103, 71, 144, 47, 203, 77,
+    80, 232, 140, 222, 250, 206, 166, 247, 139, 249, 221, 72, 106, 27, 199, 117, 54, 219, 135, 118,
+    40, 79, 41, 251, 46, 93, 212, 92, 233, 148, 28, 121, 63, 123, 158, 105, 59, 29, 42, 143, 23, 0,
+    107, 176, 87, 104, 183, 156, 193, 189, 90, 188, 65, 190, 17, 198, 7, 186, 161, 1, 124, 78, 125,
+    170, 133, 174, 218, 67, 157, 75, 101, 89, 217, 62, 33, 141, 228, 25, 35, 91, 230, 4, 2, 13, 73,
+    86, 167, 237, 84, 243, 44, 185, 66, 130, 110, 150, 142, 216, 88, 112, 36, 224, 136, 202, 76,
+    94, 98, 175, 213,
+];
+
+#[no_mangle]
+#[allow(non_snake_case)]
+pub unsafe extern "C" fn powf_(x: f32, y: f32) -> f32 {
+    powf_impl(x, y)
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_skcms_disable_runtime_cpu_detection() {
+#[allow(non_snake_case)]
+pub unsafe extern "C" fn skcms_DisableRuntimeCPUDetection() {
     disable_runtime_cpu_detection();
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_skcms_matrix3x3_invert(
+#[allow(non_snake_case)]
+pub unsafe extern "C" fn skcms_Matrix3x3_invert(
     src: *const Matrix3x3,
     dst: *mut Matrix3x3,
 ) -> bool {
@@ -588,7 +622,8 @@ pub unsafe extern "C" fn skia_rs_skcms_matrix3x3_invert(
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_skcms_matrix3x3_concat(
+#[allow(non_snake_case)]
+pub unsafe extern "C" fn skcms_Matrix3x3_concat(
     a: *const Matrix3x3,
     b: *const Matrix3x3,
 ) -> Matrix3x3 {
@@ -596,12 +631,14 @@ pub unsafe extern "C" fn skia_rs_skcms_matrix3x3_concat(
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_skcms_matrix3x3_isfinite(m: *const Matrix3x3) -> bool {
+#[allow(non_snake_case)]
+pub unsafe extern "C" fn skcms_Matrix3x3_isfinite(m: *const Matrix3x3) -> bool {
     (*m).is_finite()
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_skcms_adapt_to_xyzd50(
+#[allow(non_snake_case)]
+pub unsafe extern "C" fn skcms_AdaptToXYZD50(
     wx: f32,
     wy: f32,
     to_xyzd50: *mut Matrix3x3,
@@ -619,7 +656,8 @@ pub unsafe extern "C" fn skia_rs_skcms_adapt_to_xyzd50(
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_skcms_primaries_to_xyzd50(
+#[allow(non_snake_case)]
+pub unsafe extern "C" fn skcms_PrimariesToXYZD50(
     rx: f32,
     ry: f32,
     gx: f32,
@@ -643,12 +681,14 @@ pub unsafe extern "C" fn skia_rs_skcms_primaries_to_xyzd50(
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_skcms_tf_eval(tf: *const TransferFunction, x: f32) -> f32 {
+#[allow(non_snake_case)]
+pub unsafe extern "C" fn skcms_TransferFunction_eval(tf: *const TransferFunction, x: f32) -> f32 {
     (*tf).eval(x)
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_skcms_tf_invert(
+#[allow(non_snake_case)]
+pub unsafe extern "C" fn skcms_TransferFunction_invert(
     src: *const TransferFunction,
     dst: *mut TransferFunction,
 ) -> bool {
@@ -662,37 +702,44 @@ pub unsafe extern "C" fn skia_rs_skcms_tf_invert(
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_skcms_tf_get_type(tf: *const TransferFunction) -> i32 {
+#[allow(non_snake_case)]
+pub unsafe extern "C" fn skcms_TransferFunction_getType(tf: *const TransferFunction) -> i32 {
     (*tf).get_type() as i32
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_skcms_tf_is_srgbish(tf: *const TransferFunction) -> bool {
+#[allow(non_snake_case)]
+pub unsafe extern "C" fn skcms_TransferFunction_isSRGBish(tf: *const TransferFunction) -> bool {
     (*tf).is_srgbish()
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_skcms_tf_is_pqish(tf: *const TransferFunction) -> bool {
+#[allow(non_snake_case)]
+pub unsafe extern "C" fn skcms_TransferFunction_isPQish(tf: *const TransferFunction) -> bool {
     (*tf).is_pqish()
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_skcms_tf_is_hlgish(tf: *const TransferFunction) -> bool {
+#[allow(non_snake_case)]
+pub unsafe extern "C" fn skcms_TransferFunction_isHLGish(tf: *const TransferFunction) -> bool {
     (*tf).is_hlgish()
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_skcms_tf_is_pq(tf: *const TransferFunction) -> bool {
+#[allow(non_snake_case)]
+pub unsafe extern "C" fn skcms_TransferFunction_isPQ(tf: *const TransferFunction) -> bool {
     (*tf).is_pq()
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_skcms_tf_is_hlg(tf: *const TransferFunction) -> bool {
+#[allow(non_snake_case)]
+pub unsafe extern "C" fn skcms_TransferFunction_isHLG(tf: *const TransferFunction) -> bool {
     (*tf).is_hlg()
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_skcms_tf_make_pqish(
+#[allow(non_snake_case)]
+pub unsafe extern "C" fn skcms_TransferFunction_makePQish(
     tf: *mut TransferFunction,
     a: f32,
     b: f32,
@@ -706,7 +753,8 @@ pub unsafe extern "C" fn skia_rs_skcms_tf_make_pqish(
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_skcms_tf_make_scaled_hlgish(
+#[allow(non_snake_case)]
+pub unsafe extern "C" fn skcms_TransferFunction_makeScaledHLGish(
     tf: *mut TransferFunction,
     k: f32,
     r: f32,
@@ -720,7 +768,8 @@ pub unsafe extern "C" fn skia_rs_skcms_tf_make_scaled_hlgish(
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_skcms_tf_make_pq(
+#[allow(non_snake_case)]
+pub unsafe extern "C" fn skcms_TransferFunction_makePQ(
     tf: *mut TransferFunction,
     hdr_reference_white_luminance: f32,
 ) {
@@ -728,7 +777,8 @@ pub unsafe extern "C" fn skia_rs_skcms_tf_make_pq(
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_skcms_tf_make_hlg(
+#[allow(non_snake_case)]
+pub unsafe extern "C" fn skcms_TransferFunction_makeHLG(
     tf: *mut TransferFunction,
     hdr_reference_white_luminance: f32,
     peak_luminance: f32,
@@ -738,32 +788,38 @@ pub unsafe extern "C" fn skia_rs_skcms_tf_make_hlg(
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_skcms_srgb_profile() -> *const SkcmsICCProfile {
+#[allow(non_snake_case)]
+pub unsafe extern "C" fn skcms_sRGB_profile() -> *const SkcmsICCProfile {
     &SRGB_PROFILE.0
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_skcms_xyzd50_profile() -> *const SkcmsICCProfile {
+#[allow(non_snake_case)]
+pub unsafe extern "C" fn skcms_XYZD50_profile() -> *const SkcmsICCProfile {
     &XYZD50_PROFILE.0
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_skcms_srgb_transfer_function() -> *const TransferFunction {
+#[allow(non_snake_case)]
+pub unsafe extern "C" fn skcms_sRGB_TransferFunction() -> *const TransferFunction {
     &SRGB_PROFILE.0.trc[0].param.parametric
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_skcms_srgb_inverse_transfer_function() -> *const TransferFunction {
+#[allow(non_snake_case)]
+pub unsafe extern "C" fn skcms_sRGB_Inverse_TransferFunction() -> *const TransferFunction {
     &SRGB_INV_TF
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_skcms_identity_transfer_function() -> *const TransferFunction {
+#[allow(non_snake_case)]
+pub unsafe extern "C" fn skcms_Identity_TransferFunction() -> *const TransferFunction {
     &IDENTITY_TF
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_skcms_max_roundtrip_error(
+#[allow(non_snake_case)]
+pub unsafe extern "C" fn skcms_MaxRoundtripError(
     curve: *const SkcmsCurve,
     inv_tf: *const TransferFunction,
 ) -> f32 {
@@ -772,7 +828,8 @@ pub unsafe extern "C" fn skia_rs_skcms_max_roundtrip_error(
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_skcms_are_approximate_inverses(
+#[allow(non_snake_case)]
+pub unsafe extern "C" fn skcms_AreApproximateInverses(
     curve: *const SkcmsCurve,
     inv_tf: *const TransferFunction,
 ) -> bool {
@@ -781,7 +838,8 @@ pub unsafe extern "C" fn skia_rs_skcms_are_approximate_inverses(
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_skcms_trcs_are_approximate_inverse(
+#[allow(non_snake_case)]
+pub unsafe extern "C" fn skcms_TRCs_AreApproximateInverse(
     profile: *const SkcmsICCProfile,
     inv_tf: *const TransferFunction,
 ) -> bool {
@@ -801,7 +859,8 @@ pub unsafe extern "C" fn skia_rs_skcms_trcs_are_approximate_inverse(
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_skcms_approximate_curve(
+#[allow(non_snake_case)]
+pub unsafe extern "C" fn skcms_ApproximateCurve(
     curve: *const SkcmsCurve,
     approx: *mut TransferFunction,
     max_error: *mut f32,
@@ -826,7 +885,8 @@ pub unsafe extern "C" fn skia_rs_skcms_approximate_curve(
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_skcms_parse_with_a2b_priority(
+#[allow(non_snake_case)]
+pub unsafe extern "C" fn skcms_ParseWithA2BPriority(
     buf: *const u8,
     len: usize,
     priority: *const i32,
@@ -854,7 +914,8 @@ pub unsafe extern "C" fn skia_rs_skcms_parse_with_a2b_priority(
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_skcms_get_tag_by_index(
+#[allow(non_snake_case)]
+pub unsafe extern "C" fn skcms_GetTagByIndex(
     profile: *const SkcmsICCProfile,
     idx: u32,
     tag: *mut SkcmsICCTag,
@@ -876,7 +937,8 @@ pub unsafe extern "C" fn skia_rs_skcms_get_tag_by_index(
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_skcms_get_tag_by_signature(
+#[allow(non_snake_case)]
+pub unsafe extern "C" fn skcms_GetTagBySignature(
     profile: *const SkcmsICCProfile,
     sig: u32,
     tag: *mut SkcmsICCTag,
@@ -902,7 +964,8 @@ pub unsafe extern "C" fn skia_rs_skcms_get_tag_by_signature(
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_skcms_get_chad(
+#[allow(non_snake_case)]
+pub unsafe extern "C" fn skcms_GetCHAD(
     profile: *const SkcmsICCProfile,
     m: *mut Matrix3x3,
 ) -> bool {
@@ -924,10 +987,8 @@ pub unsafe extern "C" fn skia_rs_skcms_get_chad(
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_skcms_get_wtpt(
-    profile: *const SkcmsICCProfile,
-    xyz: *mut f32,
-) -> bool {
+#[allow(non_snake_case)]
+pub unsafe extern "C" fn skcms_GetWTPT(profile: *const SkcmsICCProfile, xyz: *mut f32) -> bool {
     if profile.is_null() || xyz.is_null() {
         return false;
     }
@@ -948,9 +1009,8 @@ pub unsafe extern "C" fn skia_rs_skcms_get_wtpt(
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_skcms_get_input_channel_count(
-    profile: *const SkcmsICCProfile,
-) -> i32 {
+#[allow(non_snake_case)]
+pub unsafe extern "C" fn skcms_GetInputChannelCount(profile: *const SkcmsICCProfile) -> i32 {
     let p = &*profile;
     let has_ktrc = if !p.buffer.is_null() {
         let bytes = slice::from_raw_parts(p.buffer, p.size as usize);
@@ -968,7 +1028,8 @@ pub unsafe extern "C" fn skia_rs_skcms_get_input_channel_count(
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_skcms_approximately_equal_profiles(
+#[allow(non_snake_case)]
+pub unsafe extern "C" fn skcms_ApproximatelyEqualProfiles(
     a: *const SkcmsICCProfile,
     b: *const SkcmsICCProfile,
 ) -> bool {
@@ -990,7 +1051,8 @@ pub unsafe extern "C" fn skia_rs_skcms_approximately_equal_profiles(
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_skcms_transform(
+#[allow(non_snake_case)]
+pub unsafe extern "C" fn skcms_Transform(
     src: *const u8,
     src_fmt: u32,
     src_alpha: u32,
@@ -1122,9 +1184,8 @@ pub unsafe extern "C" fn skia_rs_skcms_transform(
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_skcms_make_usable_as_destination(
-    profile: *mut SkcmsICCProfile,
-) -> bool {
+#[allow(non_snake_case)]
+pub unsafe extern "C" fn skcms_MakeUsableAsDestination(profile: *mut SkcmsICCProfile) -> bool {
     if profile.is_null() {
         return false;
     }
@@ -1151,7 +1212,8 @@ pub unsafe extern "C" fn skia_rs_skcms_make_usable_as_destination(
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_skcms_make_usable_as_destination_with_single_curve(
+#[allow(non_snake_case)]
+pub unsafe extern "C" fn skcms_MakeUsableAsDestinationWithSingleCurve(
     profile: *mut SkcmsICCProfile,
 ) -> bool {
     if profile.is_null() {

@@ -5,8 +5,8 @@
 
 import("skcms.gni")
 
-static_library("skcms") {
-  public = skcms_public_headers
-  sources = [ "../../src/rust_bridge/skcms_rust.cpp" ]
-  deps = [ "//:skia_rs_ffi" ]
+# Phase 5.5.0: All skcms_* C ABI symbols and skcms_252_random_bytes are exported
+# directly from Rust (`skia-rs-ffi/src/skcms.rs`) with zero C++ bridge code.
+group("skcms") {
+  public_deps = [ "//:skia_rs_ffi" ]
 }

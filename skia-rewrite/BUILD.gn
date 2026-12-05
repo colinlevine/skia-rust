@@ -2145,6 +2145,43 @@ action("skia_rs_ffi_build") {
   script = "gn/build_rust_skia.py"
   outputs = [ "$root_out_dir/libskia_rs_ffi.a" ]
   depfile = "$root_out_dir/libskia_rs_ffi.a.d"
+  _rust_features = []
+  if (skia_use_zlib) {
+    _rust_features += [ "zlib" ]
+  }
+  if (skia_use_expat) {
+    _rust_features += [ "expat" ]
+  }
+  if (skia_use_harfbuzz) {
+    _rust_features += [ "harfbuzz" ]
+  }
+  if (skia_use_libwebp_decode || skia_use_libwebp_encode) {
+    _rust_features += [ "libwebp" ]
+  }
+  if (skia_use_libpng_decode || skia_use_libpng_encode) {
+    _rust_features += [ "libpng" ]
+  }
+  if (skia_use_libjpeg_turbo_decode || skia_use_libjpeg_turbo_encode) {
+    _rust_features += [ "libjpeg" ]
+  }
+  if (skia_use_wuffs) {
+    _rust_features += [ "wuffs" ]
+  }
+  if (skia_use_icu) {
+    _rust_features += [ "icu" ]
+  }
+  if (skia_use_freetype) {
+    _rust_features += [ "freetype" ]
+  }
+  if (skia_use_dawn) {
+    _rust_features += [ "dawn" ]
+  }
+  if (skia_use_vulkan) {
+    _rust_features += [ "vulkan" ]
+  }
+  if (skia_use_gl) {
+    _rust_features += [ "gl" ]
+  }
   args = [
     "--manifest",
     rebase_path("rust/Cargo.toml", root_build_dir),
@@ -2155,6 +2192,12 @@ action("skia_rs_ffi_build") {
     "--depfile",
     rebase_path("$root_out_dir/libskia_rs_ffi.a.d", root_build_dir),
   ]
+  if (_rust_features != []) {
+    args += [
+      "--features",
+      string_join(",", _rust_features),
+    ]
+  }
 }
 
 config("skia_rs_ffi_link") {
@@ -2172,7 +2215,10 @@ config("skia_rs_ffi_link") {
 }
 
 group("skia_rs_ffi") {
-  public_deps = [ ":skia_rs_ffi_build" ]
+  # Use data_deps instead of public_deps/deps: Cargo produces only a staticlib
+  # (no generated headers), so C++ compile rules must not serialize behind it.
+  # Link targets still depend directly on libskia_rs_ffi.a via skia_rs_ffi_link.
+  data_deps = [ ":skia_rs_ffi_build" ]
   all_dependent_configs = [ ":skia_rs_ffi_link" ]
 }
 

@@ -14,6 +14,7 @@ def main() -> int:
     parser.add_argument("--target-dir", required=True)
     parser.add_argument("--output", required=True)
     parser.add_argument("--depfile", required=True)
+    parser.add_argument("--features", default="")
     args = parser.parse_args()
 
     env = os.environ.copy()
@@ -37,6 +38,8 @@ def main() -> int:
         "--package",
         "skia-rs-ffi",
     ]
+    if args.features:
+        cmd.extend(["--features", args.features])
     res = subprocess.run(cmd, env=env)
     if res.returncode != 0:
         return res.returncode
@@ -56,7 +59,11 @@ def main() -> int:
     weak_syms: set[str] = set()
     for line in nm_res.stdout.splitlines():
         parts = line.split()
-        if len(parts) >= 2 and parts[1] == "W" and not parts[0].startswith("skia_rs_"):
+        if (
+            len(parts) >= 2
+            and parts[1] == "W"
+            and not parts[0].startswith(("skia_rs_", "skcms_", "powf_"))
+        ):
             weak_syms.add(parts[0])
     if weak_syms:
         sym_file = output + ".localize_syms"

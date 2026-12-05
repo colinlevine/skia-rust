@@ -732,6 +732,18 @@ config("debug_symbols") {
   }
 }
 
+config("rust_bridge_debug_symbols") {
+  # Keep line tables for stack traces on thin Rust FFI bridge TUs in release
+  # builds without paying full DWARF-4 type/variable emission cost.
+  if (!is_debug && !is_official_build) {
+    if (is_clang) {
+      cflags = [ "-gline-tables-only" ]
+    } else if (!is_win) {
+      cflags = [ "-g1" ]
+    }
+  }
+}
+
 config("no_rtti") {
   # -fsanitize=vptr requires RTTI which is enabled as a part of
   # -fsanitize=undefined

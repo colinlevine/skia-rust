@@ -954,12 +954,11 @@ fn bench_sizes(cfg: &Config, matched: &MatchedOutDirs) -> Result<(), String> {
     let mut rust_mod_total = 0u64;
     let mut mod_count = 0usize;
     for name in PHASE5_MODULE_ARCHIVES {
-        if let (Ok(bm), Ok(rm)) = (
-            fs::metadata(base_out.join(name)),
-            fs::metadata(rust_out.join(name)),
-        ) {
+        if let Ok(bm) = fs::metadata(base_out.join(name)) {
             base_mod_total += bm.len();
-            rust_mod_total += rm.len();
+            if let Ok(rm) = fs::metadata(rust_out.join(name)) {
+                rust_mod_total += rm.len();
+            }
             mod_count += 1;
         }
     }

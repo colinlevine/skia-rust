@@ -7,6 +7,21 @@ license.workspace = true
 [lib]
 crate-type = ["staticlib"]
 
+[features]
+default = []
+zlib = []
+expat = []
+harfbuzz = []
+libwebp = []
+libpng = []
+libjpeg = []
+wuffs = []
+icu = []
+freetype = []
+dawn = []
+vulkan = []
+gl = []
+
 [dependencies]
 skia-rs-math = { path = "../skia-rs-math" }
 skia-rs-geometry = { path = "../skia-rs-geometry" }

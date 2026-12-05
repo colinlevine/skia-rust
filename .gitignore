@@ -1,3 +1,5 @@
 tools/verify_dm/target/
 tools/bench_ab/target/
+tools/gen_ffi_headers/target/
+tools/gen_ffi_headers/Cargo.lock
 baselines/

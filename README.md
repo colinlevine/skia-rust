@@ -11,11 +11,11 @@ Phase 3 (SkSL & Runtime):   [####################]  13/13   modules (100.0%) - C
 Phase 4A (Ganesh GPU):      [####################]  18/18   modules (100.0%) - Complete (tagged phase4a-complete)
 Phase 4B (Graphite GPU):    [####################]  11/11   modules (100.0%) - Complete (tagged phase4-complete)
 Phase 5 (PDF/SVG/Modules):  [####################]  18/18   modules (100.0%) - Complete (tagged phase5-complete)
-Phase 5.5 (Bridge Thinning):[--------------------]   0/15   tasks   (  0.0%) - Planned (docs/phase5.5-bridge-thinning.md)
+Phase 5.5 (Bridge Thinning):[#-------------------]   1/15   tasks   (  6.7%) - In Progress (docs/phase5.5-bridge-thinning.md)
 Overall Skia Rewrite:       [#################---] 1181/1427 files  ( 82.8%) - Phases completed: 5/6
 ```
 
-> **Current Step:** **Phase 5 Complete (`18/18` modules, `phase5-complete`)** — **`1,181 / 1,427` files (`82.8%`)** across `83` `#![forbid(unsafe_code)]` safe Rust crates (+ `skia-rs-ffi`)! Verified across **`20,283 / 20,283`** bit-exact hashes (Phases 1–5 + Ganesh & Graphite GPU) and **`1,950 / 1,950`** Rust tests; benchmarked in [`BENCHMARKS.md`](BENCHMARKS.md) (`-43.3%` clean `[full]` `libskia.a`, `-29.2%` archive size, `-27.2%` Phase 5 module archives). Next: **[Phase 5.5](docs/phase5.5-bridge-thinning.md)** (all-in C++ bridge thinning, Rust-owned state & build optimization) before **Phase 6**.
+> **Current Step:** **Phase 5.5 In Progress (`1/15` checkpoints — `P5.5.0` complete)** — Decoupled Cargo from all `1,726` C++ compile rules (`data_deps`), applied `-g1` to `src/rust_bridge/` (`libskia.a` `1,001 → 562 MB`), eliminated `skcms_rust.cpp` (`321 → 0` LOC via direct Rust C ABI exports), plumbed GN `skia_use_*` → Cargo `--features`, and added `tools/gen_ffi_headers/` (`85` auto-generated headers, `5,234` fns). Next: **Layer 1 Wave A** (`P5.5.1` SkSL + `P5.5.2` Skottie/SkSG).
 >
 > Full dependency graph & module status: **[`PORTING.md`](PORTING.md)** | Phase 5 tracker: **[`docs/phase5-modules.md`](docs/phase5-modules.md)** | Performance A/B report: **[`BENCHMARKS.md`](BENCHMARKS.md)**
 
@@ -26,7 +26,7 @@ Overall Skia Rewrite:       [#################---] 1181/1427 files  ( 82.8%) - P
 | **Phase 3** | SkSL shader compiler & `SkRuntimeEffect` (`src/sksl/`, `SkRuntime*`) | `122 / 128` (`13/13` modules; 117 ported + 5 `sksllex` pruned, 6 disabled deferred) | `9.0%` | **Complete** (`3792/3792` SkSL hashes, `phase3-complete`, [`BENCHMARKS.md`](BENCHMARKS.md)) |
 | **Phase 4** | GPU backends (`4A` Ganesh Vk+EGL + `4B` Graphite Vk+Dawn; `src/gpu/`, `src/text/gpu/`) | `463 / 559` (`463` Linux-active, `97` OS/disabled deferred) | `39.2%` | **Complete** (`4A`: `4245/4245` + `685` tests; `4B`: `2055/2055` + `552` tests, `phase4-complete`, [`BENCHMARKS.md`](BENCHMARKS.md)) |
 | **Phase 5** | PDF, SVG, XML, `skcms`, Text, SkSG & Skottie (`src/{pdf,svg,xml,xps}/`, `modules/`) | `222 / 247` (`18/18` modules; `221` ported + `1` pruned, `25` deferred) | `17.3%` | **Complete** (`2159/2159` P5 hashes, `phase5-complete`, [`BENCHMARKS.md`](BENCHMARKS.md)) |
-| **Phase 5.5** | C++ Bridge Thinning, Rust-Owned State & Build Optimization (`src/rust_bridge/`, `skia-rs-ffi`, `BUILD.gn`) | `0 / 15` checkpoints (`294K → ~50–85K` C++ bridge LOC target) | — | **Planned** ([`docs/phase5.5-bridge-thinning.md`](docs/phase5.5-bridge-thinning.md)) |
+| **Phase 5.5** | C++ Bridge Thinning, Rust-Owned State & Build Optimization (`src/rust_bridge/`, `skia-rs-ffi`, `BUILD.gn`) | `1 / 15` checkpoints (`294K → ~50–85K` C++ bridge LOC target) | — | **In Progress** ([`docs/phase5.5-bridge-thinning.md`](docs/phase5.5-bridge-thinning.md)) |
 | **Phase 6** | Core runtime, SIMD opts & platform ports (`src/ports/`, `src/opts/`, remaining `src/core/` & `src/utils/`, `src/{android,capture,lazy,sfnt}/`) | `0 / 116` | `8.1%` | Pending |
 
 ## How It's Being Ported

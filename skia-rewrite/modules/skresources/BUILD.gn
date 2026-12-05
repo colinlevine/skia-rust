@@ -17,6 +17,7 @@ static_library("skresources") {
   configs += [
     "../../:skia_private",
     "../../:skia_library",
+    "//gn/skia:rust_bridge_debug_symbols",
   ]
   deps = [
     "../..:skia",
