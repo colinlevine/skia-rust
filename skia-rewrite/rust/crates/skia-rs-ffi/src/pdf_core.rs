@@ -1,29 +1,24 @@
-//! C++/Rust FFI bindings for `skia-rs-pdf-core` (`P5.8`: the 13 core/font/tag/
-//! metadata/deflate files in `src/pdf/`).
+//! C++/Rust FFI bindings for `skia-rs-pdf-core` (`P5.5.4`: thinned PDF core bridge
+//! with direct `third_party/zlib` + `third_party/harfbuzz` C ABI calls and
+//! Rust-owned PDF object serialization).
 
 use std::ffi::{c_char, c_void};
 use std::ptr;
 use std::slice;
 
 use skia_rs_pdf_core::{
-    cid_widths::{self, CidWidthEntry},
     clusterator,
-    deflate::DeflateBuffer,
+    deflate::{DeflateBuffer, OUTPUT_BUFFER_SIZE},
     font,
     metadata::{self, DateTime, MetadataFields},
-    resource_dict::{self, ResourceType},
-    tag::{
-        self, EmittedKid, EmittedOutlineEntry, EmittedStructElem, OutlineEmitter, OutlineMode,
-        StructTree, StructTreeEmitter,
-    },
-    to_unicode,
-    type1_font,
-    types,
-    utils::{self, BitmapKey, ContourBuffer, IRect, Point},
+    pdf_obj, resource_dict,
+    tag::{self, OutlineMode, StructTree},
+    to_unicode, type1_font, types,
+    utils::{self, BitmapKey, IRect},
 };
 
 // ============================================================================
-// Owned byte buffer helper
+// Owned byte buffer & raw slice helpers
 // ============================================================================
 
 #[repr(C)]
@@ -34,27 +29,13 @@ pub struct SkiaRsPdfBytes {
 }
 
 impl SkiaRsPdfBytes {
-    fn from_vec(mut v: Vec<u8>) -> Self {
-        let out = Self {
-            ptr: v.as_mut_ptr(),
-            len: v.len(),
-            cap: v.capacity(),
-        };
+    pub(crate) fn from_vec(mut v: Vec<u8>) -> Self {
+        let out = Self { ptr: v.as_mut_ptr(), len: v.len(), cap: v.capacity() };
         std::mem::forget(v);
         out
     }
-
-    fn from_string(s: String) -> Self {
-        Self::from_vec(s.into_bytes())
-    }
-
-    fn empty() -> Self {
-        Self {
-            ptr: ptr::null_mut(),
-            len: 0,
-            cap: 0,
-        }
-    }
+    fn from_string(s: String) -> Self { Self::from_vec(s.into_bytes()) }
+    pub(crate) fn empty() -> Self { Self { ptr: ptr::null_mut(), len: 0, cap: 0 } }
 }
 
 #[no_mangle]
@@ -65,17 +46,185 @@ pub unsafe extern "C" fn skia_rs_pdf_bytes_free(bytes: SkiaRsPdfBytes) {
 }
 
 #[inline]
-unsafe fn slice_from_raw<'a>(ptr: *const u8, len: usize) -> &'a [u8] {
-    if ptr.is_null() || len == 0 {
-        &[]
-    } else {
-        slice::from_raw_parts(ptr, len)
-    }
+unsafe fn raw_slice<'a, T>(ptr: *const T, len: usize) -> &'a [T] {
+    if ptr.is_null() || len == 0 { &[] } else { slice::from_raw_parts(ptr, len) }
 }
 
 #[inline]
 unsafe fn str_from_raw<'a>(ptr: *const u8, len: usize) -> &'a str {
-    std::str::from_utf8(slice_from_raw(ptr, len)).unwrap_or("")
+    std::str::from_utf8(raw_slice(ptr, len)).unwrap_or("")
+}
+
+// ============================================================================
+// Direct third_party/zlib C ABI (`Cr_z_*` Chromium-prefixed symbols)
+// ============================================================================
+
+#[cfg(feature = "zlib")]
+mod zlib_ffi {
+    use super::*;
+    pub use std::ffi::c_int;
+    use std::ffi::{c_uint, c_ulong};
+
+    pub const Z_NO_FLUSH: c_int = 0;
+    pub const Z_FINISH: c_int = 4;
+    pub const Z_OK: c_int = 0;
+    pub const Z_STREAM_END: c_int = 1;
+    pub const Z_DEFLATED: c_int = 8;
+    pub const Z_DEFAULT_STRATEGY: c_int = 0;
+    pub const ZLIB_VERSION: *const c_char = c"1.3.0.1-motley".as_ptr();
+
+    #[repr(C)]
+    pub struct ZStream {
+        pub next_in: *const u8,
+        pub avail_in: c_uint,
+        pub total_in: c_ulong,
+        pub next_out: *mut u8,
+        pub avail_out: c_uint,
+        pub total_out: c_ulong,
+        pub msg: *const c_char,
+        pub state: *mut c_void,
+        pub zalloc: Option<extern "C" fn(*mut c_void, c_uint, c_uint) -> *mut c_void>,
+        pub zfree: Option<extern "C" fn(*mut c_void, *mut c_void)>,
+        pub opaque: *mut c_void,
+        pub data_type: c_int,
+        pub adler: c_ulong,
+        pub reserved: c_ulong,
+    }
+
+    impl ZStream {
+        pub fn zeroed() -> Self {
+            Self {
+                next_in: ptr::null(), avail_in: 0, total_in: 0,
+                next_out: ptr::null_mut(), avail_out: 0, total_out: 0,
+                msg: ptr::null(), state: ptr::null_mut(),
+                zalloc: None, zfree: None, opaque: ptr::null_mut(),
+                data_type: 0, adler: 0, reserved: 0,
+            }
+        }
+    }
+
+    extern "C" {
+        pub fn Cr_z_deflateInit2_(
+            strm: *mut ZStream, level: c_int, method: c_int, window_bits: c_int,
+            mem_level: c_int, strategy: c_int, version: *const c_char, stream_size: c_int,
+        ) -> c_int;
+        pub fn Cr_z_deflate(strm: *mut ZStream, flush: c_int) -> c_int;
+        pub fn Cr_z_deflateEnd(strm: *mut ZStream) -> c_int;
+    }
+
+    pub unsafe fn init_deflate(strm: &mut ZStream, level: i32, window_bits: i32) -> bool {
+        let rc = Cr_z_deflateInit2_(
+            strm, level as c_int, Z_DEFLATED, window_bits as c_int, 8, Z_DEFAULT_STRATEGY,
+            ZLIB_VERSION, std::mem::size_of::<ZStream>() as c_int,
+        );
+        debug_assert_eq!(rc, Z_OK);
+        rc == Z_OK
+    }
+
+    pub unsafe fn do_deflate_chunk<F: FnMut(&[u8])>(
+        strm: &mut ZStream, flush: c_int, input: &[u8], mut on_out: F,
+    ) {
+        strm.next_in = input.as_ptr();
+        strm.avail_in = input.len() as c_uint;
+        let mut out_buf = [0u8; OUTPUT_BUFFER_SIZE];
+        loop {
+            strm.next_out = out_buf.as_mut_ptr();
+            strm.avail_out = out_buf.len() as c_uint;
+            let ret = Cr_z_deflate(strm, flush);
+            debug_assert!(strm.msg.is_null());
+            let produced = out_buf.len() - (strm.avail_out as usize);
+            if produced > 0 {
+                on_out(&out_buf[..produced]);
+            }
+            if (strm.avail_in == 0 && strm.avail_out != 0) || ret == Z_STREAM_END || ret < 0 {
+                debug_assert!(if flush == Z_FINISH { ret == Z_STREAM_END } else { ret == Z_OK });
+                break;
+            }
+        }
+    }
+}
+
+/// Compresses `data` using the exact 4096-byte `DeflateBuffer` chunking and
+/// `third_party/zlib` parameters matching `SkDeflateWStream` bit-for-bit.
+#[cfg(feature = "zlib")]
+pub(crate) fn zlib_deflate_bytes(data: &[u8], level: i32, gzip: bool) -> Vec<u8> {
+    let mut buf = DeflateBuffer::new(true, level, gzip);
+    let mut strm = zlib_ffi::ZStream::zeroed();
+    let mut out = Vec::new();
+    unsafe {
+        if zlib_ffi::init_deflate(&mut strm, level, buf.window_bits()) {
+            buf.write(data, |c| zlib_ffi::do_deflate_chunk(&mut strm, zlib_ffi::Z_NO_FLUSH, c, |o| out.extend_from_slice(o)));
+            buf.finalize(|c| zlib_ffi::do_deflate_chunk(&mut strm, zlib_ffi::Z_FINISH, c, |o| out.extend_from_slice(o)));
+            let _ = zlib_ffi::Cr_z_deflateEnd(&mut strm);
+        }
+    }
+    out
+}
+
+#[cfg(not(feature = "zlib"))]
+pub(crate) fn zlib_deflate_bytes(data: &[u8], _level: i32, _gzip: bool) -> Vec<u8> {
+    let _ = OUTPUT_BUFFER_SIZE;
+    data.to_vec()
+}
+
+// ============================================================================
+// Direct third_party/harfbuzz subset C ABI
+// ============================================================================
+
+#[cfg(feature = "harfbuzz")]
+mod hb_ffi {
+    use super::*;
+
+    pub const HB_MEMORY_MODE_READONLY: i32 = 1;
+    pub type HbDestroyFuncT = Option<extern "C" fn(*mut c_void)>;
+    pub type HbReferenceTableFuncT = unsafe extern "C" fn(*mut c_void, u32, *mut c_void) -> *mut c_void;
+    pub type HbGetTableTagsFuncT = unsafe extern "C" fn(*const c_void, u32, *mut u32, *mut u32, *mut c_void) -> u32;
+
+    extern "C" {
+        pub fn hb_version(major: *mut u32, minor: *mut u32, micro: *mut u32);
+        pub fn hb_blob_create(data: *const c_char, length: u32, mode: i32, user_data: *mut c_void, destroy: HbDestroyFuncT) -> *mut c_void;
+        pub fn hb_blob_make_immutable(blob: *mut c_void);
+        pub fn hb_blob_get_data(blob: *mut c_void, length: *mut u32) -> *const c_char;
+        pub fn hb_blob_destroy(blob: *mut c_void);
+        pub fn hb_face_count(blob: *mut c_void) -> u32;
+        pub fn hb_face_create(blob: *mut c_void, index: u32) -> *mut c_void;
+        pub fn hb_face_create_for_tables(func: HbReferenceTableFuncT, user_data: *mut c_void, destroy: HbDestroyFuncT) -> *mut c_void;
+        pub fn hb_face_set_index(face: *mut c_void, index: u32);
+        pub fn hb_face_set_get_table_tags_func(face: *mut c_void, func: HbGetTableTagsFuncT, user_data: *mut c_void, destroy: HbDestroyFuncT);
+        pub fn hb_face_get_glyph_count(face: *const c_void) -> u32;
+        pub fn hb_face_reference_blob(face: *mut c_void) -> *mut c_void;
+        pub fn hb_face_destroy(face: *mut c_void);
+        pub fn hb_subset_input_create_or_fail() -> *mut c_void;
+        pub fn hb_subset_input_destroy(input: *mut c_void);
+        pub fn hb_subset_input_glyph_set(input: *mut c_void) -> *mut c_void;
+        pub fn hb_subset_input_set_flags(input: *mut c_void, value: u32);
+        pub fn hb_subset_or_fail(source: *mut c_void, input: *const c_void) -> *mut c_void;
+        pub fn hb_set_add(set: *mut c_void, codepoint: u32);
+    }
+
+    pub unsafe fn subset_face_to_bytes(face: *mut c_void, gids: &[u16], retain_zero: bool) -> SkiaRsPdfBytes {
+        if face.is_null() || hb_face_get_glyph_count(face) == 0 { return SkiaRsPdfBytes::empty(); }
+        let input = hb_subset_input_create_or_fail();
+        if input.is_null() { return SkiaRsPdfBytes::empty(); }
+        let glyphs = hb_subset_input_glyph_set(input);
+        for &gid in gids { hb_set_add(glyphs, gid as u32); }
+        hb_subset_input_set_flags(input, font::harfbuzz_subset_flags(retain_zero));
+        let subset = hb_subset_or_fail(face, input);
+        hb_subset_input_destroy(input);
+        if subset.is_null() { return SkiaRsPdfBytes::empty(); }
+        let blob = hb_face_reference_blob(subset);
+        hb_face_destroy(subset);
+        if blob.is_null() { return SkiaRsPdfBytes::empty(); }
+        let mut len: u32 = 0;
+        let ptr = hb_blob_get_data(blob, &mut len);
+        let out = if !ptr.is_null() && len > 0 {
+            SkiaRsPdfBytes::from_vec(slice::from_raw_parts(ptr as *const u8, len as usize).to_vec())
+        } else {
+            SkiaRsPdfBytes::empty()
+        };
+        hb_blob_destroy(blob);
+        out
+    }
 }
 
 // ============================================================================
@@ -93,148 +242,122 @@ pub struct SkiaRsPdfClusterInfo {
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_pdf_clusterator_is_reversed(
-    clusters: *const u32,
-    count: u32,
-) -> bool {
-    if clusters.is_null() || count == 0 {
-        return false;
-    }
-    let sl = slice::from_raw_parts(clusters, count as usize);
-    clusterator::is_reversed(sl)
+pub unsafe extern "C" fn skia_rs_pdf_clusterator_is_reversed(clusters: *const u32, count: u32) -> bool {
+    !clusters.is_null() && count > 0 && clusterator::is_reversed(raw_slice(clusters, count as usize))
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_pdf_clusterator_next(
-    clusters: *const u32,
-    has_utf8_text: bool,
-    glyph_count: u32,
-    text_byte_length: u32,
-    current_glyph_index: *mut u32,
+    clusters: *const u32, has_utf8_text: bool, glyph_count: u32,
+    text_byte_length: u32, current_glyph_index: *mut u32,
 ) -> SkiaRsPdfClusterInfo {
-    if current_glyph_index.is_null() {
-        return SkiaRsPdfClusterInfo {
-            text_offset: 0,
-            text_byte_len: 0,
-            glyph_index: 0,
-            glyph_count: 0,
-            has_text: false,
-            valid: false,
-        };
-    }
-    let clusters_opt = if clusters.is_null() || glyph_count == 0 {
-        None
-    } else {
-        Some(slice::from_raw_parts(clusters, glyph_count as usize))
+    let invalid = SkiaRsPdfClusterInfo {
+        text_offset: 0, text_byte_len: 0, glyph_index: 0, glyph_count: 0, has_text: false, valid: false,
     };
-    let cur = &mut *current_glyph_index;
-    match clusterator::next_cluster(
-        clusters_opt,
-        has_utf8_text,
-        glyph_count,
-        text_byte_length,
-        cur,
-    ) {
-        Some(info) => SkiaRsPdfClusterInfo {
-            text_offset: info.text_offset,
-            text_byte_len: info.text_byte_len,
-            glyph_index: info.glyph_index,
-            glyph_count: info.glyph_count,
-            has_text: info.has_text,
-            valid: true,
+    if current_glyph_index.is_null() { return invalid; }
+    let c_opt = if clusters.is_null() || glyph_count == 0 { None } else { Some(raw_slice(clusters, glyph_count as usize)) };
+    match clusterator::next_cluster(c_opt, has_utf8_text, glyph_count, text_byte_length, &mut *current_glyph_index) {
+        Some(i) => SkiaRsPdfClusterInfo {
+            text_offset: i.text_offset, text_byte_len: i.text_byte_len,
+            glyph_index: i.glyph_index, glyph_count: i.glyph_count, has_text: i.has_text, valid: true,
         },
-        None => SkiaRsPdfClusterInfo {
-            text_offset: 0,
-            text_byte_len: 0,
-            glyph_index: 0,
-            glyph_count: 0,
-            has_text: false,
-            valid: false,
-        },
+        None => invalid,
     }
 }
 
 // ============================================================================
-// 2. SkDeflate
+// 2. SkDeflate (direct third_party/zlib)
 // ============================================================================
 
-pub struct SkiaRsPdfDeflateBuffer(DeflateBuffer);
+pub type SkiaRsPdfWriteCb = extern "C" fn(ctx: *mut c_void, data: *const u8, len: usize);
 
-pub type SkiaRsPdfDeflateChunkCb = extern "C" fn(ctx: *mut c_void, data: *const u8, len: usize);
-
-#[no_mangle]
-pub extern "C" fn skia_rs_pdf_deflate_new(
-    has_output: bool,
-    compression_level: i32,
-    gzip: bool,
-) -> *mut SkiaRsPdfDeflateBuffer {
-    Box::into_raw(Box::new(SkiaRsPdfDeflateBuffer(DeflateBuffer::new(
-        has_output,
-        compression_level,
-        gzip,
-    ))))
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn skia_rs_pdf_deflate_window_bits(
-    buf: *const SkiaRsPdfDeflateBuffer,
-) -> i32 {
-    if buf.is_null() {
-        return 0x0F;
-    }
-    (*buf).0.window_bits()
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn skia_rs_pdf_deflate_write(
-    buf: *mut SkiaRsPdfDeflateBuffer,
-    data: *const u8,
-    len: usize,
-    flush_cb: Option<SkiaRsPdfDeflateChunkCb>,
+pub struct SkiaRsPdfDeflateStream {
+    buf: DeflateBuffer,
+    #[cfg(feature = "zlib")] z_stream: zlib_ffi::ZStream,
+    #[cfg(feature = "zlib")] z_initialized: bool,
+    write_cb: Option<SkiaRsPdfWriteCb>,
     ctx: *mut c_void,
-) -> bool {
-    if buf.is_null() {
-        return false;
-    }
-    let slice = slice_from_raw(data, len);
-    (*buf).0.write(slice, |chunk| {
-        if let Some(cb) = flush_cb {
-            cb(ctx, chunk.as_ptr(), chunk.len());
+}
+
+impl Drop for SkiaRsPdfDeflateStream {
+    fn drop(&mut self) {
+        #[cfg(feature = "zlib")]
+        if self.z_initialized {
+            unsafe { let _ = zlib_ffi::Cr_z_deflateEnd(&mut self.z_stream); }
+            self.z_initialized = false;
         }
-    })
+    }
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_pdf_deflate_finalize(
-    buf: *mut SkiaRsPdfDeflateBuffer,
-    finish_cb: Option<SkiaRsPdfDeflateChunkCb>,
-    ctx: *mut c_void,
+pub unsafe extern "C" fn skia_rs_pdf_deflate_stream_new(
+    compression_level: i32, gzip: bool, write_cb: Option<SkiaRsPdfWriteCb>, ctx: *mut c_void,
+) -> *mut SkiaRsPdfDeflateStream {
+    let has_out = write_cb.is_some();
+    let buf = DeflateBuffer::new(has_out, compression_level, gzip);
+    #[cfg(feature = "zlib")] let window_bits = buf.window_bits();
+    #[cfg_attr(not(feature = "zlib"), allow(unused_mut))]
+    let mut boxed = Box::new(SkiaRsPdfDeflateStream {
+        buf,
+        #[cfg(feature = "zlib")] z_stream: zlib_ffi::ZStream::zeroed(),
+        #[cfg(feature = "zlib")] z_initialized: false,
+        write_cb, ctx,
+    });
+    // Initialize z_stream in-place on the heap so zlib's internal back-pointer
+    // (`state->strm`) never dangles after moving into Box.
+    #[cfg(feature = "zlib")]
+    if has_out {
+        boxed.z_initialized = zlib_ffi::init_deflate(&mut boxed.z_stream, compression_level, window_bits);
+    }
+    Box::into_raw(boxed)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn skia_rs_pdf_deflate_stream_write(
+    stream: *mut SkiaRsPdfDeflateStream, data: *const u8, len: usize,
 ) -> bool {
-    if buf.is_null() {
-        return false;
+    if stream.is_null() { return false; }
+    let s = &mut *stream;
+    let (cb, ctx, slice) = (s.write_cb, s.ctx, raw_slice(data, len));
+    #[cfg(feature = "zlib")]
+    {
+        let (z, zi) = (&mut s.z_stream, s.z_initialized);
+        s.buf.write(slice, |chunk| if zi { if let Some(f) = cb {
+            zlib_ffi::do_deflate_chunk(z, zlib_ffi::Z_NO_FLUSH, chunk, |o| f(ctx, o.as_ptr(), o.len()));
+        }})
     }
-    (*buf).0.finalize(|chunk| {
-        if let Some(cb) = finish_cb {
-            cb(ctx, chunk.as_ptr(), chunk.len());
+    #[cfg(not(feature = "zlib"))]
+    { s.buf.write(slice, |chunk| if let Some(f) = cb { f(ctx, chunk.as_ptr(), chunk.len()); }) }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn skia_rs_pdf_deflate_stream_finalize(stream: *mut SkiaRsPdfDeflateStream) {
+    if stream.is_null() { return; }
+    let s = &mut *stream;
+    let (cb, ctx) = (s.write_cb, s.ctx);
+    #[cfg(feature = "zlib")]
+    {
+        let (z, zi) = (&mut s.z_stream, s.z_initialized);
+        if s.buf.finalize(|chunk| if zi { if let Some(f) = cb {
+            zlib_ffi::do_deflate_chunk(z, zlib_ffi::Z_FINISH, chunk, |o| f(ctx, o.as_ptr(), o.len()));
+        }}) && s.z_initialized {
+            let _ = zlib_ffi::Cr_z_deflateEnd(&mut s.z_stream);
+            s.z_initialized = false;
         }
-    })
+    }
+    #[cfg(not(feature = "zlib"))]
+    { let _ = s.buf.finalize(|chunk| if let Some(f) = cb { f(ctx, chunk.as_ptr(), chunk.len()); }); }
+    s.write_cb = None;
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_pdf_deflate_bytes_written(
-    buf: *const SkiaRsPdfDeflateBuffer,
-) -> usize {
-    if buf.is_null() {
-        return 0;
-    }
-    (*buf).0.bytes_written()
+pub unsafe extern "C" fn skia_rs_pdf_deflate_stream_bytes_written(stream: *const SkiaRsPdfDeflateStream) -> usize {
+    if stream.is_null() { 0 } else { (*stream).buf.bytes_written() }
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_pdf_deflate_free(buf: *mut SkiaRsPdfDeflateBuffer) {
-    if !buf.is_null() {
-        drop(Box::from_raw(buf));
-    }
+pub unsafe extern "C" fn skia_rs_pdf_deflate_stream_free(stream: *mut SkiaRsPdfDeflateStream) {
+    if !stream.is_null() { drop(Box::from_raw(stream)); }
 }
 
 // ============================================================================
@@ -243,90 +366,33 @@ pub unsafe extern "C" fn skia_rs_pdf_deflate_free(buf: *mut SkiaRsPdfDeflateBuff
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub struct SkiaRsPdfIRect {
-    pub left: i32,
-    pub top: i32,
-    pub right: i32,
-    pub bottom: i32,
-}
-
-impl From<SkiaRsPdfIRect> for IRect {
-    fn from(r: SkiaRsPdfIRect) -> Self {
-        IRect {
-            left: r.left,
-            top: r.top,
-            right: r.right,
-            bottom: r.bottom,
-        }
-    }
-}
-
-impl From<IRect> for SkiaRsPdfIRect {
-    fn from(r: IRect) -> Self {
-        SkiaRsPdfIRect {
-            left: r.left,
-            top: r.top,
-            right: r.right,
-            bottom: r.bottom,
-        }
-    }
-}
+pub struct SkiaRsPdfIRect { pub left: i32, pub top: i32, pub right: i32, pub bottom: i32 }
+impl From<SkiaRsPdfIRect> for IRect { fn from(r: SkiaRsPdfIRect) -> Self { Self { left: r.left, top: r.top, right: r.right, bottom: r.bottom } } }
+impl From<IRect> for SkiaRsPdfIRect { fn from(r: IRect) -> Self { Self { left: r.left, top: r.top, right: r.right, bottom: r.bottom } } }
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub struct SkiaRsPdfBitmapKey {
-    pub subset: SkiaRsPdfIRect,
-    pub id: u32,
-}
+pub struct SkiaRsPdfBitmapKey { pub subset: SkiaRsPdfIRect, pub id: u32 }
 
 #[no_mangle]
 pub extern "C" fn skia_rs_pdf_bitmap_key_from_image(
-    has_image: bool,
-    has_bitmap: bool,
-    bounds: SkiaRsPdfIRect,
-    origin_x: i32,
-    origin_y: i32,
-    gen_id: u32,
-    unique_id: u32,
+    has_image: bool, has_bitmap: bool, bounds: SkiaRsPdfIRect,
+    origin_x: i32, origin_y: i32, gen_id: u32, unique_id: u32,
 ) -> SkiaRsPdfBitmapKey {
-    let k = utils::bitmap_key_from_image(
-        has_image,
-        has_bitmap,
-        bounds.into(),
-        origin_x,
-        origin_y,
-        gen_id,
-        unique_id,
-    );
-    SkiaRsPdfBitmapKey {
-        subset: k.subset.into(),
-        id: k.id,
-    }
+    let k = utils::bitmap_key_from_image(has_image, has_bitmap, bounds.into(), origin_x, origin_y, gen_id, unique_id);
+    SkiaRsPdfBitmapKey { subset: k.subset.into(), id: k.id }
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_pdf_subset_bitmap_key(
-    orig_key: SkiaRsPdfBitmapKey,
-    img_bounds: SkiaRsPdfIRect,
-    subset: SkiaRsPdfIRect,
-    out_intersected: *mut SkiaRsPdfIRect,
-    out_new_key: *mut SkiaRsPdfBitmapKey,
+    orig_key: SkiaRsPdfBitmapKey, img_bounds: SkiaRsPdfIRect, subset: SkiaRsPdfIRect,
+    out_intersected: *mut SkiaRsPdfIRect, out_new_key: *mut SkiaRsPdfBitmapKey,
 ) -> bool {
-    let orig = BitmapKey {
-        subset: orig_key.subset.into(),
-        id: orig_key.id,
-    };
+    let orig = BitmapKey { subset: orig_key.subset.into(), id: orig_key.id };
     match utils::subset_bitmap_key(orig, img_bounds.into(), subset.into()) {
         Some((inter, new_k)) => {
-            if !out_intersected.is_null() {
-                *out_intersected = inter.into();
-            }
-            if !out_new_key.is_null() {
-                *out_new_key = SkiaRsPdfBitmapKey {
-                    subset: new_k.subset.into(),
-                    id: new_k.id,
-                };
-            }
+            if !out_intersected.is_null() { *out_intersected = inter.into(); }
+            if !out_new_key.is_null() { *out_new_key = SkiaRsPdfBitmapKey { subset: new_k.subset.into(), id: new_k.id }; }
             true
         }
         None => false,
@@ -334,46 +400,36 @@ pub unsafe extern "C" fn skia_rs_pdf_subset_bitmap_key(
 }
 
 // ============================================================================
-// 4. SkPDFTypes
+// 4. SkPDFTypes & Stream Compression
 // ============================================================================
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_pdf_is_valid_name(name: *const u8, len: usize) -> bool {
-    types::is_valid_name(slice_from_raw(name, len))
+    types::is_valid_name(raw_slice(name, len))
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_pdf_write_name_escaped(
-    name: *const u8,
-    len: usize,
-) -> SkiaRsPdfBytes {
+pub unsafe extern "C" fn skia_rs_pdf_write_name_escaped(name: *const u8, len: usize) -> SkiaRsPdfBytes {
     let mut out = Vec::with_capacity(len + 1);
     out.push(b'/');
-    types::write_name_escaped(&mut out, slice_from_raw(name, len));
+    types::write_name_escaped(&mut out, raw_slice(name, len));
     SkiaRsPdfBytes::from_vec(out)
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_pdf_write_byte_string(
-    data: *const u8,
-    len: usize,
-) -> SkiaRsPdfBytes {
+pub unsafe extern "C" fn skia_rs_pdf_write_byte_string(data: *const u8, len: usize) -> SkiaRsPdfBytes {
     let mut out = Vec::with_capacity(len + 2);
-    types::write_byte_string(&mut out, slice_from_raw(data, len));
+    types::write_byte_string(&mut out, raw_slice(data, len));
     SkiaRsPdfBytes::from_vec(out)
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_pdf_write_text_string(
-    data: *const u8,
-    len: usize,
-    out_valid_utf8: *mut bool,
+    data: *const u8, len: usize, out_valid_utf8: *mut bool,
 ) -> SkiaRsPdfBytes {
     let mut out = Vec::with_capacity(len + 2);
-    let valid = types::write_text_string(&mut out, slice_from_raw(data, len));
-    if !out_valid_utf8.is_null() {
-        *out_valid_utf8 = valid;
-    }
+    let valid = types::write_text_string(&mut out, raw_slice(data, len));
+    if !out_valid_utf8.is_null() { *out_valid_utf8 = valid; }
     SkiaRsPdfBytes::from_vec(out)
 }
 
@@ -385,20 +441,26 @@ pub extern "C" fn skia_rs_pdf_write_indirect_ref(obj_num: i32) -> SkiaRsPdfBytes
 }
 
 #[no_mangle]
-pub extern "C" fn skia_rs_pdf_should_compress_stream(
-    compression_level: i32,
-    compress_enabled: bool,
-    raw_len: usize,
+pub unsafe extern "C" fn skia_rs_pdf_prepare_stream(
+    compression_level: i32, compress_enabled: bool,
+    dict_ptr: *const u8, dict_len: usize, data_ptr: *const u8, data_len: usize,
+    out_dict_bytes: *mut SkiaRsPdfBytes, out_compressed: *mut SkiaRsPdfBytes,
 ) -> bool {
-    types::should_compress_stream(compression_level, compress_enabled, raw_len)
-}
-
-#[no_mangle]
-pub extern "C" fn skia_rs_pdf_should_use_compressed(
-    raw_len: usize,
-    compressed_len: usize,
-) -> bool {
-    types::should_use_compressed(raw_len, compressed_len)
+    let (dict, data) = (raw_slice(dict_ptr, dict_len), raw_slice(data_ptr, data_len));
+    let mut used = false;
+    let mut comp = Vec::new();
+    let final_len = if types::should_compress_stream(compression_level, compress_enabled, data_len) {
+        let deflated = zlib_deflate_bytes(data, compression_level, false);
+        if types::should_use_compressed(data_len, deflated.len()) {
+            let n = deflated.len(); comp = deflated; used = true; n
+        } else { data_len }
+    } else { data_len };
+    let final_dict = pdf_obj::append_stream_dict_entries(dict, used, final_len);
+    if !out_dict_bytes.is_null() { *out_dict_bytes = SkiaRsPdfBytes::from_vec(final_dict); }
+    if !out_compressed.is_null() {
+        *out_compressed = if used { SkiaRsPdfBytes::from_vec(comp) } else { SkiaRsPdfBytes::empty() };
+    }
+    used
 }
 
 // ============================================================================
@@ -406,80 +468,23 @@ pub extern "C" fn skia_rs_pdf_should_use_compressed(
 // ============================================================================
 
 #[no_mangle]
-pub extern "C" fn skia_rs_pdf_blend_mode_name(mode: i32) -> *const c_char {
-    let s: Option<&'static [u8]> = match utils::blend_mode_name(mode) {
-        Some("Normal") => Some(b"Normal\0"),
-        Some("Screen") => Some(b"Screen\0"),
-        Some("Overlay") => Some(b"Overlay\0"),
-        Some("Darken") => Some(b"Darken\0"),
-        Some("Lighten") => Some(b"Lighten\0"),
-        Some("ColorDodge") => Some(b"ColorDodge\0"),
-        Some("ColorBurn") => Some(b"ColorBurn\0"),
-        Some("HardLight") => Some(b"HardLight\0"),
-        Some("SoftLight") => Some(b"SoftLight\0"),
-        Some("Difference") => Some(b"Difference\0"),
-        Some("Exclusion") => Some(b"Exclusion\0"),
-        Some("Multiply") => Some(b"Multiply\0"),
-        Some("Hue") => Some(b"Hue\0"),
-        Some("Saturation") => Some(b"Saturation\0"),
-        Some("Color") => Some(b"Color\0"),
-        Some("Luminosity") => Some(b"Luminosity\0"),
-        _ => None,
-    };
-    match s {
-        Some(bytes) => bytes.as_ptr() as *const c_char,
-        None => ptr::null(),
-    }
-}
-
-#[no_mangle]
 pub unsafe extern "C" fn skia_rs_pdf_color_to_decimal(value: u8, out_buf: *mut u8) -> usize {
     let (buf, len) = utils::color_to_decimal(value);
-    if !out_buf.is_null() {
-        ptr::copy_nonoverlapping(buf.as_ptr(), out_buf, len + 1);
-    }
+    if !out_buf.is_null() { ptr::copy_nonoverlapping(buf.as_ptr(), out_buf, len + 1); }
     len
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_pdf_color_to_decimal_f(value: f32, out_buf: *mut u8) -> usize {
     let (buf, len) = utils::color_to_decimal_f(value);
-    if !out_buf.is_null() {
-        ptr::copy_nonoverlapping(buf.as_ptr(), out_buf, len + 1);
-    }
+    if !out_buf.is_null() { ptr::copy_nonoverlapping(buf.as_ptr(), out_buf, len + 1); }
     len
 }
 
 #[no_mangle]
-pub extern "C" fn skia_rs_pdf_move_to(x: f32, y: f32) -> SkiaRsPdfBytes {
-    let mut out = Vec::with_capacity(32);
-    utils::move_to(x, y, &mut out);
-    SkiaRsPdfBytes::from_vec(out)
-}
-
-#[no_mangle]
-pub extern "C" fn skia_rs_pdf_append_line(x: f32, y: f32) -> SkiaRsPdfBytes {
-    let mut out = Vec::with_capacity(32);
-    utils::append_line(x, y, &mut out);
-    SkiaRsPdfBytes::from_vec(out)
-}
-
-#[no_mangle]
-pub extern "C" fn skia_rs_pdf_append_rectangle(
-    left: f32,
-    top: f32,
-    right: f32,
-    bottom: f32,
-) -> SkiaRsPdfBytes {
+pub extern "C" fn skia_rs_pdf_append_rectangle(l: f32, t: f32, r: f32, b: f32) -> SkiaRsPdfBytes {
     let mut out = Vec::with_capacity(64);
-    utils::append_rectangle(left, top, right, bottom, &mut out);
-    SkiaRsPdfBytes::from_vec(out)
-}
-
-#[no_mangle]
-pub extern "C" fn skia_rs_pdf_close_path() -> SkiaRsPdfBytes {
-    let mut out = Vec::with_capacity(2);
-    utils::close_path(&mut out);
+    utils::append_rectangle(l, t, r, b, &mut out);
     SkiaRsPdfBytes::from_vec(out)
 }
 
@@ -498,327 +503,108 @@ pub extern "C" fn skia_rs_pdf_apply_graphic_state(object_index: i32) -> SkiaRsPd
 }
 
 #[no_mangle]
-pub extern "C" fn skia_rs_pdf_apply_pattern(object_index: i32) -> SkiaRsPdfBytes {
-    let mut out = Vec::with_capacity(48);
-    utils::apply_pattern(object_index, &mut out);
-    SkiaRsPdfBytes::from_vec(out)
-}
-
-#[no_mangle]
 pub unsafe extern "C" fn skia_rs_pdf_append_transform(affine: *const f32) -> SkiaRsPdfBytes {
-    if affine.is_null() {
-        return SkiaRsPdfBytes::empty();
-    }
+    if affine.is_null() { return SkiaRsPdfBytes::empty(); }
     let s = slice::from_raw_parts(affine, 6);
     let mut out = Vec::with_capacity(64);
     utils::append_transform([s[0], s[1], s[2], s[3], s[4], s[5]], &mut out);
     SkiaRsPdfBytes::from_vec(out)
 }
 
-pub struct SkiaRsPdfContourBuffer(ContourBuffer);
-
 #[no_mangle]
-pub extern "C" fn skia_rs_pdf_contour_new(
-    preserve_empty_verbs: bool,
-    discard_empty_area: bool,
-) -> *mut SkiaRsPdfContourBuffer {
-    Box::into_raw(Box::new(SkiaRsPdfContourBuffer(ContourBuffer::new(
-        preserve_empty_verbs,
-        discard_empty_area,
-    ))))
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn skia_rs_pdf_contour_move(
-    cb: *mut SkiaRsPdfContourBuffer,
-    x0: f32,
-    y0: f32,
-) {
-    if !cb.is_null() {
-        (*cb).0.append_move(Point { x: x0, y: y0 });
-    }
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn skia_rs_pdf_contour_line(
-    cb: *mut SkiaRsPdfContourBuffer,
-    x0: f32,
-    y0: f32,
-    x1: f32,
-    y1: f32,
-) {
-    if !cb.is_null() {
-        (*cb)
-            .0
-            .append_line(Point { x: x0, y: y0 }, Point { x: x1, y: y1 });
-    }
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn skia_rs_pdf_contour_quad(
-    cb: *mut SkiaRsPdfContourBuffer,
-    x0: f32,
-    y0: f32,
-    x1: f32,
-    y1: f32,
-    x2: f32,
-    y2: f32,
-) {
-    if !cb.is_null() {
-        (*cb).0.append_quad(
-            Point { x: x0, y: y0 },
-            Point { x: x1, y: y1 },
-            Point { x: x2, y: y2 },
-        );
-    }
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn skia_rs_pdf_contour_conic_quad(
-    cb: *mut SkiaRsPdfContourBuffer,
-    x0: f32,
-    y0: f32,
-    x1: f32,
-    y1: f32,
-    x2: f32,
-    y2: f32,
-) {
-    if !cb.is_null() {
-        (*cb).0.append_conic_quad(
-            Point { x: x0, y: y0 },
-            Point { x: x1, y: y1 },
-            Point { x: x2, y: y2 },
-        );
-    }
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn skia_rs_pdf_contour_cubic(
-    cb: *mut SkiaRsPdfContourBuffer,
-    x0: f32,
-    y0: f32,
-    x1: f32,
-    y1: f32,
-    x2: f32,
-    y2: f32,
-    x3: f32,
-    y3: f32,
-) {
-    if !cb.is_null() {
-        (*cb).0.append_cubic(
-            Point { x: x0, y: y0 },
-            Point { x: x1, y: y1 },
-            Point { x: x2, y: y2 },
-            Point { x: x3, y: y3 },
-        );
-    }
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn skia_rs_pdf_contour_close(cb: *mut SkiaRsPdfContourBuffer) {
-    if !cb.is_null() {
-        (*cb).0.append_close();
-    }
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn skia_rs_pdf_contour_finish(
-    cb: *mut SkiaRsPdfContourBuffer,
-    out_wrote_content: *mut bool,
+pub unsafe extern "C" fn skia_rs_pdf_emit_path_verbs(
+    verbs: *const u8, verb_count: usize, pts: *const f32, pt_count: usize,
+    preserve_empty_verbs: bool, discard_empty_area: bool, out_wrote_content: *mut bool,
 ) -> SkiaRsPdfBytes {
-    if cb.is_null() {
-        if !out_wrote_content.is_null() {
-            *out_wrote_content = false;
-        }
-        return SkiaRsPdfBytes::empty();
-    }
-    let boxed = Box::from_raw(cb);
-    let (bytes, wrote) = boxed.0.finish();
-    if !out_wrote_content.is_null() {
-        *out_wrote_content = wrote;
-    }
+    let (bytes, wrote) = utils::emit_path_verbs(
+        raw_slice(verbs, verb_count), raw_slice(pts, pt_count),
+        preserve_empty_verbs, discard_empty_area,
+    );
+    if !out_wrote_content.is_null() { *out_wrote_content = wrote; }
     SkiaRsPdfBytes::from_vec(bytes)
 }
 
 // ============================================================================
-// 6. SkPDFMetadata
+// 6. SkPDFMetadata & 7. SkPDFResourceDict
 // ============================================================================
 
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct SkiaRsPdfDateTime {
-    pub time_zone_minutes: i16,
-    pub year: u16,
-    pub month: u8,
-    pub day_of_week: u8,
-    pub day: u8,
-    pub hour: u8,
-    pub minute: u8,
-    pub second: u8,
+    pub time_zone_minutes: i16, pub year: u16, pub month: u8, pub day_of_week: u8,
+    pub day: u8, pub hour: u8, pub minute: u8, pub second: u8,
 }
 
 impl From<SkiaRsPdfDateTime> for DateTime {
     fn from(dt: SkiaRsPdfDateTime) -> Self {
-        DateTime {
-            time_zone_minutes: dt.time_zone_minutes,
-            year: dt.year,
-            month: dt.month,
-            day_of_week: dt.day_of_week,
-            day: dt.day,
-            hour: dt.hour,
-            minute: dt.minute,
-            second: dt.second,
+        Self {
+            time_zone_minutes: dt.time_zone_minutes, year: dt.year, month: dt.month,
+            day_of_week: dt.day_of_week, day: dt.day, hour: dt.hour, minute: dt.minute, second: dt.second,
         }
     }
 }
 
 #[repr(C)]
 pub struct SkiaRsPdfMetadataFields {
-    pub title_ptr: *const u8,
-    pub title_len: usize,
-    pub author_ptr: *const u8,
-    pub author_len: usize,
-    pub subject_ptr: *const u8,
-    pub subject_len: usize,
-    pub keywords_ptr: *const u8,
-    pub keywords_len: usize,
-    pub creator_ptr: *const u8,
-    pub creator_len: usize,
-    pub producer_ptr: *const u8,
-    pub producer_len: usize,
-    pub creation: SkiaRsPdfDateTime,
-    pub modified: SkiaRsPdfDateTime,
+    pub title_ptr: *const u8, pub title_len: usize,
+    pub author_ptr: *const u8, pub author_len: usize,
+    pub subject_ptr: *const u8, pub subject_len: usize,
+    pub keywords_ptr: *const u8, pub keywords_len: usize,
+    pub creator_ptr: *const u8, pub creator_len: usize,
+    pub producer_ptr: *const u8, pub producer_len: usize,
+    pub creation: SkiaRsPdfDateTime, pub modified: SkiaRsPdfDateTime,
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn skia_rs_pdf_date_is_zero(dt: *const SkiaRsPdfDateTime) -> bool {
-    if dt.is_null() {
-        return true;
+unsafe fn to_metadata_fields<'a>(m: &'a SkiaRsPdfMetadataFields) -> MetadataFields<'a> {
+    MetadataFields {
+        title: str_from_raw(m.title_ptr, m.title_len), author: str_from_raw(m.author_ptr, m.author_len),
+        subject: str_from_raw(m.subject_ptr, m.subject_len), keywords: str_from_raw(m.keywords_ptr, m.keywords_len),
+        creator: str_from_raw(m.creator_ptr, m.creator_len), producer: str_from_raw(m.producer_ptr, m.producer_len),
+        creation: DateTime::from(m.creation), modified: DateTime::from(m.modified),
     }
-    DateTime::from(*dt).is_zero()
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_pdf_format_date(dt: *const SkiaRsPdfDateTime) -> SkiaRsPdfBytes {
-    if dt.is_null() {
-        return SkiaRsPdfBytes::empty();
-    }
-    SkiaRsPdfBytes::from_string(DateTime::from(*dt).to_pdf_date())
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn skia_rs_pdf_escape_xml(
-    input_ptr: *const u8,
-    input_len: usize,
-    before_ptr: *const u8,
-    before_len: usize,
-    after_ptr: *const u8,
-    after_len: usize,
-) -> SkiaRsPdfBytes {
-    let input = str_from_raw(input_ptr, input_len);
-    let before = if before_ptr.is_null() {
-        None
-    } else {
-        Some(str_from_raw(before_ptr, before_len))
-    };
-    let after = if after_ptr.is_null() {
-        None
-    } else {
-        Some(str_from_raw(after_ptr, after_len))
-    };
-    SkiaRsPdfBytes::from_string(metadata::escape_xml(input, before, after))
+pub unsafe extern "C" fn skia_rs_pdf_make_doc_info_dict(meta: *const SkiaRsPdfMetadataFields) -> SkiaRsPdfBytes {
+    if meta.is_null() { return SkiaRsPdfBytes::from_vec(b"<<>>".to_vec()); }
+    SkiaRsPdfBytes::from_vec(metadata::make_document_information_dict_bytes(&to_metadata_fields(&*meta)))
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_pdf_create_uuid(
-    meta: *const SkiaRsPdfMetadataFields,
-    msec: f64,
-    now: *const SkiaRsPdfDateTime,
-    out_uuid: *mut u8,
+    meta: *const SkiaRsPdfMetadataFields, msec: f64, now: *const SkiaRsPdfDateTime, out_uuid: *mut u8,
 ) {
-    if meta.is_null() || now.is_null() || out_uuid.is_null() {
-        return;
-    }
-    let m = &*meta;
-    let fields = MetadataFields {
-        title: str_from_raw(m.title_ptr, m.title_len),
-        author: str_from_raw(m.author_ptr, m.author_len),
-        subject: str_from_raw(m.subject_ptr, m.subject_len),
-        keywords: str_from_raw(m.keywords_ptr, m.keywords_len),
-        creator: str_from_raw(m.creator_ptr, m.creator_len),
-        producer: str_from_raw(m.producer_ptr, m.producer_len),
-        creation: DateTime::from(m.creation),
-        modified: DateTime::from(m.modified),
-    };
-    let uuid = metadata::create_uuid(&fields, msec, DateTime::from(*now));
+    if meta.is_null() || now.is_null() || out_uuid.is_null() { return; }
+    let uuid = metadata::create_uuid(&to_metadata_fields(&*meta), msec, DateTime::from(*now));
     ptr::copy_nonoverlapping(uuid.as_ptr(), out_uuid, 16);
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_pdf_make_xmp_xml(
-    meta: *const SkiaRsPdfMetadataFields,
-    doc_uuid: *const u8,
-    instance_uuid: *const u8,
+    meta: *const SkiaRsPdfMetadataFields, doc_uuid: *const u8, instance_uuid: *const u8,
 ) -> SkiaRsPdfBytes {
-    if meta.is_null() || doc_uuid.is_null() || instance_uuid.is_null() {
-        return SkiaRsPdfBytes::empty();
-    }
-    let m = &*meta;
-    let fields = MetadataFields {
-        title: str_from_raw(m.title_ptr, m.title_len),
-        author: str_from_raw(m.author_ptr, m.author_len),
-        subject: str_from_raw(m.subject_ptr, m.subject_len),
-        keywords: str_from_raw(m.keywords_ptr, m.keywords_len),
-        creator: str_from_raw(m.creator_ptr, m.creator_len),
-        producer: str_from_raw(m.producer_ptr, m.producer_len),
-        creation: DateTime::from(m.creation),
-        modified: DateTime::from(m.modified),
-    };
-    let mut doc_arr = [0u8; 16];
-    let mut inst_arr = [0u8; 16];
-    ptr::copy_nonoverlapping(doc_uuid, doc_arr.as_mut_ptr(), 16);
-    ptr::copy_nonoverlapping(instance_uuid, inst_arr.as_mut_ptr(), 16);
-    SkiaRsPdfBytes::from_string(metadata::make_xmp_xml(&fields, &doc_arr, &inst_arr))
-}
-
-// ============================================================================
-// 7. SkPDFResourceDict
-// ============================================================================
-
-#[no_mangle]
-pub extern "C" fn skia_rs_pdf_write_resource_name(res_type: u32, key: i32) -> SkiaRsPdfBytes {
-    let Some(ty) = ResourceType::from_u32(res_type) else {
-        return SkiaRsPdfBytes::empty();
-    };
-    let mut out = Vec::with_capacity(16);
-    resource_dict::write_resource_name(&mut out, ty, key);
-    SkiaRsPdfBytes::from_vec(out)
+    if meta.is_null() || doc_uuid.is_null() || instance_uuid.is_null() { return SkiaRsPdfBytes::empty(); }
+    let (mut d, mut i) = ([0u8; 16], [0u8; 16]);
+    ptr::copy_nonoverlapping(doc_uuid, d.as_mut_ptr(), 16);
+    ptr::copy_nonoverlapping(instance_uuid, i.as_mut_ptr(), 16);
+    SkiaRsPdfBytes::from_string(metadata::make_xmp_xml(&to_metadata_fields(&*meta), &d, &i))
 }
 
 #[no_mangle]
-pub extern "C" fn skia_rs_pdf_format_resource_name(res_type: u32, key: i32) -> SkiaRsPdfBytes {
-    let Some(ty) = ResourceType::from_u32(res_type) else {
-        return SkiaRsPdfBytes::empty();
-    };
-    SkiaRsPdfBytes::from_string(resource_dict::format_resource_name(ty, key))
-}
-
-#[no_mangle]
-pub extern "C" fn skia_rs_pdf_resource_type_dict_key(res_type: u32) -> *const c_char {
-    match ResourceType::from_u32(res_type) {
-        Some(ResourceType::ExtGState) => b"ExtGState\0".as_ptr() as *const c_char,
-        Some(ResourceType::Pattern) => b"Pattern\0".as_ptr() as *const c_char,
-        Some(ResourceType::XObject) => b"XObject\0".as_ptr() as *const c_char,
-        Some(ResourceType::Font) => b"Font\0".as_ptr() as *const c_char,
-        None => ptr::null(),
-    }
+pub unsafe extern "C" fn skia_rs_pdf_make_resource_dict(
+    gs: *const i32, gs_len: usize, sh: *const i32, sh_len: usize,
+    xo: *const i32, xo_len: usize, fn_: *const i32, fn_len: usize,
+) -> SkiaRsPdfBytes {
+    SkiaRsPdfBytes::from_vec(resource_dict::make_resource_dict_bytes(
+        raw_slice(gs, gs_len), raw_slice(sh, sh_len), raw_slice(xo, xo_len), raw_slice(fn_, fn_len),
+    ))
 }
 
 // ============================================================================
-// 8. SkPDFTag
+// 8. SkPDFTag (Rust-owned StructTree)
 // ============================================================================
 
-pub struct SkiaRsPdfStructTree(StructTree);
+pub struct SkiaRsPdfStructTree(pub(crate) StructTree);
 
 #[no_mangle]
 pub extern "C" fn skia_rs_pdf_tag_string_from_elem_id(elem_id: i32) -> SkiaRsPdfBytes {
@@ -827,82 +613,46 @@ pub extern "C" fn skia_rs_pdf_tag_string_from_elem_id(elem_id: i32) -> SkiaRsPdf
 
 #[no_mangle]
 pub extern "C" fn skia_rs_pdf_tag_tree_new(outline_mode: i32) -> *mut SkiaRsPdfStructTree {
-    Box::into_raw(Box::new(SkiaRsPdfStructTree(StructTree::new(
-        OutlineMode::from_i32(outline_mode),
-    ))))
+    Box::into_raw(Box::new(SkiaRsPdfStructTree(StructTree::new(OutlineMode::from_i32(outline_mode)))))
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_pdf_tag_tree_free(tree: *mut SkiaRsPdfStructTree) {
-    if !tree.is_null() {
-        drop(Box::from_raw(tree));
-    }
+    if !tree.is_null() { drop(Box::from_raw(tree)); }
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_pdf_tag_tree_add_elem(
-    tree: *mut SkiaRsPdfStructTree,
-    has_parent: bool,
-    parent_idx: usize,
-    elem_id: i32,
-    type_ptr: *const u8,
-    type_len: usize,
-    alt_ptr: *const u8,
-    alt_len: usize,
-    lang_ptr: *const u8,
-    lang_len: usize,
-    attr_ids_ptr: *const i32,
-    attr_ids_len: usize,
-    parent_want_title: bool,
-    out_want_title: *mut bool,
+    tree: *mut SkiaRsPdfStructTree, has_parent: bool, parent_idx: usize, elem_id: i32,
+    type_ptr: *const u8, type_len: usize, alt_ptr: *const u8, alt_len: usize,
+    lang_ptr: *const u8, lang_len: usize, attr_ids_ptr: *const i32, attr_ids_len: usize,
+    attrs_raw_ptr: *const u8, attrs_raw_len: usize, parent_want_title: bool, out_want_title: *mut bool,
 ) -> usize {
-    if tree.is_null() {
-        return 0;
-    }
-    let type_str = str_from_raw(type_ptr, type_len);
-    let alt = slice_from_raw(alt_ptr, alt_len);
-    let lang = slice_from_raw(lang_ptr, lang_len);
-    let attr_ids = if attr_ids_ptr.is_null() || attr_ids_len == 0 {
-        &[]
+    if tree.is_null() { return 0; }
+    let attrs_raw = if attrs_raw_ptr.is_null() || attrs_raw_len == 0 {
+        None
     } else {
-        slice::from_raw_parts(attr_ids_ptr, attr_ids_len)
+        Some(raw_slice(attrs_raw_ptr, attrs_raw_len).to_vec())
     };
-    let (idx, wt) = (*tree).0.add_elem(
-        if has_parent { Some(parent_idx) } else { None },
-        elem_id,
-        type_str,
-        alt,
-        lang,
-        attr_ids,
-        parent_want_title,
+    let (idx, wt) = (*tree).0.add_elem_with_attrs(
+        has_parent.then_some(parent_idx), elem_id, str_from_raw(type_ptr, type_len),
+        raw_slice(alt_ptr, alt_len), raw_slice(lang_ptr, lang_len),
+        raw_slice(attr_ids_ptr, attr_ids_len), attrs_raw, parent_want_title,
     );
-    if !out_want_title.is_null() {
-        *out_want_title = wt;
-    }
+    if !out_want_title.is_null() { *out_want_title = wt; }
     idx
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_pdf_tag_tree_create_mark(
-    tree: *mut SkiaRsPdfStructTree,
-    elem_id: i32,
-    page_index: u32,
-    struct_parents_key: *mut i32,
-    out_elem_idx: *mut usize,
-    out_mark_idx: *mut usize,
+    tree: *mut SkiaRsPdfStructTree, elem_id: i32, page_index: u32,
+    struct_parents_key: *mut i32, out_elem_idx: *mut usize, out_mark_idx: *mut usize,
 ) -> bool {
-    if tree.is_null() || struct_parents_key.is_null() {
-        return false;
-    }
-    let key = &mut *struct_parents_key;
-    match (*tree).0.create_mark_for_elem_id(elem_id, page_index, key) {
-        Some((eidx, midx)) => {
-            if !out_elem_idx.is_null() {
-                *out_elem_idx = eidx;
-            }
-            if !out_mark_idx.is_null() {
-                *out_mark_idx = midx;
-            }
+    if tree.is_null() || struct_parents_key.is_null() { return false; }
+    match (*tree).0.create_mark_for_elem_id(elem_id, page_index, &mut *struct_parents_key) {
+        Some((e, m)) => {
+            if !out_elem_idx.is_null() { *out_elem_idx = e; }
+            if !out_mark_idx.is_null() { *out_mark_idx = m; }
             true
         }
         None => false,
@@ -910,893 +660,308 @@ pub unsafe extern "C" fn skia_rs_pdf_tag_tree_create_mark(
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_pdf_tag_tree_mark_mcid(
-    tree: *const SkiaRsPdfStructTree,
-    elem_idx: usize,
-    mark_idx: usize,
-) -> i32 {
-    if tree.is_null() {
-        return -1;
-    }
-    (*tree).0.mark_mcid(elem_idx, mark_idx)
+pub unsafe extern "C" fn skia_rs_pdf_tag_tree_mark_mcid(t: *const SkiaRsPdfStructTree, e: usize, m: usize) -> i32 {
+    if t.is_null() { -1 } else { (*t).0.mark_mcid(e, m) }
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_pdf_tag_tree_mark_elem_id(
-    tree: *const SkiaRsPdfStructTree,
-    elem_idx: usize,
-) -> i32 {
-    if tree.is_null() {
-        return 0;
-    }
-    (*tree).0.mark_elem_id(elem_idx)
+pub unsafe extern "C" fn skia_rs_pdf_tag_tree_mark_elem_id(t: *const SkiaRsPdfStructTree, e: usize) -> i32 {
+    if t.is_null() { 0 } else { (*t).0.mark_elem_id(e) }
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_pdf_tag_tree_mark_struct_type(
-    tree: *const SkiaRsPdfStructTree,
-    elem_idx: usize,
-) -> SkiaRsPdfBytes {
-    if tree.is_null() {
-        return SkiaRsPdfBytes::empty();
-    }
-    SkiaRsPdfBytes::from_vec((*tree).0.mark_struct_type(elem_idx).as_bytes().to_vec())
+pub unsafe extern "C" fn skia_rs_pdf_tag_tree_mark_struct_type(t: *const SkiaRsPdfStructTree, e: usize) -> SkiaRsPdfBytes {
+    if t.is_null() { SkiaRsPdfBytes::empty() } else { SkiaRsPdfBytes::from_vec((*t).0.mark_struct_type(e).as_bytes().to_vec()) }
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_pdf_tag_tree_mark_accumulate(
-    tree: *mut SkiaRsPdfStructTree,
-    elem_idx: usize,
-    mark_idx: usize,
-    x: f32,
-    y: f32,
-) {
-    if !tree.is_null() {
-        (*tree).0.mark_accumulate(elem_idx, mark_idx, x, y);
-    }
+pub unsafe extern "C" fn skia_rs_pdf_tag_tree_mark_accumulate(t: *mut SkiaRsPdfStructTree, e: usize, m: usize, x: f32, y: f32) {
+    if !t.is_null() { (*t).0.mark_accumulate(e, m, x, y); }
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_pdf_tag_tree_set_content_stream_ref(
-    tree: *mut SkiaRsPdfStructTree,
-    key: i32,
-    ref_num: i32,
-) {
-    if !tree.is_null() {
-        (*tree).0.set_content_stream_ref(key, ref_num);
-    }
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn skia_rs_pdf_tag_tree_get_content_stream_ref(
-    tree: *const SkiaRsPdfStructTree,
-    key: i32,
-) -> i32 {
-    if tree.is_null() {
-        return -1;
-    }
-    (*tree).0.get_content_stream_ref(key)
+pub unsafe extern "C" fn skia_rs_pdf_tag_tree_set_content_stream_ref(t: *mut SkiaRsPdfStructTree, k: i32, r: i32) {
+    if !t.is_null() { (*t).0.set_content_stream_ref(k, r); }
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_pdf_tag_tree_create_struct_parent_key(
-    tree: *mut SkiaRsPdfStructTree,
-    elem_id: i32,
-    page_index: u32,
-    content_item_ref: i32,
+    t: *mut SkiaRsPdfStructTree, elem_id: i32, page_index: u32, content_item_ref: i32,
 ) -> i32 {
-    if tree.is_null() {
-        return -1;
-    }
-    (*tree)
-        .0
-        .create_struct_parent_key_for_elem_id(elem_id, page_index, content_item_ref)
+    if t.is_null() { -1 } else { (*t).0.create_struct_parent_key_for_elem_id(elem_id, page_index, content_item_ref) }
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_pdf_tag_tree_get_content_item_ref(
-    tree: *const SkiaRsPdfStructTree,
-    key: i32,
-) -> i32 {
-    if tree.is_null() {
-        return -1;
-    }
-    (*tree).0.get_content_item_ref(key)
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn skia_rs_pdf_tag_tree_add_title(
-    tree: *mut SkiaRsPdfStructTree,
-    elem_id: i32,
-    title_ptr: *const u8,
-    title_len: usize,
-) {
-    if !tree.is_null() {
-        (*tree)
-            .0
-            .add_struct_elem_title(elem_id, slice_from_raw(title_ptr, title_len));
-    }
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn skia_rs_pdf_tag_tree_root_language(
-    tree: *const SkiaRsPdfStructTree,
-) -> SkiaRsPdfBytes {
-    if tree.is_null() {
-        return SkiaRsPdfBytes::empty();
-    }
-    SkiaRsPdfBytes::from_vec((*tree).0.root_language().to_vec())
-}
-
-/// FFI representation of `EmittedKid`.
-/// `kind`: 0 = ChildRef, 1 = Mcid, 2 = Mcr, 3 = Objr.
-#[repr(C)]
-pub struct SkiaRsPdfTagKid {
-    pub kind: u8,
-    pub has_page_index: bool,
-    pub has_stm_ref: bool,
-    pub val_a: i32,
-    pub val_b: i32,
-    pub page_index: u32,
-}
-
-#[repr(C)]
-pub struct SkiaRsPdfTagEmitElem {
-    pub elem_idx: usize,
-    pub self_ref: i32,
-    pub parent_ref: i32,
-    pub struct_type_ptr: *const u8,
-    pub struct_type_len: usize,
-    pub alt_ptr: *const u8,
-    pub alt_len: usize,
-    pub lang_ptr: *const u8,
-    pub lang_len: usize,
-    pub has_pg_page: bool,
-    pub pg_page_index: u32,
-    pub kids_ptr: *const SkiaRsPdfTagKid,
-    pub kids_len: usize,
-    pub id_ptr: *const u8,
-    pub id_len: usize,
-}
-
-#[repr(C)]
-pub struct SkiaRsPdfParentTreePair {
-    pub key: i32,
-    pub ref_num: i32,
-}
-
-#[repr(C)]
-pub struct SkiaRsPdfIdTreePair {
-    pub id_ptr: *const u8,
-    pub id_len: usize,
-    pub ref_num: i32,
-}
-
-#[repr(C)]
-pub struct SkiaRsPdfTagEmitCallbacks {
-    pub reserve_ref: extern "C" fn(ctx: *mut c_void) -> i32,
-    pub emit_struct_elem:
-        extern "C" fn(ctx: *mut c_void, elem: *const SkiaRsPdfTagEmitElem) -> i32,
-    pub emit_mcid_array: extern "C" fn(ctx: *mut c_void, refs: *const i32, len: usize) -> i32,
-    pub emit_parent_tree:
-        extern "C" fn(ctx: *mut c_void, pairs: *const SkiaRsPdfParentTreePair, len: usize) -> i32,
-    pub emit_id_tree:
-        extern "C" fn(ctx: *mut c_void, pairs: *const SkiaRsPdfIdTreePair, len: usize) -> i32,
-    pub emit_root: extern "C" fn(
-        ctx: *mut c_void,
-        root_ref: i32,
-        root_elem_ref: i32,
-        parent_tree_next_key: i32,
-        parent_tree_ref: i32,
-        has_id_tree: bool,
-        id_tree_ref: i32,
-    ) -> i32,
-}
-
-struct FfiStructTreeEmitter<'a> {
-    cbs: &'a SkiaRsPdfTagEmitCallbacks,
-    ctx: *mut c_void,
-}
-
-impl<'a> StructTreeEmitter for FfiStructTreeEmitter<'a> {
-    fn reserve_ref(&mut self) -> i32 {
-        (self.cbs.reserve_ref)(self.ctx)
-    }
-
-    fn emit_struct_elem(&mut self, elem: &EmittedStructElem<'_>) -> i32 {
-        let ffi_kids: Vec<SkiaRsPdfTagKid> = elem
-            .kids
-            .iter()
-            .map(|&k| match k {
-                EmittedKid::ChildRef(r) => SkiaRsPdfTagKid {
-                    kind: 0,
-                    has_page_index: false,
-                    has_stm_ref: false,
-                    val_a: r,
-                    val_b: 0,
-                    page_index: 0,
-                },
-                EmittedKid::Mcid(m) => SkiaRsPdfTagKid {
-                    kind: 1,
-                    has_page_index: false,
-                    has_stm_ref: false,
-                    val_a: m,
-                    val_b: 0,
-                    page_index: 0,
-                },
-                EmittedKid::Mcr {
-                    page_index,
-                    stm_ref,
-                    mcid,
-                } => SkiaRsPdfTagKid {
-                    kind: 2,
-                    has_page_index: page_index.is_some(),
-                    has_stm_ref: stm_ref.is_some(),
-                    val_a: mcid,
-                    val_b: stm_ref.unwrap_or(-1),
-                    page_index: page_index.unwrap_or(0),
-                },
-                EmittedKid::Objr {
-                    obj_ref,
-                    page_index,
-                } => SkiaRsPdfTagKid {
-                    kind: 3,
-                    has_page_index: true,
-                    has_stm_ref: false,
-                    val_a: obj_ref,
-                    val_b: 0,
-                    page_index,
-                },
-            })
-            .collect();
-
-        let (id_ptr, id_len) = match &elem.id_string {
-            Some(s) => (s.as_ptr(), s.len()),
-            None => (ptr::null(), 0),
-        };
-        let ffi_elem = SkiaRsPdfTagEmitElem {
-            elem_idx: elem.elem_idx,
-            self_ref: elem.self_ref,
-            parent_ref: elem.parent_ref,
-            struct_type_ptr: elem.struct_type.as_ptr(),
-            struct_type_len: elem.struct_type.len(),
-            alt_ptr: elem.alt.as_ptr(),
-            alt_len: elem.alt.len(),
-            lang_ptr: elem.lang.as_ptr(),
-            lang_len: elem.lang.len(),
-            has_pg_page: elem.pg_page_index.is_some(),
-            pg_page_index: elem.pg_page_index.unwrap_or(0),
-            kids_ptr: ffi_kids.as_ptr(),
-            kids_len: ffi_kids.len(),
-            id_ptr,
-            id_len,
-        };
-        (self.cbs.emit_struct_elem)(self.ctx, &ffi_elem)
-    }
-
-    fn emit_mcid_array(&mut self, elem_refs: &[i32]) -> i32 {
-        (self.cbs.emit_mcid_array)(self.ctx, elem_refs.as_ptr(), elem_refs.len())
-    }
-
-    fn emit_parent_tree(&mut self, nums: &[(i32, i32)]) -> i32 {
-        let pairs: Vec<SkiaRsPdfParentTreePair> = nums
-            .iter()
-            .map(|&(key, ref_num)| SkiaRsPdfParentTreePair { key, ref_num })
-            .collect();
-        (self.cbs.emit_parent_tree)(self.ctx, pairs.as_ptr(), pairs.len())
-    }
-
-    fn emit_id_tree(&mut self, sorted_entries: &[(String, i32)]) -> i32 {
-        let pairs: Vec<SkiaRsPdfIdTreePair> = sorted_entries
-            .iter()
-            .map(|(s, r)| SkiaRsPdfIdTreePair {
-                id_ptr: s.as_ptr(),
-                id_len: s.len(),
-                ref_num: *r,
-            })
-            .collect();
-        (self.cbs.emit_id_tree)(self.ctx, pairs.as_ptr(), pairs.len())
-    }
-
-    fn emit_struct_tree_root(
-        &mut self,
-        root_ref: i32,
-        root_elem_ref: i32,
-        parent_tree_next_key: i32,
-        parent_tree_ref: i32,
-        id_tree_ref: Option<i32>,
-    ) -> i32 {
-        (self.cbs.emit_root)(
-            self.ctx,
-            root_ref,
-            root_elem_ref,
-            parent_tree_next_key,
-            parent_tree_ref,
-            id_tree_ref.is_some(),
-            id_tree_ref.unwrap_or(-1),
-        )
-    }
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn skia_rs_pdf_tag_tree_emit_root(
-    tree: *mut SkiaRsPdfStructTree,
-    callbacks: *const SkiaRsPdfTagEmitCallbacks,
-    ctx: *mut c_void,
-) -> i32 {
-    if tree.is_null() || callbacks.is_null() {
-        return -1;
-    }
-    let mut emitter = FfiStructTreeEmitter {
-        cbs: &*callbacks,
-        ctx,
-    };
-    (*tree).0.emit_struct_tree_root(&mut emitter)
-}
-
-#[repr(C)]
-pub struct SkiaRsPdfOutlineEntry {
-    pub self_ref: i32,
-    pub title_ptr: *const u8,
-    pub title_len: usize,
-    pub has_dest: bool,
-    pub dest_page_index: u32,
-    pub dest_x: f32,
-    pub dest_y: f32,
-    pub parent_ref: i32,
-    pub has_se: bool,
-    pub se_ref: i32,
-    pub has_prev: bool,
-    pub prev_ref: i32,
-    pub has_next: bool,
-    pub next_ref: i32,
-    pub has_children: bool,
-    pub first_ref: i32,
-    pub last_ref: i32,
-    pub count: usize,
-    pub se_before_parent: bool,
-}
-
-#[repr(C)]
-pub struct SkiaRsPdfOutlineEmitCallbacks {
-    pub reserve_ref: extern "C" fn(ctx: *mut c_void) -> i32,
-    pub emit_entry: extern "C" fn(ctx: *mut c_void, entry: *const SkiaRsPdfOutlineEntry),
-    pub emit_root: extern "C" fn(
-        ctx: *mut c_void,
-        outline_ref: i32,
-        first_ref: i32,
-        last_ref: i32,
-        count: usize,
-    ) -> i32,
-}
-
-struct FfiOutlineEmitter<'a> {
-    cbs: &'a SkiaRsPdfOutlineEmitCallbacks,
-    ctx: *mut c_void,
-}
-
-impl<'a> OutlineEmitter for FfiOutlineEmitter<'a> {
-    fn reserve_ref(&mut self) -> i32 {
-        (self.cbs.reserve_ref)(self.ctx)
-    }
-
-    fn emit_outline_entry(&mut self, entry: &EmittedOutlineEntry) {
-        let ffi_entry = SkiaRsPdfOutlineEntry {
-            self_ref: entry.self_ref,
-            title_ptr: entry.title.as_ptr(),
-            title_len: entry.title.len(),
-            has_dest: entry.dest_page_index.is_some(),
-            dest_page_index: entry.dest_page_index.unwrap_or(0),
-            dest_x: entry.dest_x,
-            dest_y: entry.dest_y,
-            parent_ref: entry.parent_ref,
-            has_se: entry.se_ref.is_some(),
-            se_ref: entry.se_ref.unwrap_or(-1),
-            has_prev: entry.prev_ref.is_some(),
-            prev_ref: entry.prev_ref.unwrap_or(-1),
-            has_next: entry.next_ref.is_some(),
-            next_ref: entry.next_ref.unwrap_or(-1),
-            has_children: entry.count.is_some(),
-            first_ref: entry.first_ref.unwrap_or(-1),
-            last_ref: entry.last_ref.unwrap_or(-1),
-            count: entry.count.unwrap_or(0),
-            se_before_parent: entry.se_before_parent,
-        };
-        (self.cbs.emit_entry)(self.ctx, &ffi_entry);
-    }
-
-    fn emit_outline_root(
-        &mut self,
-        outline_ref: i32,
-        first_ref: i32,
-        last_ref: i32,
-        count: usize,
-    ) -> i32 {
-        (self.cbs.emit_root)(self.ctx, outline_ref, first_ref, last_ref, count)
-    }
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn skia_rs_pdf_tag_tree_make_outline(
-    tree: *const SkiaRsPdfStructTree,
-    callbacks: *const SkiaRsPdfOutlineEmitCallbacks,
-    ctx: *mut c_void,
-) -> i32 {
-    if tree.is_null() || callbacks.is_null() {
-        return -1;
-    }
-    let mut emitter = FfiOutlineEmitter {
-        cbs: &*callbacks,
-        ctx,
-    };
-    (*tree).0.make_outline(&mut emitter)
+pub unsafe extern "C" fn skia_rs_pdf_tag_tree_add_title(t: *mut SkiaRsPdfStructTree, elem_id: i32, ptr: *const u8, len: usize) {
+    if !t.is_null() { (*t).0.add_struct_elem_title(elem_id, raw_slice(ptr, len)); }
 }
 
 // ============================================================================
-// 9. SkPDFMakeCIDGlyphWidthsArray
-// ============================================================================
-
-pub type SkiaRsPdfCidRunCb =
-    extern "C" fn(ctx: *mut c_void, first_gid: u16, last_gid: u16, advance: f32);
-pub type SkiaRsPdfCidRangeCb =
-    extern "C" fn(ctx: *mut c_void, first_gid: u16, widths: *const f32, count: usize);
-
-#[no_mangle]
-pub unsafe extern "C" fn skia_rs_pdf_compute_cid_widths(
-    glyph_ids: *const u16,
-    raw_advances: *const f32,
-    count: usize,
-    em_size: u16,
-    out_default_advance: *mut i32,
-    run_cb: Option<SkiaRsPdfCidRunCb>,
-    range_cb: Option<SkiaRsPdfCidRangeCb>,
-    ctx: *mut c_void,
-) {
-    let gids = if glyph_ids.is_null() || count == 0 {
-        &[]
-    } else {
-        slice::from_raw_parts(glyph_ids, count)
-    };
-    let advs = if raw_advances.is_null() || count == 0 {
-        &[]
-    } else {
-        slice::from_raw_parts(raw_advances, count)
-    };
-    let result = cid_widths::compute_cid_glyph_widths(gids, advs, em_size);
-    if !out_default_advance.is_null() {
-        *out_default_advance = result.default_advance;
-    }
-    for entry in result.entries {
-        match entry {
-            CidWidthEntry::Run {
-                first_gid,
-                last_gid,
-                advance,
-            } => {
-                if let Some(cb) = run_cb {
-                    cb(ctx, first_gid, last_gid, advance);
-                }
-            }
-            CidWidthEntry::Range { first_gid, widths } => {
-                if let Some(cb) = range_cb {
-                    cb(ctx, first_gid, widths.as_ptr(), widths.len());
-                }
-            }
-        }
-    }
-}
-
-// ============================================================================
-// 10. SkPDFMakeToUnicodeCmap
+// 9. SkPDFMakeToUnicodeCmap
 // ============================================================================
 
 #[repr(C)]
-pub struct SkiaRsPdfUnicodeExEntry {
-    pub glyph_id: u16,
-    pub utf8_ptr: *const u8,
-    pub utf8_len: usize,
-}
-
+pub struct SkiaRsPdfUnicodeExEntry { pub glyph_id: u16, pub utf8_ptr: *const u8, pub utf8_len: usize }
 pub type SkiaRsPdfSubsetHasCb = extern "C" fn(ctx: *mut c_void, gid: u16) -> bool;
 
-#[no_mangle]
-pub unsafe extern "C" fn skia_rs_pdf_append_cmap_sections(
-    glyph_to_unicode: *const i32,
-    glyph_to_unicode_len: usize,
-    ex_entries: *const SkiaRsPdfUnicodeExEntry,
-    ex_len: usize,
-    subset_has_cb: Option<SkiaRsPdfSubsetHasCb>,
-    subset_ctx: *mut c_void,
-    multi_byte_glyphs: bool,
-    first_glyph_id: u16,
-    last_glyph_id: u16,
-) -> SkiaRsPdfBytes {
-    let g2u = if glyph_to_unicode.is_null() || glyph_to_unicode_len == 0 {
-        &[]
-    } else {
-        slice::from_raw_parts(glyph_to_unicode, glyph_to_unicode_len)
-    };
-    let mut ex_vec: Vec<(u16, &[u8])> = Vec::with_capacity(ex_len);
-    if !ex_entries.is_null() && ex_len > 0 {
-        let raw = slice::from_raw_parts(ex_entries, ex_len);
-        for item in raw {
-            ex_vec.push((item.glyph_id, slice_from_raw(item.utf8_ptr, item.utf8_len)));
-        }
-    }
-    let mut out = Vec::new();
-    match subset_has_cb {
-        Some(cb) => {
-            to_unicode::append_cmap_sections(
-                g2u,
-                &ex_vec,
-                Some(|gid| cb(subset_ctx, gid)),
-                multi_byte_glyphs,
-                first_glyph_id,
-                last_glyph_id,
-                &mut out,
-            );
-        }
-        None => {
-            to_unicode::append_cmap_sections(
-                g2u,
-                &ex_vec,
-                None::<fn(u16) -> bool>,
-                multi_byte_glyphs,
-                first_glyph_id,
-                last_glyph_id,
-                &mut out,
-            );
-        }
-    }
-    SkiaRsPdfBytes::from_vec(out)
+unsafe fn collect_ex<'a>(ex: *const SkiaRsPdfUnicodeExEntry, n: usize) -> Vec<(u16, &'a [u8])> {
+    raw_slice(ex, n).iter().map(|i| (i.glyph_id, raw_slice(i.utf8_ptr, i.utf8_len))).collect()
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_pdf_make_tounicode_cmap(
-    glyph_to_unicode: *const i32,
-    glyph_to_unicode_len: usize,
-    ex_entries: *const SkiaRsPdfUnicodeExEntry,
-    ex_len: usize,
-    subset_has_cb: Option<SkiaRsPdfSubsetHasCb>,
-    subset_ctx: *mut c_void,
-    multi_byte_glyphs: bool,
-    first_glyph_id: u16,
-    last_glyph_id: u16,
+    g2u: *const i32, g2u_len: usize, ex: *const SkiaRsPdfUnicodeExEntry, ex_len: usize,
+    subset_cb: Option<SkiaRsPdfSubsetHasCb>, subset_ctx: *mut c_void,
+    multi_byte: bool, first_gid: u16, last_gid: u16, sections_only: bool,
 ) -> SkiaRsPdfBytes {
-    let g2u = if glyph_to_unicode.is_null() || glyph_to_unicode_len == 0 {
-        &[]
-    } else {
-        slice::from_raw_parts(glyph_to_unicode, glyph_to_unicode_len)
-    };
-    let mut ex_vec: Vec<(u16, &[u8])> = Vec::with_capacity(ex_len);
-    if !ex_entries.is_null() && ex_len > 0 {
-        let raw = slice::from_raw_parts(ex_entries, ex_len);
-        for item in raw {
-            ex_vec.push((item.glyph_id, slice_from_raw(item.utf8_ptr, item.utf8_len)));
-        }
+    let (g2u_s, ex_v) = (raw_slice(g2u, g2u_len), collect_ex(ex, ex_len));
+    let mut out = Vec::new();
+    match (sections_only, subset_cb) {
+        (true, Some(cb)) => to_unicode::append_cmap_sections(g2u_s, &ex_v, Some(|g| cb(subset_ctx, g)), multi_byte, first_gid, last_gid, &mut out),
+        (true, None) => to_unicode::append_cmap_sections(g2u_s, &ex_v, None::<fn(u16) -> bool>, multi_byte, first_gid, last_gid, &mut out),
+        (false, Some(cb)) => out = to_unicode::make_tounicode_cmap(g2u_s, &ex_v, Some(|g| cb(subset_ctx, g)), multi_byte, first_gid, last_gid),
+        (false, None) => out = to_unicode::make_tounicode_cmap(g2u_s, &ex_v, None::<fn(u16) -> bool>, multi_byte, first_gid, last_gid),
     }
-    let out = match subset_has_cb {
-        Some(cb) => to_unicode::make_tounicode_cmap(
-            g2u,
-            &ex_vec,
-            Some(|gid| cb(subset_ctx, gid)),
-            multi_byte_glyphs,
-            first_glyph_id,
-            last_glyph_id,
-        ),
-        None => to_unicode::make_tounicode_cmap(
-            g2u,
-            &ex_vec,
-            None::<fn(u16) -> bool>,
-            multi_byte_glyphs,
-            first_glyph_id,
-            last_glyph_id,
-        ),
-    };
     SkiaRsPdfBytes::from_vec(out)
 }
 
 // ============================================================================
-// 11. SkPDFType1Font
+// 10. SkPDFSubsetFont (direct third_party/harfbuzz)
+// ============================================================================
+
+pub type SkiaRsPdfDestroyCb = extern "C" fn(ctx: *mut c_void);
+pub type SkiaRsPdfGetTableCb = unsafe extern "C" fn(
+    user_data: *mut c_void, tag: u32, out_len: *mut u32,
+    out_destroy_ctx: *mut *mut c_void, out_destroy_cb: *mut Option<SkiaRsPdfDestroyCb>,
+) -> *const c_char;
+pub type SkiaRsPdfGetTableTagsCb = unsafe extern "C" fn(
+    user_data: *mut c_void, start_offset: u32, table_count: *mut u32, table_tags: *mut u32,
+) -> u32;
+
+#[no_mangle]
+pub extern "C" fn skia_rs_pdf_can_subset_table_based() -> bool {
+    #[cfg(feature = "harfbuzz")]
+    unsafe {
+        let (mut ma, mut mi, mut mc) = (0u32, 0u32, 0u32);
+        hb_ffi::hb_version(&mut ma, &mut mi, &mut mc);
+        font::can_subset_table_based_version(ma, mi, mc)
+    }
+    #[cfg(not(feature = "harfbuzz"))] { false }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn skia_rs_pdf_subset_font_bytes(
+    data: *const u8, len: usize, index: u32, gids: *const u16, gid_count: usize, retain_zero: bool,
+) -> SkiaRsPdfBytes {
+    #[cfg(feature = "harfbuzz")]
+    {
+        if data.is_null() || len == 0 { return SkiaRsPdfBytes::empty(); }
+        let blob = hb_ffi::hb_blob_create(
+            data as *const c_char, len as u32, hb_ffi::HB_MEMORY_MODE_READONLY, ptr::null_mut(), None,
+        );
+        if blob.is_null() { return SkiaRsPdfBytes::empty(); }
+        hb_ffi::hb_blob_make_immutable(blob);
+        let num = hb_ffi::hb_face_count(blob);
+        let out = if num > 0 && index < num {
+            let face = hb_ffi::hb_face_create(blob, index);
+            let res = hb_ffi::subset_face_to_bytes(face, raw_slice(gids, gid_count), retain_zero);
+            if !face.is_null() { hb_ffi::hb_face_destroy(face); }
+            res
+        } else { SkiaRsPdfBytes::empty() };
+        hb_ffi::hb_blob_destroy(blob);
+        out
+    }
+    #[cfg(not(feature = "harfbuzz"))]
+    { let _ = (data, len, index, gids, gid_count, retain_zero); SkiaRsPdfBytes::empty() }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn skia_rs_pdf_subset_font_tables(
+    user_data: *mut c_void, get_table_cb: Option<SkiaRsPdfGetTableCb>,
+    get_table_tags_cb: Option<SkiaRsPdfGetTableTagsCb>, index: u32,
+    gids: *const u16, gid_count: usize, retain_zero: bool,
+) -> SkiaRsPdfBytes {
+    #[cfg(feature = "harfbuzz")]
+    {
+        let Some(get_table) = get_table_cb else { return SkiaRsPdfBytes::empty(); };
+        struct TableCtx { user_data: *mut c_void, get_table: SkiaRsPdfGetTableCb, get_tags: Option<SkiaRsPdfGetTableTagsCb> }
+        unsafe extern "C" fn hb_ref_table(_f: *mut c_void, tag: u32, raw: *mut c_void) -> *mut c_void {
+            let ctx = &*(raw as *const TableCtx);
+            let (mut len, mut dctx, mut dcb) = (0u32, ptr::null_mut(), None);
+            let ptr = (ctx.get_table)(ctx.user_data, tag, &mut len, &mut dctx, &mut dcb);
+            if ptr.is_null() { ptr::null_mut() } else {
+                hb_ffi::hb_blob_create(ptr, len, hb_ffi::HB_MEMORY_MODE_READONLY, dctx, dcb)
+            }
+        }
+        unsafe extern "C" fn hb_get_tags(
+            _f: *const c_void, start: u32, cnt: *mut u32, tags: *mut u32, raw: *mut c_void,
+        ) -> u32 {
+            let ctx = &*(raw as *const TableCtx);
+            ctx.get_tags.map(|f| f(ctx.user_data, start, cnt, tags)).unwrap_or(0)
+        }
+        let mut ctx = TableCtx { user_data, get_table, get_tags: get_table_tags_cb };
+        let ctx_ptr = (&mut ctx as *mut TableCtx) as *mut c_void;
+        let face = hb_ffi::hb_face_create_for_tables(hb_ref_table, ctx_ptr, None);
+        if face.is_null() { return SkiaRsPdfBytes::empty(); }
+        hb_ffi::hb_face_set_index(face, index);
+        if get_table_tags_cb.is_some() { hb_ffi::hb_face_set_get_table_tags_func(face, hb_get_tags, ctx_ptr, None); }
+        let out = hb_ffi::subset_face_to_bytes(face, raw_slice(gids, gid_count), retain_zero);
+        hb_ffi::hb_face_destroy(face);
+        out
+    }
+    #[cfg(not(feature = "harfbuzz"))]
+    { let _ = (user_data, get_table_cb, get_table_tags_cb, index, gids, gid_count, retain_zero); SkiaRsPdfBytes::empty() }
+}
+
+// ============================================================================
+// 11. SkPDFType1Font & SkPDFFont
 // ============================================================================
 
 #[repr(C)]
 pub struct SkiaRsPdfType1Converted {
-    pub data: SkiaRsPdfBytes,
-    pub header_len: usize,
-    pub data_len: usize,
-    pub trailer_len: usize,
-    pub ok: bool,
+    pub data: SkiaRsPdfBytes, pub header_len: usize, pub data_len: usize, pub trailer_len: usize, pub ok: bool,
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_pdf_convert_type1_font_stream(
-    src: *const u8,
-    len: usize,
-) -> SkiaRsPdfType1Converted {
-    match type1_font::convert_type1_font_stream(slice_from_raw(src, len)) {
-        Some(conv) => SkiaRsPdfType1Converted {
-            data: SkiaRsPdfBytes::from_vec(conv.data),
-            header_len: conv.header_len,
-            data_len: conv.data_len,
-            trailer_len: conv.trailer_len,
-            ok: true,
+pub unsafe extern "C" fn skia_rs_pdf_convert_type1_font_stream(src: *const u8, len: usize) -> SkiaRsPdfType1Converted {
+    match type1_font::convert_type1_font_stream(raw_slice(src, len)) {
+        Some(c) => SkiaRsPdfType1Converted {
+            data: SkiaRsPdfBytes::from_vec(c.data), header_len: c.header_len,
+            data_len: c.data_len, trailer_len: c.trailer_len, ok: true,
         },
         None => SkiaRsPdfType1Converted {
-            data: SkiaRsPdfBytes::empty(),
-            header_len: 0,
-            data_len: 0,
-            trailer_len: 0,
-            ok: false,
+            data: SkiaRsPdfBytes::empty(), header_len: 0, data_len: 0, trailer_len: 0, ok: false,
         },
     }
 }
 
+#[no_mangle] pub extern "C" fn skia_rs_pdf_font_can_embed(flags: u8) -> bool { font::can_embed(flags) }
+#[no_mangle] pub extern "C" fn skia_rs_pdf_font_can_subset(flags: u8) -> bool { font::can_subset(flags) }
 #[no_mangle]
-pub extern "C" fn skia_rs_pdf_from_font_units(scaled: f32, em_size: u16) -> f32 {
-    cid_widths::from_font_units(scaled, em_size)
-}
-
-// ============================================================================
-// 12 & 13. SkPDFFont & SkPDFSubsetFont
-// ============================================================================
-
-#[no_mangle]
-pub extern "C" fn skia_rs_pdf_font_can_embed(metrics_flags: u8) -> bool {
-    font::can_embed(metrics_flags)
-}
-
-#[no_mangle]
-pub extern "C" fn skia_rs_pdf_font_can_subset(metrics_flags: u8) -> bool {
-    font::can_subset(metrics_flags)
-}
-
-#[no_mangle]
-pub extern "C" fn skia_rs_pdf_font_resolve_type(
-    metrics_flags: u8,
-    metrics_font_type: u8,
-    has_mask_filter: bool,
-    can_subset_table_based: bool,
-) -> u8 {
-    font::resolve_font_type(
-        metrics_flags,
-        metrics_font_type,
-        has_mask_filter,
-        can_subset_table_based,
-    )
+pub extern "C" fn skia_rs_pdf_font_resolve_type(flags: u8, ty: u8, mask: bool, tbl: bool) -> u8 {
+    font::resolve_font_type(flags, ty, mask, tbl)
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_pdf_font_compute_resource_range(
-    base_font_type: u8,
-    glyph_is_empty: bool,
-    glyph_has_unmodified_path: bool,
-    gid: u16,
-    typeface_glyph_count: i32,
-    out_effective_type: *mut u8,
-    out_subset_code: *mut u16,
-    out_first_nonzero: *mut u16,
-    out_last_glyph: *mut u16,
+    base_ty: u8, empty: bool, unmodified_path: bool, gid: u16, tf_count: i32,
+    out_ty: *mut u8, out_code: *mut u16, out_first: *mut u16, out_last: *mut u16,
 ) {
-    let r = font::compute_font_resource_range(
-        base_font_type,
-        glyph_is_empty,
-        glyph_has_unmodified_path,
-        gid,
-        typeface_glyph_count,
-    );
-    if !out_effective_type.is_null() {
-        *out_effective_type = r.effective_type;
-    }
-    if !out_subset_code.is_null() {
-        *out_subset_code = r.subset_code;
-    }
-    if !out_first_nonzero.is_null() {
-        *out_first_nonzero = r.first_nonzero_glyph;
-    }
-    if !out_last_glyph.is_null() {
-        *out_last_glyph = r.last_glyph;
-    }
+    let r = font::compute_font_resource_range(base_ty, empty, unmodified_path, gid, tf_count);
+    if !out_ty.is_null() { *out_ty = r.effective_type; }
+    if !out_code.is_null() { *out_code = r.subset_code; }
+    if !out_first.is_null() { *out_first = r.first_nonzero_glyph; }
+    if !out_last.is_null() { *out_last = r.last_glyph; }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn skia_rs_pdf_font_serialize_descriptor(
+    has_info: bool, ps_ptr: *const u8, ps_len: usize, style: u32,
+    ascent: i16, descent: i16, stem_v: i16, cap_height: i16, italic_angle: i16,
+    bl: i32, bt: i32, br: i32, bb: i32, em_size: u16, default_w: i16, file_kind: u8, file_ref: i32,
+) -> SkiaRsPdfBytes {
+    let d = font::compute_common_font_descriptor(style, ascent, descent, stem_v, cap_height, italic_angle, bl, bt, br, bb, em_size, default_w);
+    let key = match file_kind { 1 => Some("FontFile"), 2 => Some("FontFile2"), 3 => Some("FontFile3"), _ => None };
+    SkiaRsPdfBytes::from_vec(font::serialize_font_descriptor_dict(has_info, raw_slice(ps_ptr, ps_len), &d, key, file_ref))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn skia_rs_pdf_font_serialize_type0_cid(
+    font_type: u8, desc_ref: i32, ps_ptr: *const u8, ps_len: usize,
+    gids: *const u16, advs: *const f32, count: usize, em_size: u16,
+) -> SkiaRsPdfBytes {
+    SkiaRsPdfBytes::from_vec(font::serialize_type0_cid_font_dict(
+        font_type, desc_ref, raw_slice(ps_ptr, ps_len), raw_slice(gids, count), raw_slice(advs, count), em_size,
+    ))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn skia_rs_pdf_font_serialize_type0(
+    ps_ptr: *const u8, ps_len: usize, cid_ref: i32, to_unicode_ref: i32,
+) -> SkiaRsPdfBytes {
+    SkiaRsPdfBytes::from_vec(font::serialize_type0_font_dict(raw_slice(ps_ptr, ps_len), cid_ref, to_unicode_ref))
 }
 
 #[repr(C)]
-pub struct SkiaRsPdfCommonFontDesc {
-    pub flags: u32,
-    pub ascent: f32,
-    pub descent: f32,
-    pub stem_v: f32,
-    pub cap_height: f32,
-    pub italic_angle: i16,
-    pub bbox_left: f32,
-    pub bbox_bottom: f32,
-    pub bbox_right: f32,
-    pub bbox_top: f32,
-    pub has_missing_width: bool,
-    pub missing_width: f32,
-}
+pub struct SkiaRsPdfByteSlice { pub ptr: *const u8, pub len: usize }
 
 #[no_mangle]
-pub extern "C" fn skia_rs_pdf_font_common_descriptor(
-    style_flags: u32,
-    ascent: i16,
-    descent: i16,
-    stem_v: i16,
-    cap_height: i16,
-    italic_angle: i16,
-    bbox_left: i32,
-    bbox_top: i32,
-    bbox_right: i32,
-    bbox_bottom: i32,
-    em_size: u16,
-    default_width: i16,
-) -> SkiaRsPdfCommonFontDesc {
-    let d = font::compute_common_font_descriptor(
-        style_flags,
-        ascent,
-        descent,
-        stem_v,
-        cap_height,
-        italic_angle,
-        bbox_left,
-        bbox_top,
-        bbox_right,
-        bbox_bottom,
-        em_size,
-        default_width,
-    );
-    SkiaRsPdfCommonFontDesc {
-        flags: d.flags,
-        ascent: d.ascent,
-        descent: d.descent,
-        stem_v: d.stem_v,
-        cap_height: d.cap_height,
-        italic_angle: d.italic_angle,
-        bbox_left: d.bbox_left,
-        bbox_bottom: d.bbox_bottom,
-        bbox_right: d.bbox_right,
-        bbox_top: d.bbox_top,
-        has_missing_width: d.has_missing_width,
-        missing_width: d.missing_width,
-    }
-}
-
-#[no_mangle]
-pub extern "C" fn skia_rs_pdf_type3_stretch_name(font_style_width: i32) -> *const c_char {
-    match font::type3_stretch_name(font_style_width) {
-        "UltraCondensed" => b"UltraCondensed\0".as_ptr() as *const c_char,
-        "ExtraCondensed" => b"ExtraCondensed\0".as_ptr() as *const c_char,
-        "Condensed" => b"Condensed\0".as_ptr() as *const c_char,
-        "SemiCondensed" => b"SemiCondensed\0".as_ptr() as *const c_char,
-        "Normal" => b"Normal\0".as_ptr() as *const c_char,
-        "SemiExpanded" => b"SemiExpanded\0".as_ptr() as *const c_char,
-        "Expanded" => b"Expanded\0".as_ptr() as *const c_char,
-        "ExtraExpanded" => b"ExtraExpanded\0".as_ptr() as *const c_char,
-        _ => b"UltraExpanded\0".as_ptr() as *const c_char,
-    }
-}
-
-#[no_mangle]
-pub extern "C" fn skia_rs_pdf_type3_font_weight(font_style_weight: i32) -> i32 {
-    font::type3_font_weight(font_style_weight)
-}
-
-#[no_mangle]
-pub extern "C" fn skia_rs_pdf_type3_char_name(gid: u16) -> SkiaRsPdfBytes {
-    SkiaRsPdfBytes::from_string(font::type3_char_name(gid))
-}
-
-#[no_mangle]
-pub extern "C" fn skia_rs_pdf_format_glyph_width_and_bbox(
-    width: f32,
-    left: i32,
-    top: i32,
-    right: i32,
-    bottom: i32,
+pub unsafe extern "C" fn skia_rs_pdf_font_serialize_type1(
+    desc_ref: i32, has_ps: bool, ps_ptr: *const u8, ps_len: usize, em_size: u16,
+    advs: *const f32, adv_count: usize, names: *const SkiaRsPdfByteSlice, name_count: usize,
 ) -> SkiaRsPdfBytes {
+    let name_v: Vec<&[u8]> = raw_slice(names, name_count).iter().map(|s| raw_slice(s.ptr, s.len)).collect();
+    let ps = has_ps.then(|| raw_slice(ps_ptr, ps_len));
+    SkiaRsPdfBytes::from_vec(font::serialize_type1_font_dict(desc_ref, ps, em_size, raw_slice(advs, adv_count), &name_v))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn skia_rs_pdf_font_serialize_type3_descriptor(
+    fam_ptr: *const u8, fam_len: usize, width: i32, weight: i32, has_metrics: bool,
+    ps_ptr: *const u8, ps_len: usize, italic: i16, style: u32, cap_h: i16, stem_v: i16, x_h: f32,
+) -> SkiaRsPdfBytes {
+    SkiaRsPdfBytes::from_vec(font::serialize_type3_descriptor_dict(
+        raw_slice(fam_ptr, fam_len), width, weight, has_metrics, raw_slice(ps_ptr, ps_len), italic, style, cap_h, stem_v, x_h,
+    ))
+}
+
+#[repr(C)]
+pub struct SkiaRsPdfGidRef { pub gid: u16, pub ref_num: i32 }
+
+#[no_mangle]
+pub unsafe extern "C" fn skia_rs_pdf_font_serialize_type3(
+    em_size: f32, xobjs: *const SkiaRsPdfGidRef, xo_cnt: usize, gs: *const i32, gs_cnt: usize,
+    enc: *const i32, enc_cnt: usize, widths: *const f32, w_cnt: usize,
+    bl: i32, bt: i32, br: i32, bb: i32, last_char: i32, to_uni_ref: i32, desc_ref: i32,
+    char_procs: *const SkiaRsPdfGidRef, cp_cnt: usize,
+) -> SkiaRsPdfBytes {
+    let xos: Vec<(u16, i32)> = raw_slice(xobjs, xo_cnt).iter().map(|x| (x.gid, x.ref_num)).collect();
+    let diffs: Vec<Option<u16>> = raw_slice(enc, enc_cnt).iter().map(|&v| (v >= 0).then_some(v as u16)).collect();
+    let cps: Vec<(u16, i32)> = raw_slice(char_procs, cp_cnt).iter().map(|c| (c.gid, c.ref_num)).collect();
+    SkiaRsPdfBytes::from_vec(font::serialize_type3_font_dict(
+        em_size, &xos, raw_slice(gs, gs_cnt), &diffs, raw_slice(widths, w_cnt),
+        [bl, bt, br, bb], last_char, to_uni_ref, desc_ref, &cps,
+    ))
+}
+
+#[no_mangle]
+pub extern "C" fn skia_rs_pdf_format_glyph_width_and_bbox(w: f32, l: i32, t: i32, r: i32, b: i32) -> SkiaRsPdfBytes {
     let mut out = Vec::with_capacity(64);
-    font::format_glyph_width_and_bbox(width, left, top, right, bottom, &mut out);
+    font::format_glyph_width_and_bbox(w, l, t, r, b, &mut out);
     SkiaRsPdfBytes::from_vec(out)
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_pdf_format_type3_drawable_charproc(
-    advance_x: f32,
-    char_name_ptr: *const u8,
-    char_name_len: usize,
-) -> SkiaRsPdfBytes {
+pub extern "C" fn skia_rs_pdf_format_type3_drawable_charproc(adv_x: f32, gid: u16) -> SkiaRsPdfBytes {
     let mut out = Vec::with_capacity(48);
-    font::format_type3_drawable_charproc(
-        advance_x,
-        str_from_raw(char_name_ptr, char_name_len),
-        &mut out,
-    );
+    font::format_type3_drawable_charproc(adv_x, &font::type3_char_name(gid), &mut out);
     SkiaRsPdfBytes::from_vec(out)
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_pdf_format_type3_color_bitmap_charproc(
-    advance_x: f32,
-    img_width: i32,
-    img_height: i32,
-    offset_x: i32,
-    offset_y: i32,
-    bitmap_scale: f32,
-    char_name_ptr: *const u8,
-    char_name_len: usize,
+pub extern "C" fn skia_rs_pdf_format_type3_color_bitmap_charproc(
+    adv_x: f32, img_w: i32, img_h: i32, off_x: i32, off_y: i32, scale: f32, gid: u16,
 ) -> SkiaRsPdfBytes {
     let mut out = Vec::with_capacity(96);
-    font::format_type3_color_bitmap_charproc(
-        advance_x,
-        img_width,
-        img_height,
-        offset_x,
-        offset_y,
-        bitmap_scale,
-        str_from_raw(char_name_ptr, char_name_len),
-        &mut out,
-    );
+    font::format_type3_color_bitmap_charproc(adv_x, img_w, img_h, off_x, off_y, scale, &font::type3_char_name(gid), &mut out);
     SkiaRsPdfBytes::from_vec(out)
 }
 
 #[no_mangle]
 pub extern "C" fn skia_rs_pdf_format_type3_gray_bitmap_charproc(
-    advance_x: f32,
-    box_left: i32,
-    box_top: i32,
-    box_right: i32,
-    box_bottom: i32,
-    bitmap_scale: f32,
-    offset_x: i32,
-    offset_y: i32,
-    smask_gs_ref: i32,
-    img_width: i32,
-    img_height: i32,
+    adv_x: f32, bl: i32, bt: i32, br: i32, bb: i32, scale: f32,
+    off_x: i32, off_y: i32, smask_gs_ref: i32, img_w: i32, img_h: i32,
 ) -> SkiaRsPdfBytes {
     let mut out = Vec::with_capacity(128);
-    font::format_type3_gray_bitmap_charproc(
-        advance_x,
-        box_left,
-        box_top,
-        box_right,
-        box_bottom,
-        bitmap_scale,
-        offset_x,
-        offset_y,
-        smask_gs_ref,
-        img_width,
-        img_height,
-        &mut out,
-    );
+    font::format_type3_gray_bitmap_charproc(adv_x, bl, bt, br, bb, scale, off_x, off_y, smask_gs_ref, img_w, img_h, &mut out);
     SkiaRsPdfBytes::from_vec(out)
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_pdf_expand_bw_mask_to_gray8(
-    src: *const u8,
-    width: usize,
-    height: usize,
-    src_row_bytes: usize,
-    dst: *mut u8,
+    src: *const u8, w: usize, h: usize, src_rb: usize, dst: *mut u8,
 ) {
-    if src.is_null() || dst.is_null() || width == 0 || height == 0 {
-        return;
-    }
-    let src_len = height.saturating_mul(src_row_bytes);
-    let src_slice = slice::from_raw_parts(src, src_len);
-    let gray = font::expand_bw_mask_to_gray8(src_slice, width, height, src_row_bytes);
+    if src.is_null() || dst.is_null() || w == 0 || h == 0 { return; }
+    let gray = font::expand_bw_mask_to_gray8(slice::from_raw_parts(src, h.saturating_mul(src_rb)), w, h, src_rb);
     ptr::copy_nonoverlapping(gray.as_ptr(), dst, gray.len());
-}
-
-#[no_mangle]
-pub extern "C" fn skia_rs_pdf_can_subset_table_based_version(
-    major: u32,
-    minor: u32,
-    micro: u32,
-) -> bool {
-    font::can_subset_table_based_version(major, minor, micro)
-}
-
-#[no_mangle]
-pub extern "C" fn skia_rs_pdf_harfbuzz_subset_flags(retain_zero_glyph: bool) -> u32 {
-    font::harfbuzz_subset_flags(retain_zero_glyph)
 }

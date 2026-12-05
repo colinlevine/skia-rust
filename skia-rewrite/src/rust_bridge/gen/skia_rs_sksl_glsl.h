@@ -12,21 +12,9 @@
 extern "C" {
 #endif
 
-#ifndef SKIA_RS_FWD_FfiElementDesc_DEFINED
-#define SKIA_RS_FWD_FfiElementDesc_DEFINED
-typedef struct FfiElementDesc FfiElementDesc;
-#endif
-#ifndef SKIA_RS_FWD_FfiExprDesc_DEFINED
-#define SKIA_RS_FWD_FfiExprDesc_DEFINED
-typedef struct FfiExprDesc FfiExprDesc;
-#endif
-#ifndef SKIA_RS_FWD_FfiFieldDesc_DEFINED
-#define SKIA_RS_FWD_FfiFieldDesc_DEFINED
-typedef struct FfiFieldDesc FfiFieldDesc;
-#endif
-#ifndef SKIA_RS_FWD_FfiFuncDeclDesc_DEFINED
-#define SKIA_RS_FWD_FfiFuncDeclDesc_DEFINED
-typedef struct FfiFuncDeclDesc FfiFuncDeclDesc;
+#ifndef SKIA_RS_FWD_FfiGlslSettings_DEFINED
+#define SKIA_RS_FWD_FfiGlslSettings_DEFINED
+typedef struct FfiGlslSettings FfiGlslSettings;
 #endif
 #ifndef SKIA_RS_FWD_FfiPipelineStageCallbacks_DEFINED
 #define SKIA_RS_FWD_FfiPipelineStageCallbacks_DEFINED
@@ -40,187 +28,23 @@ typedef struct FfiPipelineStageConfig FfiPipelineStageConfig;
 #define SKIA_RS_FWD_FfiShaderCaps_DEFINED
 typedef struct FfiShaderCaps FfiShaderCaps;
 #endif
-#ifndef SKIA_RS_FWD_FfiSpecParamMapping_DEFINED
-#define SKIA_RS_FWD_FfiSpecParamMapping_DEFINED
-typedef struct FfiSpecParamMapping FfiSpecParamMapping;
-#endif
-#ifndef SKIA_RS_FWD_FfiStmtDesc_DEFINED
-#define SKIA_RS_FWD_FfiStmtDesc_DEFINED
-typedef struct FfiStmtDesc FfiStmtDesc;
-#endif
-#ifndef SKIA_RS_FWD_FfiSwitchCaseDesc_DEFINED
-#define SKIA_RS_FWD_FfiSwitchCaseDesc_DEFINED
-typedef struct FfiSwitchCaseDesc FfiSwitchCaseDesc;
-#endif
-#ifndef SKIA_RS_FWD_FfiTypeDesc_DEFINED
-#define SKIA_RS_FWD_FfiTypeDesc_DEFINED
-typedef struct FfiTypeDesc FfiTypeDesc;
-#endif
-#ifndef SKIA_RS_FWD_FfiVarDesc_DEFINED
-#define SKIA_RS_FWD_FfiVarDesc_DEFINED
-typedef struct FfiVarDesc FfiVarDesc;
-#endif
-#ifndef SKIA_RS_FWD_GlslSettings_DEFINED
-#define SKIA_RS_FWD_GlslSettings_DEFINED
-typedef struct GlslSettings GlslSettings;
-#endif
-#ifndef SKIA_RS_FWD_Position_DEFINED
-#define SKIA_RS_FWD_Position_DEFINED
-typedef struct Position Position;
-#endif
-
-#ifndef SKIA_RS_TYPE_FfiElementKind_DEFINED
-#define SKIA_RS_TYPE_FfiElementKind_DEFINED
-typedef uint8_t FfiElementKind;
-enum {
-    FfiElementKind_Extension = 0,
-    FfiElementKind_Function = 1,
-    FfiElementKind_FunctionPrototype = 2,
-    FfiElementKind_GlobalVar = 3,
-    FfiElementKind_InterfaceBlock = 4,
-    FfiElementKind_Modifiers = 5,
-    FfiElementKind_StructDefinition = 6,
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_FfiExprKind_DEFINED
-#define SKIA_RS_TYPE_FfiExprKind_DEFINED
-typedef uint8_t FfiExprKind;
-enum {
-    FfiExprKind_Binary = 0,
-    FfiExprKind_ChildCall = 1,
-    FfiExprKind_ConstructorArrayCast = 2,
-    FfiExprKind_ConstructorCompound = 3,
-    FfiExprKind_ConstructorDiagonalMatrix = 4,
-    FfiExprKind_ConstructorAny = 5,
-    FfiExprKind_ConstructorCast = 6,
-    FfiExprKind_Empty = 7,
-    FfiExprKind_FieldAccess = 8,
-    FfiExprKind_FunctionCall = 9,
-    FfiExprKind_Index = 10,
-    FfiExprKind_LiteralBool = 11,
-    FfiExprKind_LiteralInt = 12,
-    FfiExprKind_LiteralFloat = 13,
-    FfiExprKind_Postfix = 14,
-    FfiExprKind_Prefix = 15,
-    FfiExprKind_Setting = 16,
-    FfiExprKind_Swizzle = 17,
-    FfiExprKind_Ternary = 18,
-    FfiExprKind_VariableReference = 19,
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_FfiStmtKind_DEFINED
-#define SKIA_RS_TYPE_FfiStmtKind_DEFINED
-typedef uint8_t FfiStmtKind;
-enum {
-    FfiStmtKind_Block = 0,
-    FfiStmtKind_Break = 1,
-    FfiStmtKind_Continue = 2,
-    FfiStmtKind_Discard = 3,
-    FfiStmtKind_Do = 4,
-    FfiStmtKind_Expression = 5,
-    FfiStmtKind_For = 6,
-    FfiStmtKind_If = 7,
-    FfiStmtKind_Nop = 8,
-    FfiStmtKind_Return = 9,
-    FfiStmtKind_Switch = 10,
-    FfiStmtKind_VarDeclaration = 11,
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_Layout_DEFINED
-#define SKIA_RS_TYPE_Layout_DEFINED
-typedef uint8_t Layout;
-enum {
-    Layout_Invalid = 0,
-    Layout_Std140 = 1,
-    Layout_Std140F16 = 2,
-    Layout_Std430 = 3,
-    Layout_Std430F16 = 4,
-    Layout_Metal = 5,
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_FfiElementDesc_DEFINED
-#define SKIA_RS_TYPE_FfiElementDesc_DEFINED
-struct FfiElementDesc {
-    const uint8_t* name_ptr;
-    size_t name_len;
-    const uint8_t* instance_ptr;
-    size_t instance_len;
-    Layout layout;
-    uint32_t a;
-    uint32_t b;
-    int32_t modifier_flags;
-    int32_t array_size;
-    uint8_t kind;
-    uint8_t _pad[3];
-};
-#endif
 
 #ifndef SKIA_RS_TYPE_FfiErrorCallback_DEFINED
 #define SKIA_RS_TYPE_FfiErrorCallback_DEFINED
 typedef void (*FfiErrorCallback)(void* ctx, int32_t start_offset, int32_t end_offset, const uint8_t* msg_ptr, size_t msg_len);
 #endif
 
-#ifndef SKIA_RS_TYPE_Position_DEFINED
-#define SKIA_RS_TYPE_Position_DEFINED
-struct Position {
-    int32_t start_offset;
-    int32_t end_offset;
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_FfiExprDesc_DEFINED
-#define SKIA_RS_TYPE_FfiExprDesc_DEFINED
-struct FfiExprDesc {
-    const uint8_t* text_ptr;
-    size_t text_len;
-    int64_t int_val;
-    float float_val;
-    uint32_t expr_type;
-    uint32_t aux_type_or_func;
-    uint32_t a;
-    uint32_t b;
-    uint32_t c;
-    Position pos;
-    uint8_t kind;
-    uint8_t op;
-    int8_t owner_kind;
-    bool flag;
-    uint8_t _pad[4];
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_FfiFieldDesc_DEFINED
-#define SKIA_RS_TYPE_FfiFieldDesc_DEFINED
-struct FfiFieldDesc {
-    const uint8_t* name_ptr;
-    size_t name_len;
-    Layout layout;
-    int32_t modifier_flags;
-    uint32_t type_id;
-    uint32_t _pad;
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_FfiFuncDeclDesc_DEFINED
-#define SKIA_RS_TYPE_FfiFuncDeclDesc_DEFINED
-struct FfiFuncDeclDesc {
-    const uint8_t* name_ptr;
-    size_t name_len;
-    const uint8_t* mangled_name_ptr;
-    size_t mangled_name_len;
-    uint32_t return_type;
-    int32_t modifier_flags;
-    uint32_t main_coords_param;
-    uint32_t main_input_color_param;
-    uint32_t main_dest_color_param;
-    int8_t module_type;
-    int8_t intrinsic_kind;
-    bool is_main;
-    uint8_t _pad;
+#ifndef SKIA_RS_TYPE_FfiGlslSettings_DEFINED
+#define SKIA_RS_TYPE_FfiGlslSettings_DEFINED
+struct FfiGlslSettings {
+    int8_t kind;
+    bool frag_color_is_in_out;
+    bool force_high_precision;
+    bool sharpen_textures;
+    bool force_no_rt_flip;
+    bool optimize;
+    uint8_t rt_flip_uniform;
+    uint8_t pretty_print;
 };
 #endif
 
@@ -258,7 +82,6 @@ struct FfiPipelineStageConfig {
     const uint8_t* dest_color_ptr;
     size_t dest_color_len;
     int8_t program_kind;
-    uint8_t _pad[7];
 };
 #endif
 
@@ -299,34 +122,6 @@ struct FfiShaderCaps {
     bool must_guard_division_even_after_explicit_zero_check;
     bool rewrite_matrix_vector_multiply;
     bool perlin_noise_rounding_fix;
-    uint8_t _pad[5];
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_FfiSpecParamMapping_DEFINED
-#define SKIA_RS_TYPE_FfiSpecParamMapping_DEFINED
-struct FfiSpecParamMapping {
-    const uint8_t* expr_desc_ptr;
-    size_t expr_desc_len;
-    uint32_t param_var;
-    uint32_t target_var;
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_FfiStmtDesc_DEFINED
-#define SKIA_RS_TYPE_FfiStmtDesc_DEFINED
-struct FfiStmtDesc {
-    size_t opaque_decl_ptr;
-    uint32_t a;
-    uint32_t b;
-    uint32_t c;
-    uint32_t d;
-    int32_t array_size;
-    Position pos;
-    uint8_t kind;
-    bool is_empty;
-    bool flag;
-    uint8_t _pad;
 };
 #endif
 
@@ -335,65 +130,7 @@ struct FfiStmtDesc {
 typedef void (*FfiStringCallback)(void* ctx, const uint8_t* ptr, size_t len);
 #endif
 
-#ifndef SKIA_RS_TYPE_FfiSwitchCaseDesc_DEFINED
-#define SKIA_RS_TYPE_FfiSwitchCaseDesc_DEFINED
-struct FfiSwitchCaseDesc {
-    int64_t value;
-    uint32_t stmt;
-    bool is_default;
-    uint8_t _pad[3];
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_FfiTypeDesc_DEFINED
-#define SKIA_RS_TYPE_FfiTypeDesc_DEFINED
-struct FfiTypeDesc {
-    const uint8_t* name_ptr;
-    size_t name_len;
-    const uint8_t* display_name_ptr;
-    size_t display_name_len;
-    uint32_t resolved_type;
-    uint32_t component_type;
-    int32_t columns;
-    int32_t rows;
-    int32_t dimensions;
-    int8_t type_kind;
-    int8_t number_kind;
-    uint8_t builtin_tag;
-    bool is_effect_child;
-    bool is_opaque;
-    uint8_t _pad[7];
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_FfiVarDesc_DEFINED
-#define SKIA_RS_TYPE_FfiVarDesc_DEFINED
-struct FfiVarDesc {
-    const uint8_t* name_ptr;
-    size_t name_len;
-    const uint8_t* mangled_name_ptr;
-    size_t mangled_name_len;
-    Layout layout;
-    uint32_t type_id;
-    int32_t modifier_flags;
-    bool is_builtin;
-    uint8_t _pad[3];
-};
-#endif
-
-void* skia_rs_sksl_glsl_program_new(void);
-void skia_rs_sksl_glsl_program_free(void* prog);
-uint32_t skia_rs_sksl_glsl_add_type(void* prog, const FfiTypeDesc* desc, const FfiFieldDesc* fields, size_t field_count);
-uint32_t skia_rs_sksl_glsl_add_var(void* prog, const FfiVarDesc* desc);
-uint32_t skia_rs_sksl_glsl_add_func(void* prog, const FfiFuncDeclDesc* desc, const uint32_t* params, size_t param_count);
-uint32_t skia_rs_sksl_glsl_add_expr(void* prog, const FfiExprDesc* desc, const uint32_t* children, size_t child_count, const int8_t* swizzle, size_t swizzle_count);
-uint32_t skia_rs_sksl_glsl_add_stmt(void* prog, const FfiStmtDesc* desc, const uint32_t* children, size_t child_count, const FfiSwitchCaseDesc* cases, size_t case_count);
-uint32_t skia_rs_sksl_glsl_add_element(void* prog, const FfiElementDesc* desc, const uint32_t* body_children, size_t body_count, bool is_shared);
-bool skia_rs_sksl_glsl_generate(const void* prog, const FfiShaderCaps* caps, const GlslSettings* settings, void* ctx, FfiStringCallback on_output, FfiErrorCallback on_error);
-void skia_rs_sksl_stage_add_usage_var_name(void* prog, const uint8_t* ptr, size_t len);
-void skia_rs_sksl_stage_register_specialized_func(void* prog, uint32_t func_id);
-void skia_rs_sksl_stage_add_specialization_entry(void* prog, uint32_t func_id, const FfiSpecParamMapping* mappings, size_t count);
-void skia_rs_sksl_stage_add_call_specialization(void* prog, uint32_t call_site_id, int32_t parent_spec_index, int32_t target_spec_index);
+bool skia_rs_sksl_glsl_generate(const void* prog, const FfiShaderCaps* caps, const FfiGlslSettings* settings, void* ctx, FfiStringCallback on_output, FfiErrorCallback on_error);
 void skia_rs_sksl_stage_convert(const void* prog, const FfiPipelineStageConfig* cfg, const FfiPipelineStageCallbacks* cbs);
 
 #ifdef __cplusplus

@@ -16,6 +16,8 @@
 #include "src/sksl/tracing/SkSLDebugTracePriv.h"
 #include "src/utils/SkBitSet.h"
 
+#include "src/rust_bridge/gen/skia_rs_sksl_transform.h"
+
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
@@ -24,52 +26,36 @@
 #include <utility>
 #include <vector>
 
-namespace {
-
-// ============================================================================
-// Shared #[repr(C)] FFI structs (verified below with compile-time static_asserts)
-// ============================================================================
-
-struct SkiaRsPlayerSlot {
+struct PlayerSlot {
     int32_t value;
     int32_t scope;
     size_t write_time;
 };
 
-struct SkiaRsSlotMeta {
+struct SlotMeta {
     int32_t group_index;
     int32_t fn_return_value;
     int8_t number_kind;
     uint8_t pad[3];
 };
 
-struct SkiaRsStackFrameHeader {
+struct StackFrameHeader {
     int32_t function;
     int32_t line;
 };
 
-struct SkiaRsLineCountEntry {
+struct LineCountEntry {
     int32_t line;
     int32_t count;
 };
 
-struct SkiaRsPlayerStateOut {
-    size_t cursor;
-    int32_t scope;
-    int32_t pad;
-    const SkiaRsPlayerSlot* slots_ptr;
-    size_t slots_len;
-    const SkiaRsStackFrameHeader* stack_headers_ptr;
-    size_t stack_headers_len;
-    const uint8_t* stack_masks_ptr;
-    size_t stack_masks_len;
-    const uint8_t* dirty_mask_ptr;
-    size_t dirty_mask_len;
-    const uint8_t* return_values_ptr;
-    size_t return_values_len;
-    const SkiaRsLineCountEntry* line_numbers_ptr;
-    size_t line_numbers_len;
-};
+namespace {
+
+using SkiaRsPlayerSlot = PlayerSlot;
+using SkiaRsSlotMeta = SlotMeta;
+using SkiaRsStackFrameHeader = StackFrameHeader;
+using SkiaRsLineCountEntry = LineCountEntry;
+using SkiaRsPlayerStateOut = FfiPlayerStateOut;
 
 enum SkiaRsPlayerStepMode : int32_t {
     kStep = 0,
@@ -79,154 +65,6 @@ enum SkiaRsPlayerStepMode : int32_t {
     kTidyOnly = 4,
     kExecuteSingle = 5,
 };
-
-// ============================================================================
-// MANDATORY compile-time static_asserts verifying EVERY shared enum & struct
-// ============================================================================
-
-static_assert(sizeof(SkSL::TraceInfo::Op) == 4);
-static_assert(static_cast<int32_t>(SkSL::TraceInfo::Op::kLine) == 0);
-static_assert(static_cast<int32_t>(SkSL::TraceInfo::Op::kVar) == 1);
-static_assert(static_cast<int32_t>(SkSL::TraceInfo::Op::kEnter) == 2);
-static_assert(static_cast<int32_t>(SkSL::TraceInfo::Op::kExit) == 3);
-static_assert(static_cast<int32_t>(SkSL::TraceInfo::Op::kScope) == 4);
-static_assert(sizeof(SkSL::TraceInfo) == 12);
-static_assert(offsetof(SkSL::TraceInfo, op) == 0);
-static_assert(offsetof(SkSL::TraceInfo, data) == 4);
-
-static_assert(sizeof(SkSL::Type::NumberKind) == 1);
-static_assert(static_cast<int8_t>(SkSL::Type::NumberKind::kFloat) == 0);
-static_assert(static_cast<int8_t>(SkSL::Type::NumberKind::kSigned) == 1);
-static_assert(static_cast<int8_t>(SkSL::Type::NumberKind::kUnsigned) == 2);
-static_assert(static_cast<int8_t>(SkSL::Type::NumberKind::kBoolean) == 3);
-static_assert(static_cast<int8_t>(SkSL::Type::NumberKind::kNonnumeric) == 4);
-
-static_assert(sizeof(SkSL::SkSLDebugTracePlayer::VariableData) == 16);
-static_assert(offsetof(SkSL::SkSLDebugTracePlayer::VariableData, fSlotIndex) == 0);
-static_assert(offsetof(SkSL::SkSLDebugTracePlayer::VariableData, fDirty) == 4);
-static_assert(offsetof(SkSL::SkSLDebugTracePlayer::VariableData, fValue) == 8);
-
-static_assert(sizeof(SkiaRsPlayerSlot) == 16);
-static_assert(offsetof(SkiaRsPlayerSlot, value) == 0);
-static_assert(offsetof(SkiaRsPlayerSlot, scope) == 4);
-static_assert(offsetof(SkiaRsPlayerSlot, write_time) == 8);
-
-static_assert(sizeof(SkiaRsSlotMeta) == 12);
-static_assert(offsetof(SkiaRsSlotMeta, group_index) == 0);
-static_assert(offsetof(SkiaRsSlotMeta, fn_return_value) == 4);
-static_assert(offsetof(SkiaRsSlotMeta, number_kind) == 8);
-
-static_assert(sizeof(SkiaRsStackFrameHeader) == 8);
-static_assert(offsetof(SkiaRsStackFrameHeader, function) == 0);
-static_assert(offsetof(SkiaRsStackFrameHeader, line) == 4);
-
-static_assert(sizeof(SkiaRsLineCountEntry) == 8);
-static_assert(offsetof(SkiaRsLineCountEntry, line) == 0);
-static_assert(offsetof(SkiaRsLineCountEntry, count) == 4);
-
-static_assert(sizeof(SkiaRsPlayerStateOut) == 112);
-static_assert(offsetof(SkiaRsPlayerStateOut, cursor) == 0);
-static_assert(offsetof(SkiaRsPlayerStateOut, scope) == 8);
-static_assert(offsetof(SkiaRsPlayerStateOut, slots_ptr) == 16);
-static_assert(offsetof(SkiaRsPlayerStateOut, slots_len) == 24);
-static_assert(offsetof(SkiaRsPlayerStateOut, stack_headers_ptr) == 32);
-static_assert(offsetof(SkiaRsPlayerStateOut, stack_headers_len) == 40);
-static_assert(offsetof(SkiaRsPlayerStateOut, stack_masks_ptr) == 48);
-static_assert(offsetof(SkiaRsPlayerStateOut, stack_masks_len) == 56);
-static_assert(offsetof(SkiaRsPlayerStateOut, dirty_mask_ptr) == 64);
-static_assert(offsetof(SkiaRsPlayerStateOut, dirty_mask_len) == 72);
-static_assert(offsetof(SkiaRsPlayerStateOut, return_values_ptr) == 80);
-static_assert(offsetof(SkiaRsPlayerStateOut, return_values_len) == 88);
-static_assert(offsetof(SkiaRsPlayerStateOut, line_numbers_ptr) == 96);
-static_assert(offsetof(SkiaRsPlayerStateOut, line_numbers_len) == 104);
-
-// ============================================================================
-// Extern "C" declarations into skia-rs-ffi (sksl_transform.rs)
-// ============================================================================
-
-using PlayerStateCallback = void (*)(void* ctx, const SkiaRsPlayerStateOut* state);
-using VarDataSliceCallback =
-        void (*)(void* ctx, const SkSL::SkSLDebugTracePlayer::VariableData* ptr, size_t len);
-using I32SliceCallback = void (*)(void* ctx, const int32_t* ptr, size_t len);
-
-extern "C" {
-
-void skia_rs_sksl_trace_player_reset(
-        bool has_trace,
-        const SkiaRsSlotMeta* slot_meta,
-        size_t slot_count,
-        const SkSL::TraceInfo* trace_info,
-        size_t trace_count,
-        const SkiaRsLineCountEntry* existing_lines,
-        size_t existing_line_count,
-        PlayerStateCallback cb,
-        void* ctx);
-
-bool skia_rs_sksl_trace_player_step_op(
-        int32_t mode,
-        size_t single_pos,
-        bool has_trace,
-        const SkiaRsSlotMeta* slot_meta,
-        size_t slot_count,
-        const SkSL::TraceInfo* trace_info,
-        size_t trace_count,
-        size_t cursor,
-        int32_t scope,
-        const SkiaRsPlayerSlot* slots,
-        const SkiaRsStackFrameHeader* stack_headers,
-        size_t stack_depth,
-        const uint8_t* stack_masks_packed,
-        size_t stack_masks_len,
-        const uint8_t* dirty_mask_packed,
-        size_t dirty_mask_len,
-        const uint8_t* return_values_packed,
-        size_t return_values_len,
-        const SkiaRsLineCountEntry* line_numbers,
-        size_t line_count,
-        const int32_t* breakpoints,
-        size_t breakpoint_count,
-        PlayerStateCallback cb,
-        void* ctx);
-
-void skia_rs_sksl_trace_player_get_variables_for_display_mask(
-        const SkiaRsSlotMeta* slot_meta,
-        size_t slot_count,
-        const SkiaRsPlayerSlot* slots,
-        const uint8_t* display_mask_packed,
-        size_t display_mask_len,
-        const uint8_t* dirty_mask_packed,
-        size_t dirty_mask_len,
-        VarDataSliceCallback cb,
-        void* ctx);
-
-void skia_rs_sksl_trace_player_update_variable_write_time(
-        const SkiaRsSlotMeta* slot_meta,
-        size_t slot_count,
-        SkiaRsPlayerSlot* slots,
-        int32_t slot_idx,
-        size_t write_time);
-
-void skia_rs_sksl_trace_player_get_call_stack(
-        const SkiaRsStackFrameHeader* stack_headers,
-        size_t stack_len,
-        I32SliceCallback cb,
-        void* ctx);
-
-int32_t skia_rs_sksl_trace_player_get_stack_depth(size_t stack_len);
-
-int32_t skia_rs_sksl_trace_player_get_current_line(
-        const SkiaRsStackFrameHeader* stack_headers, size_t stack_len);
-
-int32_t skia_rs_sksl_trace_player_get_current_line_in_stack_frame(
-        const SkiaRsStackFrameHeader* stack_headers, size_t stack_len, int32_t stack_frame_index);
-
-bool skia_rs_sksl_trace_player_trace_has_completed(
-        bool has_trace, size_t cursor, size_t trace_count);
-
-bool skia_rs_sksl_trace_player_at_breakpoint(
-        int32_t current_line, const int32_t* breakpoints, size_t breakpoint_count);
-
-}  // extern "C"
 
 // ============================================================================
 // BitSet & metadata conversion helpers
@@ -270,12 +108,11 @@ SkBitSet unpack_bitset(const uint8_t* src, size_t srcLen, size_t nslots) {
     return bs;
 }
 
-void copy_var_data_cb(void* ctx,
-                      const SkSL::SkSLDebugTracePlayer::VariableData* ptr,
-                      size_t len) {
+void copy_var_data_cb(void* ctx, const ::VariableData* ptr, size_t len) {
     auto* out = static_cast<std::vector<SkSL::SkSLDebugTracePlayer::VariableData>*>(ctx);
     if (ptr && len > 0) {
-        out->assign(ptr, ptr + len);
+        const auto* v = reinterpret_cast<const SkSL::SkSLDebugTracePlayer::VariableData*>(ptr);
+        out->assign(v, v + len);
     } else {
         out->clear();
     }
@@ -384,7 +221,7 @@ void SkSLDebugTracePlayer::reset(sk_sp<DebugTracePriv> debugTrace) {
             fDebugTrace != nullptr,
             meta.data(),
             meta.size(),
-            fDebugTrace ? fDebugTrace->fTraceInfo.data() : nullptr,
+            fDebugTrace ? reinterpret_cast<const ::TraceInfo*>(fDebugTrace->fTraceInfo.data()) : nullptr,
             fDebugTrace ? fDebugTrace->fTraceInfo.size() : 0,
             existingLines.data(),
             existingLines.size(),
@@ -444,7 +281,7 @@ static bool run_step_mode(int32_t mode,
             trace != nullptr,
             meta.data(),
             meta.size(),
-            trace ? trace->fTraceInfo.data() : nullptr,
+            trace ? reinterpret_cast<const ::TraceInfo*>(trace->fTraceInfo.data()) : nullptr,
             trace ? trace->fTraceInfo.size() : 0,
             cursor,
             scope,

@@ -5,7 +5,6 @@
  * found in the LICENSE file.
  */
 
-
 #ifndef SkPDFFormXObject_DEFINED
 #define SkPDFFormXObject_DEFINED
 
@@ -17,16 +16,11 @@ class SkMatrix;
 class SkPDFDocument;
 class SkStreamAsset;
 
-/** A form XObject is a self contained description of a graphics
-    object.  A form XObject is a page object with slightly different
-    syntax, that can be drawn into a page content stream, just like a
-    bitmap XObject can be drawn into a page content stream.
-*/
 SkPDFIndirectReference SkPDFMakeFormXObject(SkPDFDocument* doc,
                                             std::unique_ptr<SkStreamAsset> content,
                                             SkPDFParentTreeKey structParentsKey,
                                             std::unique_ptr<SkPDFArray> mediaBox,
-                                            std::unique_ptr<SkPDFDict> resourceDict,
+                                            std::unique_ptr<SkPDFObject> resourceDict,
                                             const SkMatrix& inverseTransform,
                                             const char* colorSpace);
 #endif

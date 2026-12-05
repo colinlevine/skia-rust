@@ -3,7 +3,7 @@
 use skia_rs_pdf_core::utils;
 
 /// Matches `SkClipStack::kWideOpenGenID`.
-pub const WIDE_OPEN_GEN_ID: u32 = 0;
+pub const WIDE_OPEN_GEN_ID: u32 = 2;
 
 /// Matches `SkPDFGraphicStackState::kMaxStackDepth`.
 pub const MAX_STACK_DEPTH: usize = 2;
@@ -338,6 +338,21 @@ impl GraphicStackState {
             out.extend_from_slice(b" Tz\n");
             self.current_entry_mut().text_scale_x = state.text_scale_x;
         }
+    }
+
+    pub fn reset(&mut self) {
+        self.entries = [StackEntry::default(); MAX_STACK_DEPTH + 1];
+        self.stack_depth = 0;
+    }
+
+    pub fn update_matrix_and_drawing_state(
+        &mut self,
+        matrix: &[f32; 9],
+        state: &StackEntry,
+        out: &mut Vec<u8>,
+    ) {
+        self.update_matrix(matrix, out);
+        self.update_drawing_state(state, out);
     }
 }
 

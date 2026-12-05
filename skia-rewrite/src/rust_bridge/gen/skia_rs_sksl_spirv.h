@@ -12,129 +12,13 @@
 extern "C" {
 #endif
 
-#ifndef SKIA_RS_FWD_BuiltinTypeIds_DEFINED
-#define SKIA_RS_FWD_BuiltinTypeIds_DEFINED
-typedef struct BuiltinTypeIds BuiltinTypeIds;
+#ifndef SKIA_RS_FWD_FfiSpirvCaps_DEFINED
+#define SKIA_RS_FWD_FfiSpirvCaps_DEFINED
+typedef struct FfiSpirvCaps FfiSpirvCaps;
 #endif
-#ifndef SKIA_RS_FWD_FfiSpirvElementDesc_DEFINED
-#define SKIA_RS_FWD_FfiSpirvElementDesc_DEFINED
-typedef struct FfiSpirvElementDesc FfiSpirvElementDesc;
-#endif
-#ifndef SKIA_RS_FWD_FfiSpirvExprDesc_DEFINED
-#define SKIA_RS_FWD_FfiSpirvExprDesc_DEFINED
-typedef struct FfiSpirvExprDesc FfiSpirvExprDesc;
-#endif
-#ifndef SKIA_RS_FWD_FfiSpirvFieldDesc_DEFINED
-#define SKIA_RS_FWD_FfiSpirvFieldDesc_DEFINED
-typedef struct FfiSpirvFieldDesc FfiSpirvFieldDesc;
-#endif
-#ifndef SKIA_RS_FWD_FfiSpirvFuncDeclDesc_DEFINED
-#define SKIA_RS_FWD_FfiSpirvFuncDeclDesc_DEFINED
-typedef struct FfiSpirvFuncDeclDesc FfiSpirvFuncDeclDesc;
-#endif
-#ifndef SKIA_RS_FWD_FfiSpirvSpecMappingDesc_DEFINED
-#define SKIA_RS_FWD_FfiSpirvSpecMappingDesc_DEFINED
-typedef struct FfiSpirvSpecMappingDesc FfiSpirvSpecMappingDesc;
-#endif
-#ifndef SKIA_RS_FWD_FfiSpirvStmtDesc_DEFINED
-#define SKIA_RS_FWD_FfiSpirvStmtDesc_DEFINED
-typedef struct FfiSpirvStmtDesc FfiSpirvStmtDesc;
-#endif
-#ifndef SKIA_RS_FWD_FfiSpirvSwitchCaseDesc_DEFINED
-#define SKIA_RS_FWD_FfiSpirvSwitchCaseDesc_DEFINED
-typedef struct FfiSpirvSwitchCaseDesc FfiSpirvSwitchCaseDesc;
-#endif
-#ifndef SKIA_RS_FWD_FfiSpirvTypeDesc_DEFINED
-#define SKIA_RS_FWD_FfiSpirvTypeDesc_DEFINED
-typedef struct FfiSpirvTypeDesc FfiSpirvTypeDesc;
-#endif
-#ifndef SKIA_RS_FWD_FfiSpirvVarDesc_DEFINED
-#define SKIA_RS_FWD_FfiSpirvVarDesc_DEFINED
-typedef struct FfiSpirvVarDesc FfiSpirvVarDesc;
-#endif
-#ifndef SKIA_RS_FWD_Position_DEFINED
-#define SKIA_RS_FWD_Position_DEFINED
-typedef struct Position Position;
-#endif
-#ifndef SKIA_RS_FWD_SpirvCaps_DEFINED
-#define SKIA_RS_FWD_SpirvCaps_DEFINED
-typedef struct SpirvCaps SpirvCaps;
-#endif
-#ifndef SKIA_RS_FWD_SpirvSettings_DEFINED
-#define SKIA_RS_FWD_SpirvSettings_DEFINED
-typedef struct SpirvSettings SpirvSettings;
-#endif
-
-#ifndef SKIA_RS_TYPE_FfiSpirvElementKind_DEFINED
-#define SKIA_RS_TYPE_FfiSpirvElementKind_DEFINED
-typedef uint8_t FfiSpirvElementKind;
-enum {
-    FfiSpirvElementKind_Extension = 0,
-    FfiSpirvElementKind_Function = 1,
-    FfiSpirvElementKind_GlobalVar = 2,
-    FfiSpirvElementKind_InterfaceBlock = 3,
-    FfiSpirvElementKind_Modifiers = 4,
-    FfiSpirvElementKind_Other = 5,
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_FfiSpirvExprKind_DEFINED
-#define SKIA_RS_TYPE_FfiSpirvExprKind_DEFINED
-typedef uint8_t FfiSpirvExprKind;
-enum {
-    FfiSpirvExprKind_Binary = 0,
-    FfiSpirvExprKind_ConstructorArrayCast = 1,
-    FfiSpirvExprKind_ConstructorArray = 2,
-    FfiSpirvExprKind_ConstructorStruct = 3,
-    FfiSpirvExprKind_ConstructorDiagonalMatrix = 4,
-    FfiSpirvExprKind_ConstructorMatrixResize = 5,
-    FfiSpirvExprKind_ConstructorScalarCast = 6,
-    FfiSpirvExprKind_ConstructorSplat = 7,
-    FfiSpirvExprKind_ConstructorCompound = 8,
-    FfiSpirvExprKind_ConstructorCompoundCast = 9,
-    FfiSpirvExprKind_Empty = 10,
-    FfiSpirvExprKind_FieldAccess = 11,
-    FfiSpirvExprKind_FunctionCall = 12,
-    FfiSpirvExprKind_Literal = 13,
-    FfiSpirvExprKind_Prefix = 14,
-    FfiSpirvExprKind_Postfix = 15,
-    FfiSpirvExprKind_Swizzle = 16,
-    FfiSpirvExprKind_VariableReference = 17,
-    FfiSpirvExprKind_Ternary = 18,
-    FfiSpirvExprKind_Index = 19,
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_FfiSpirvStmtKind_DEFINED
-#define SKIA_RS_TYPE_FfiSpirvStmtKind_DEFINED
-typedef uint8_t FfiSpirvStmtKind;
-enum {
-    FfiSpirvStmtKind_Nop = 0,
-    FfiSpirvStmtKind_Block = 1,
-    FfiSpirvStmtKind_Expression = 2,
-    FfiSpirvStmtKind_Return = 3,
-    FfiSpirvStmtKind_VarDeclaration = 4,
-    FfiSpirvStmtKind_If = 5,
-    FfiSpirvStmtKind_For = 6,
-    FfiSpirvStmtKind_Do = 7,
-    FfiSpirvStmtKind_Switch = 8,
-    FfiSpirvStmtKind_Break = 9,
-    FfiSpirvStmtKind_Continue = 10,
-    FfiSpirvStmtKind_Discard = 11,
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_Layout_DEFINED
-#define SKIA_RS_TYPE_Layout_DEFINED
-typedef uint8_t Layout;
-enum {
-    Layout_Invalid = 0,
-    Layout_Std140 = 1,
-    Layout_Std140F16 = 2,
-    Layout_Std430 = 3,
-    Layout_Std430F16 = 4,
-    Layout_Metal = 5,
-};
+#ifndef SKIA_RS_FWD_FfiSpirvSettings_DEFINED
+#define SKIA_RS_FWD_FfiSpirvSettings_DEFINED
+typedef struct FfiSpirvSettings FfiSpirvSettings;
 #endif
 
 #ifndef SKIA_RS_TYPE_FfiErrorCallback_DEFINED
@@ -142,149 +26,33 @@ enum {
 typedef void (*FfiErrorCallback)(void* ctx, int32_t start_offset, int32_t end_offset, const uint8_t* msg_ptr, size_t msg_len);
 #endif
 
-#ifndef SKIA_RS_TYPE_Position_DEFINED
-#define SKIA_RS_TYPE_Position_DEFINED
-struct Position {
-    int32_t start_offset;
-    int32_t end_offset;
+#ifndef SKIA_RS_TYPE_FfiSpirvCaps_DEFINED
+#define SKIA_RS_TYPE_FfiSpirvCaps_DEFINED
+struct FfiSpirvCaps {
+    bool force_std430_array_layout;
+    bool subgroup_support;
+    bool cannot_use_relaxed_precision_on_image_sample;
+    bool dual_source_blending_support;
+    bool rewrite_matrix_vector_multiply;
+    bool must_declare_fragment_front_facing;
+    bool subgroup_maximal_reconvergence;
 };
 #endif
 
-#ifndef SKIA_RS_TYPE_FfiSpirvElementDesc_DEFINED
-#define SKIA_RS_TYPE_FfiSpirvElementDesc_DEFINED
-struct FfiSpirvElementDesc {
-    const uint8_t* name_ptr;
-    size_t name_len;
-    Position pos;
-    Layout layout;
-    uint32_t a;
-    uint32_t b;
-    uint8_t kind;
-    uint8_t _pad[3];
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_FfiSpirvExprDesc_DEFINED
-#define SKIA_RS_TYPE_FfiSpirvExprDesc_DEFINED
-struct FfiSpirvExprDesc {
-    double double_val;
-    int64_t const_int_val;
-    Position pos;
-    uint32_t expr_type;
-    uint32_t a;
-    uint32_t b;
-    uint32_t c;
-    uint8_t kind;
-    uint8_t op;
-    bool is_compile_time_constant;
-    bool has_constant_value;
-    bool has_const_int;
-    uint8_t _pad[3];
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_FfiSpirvFieldDesc_DEFINED
-#define SKIA_RS_TYPE_FfiSpirvFieldDesc_DEFINED
-struct FfiSpirvFieldDesc {
-    const uint8_t* name_ptr;
-    size_t name_len;
-    Position pos;
-    Layout layout;
-    int32_t modifier_flags;
-    uint32_t type_id;
-    uint32_t _pad;
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_FfiSpirvFuncDeclDesc_DEFINED
-#define SKIA_RS_TYPE_FfiSpirvFuncDeclDesc_DEFINED
-struct FfiSpirvFuncDeclDesc {
-    const uint8_t* name_ptr;
-    size_t name_len;
-    const uint8_t* mangled_name_ptr;
-    size_t mangled_name_len;
-    const uint8_t* description_ptr;
-    size_t description_len;
-    Position pos;
-    uint32_t return_type;
-    int8_t intrinsic_kind;
-    bool is_main;
-    bool has_definition;
-    uint8_t _pad;
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_FfiSpirvSpecMappingDesc_DEFINED
-#define SKIA_RS_TYPE_FfiSpirvSpecMappingDesc_DEFINED
-struct FfiSpirvSpecMappingDesc {
-    const uint8_t* desc_ptr;
-    size_t desc_len;
-    uint32_t param_var;
-    uint32_t expr_id;
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_FfiSpirvStmtDesc_DEFINED
-#define SKIA_RS_TYPE_FfiSpirvStmtDesc_DEFINED
-struct FfiSpirvStmtDesc {
-    Position pos;
-    uint32_t a;
-    uint32_t b;
-    uint32_t c;
-    uint32_t d;
-    uint8_t kind;
-    bool is_empty;
-    uint8_t _pad[2];
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_FfiSpirvSwitchCaseDesc_DEFINED
-#define SKIA_RS_TYPE_FfiSpirvSwitchCaseDesc_DEFINED
-struct FfiSpirvSwitchCaseDesc {
-    int64_t value;
-    uint32_t stmt;
-    bool is_default;
-    uint8_t _pad[3];
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_FfiSpirvTypeDesc_DEFINED
-#define SKIA_RS_TYPE_FfiSpirvTypeDesc_DEFINED
-struct FfiSpirvTypeDesc {
-    const uint8_t* name_ptr;
-    size_t name_len;
-    const uint8_t* display_name_ptr;
-    size_t display_name_len;
-    Position pos;
-    uint32_t resolved_type;
-    uint32_t component_type;
-    uint32_t texture_type;
-    int32_t columns;
-    int32_t rows;
-    int32_t bit_width;
-    int32_t dimensions;
-    int8_t type_kind;
-    int8_t number_kind;
-    int8_t texture_access;
-    bool is_depth;
-    bool is_arrayed_texture;
-    bool is_multisampled;
-    uint8_t _pad[6];
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_FfiSpirvVarDesc_DEFINED
-#define SKIA_RS_TYPE_FfiSpirvVarDesc_DEFINED
-struct FfiSpirvVarDesc {
-    const uint8_t* name_ptr;
-    size_t name_len;
-    Position pos;
-    Layout layout;
-    uint32_t type_id;
-    int32_t modifier_flags;
-    int8_t storage;
-    bool is_builtin;
-    uint8_t _pad[2];
+#ifndef SKIA_RS_TYPE_FfiSpirvSettings_DEFINED
+#define SKIA_RS_TYPE_FfiSpirvSettings_DEFINED
+struct FfiSpirvSettings {
+    int32_t rt_flip_offset;
+    int32_t rt_flip_binding;
+    int32_t rt_flip_set;
+    int32_t default_uniform_set;
+    int32_t default_uniform_binding;
+    int8_t kind;
+    uint8_t rt_flip_uniform;
+    bool force_high_precision;
+    bool sharpen_textures;
+    bool force_no_rt_flip;
+    bool use_vulkan_push_constants_for_ganesh_rt_adjust;
 };
 #endif
 
@@ -293,19 +61,7 @@ struct FfiSpirvVarDesc {
 typedef void (*FfiWordsCallback)(void* ctx, const uint32_t* ptr, size_t word_count);
 #endif
 
-void* skia_rs_sksl_spirv_program_new(void);
-void skia_rs_sksl_spirv_program_free(void* prog);
-void skia_rs_sksl_spirv_set_builtins(void* prog, const BuiltinTypeIds* builtins, uint32_t frag_color_var, uint32_t frag_coord_var, uint32_t clockwise_var, uint32_t secondary_frag_color_var, uint32_t clockwise_decl);
-uint32_t skia_rs_sksl_spirv_add_type(void* prog, const FfiSpirvTypeDesc* desc, const FfiSpirvFieldDesc* fields, size_t field_count);
-uint32_t skia_rs_sksl_spirv_add_var(void* prog, const FfiSpirvVarDesc* desc);
-uint32_t skia_rs_sksl_spirv_add_func(void* prog, const FfiSpirvFuncDeclDesc* desc, const uint32_t* params, size_t param_count);
-uint32_t skia_rs_sksl_spirv_add_expr(void* prog, const FfiSpirvExprDesc* desc, const uint32_t* children, size_t child_count, const int8_t* swizzle, size_t swizzle_count);
-uint32_t skia_rs_sksl_spirv_add_stmt(void* prog, const FfiSpirvStmtDesc* desc, const uint32_t* children, size_t child_count, const FfiSpirvSwitchCaseDesc* cases, size_t case_count);
-void skia_rs_sksl_spirv_add_element(void* prog, const FfiSpirvElementDesc* desc);
-void skia_rs_sksl_spirv_mark_specialized_func(void* prog, uint32_t func_id);
-void skia_rs_sksl_spirv_add_func_specialization(void* prog, uint32_t func_id, const FfiSpirvSpecMappingDesc* mappings, size_t mapping_count);
-void skia_rs_sksl_spirv_add_specialized_call(void* prog, uint32_t call_expr_id, int32_t parent_spec_index, int32_t target_spec_index);
-bool skia_rs_sksl_spirv_generate(void* prog, const SpirvCaps* caps, const SpirvSettings* settings, void* ctx, FfiWordsCallback on_words, FfiErrorCallback on_error);
+bool skia_rs_sksl_spirv_generate(const void* prog, const FfiSpirvCaps* caps, const FfiSpirvSettings* settings, void* ctx, FfiWordsCallback on_words, FfiErrorCallback on_error);
 
 #ifdef __cplusplus
 }  // extern "C"

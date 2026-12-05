@@ -30,6 +30,37 @@ pub fn build_form_xobject_spec<'a>(
     }
 }
 
+/// Serializes a Form XObject stream dictionary (without `/Filter` or `/Length`),
+/// matching `SkPDFMakeFormXObject` byte-for-byte.
+pub fn serialize_form_xobject_dict(
+    inverse_transform: &[f32; 9],
+    media_box_raw: Vec<u8>,
+    resource_dict_raw: Vec<u8>,
+    struct_parents_key: i32,
+    color_space: Option<&str>,
+) -> Vec<u8> {
+    use skia_rs_pdf_core::pdf_obj::{matrix_array, PdfDict};
+    let mut dict = PdfDict::new();
+    dict.insert_name("Type", "XObject");
+    dict.insert_name("Subtype", "Form");
+    if !matrix_is_identity(inverse_transform) {
+        dict.insert_array("Matrix", matrix_array(inverse_transform));
+    }
+    dict.insert_raw("Resources", resource_dict_raw);
+    dict.insert_raw("BBox", media_box_raw);
+    if struct_parents_key >= 0 {
+        dict.insert_int("StructParents", struct_parents_key);
+    }
+    let mut group = PdfDict::with_type("Group");
+    group.insert_name("S", "Transparency");
+    if let Some(cs) = color_space {
+        group.insert_name_escaped("CS", cs.as_bytes());
+    }
+    group.insert_bool("I", true);
+    dict.insert_dict("Group", group);
+    dict.to_bytes()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

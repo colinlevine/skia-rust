@@ -24,9 +24,9 @@ typedef struct SkiaRsFeature SkiaRsFeature;
 #define SKIA_RS_FWD_SkiaRsFontFallbackCallbacks_DEFINED
 typedef struct SkiaRsFontFallbackCallbacks SkiaRsFontFallbackCallbacks;
 #endif
-#ifndef SKIA_RS_FWD_SkiaRsHbFeature_DEFINED
-#define SKIA_RS_FWD_SkiaRsHbFeature_DEFINED
-typedef struct SkiaRsHbFeature SkiaRsHbFeature;
+#ifndef SKIA_RS_FWD_SkiaRsHbBuffer_DEFINED
+#define SKIA_RS_FWD_SkiaRsHbBuffer_DEFINED
+typedef struct SkiaRsHbBuffer SkiaRsHbBuffer;
 #endif
 #ifndef SKIA_RS_FWD_SkiaRsHbWrapCallbacks_DEFINED
 #define SKIA_RS_FWD_SkiaRsHbWrapCallbacks_DEFINED
@@ -36,9 +36,9 @@ typedef struct SkiaRsHbWrapCallbacks SkiaRsHbWrapCallbacks;
 #define SKIA_RS_FWD_SkiaRsPrimitiveLine_DEFINED
 typedef struct SkiaRsPrimitiveLine SkiaRsPrimitiveLine;
 #endif
-#ifndef SKIA_RS_FWD_SkiaRsRawHbGlyph_DEFINED
-#define SKIA_RS_FWD_SkiaRsRawHbGlyph_DEFINED
-typedef struct SkiaRsRawHbGlyph SkiaRsRawHbGlyph;
+#ifndef SKIA_RS_FWD_SkiaRsShaperFontOps_DEFINED
+#define SKIA_RS_FWD_SkiaRsShaperFontOps_DEFINED
+typedef struct SkiaRsShaperFontOps SkiaRsShaperFontOps;
 #endif
 #ifndef SKIA_RS_FWD_SkiaRsShaperU16s_DEFINED
 #define SKIA_RS_FWD_SkiaRsShaperU16s_DEFINED
@@ -83,24 +83,15 @@ struct SkiaRsFontFallbackCallbacks {
 };
 #endif
 
-#ifndef SKIA_RS_TYPE_SkiaRsHbFeature_DEFINED
-#define SKIA_RS_TYPE_SkiaRsHbFeature_DEFINED
-struct SkiaRsHbFeature {
-    uint32_t tag;
-    uint32_t value;
-    uint32_t start;
-    uint32_t end;
-};
-#endif
-
 #ifndef SKIA_RS_TYPE_SkiaRsHbWrapCallbacks_DEFINED
 #define SKIA_RS_TYPE_SkiaRsHbWrapCallbacks_DEFINED
 struct SkiaRsHbWrapCallbacks {
     void* ctx;
+    const SkiaRsShaperFontOps* font_ops;
     void (*iter_state)(void*, size_t, size_t*, bool*);
     void (*iter_consume)(void*, size_t, size_t*, bool*);
     void (*current_language)(void*, const uint8_t**, size_t*, size_t*);
-    void (*shape_segment)(void*, size_t, size_t, size_t*, uint8_t*, uint32_t*, float*, float*, const SkiaRsRawHbGlyph**, size_t*);
+    void (*current_segment_meta)(void*, size_t*, const void**, uint8_t*, uint32_t*, const char**);
     bool (*fetch_line_breaks)(void*, const uint8_t*, size_t, size_t, size_t, const int32_t**, size_t*);
     bool (*fetch_line_and_grapheme_breaks)(void*, const uint8_t*, size_t, size_t, size_t, const int32_t**, size_t*, const int32_t**, size_t*);
     void (*reorder_visual)(void*, const uint8_t*, size_t, int32_t*);
@@ -124,17 +115,24 @@ struct SkiaRsPrimitiveLine {
 };
 #endif
 
-#ifndef SKIA_RS_TYPE_SkiaRsRawHbGlyph_DEFINED
-#define SKIA_RS_TYPE_SkiaRsRawHbGlyph_DEFINED
-struct SkiaRsRawHbGlyph {
-    uint32_t codepoint;
-    uint32_t cluster;
-    uint32_t mask;
-    int32_t x_offset;
-    int32_t y_offset;
-    int32_t x_advance;
-    int32_t y_advance;
-    bool has_visual;
+#ifndef SKIA_RS_TYPE_SkiaRsShaperDestroyFn_DEFINED
+#define SKIA_RS_TYPE_SkiaRsShaperDestroyFn_DEFINED
+typedef void (*SkiaRsShaperDestroyFn)(void*);
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsShaperFontOps_DEFINED
+#define SKIA_RS_TYPE_SkiaRsShaperFontOps_DEFINED
+struct SkiaRsShaperFontOps {
+    void* (*clone_font)(const void*);
+    void (*destroy_font)(void*);
+    bool (*font_info)(const void*, float*, float*, bool*, uint32_t*);
+    uint16_t (*unichar_to_glyph)(const void*, int32_t);
+    void (*text_to_glyphs_utf32)(const void*, const uint32_t*, uint32_t, uint16_t*);
+    void (*get_widths)(const void*, const uint16_t*, uint32_t, float*);
+    void (*get_bounds)(const void*, const uint16_t*, uint32_t, bool, float*);
+    void (*typeface_open_stream)(const void*, const uint8_t**, size_t*, void**, SkiaRsShaperDestroyFn*, int32_t*, uint32_t*, void**, SkiaRsShaperDestroyFn*);
+    size_t (*typeface_get_variations)(const void*, uint32_t*, float*, size_t);
+    bool (*typeface_copy_table)(void*, uint32_t, const uint8_t**, size_t*, void**, SkiaRsShaperDestroyFn*);
 };
 #endif
 
@@ -167,26 +165,18 @@ void skia_rs_shaper_bidi_consume(void* handle, const uint8_t* utf8_ptr, size_t u
 size_t skia_rs_shaper_bidi_end_of_current_run(const void* handle);
 bool skia_rs_shaper_bidi_at_end(const void* handle);
 uint8_t skia_rs_shaper_bidi_current_level(const void* handle);
-void* skia_rs_shaper_script_create(size_t utf8_len, uint32_t default_script);
+void skia_rs_shaper_primitive_shape(const uint8_t* utf8_ptr, size_t utf8_len, float* advances_ptr, size_t glyph_count, float font_size, float font_scale_x, float width, float tracking, void* ctx, float (*measure_fn)(void*, size_t, size_t), void (*emit_line_fn)(void*, const SkiaRsPrimitiveLine*));
+void skia_rs_shaper_primitive_fill_buffer(const uint8_t* utf8_ptr, size_t utf8_len, const SkiaRsPrimitiveLine* line, const uint16_t* all_glyphs_ptr, const float* all_advances_ptr, size_t glyph_total, float point_x, float point_y, uint16_t* out_glyphs_ptr, float* out_positions_xy_ptr, uint32_t* out_clusters_ptr);
+void* skia_rs_shaper_script_create_hb(size_t utf8_len, bool use_unknown, uint32_t script_tag);
 void skia_rs_shaper_script_destroy(void* handle);
-void skia_rs_shaper_script_consume(void* handle, const uint8_t* utf8_ptr, size_t utf8_len, void* ctx, uint32_t (*script_for_unichar_fn)(void*, int32_t));
+void skia_rs_shaper_script_consume_hb(void* handle, const uint8_t* utf8_ptr, size_t utf8_len);
 size_t skia_rs_shaper_script_end_of_current_run(const void* handle);
 bool skia_rs_shaper_script_at_end(const void* handle);
 uint32_t skia_rs_shaper_script_current_script(const void* handle);
-void skia_rs_shaper_primitive_shape(const uint8_t* utf8_ptr, size_t utf8_len, float* advances_ptr, size_t glyph_count, float font_size, float font_scale_x, float width, float tracking, void* ctx, float (*measure_fn)(void*, size_t, size_t), void (*emit_line_fn)(void*, const SkiaRsPrimitiveLine*));
-void skia_rs_shaper_primitive_fill_buffer(const uint8_t* utf8_ptr, size_t utf8_len, const SkiaRsPrimitiveLine* line, const uint16_t* all_glyphs_ptr, const float* all_advances_ptr, size_t glyph_total, float point_x, float point_y, uint16_t* out_glyphs_ptr, float* out_positions_xy_ptr, uint32_t* out_clusters_ptr);
-int32_t skia_rs_shaper_hb_position(float value);
-int32_t skia_rs_shaper_hb_advance(float advance, bool is_subpixel);
-void skia_rs_shaper_hb_advances(const float* advances, size_t count, bool is_subpixel, int32_t* out);
-void skia_rs_shaper_hb_bounds_to_extents(float left, float top, float right, float bottom, bool is_subpixel, int32_t* out_x_bearing, int32_t* out_y_bearing, int32_t* out_width, int32_t* out_height);
-void skia_rs_shaper_hb_filter_features(const SkiaRsFeature* features_ptr, size_t features_len, size_t run_start, size_t run_end, void* ctx, void (*push_fn)(void*, SkiaRsHbFeature));
-void skia_rs_shaper_hb_decode_clusters(const uint8_t* utf8_ptr, size_t utf8_len, size_t run_start, size_t run_end, void* ctx, void (*add_fn)(void*, uint32_t, uint32_t));
-void* skia_rs_shaper_hb_cache_create(size_t capacity);
-bool skia_rs_shaper_hb_cache_find(void* cache, uint32_t key, size_t* out_handle);
-bool skia_rs_shaper_hb_cache_insert(void* cache, uint32_t key, size_t handle, size_t* out_evicted);
-void skia_rs_shaper_hb_cache_reset(void* cache, void* ctx, void (*destroy_fn)(void*, size_t));
-void skia_rs_shaper_hb_cache_destroy(void* cache);
-void skia_rs_shaper_hb_wrap(uint32_t mode, float width, float text_tracking, const SkiaRsHbWrapCallbacks* cbs);
+SkiaRsHbBuffer* skia_rs_shaper_hb_buffer_create(void);
+void skia_rs_shaper_hb_buffer_destroy(SkiaRsHbBuffer* buf);
+void skia_rs_shaper_hb_purge_caches(void);
+void skia_rs_shaper_hb_wrap(SkiaRsHbBuffer* buf, uint32_t mode, const uint8_t* utf8_ptr, size_t utf8_len, const SkiaRsFeature* features_ptr, size_t features_len, float width, float text_tracking, const SkiaRsHbWrapCallbacks* cbs);
 
 #ifdef __cplusplus
 }  // extern "C"

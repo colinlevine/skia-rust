@@ -113,7 +113,7 @@ public:
                     const SkPaint& paint);
 
     /** Create the resource dictionary for this device. Destructive. */
-    std::unique_ptr<SkPDFDict> makeResourceDict();
+    std::unique_ptr<SkPDFObject> makeResourceDict();
 
     /** Returns a SkStream with the page contents.
      */

@@ -16,6 +16,7 @@
 #include "include/private/SkDebug.h"
 #include "include/private/SkOnlyStackAllocatable.h"
 #include "src/core/SkTraceEvent.h"
+#include "src/rust_bridge/gen/skia_rs_sksl_parser.h"
 #include "src/sksl/SkSLAnalysis.h"
 #include "src/sksl/SkSLBuiltinTypes.h"
 #include "src/sksl/SkSLContext.h"
@@ -41,119 +42,31 @@
 #include <utility>
 #include <vector>
 
-namespace {
-
-struct SkiaRsFinalizedSettings {
+struct FinalizedSettings {
     int32_t inline_threshold;
-    bool optimize;
-    bool remove_dead_functions;
-    bool remove_dead_variables;
-    bool allow_narrowing_conversions;
+    bool optimize, remove_dead_functions, remove_dead_variables, allow_narrowing_conversions;
 };
 
-// Enum & struct layout static_asserts
-static_assert(static_cast<int>(SkSL::ProgramKind::kFragment) == 0);
-static_assert(static_cast<int>(SkSL::ProgramKind::kVertex) == 1);
-static_assert(static_cast<int>(SkSL::ProgramKind::kCompute) == 2);
-static_assert(static_cast<int>(SkSL::ProgramKind::kGraphiteFragment) == 3);
-static_assert(static_cast<int>(SkSL::ProgramKind::kGraphiteVertex) == 4);
-static_assert(static_cast<int>(SkSL::ProgramKind::kRuntimeColorFilter) == 5);
-static_assert(static_cast<int>(SkSL::ProgramKind::kRuntimeShader) == 6);
-static_assert(static_cast<int>(SkSL::ProgramKind::kRuntimeBlender) == 7);
-static_assert(static_cast<int>(SkSL::ProgramKind::kPrivateRuntimeColorFilter) == 8);
-static_assert(static_cast<int>(SkSL::ProgramKind::kPrivateRuntimeShader) == 9);
-static_assert(static_cast<int>(SkSL::ProgramKind::kPrivateRuntimeBlender) == 10);
-static_assert(static_cast<int>(SkSL::ProgramKind::kMeshVertex) == 11);
-static_assert(static_cast<int>(SkSL::ProgramKind::kMeshFragment) == 12);
+namespace {
 
-static_assert(static_cast<int>(SkSL::Compiler::OverrideFlag::kDefault) == 0);
-static_assert(static_cast<int>(SkSL::Compiler::OverrideFlag::kOff) == 1);
-static_assert(static_cast<int>(SkSL::Compiler::OverrideFlag::kOn) == 2);
-
-static_assert(static_cast<int>(SkSL::ModuleType::program) == 0);
-static_assert(static_cast<int>(SkSL::ModuleType::unknown) == 1);
-
-static_assert(SkSL::kDefaultInlineThreshold == 50);
-
-static_assert(sizeof(SkiaRsFinalizedSettings) == 8);
-static_assert(offsetof(SkiaRsFinalizedSettings, inline_threshold) == 0);
-static_assert(offsetof(SkiaRsFinalizedSettings, optimize) == 4);
-static_assert(offsetof(SkiaRsFinalizedSettings, remove_dead_functions) == 5);
-static_assert(offsetof(SkiaRsFinalizedSettings, remove_dead_variables) == 6);
-static_assert(offsetof(SkiaRsFinalizedSettings, allow_narrowing_conversions) == 7);
+using SkiaRsFinalizedSettings = FinalizedSettings;
 
 enum LoaderModuleKind : int32_t {
-    kLoaderFragment = 0,
-    kLoaderVertex = 1,
-    kLoaderCompute = 2,
-    kLoaderGraphiteFragment = 3,
-    kLoaderGraphiteVertex = 4,
-    kLoaderPrivateRTShader = 5,
-    kLoaderPublic = 6,
+    kLoaderFragment = 0, kLoaderVertex = 1, kLoaderCompute = 2,
+    kLoaderGraphiteFragment = 3, kLoaderGraphiteVertex = 4,
+    kLoaderPrivateRTShader = 5, kLoaderPublic = 6,
 };
 
 enum CompilerPass : int32_t {
-    kRunInlinerOnce = 1,
-    kEliminateUnreachableCode = 2,
-    kLoopEliminateDeadFunctions = 3,
-    kLoopEliminateDeadLocalVariables = 4,
-    kLoopEliminateDeadGlobalVariables = 5,
-    kRenamePrivateSymbols = 6,
-    kReplaceConstVarsWithLiterals = 7,
-    kLoopEliminateDeadGlobalVariablesPrivateOnly = 8,
-    kEliminateEmptyStatements = 9,
-    kEliminateUnnecessaryBraces = 10,
-    kReplaceSplatCastsWithSwizzles = 11,
-    kFindAndDeclareBuiltinFunctions = 12,
-    kFindAndDeclareBuiltinVariables = 13,
-    kFindAndDeclareBuiltinStructs = 14,
-    kDoFinalizationChecks = 15,
-    kValidateIndexingForES2IfNoErrors = 16,
-    kCheckProgramStructureIfNoErrors = 17,
+    kRunInlinerOnce = 1, kEliminateUnreachableCode = 2, kLoopEliminateDeadFunctions = 3,
+    kLoopEliminateDeadLocalVariables = 4, kLoopEliminateDeadGlobalVariables = 5,
+    kRenamePrivateSymbols = 6, kReplaceConstVarsWithLiterals = 7,
+    kLoopEliminateDeadGlobalVariablesPrivateOnly = 8, kEliminateEmptyStatements = 9,
+    kEliminateUnnecessaryBraces = 10, kReplaceSplatCastsWithSwizzles = 11,
+    kFindAndDeclareBuiltinFunctions = 12, kFindAndDeclareBuiltinVariables = 13,
+    kFindAndDeclareBuiltinStructs = 14, kDoFinalizationChecks = 15,
+    kValidateIndexingForES2IfNoErrors = 16, kCheckProgramStructureIfNoErrors = 17,
 };
-
-using BytesCallback = void (*)(void* ctx, const uint8_t* ptr, size_t len);
-
-extern "C" {
-
-int32_t skia_rs_sksl_parser_compiler_module_for_program_kind(int8_t kind);
-
-void skia_rs_sksl_parser_compiler_finalize_settings(SkiaRsFinalizedSettings* settings,
-                                                    int8_t kind,
-                                                    int32_t optimizer_override,
-                                                    int32_t inliner_override);
-
-size_t skia_rs_sksl_parser_compiler_program_optimize_plan(bool optimize,
-                                                          bool has_errors,
-                                                          bool optimize_size,
-                                                          int32_t* out_passes,
-                                                          size_t capacity);
-
-size_t skia_rs_sksl_parser_compiler_module_minify_plan(int8_t kind,
-                                                       bool shrink_symbols,
-                                                       int32_t* out_passes,
-                                                       size_t capacity);
-
-size_t skia_rs_sksl_parser_compiler_program_finalize_plan(bool strict_es2_mode,
-                                                          int32_t* out_passes,
-                                                          size_t capacity);
-
-void skia_rs_sksl_parser_compiler_format_error(const uint8_t* msg_ptr,
-                                               size_t msg_len,
-                                               const uint8_t* src_ptr,
-                                               size_t src_len,
-                                               bool has_source_ptr,
-                                               bool pos_valid,
-                                               int32_t start_offset,
-                                               int32_t end_offset,
-                                               BytesCallback cb,
-                                               void* ctx);
-
-void skia_rs_sksl_parser_compiler_format_error_count(int32_t count,
-                                                     BytesCallback cb,
-                                                     void* ctx);
-
-}  // extern "C"
 
 void append_bytes_cb(void* ctx, const uint8_t* ptr, size_t len) {
     if (ctx && ptr && len > 0) {

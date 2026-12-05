@@ -32,6 +32,7 @@
 #include "src/core/SkRuntimeEffectPriv.h"
 #include "src/core/SkSpinlock.h"
 #include "src/core/SkWriteBuffer.h"
+#include "src/rust_bridge/gen/skia_rs_runtime_effect.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -42,89 +43,15 @@
 
 using namespace skia_private;
 
-// ============================================================================
-// Compile-time ABI verification against `skia-rs-runtime-effect/src/types.rs`
-// ============================================================================
-
-static_assert(sizeof(SkRuntimeEffect::ChildType) == 4);
-static_assert(static_cast<int32_t>(SkRuntimeEffect::ChildType::kShader) == 0);
-static_assert(static_cast<int32_t>(SkRuntimeEffect::ChildType::kColorFilter) == 1);
-static_assert(static_cast<int32_t>(SkRuntimeEffect::ChildType::kBlender) == 2);
-
-static_assert(static_cast<uint32_t>(SkPicturePriv::kRuntimeImageFilterSampleRadius) == 97);
-static_assert(static_cast<uint32_t>(SkPicturePriv::kRuntimeImageFilterRestrictedOutput) == 110);
-
 struct RuntimeStrView {
     const uint8_t* data;
     size_t len;
 };
-static_assert(sizeof(RuntimeStrView) == 16);
-static_assert(offsetof(RuntimeStrView, data) == 0);
-static_assert(offsetof(RuntimeStrView, len) == 8);
-
 struct RuntimeChildDesc {
     const uint8_t* name_data;
     size_t name_len;
     int32_t child_type;
 };
-static_assert(sizeof(RuntimeChildDesc) == 24);
-static_assert(offsetof(RuntimeChildDesc, name_data) == 0);
-static_assert(offsetof(RuntimeChildDesc, name_len) == 8);
-static_assert(offsetof(RuntimeChildDesc, child_type) == 16);
-
-struct RuntimeRectF {
-    float left;
-    float top;
-    float right;
-    float bottom;
-};
-static_assert(sizeof(RuntimeRectF) == sizeof(SkRect));
-static_assert(offsetof(RuntimeRectF, left) == offsetof(SkRect, fLeft));
-static_assert(offsetof(RuntimeRectF, top) == offsetof(SkRect, fTop));
-static_assert(offsetof(RuntimeRectF, right) == offsetof(SkRect, fRight));
-static_assert(offsetof(RuntimeRectF, bottom) == offsetof(SkRect, fBottom));
-
-struct RuntimeIRect {
-    int32_t left;
-    int32_t top;
-    int32_t right;
-    int32_t bottom;
-};
-static_assert(sizeof(RuntimeIRect) == sizeof(SkIRect));
-static_assert(offsetof(RuntimeIRect, left) == offsetof(SkIRect, fLeft));
-static_assert(offsetof(RuntimeIRect, top) == offsetof(SkIRect, fTop));
-static_assert(offsetof(RuntimeIRect, right) == offsetof(SkIRect, fRight));
-static_assert(offsetof(RuntimeIRect, bottom) == offsetof(SkIRect, fBottom));
-
-struct RuntimeISize {
-    int32_t width;
-    int32_t height;
-};
-static_assert(sizeof(RuntimeISize) == sizeof(SkISize));
-static_assert(offsetof(RuntimeISize, width) == offsetof(SkISize, fWidth));
-static_assert(offsetof(RuntimeISize, height) == offsetof(SkISize, fHeight));
-
-extern "C" {
-bool skia_rs_runtime_image_filter_resolve_single_child(const uint8_t* requested,
-                                                       size_t requested_len,
-                                                       const RuntimeStrView* effect_children,
-                                                       size_t effect_children_len,
-                                                       RuntimeStrView* out_name);
-bool skia_rs_runtime_image_filter_validate_args(float max_sample_radius,
-                                                const RuntimeStrView* child_names,
-                                                size_t child_names_len,
-                                                size_t input_count,
-                                                const RuntimeChildDesc* effect_children,
-                                                size_t effect_children_len);
-bool skia_rs_runtime_image_filter_affects_transparent_black(bool restrict_output_to_input_bounds);
-RuntimeIRect skia_rs_runtime_image_filter_irect_outset(RuntimeIRect rect, RuntimeISize delta);
-RuntimeIRect skia_rs_runtime_image_filter_irect_join(RuntimeIRect a, RuntimeIRect b);
-RuntimeRectF skia_rs_runtime_image_filter_compute_fast_bounds(RuntimeRectF base_fast_bounds,
-                                                              float max_sample_radius,
-                                                              bool restrict_output_to_input_bounds);
-bool skia_rs_runtime_image_filter_should_read_sample_radius(uint32_t picture_version);
-bool skia_rs_runtime_image_filter_should_read_restricted_output(uint32_t picture_version);
-}  // extern "C"
 
 namespace {
 

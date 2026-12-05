@@ -1,12 +1,13 @@
 //! C++/Rust FFI bindings for `skia-rs-xml-json` (`P5.3`: `src/xml/` + `modules/jsonreader/`).
 
-use std::ffi::{c_char, CStr};
+use std::ffi::{c_char, c_void, CStr};
+use std::mem;
 use std::ptr;
 use std::slice;
 
 use skia_rs_xml_json::{
     dom::{XmlDom, XmlDomBuilder},
-    json::{self, JsonDom, JsonNode, JsonWriter},
+    json::{self, JsonNode, JsonWriter},
     xml_parser::{self, XmlErrorCode, XmlParserState},
     xml_writer,
 };
@@ -822,177 +823,53 @@ pub unsafe extern "C" fn skia_rs_xml_writer_format_end_elem(
 // skjson (`modules/jsonreader/SkJSONReader.cpp`)
 // ============================================================================
 
-pub const SKIA_RS_JSON_NULL: u8 = 0;
-pub const SKIA_RS_JSON_BOOL: u8 = 1;
-pub const SKIA_RS_JSON_INT: u8 = 2;
-pub const SKIA_RS_JSON_FLOAT: u8 = 3;
-pub const SKIA_RS_JSON_STRING: u8 = 4;
-pub const SKIA_RS_JSON_ARRAY: u8 = 5;
-pub const SKIA_RS_JSON_OBJECT: u8 = 6;
+const SKJSON_TAG_SHORT_STRING: u8 = 0;
+const SKJSON_TAG_NULL: u8 = 1;
+const SKJSON_TAG_BOOL: u8 = 2;
+const SKJSON_TAG_INT: u8 = 3;
+const SKJSON_TAG_FLOAT: u8 = 4;
+const SKJSON_TAG_STRING: u8 = 5;
+const SKJSON_TAG_ARRAY: u8 = 6;
+const SKJSON_TAG_OBJECT: u8 = 7;
+const SKJSON_TAG_MASK: u8 = 0x07;
 
-#[repr(C)]
-pub struct SkiaRsJsonNodeInfo {
-    pub kind: u8,
-    pub bool_val: bool,
-    pub int_val: i32,
-    pub float_val: f32,
-    pub ptr: *const u8,
-    pub start: u32,
-    pub len: u32,
-}
-
-pub struct SkiaRsJsonDom {
-    inner: JsonDom,
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn skia_rs_json_parse(
-    data: *const u8,
-    len: usize,
-) -> *mut SkiaRsJsonDom {
-    if data.is_null() || len == 0 {
-        return ptr::null_mut();
-    }
-    match json::parse_json(slice_from_raw(data, len)) {
-        Ok(dom) => Box::into_raw(Box::new(SkiaRsJsonDom { inner: dom })),
-        Err(_) => ptr::null_mut(),
+#[inline]
+fn encode_tagged_ptr(tag: u8, p: *mut u8) -> [u8; 8] {
+    if mem::size_of::<usize>() == 8 {
+        ((p as usize) | (tag as usize)).to_ne_bytes().try_into().unwrap()
+    } else {
+        let mut out = [0u8; 8];
+        out[0] = tag;
+        out[4..8].copy_from_slice(&(p as u32).to_ne_bytes());
+        out
     }
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn skia_rs_json_dom_destroy(dom: *mut SkiaRsJsonDom) {
-    if !dom.is_null() {
-        drop(Box::from_raw(dom));
+#[inline]
+fn decode_tagged_ptr(v: [u8; 8]) -> *const u8 {
+    if mem::size_of::<usize>() == 8 {
+        (usize::from_ne_bytes(v.try_into().unwrap()) & !(SKJSON_TAG_MASK as usize)) as *const u8
+    } else {
+        u32::from_ne_bytes([v[4], v[5], v[6], v[7]]) as *const u8
     }
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn skia_rs_json_dom_node_count(dom: *const SkiaRsJsonDom) -> usize {
-    if dom.is_null() {
-        return 0;
+unsafe fn materialize_json_string(
+    bytes: &[u8],
+    alloc_cb: extern "C" fn(*mut c_void, usize) -> *mut u8,
+    alloc_ctx: *mut c_void,
+) -> [u8; 8] {
+    if let Some(packed) = json::pack_short_string(bytes) {
+        return packed;
     }
-    (*dom).inner.node_count()
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn skia_rs_json_dom_get_node(
-    dom: *const SkiaRsJsonDom,
-    idx: usize,
-    out: *mut SkiaRsJsonNodeInfo,
-) -> bool {
-    if dom.is_null() || out.is_null() {
-        return false;
+    let hdr = mem::size_of::<usize>();
+    let p = alloc_cb(alloc_ctx, hdr + bytes.len() + 1);
+    *(p as *mut usize) = bytes.len();
+    if !bytes.is_empty() {
+        ptr::copy_nonoverlapping(bytes.as_ptr(), p.add(hdr), bytes.len());
     }
-    let d = &(*dom).inner;
-    let Some(node) = d.node(idx as u32) else {
-        return false;
-    };
-    let info = match node {
-        JsonNode::Null => SkiaRsJsonNodeInfo {
-            kind: SKIA_RS_JSON_NULL,
-            bool_val: false,
-            int_val: 0,
-            float_val: 0.0,
-            ptr: ptr::null(),
-            start: 0,
-            len: 0,
-        },
-        JsonNode::Bool(b) => SkiaRsJsonNodeInfo {
-            kind: SKIA_RS_JSON_BOOL,
-            bool_val: b,
-            int_val: 0,
-            float_val: 0.0,
-            ptr: ptr::null(),
-            start: 0,
-            len: 0,
-        },
-        JsonNode::Int(i) => SkiaRsJsonNodeInfo {
-            kind: SKIA_RS_JSON_INT,
-            bool_val: false,
-            int_val: i,
-            float_val: 0.0,
-            ptr: ptr::null(),
-            start: 0,
-            len: 0,
-        },
-        JsonNode::Float(f) => SkiaRsJsonNodeInfo {
-            kind: SKIA_RS_JSON_FLOAT,
-            bool_val: false,
-            int_val: 0,
-            float_val: f,
-            ptr: ptr::null(),
-            start: 0,
-            len: 0,
-        },
-        JsonNode::String { offset, len } => SkiaRsJsonNodeInfo {
-            kind: SKIA_RS_JSON_STRING,
-            bool_val: false,
-            int_val: 0,
-            float_val: 0.0,
-            ptr: d.strings().as_ptr().add(offset as usize),
-            start: offset,
-            len,
-        },
-        JsonNode::Array { start, len } => SkiaRsJsonNodeInfo {
-            kind: SKIA_RS_JSON_ARRAY,
-            bool_val: false,
-            int_val: 0,
-            float_val: 0.0,
-            ptr: ptr::null(),
-            start,
-            len,
-        },
-        JsonNode::Object { start, len } => SkiaRsJsonNodeInfo {
-            kind: SKIA_RS_JSON_OBJECT,
-            bool_val: false,
-            int_val: 0,
-            float_val: 0.0,
-            ptr: ptr::null(),
-            start,
-            len,
-        },
-    };
-    *out = info;
-    true
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn skia_rs_json_dom_array_items(
-    dom: *const SkiaRsJsonDom,
-    start: u32,
-    len: u32,
-) -> *const u32 {
-    if dom.is_null() || len == 0 {
-        return ptr::null();
-    }
-    (*dom).inner.array_items(start, len).as_ptr()
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn skia_rs_json_dom_object_member(
-    dom: *const SkiaRsJsonDom,
-    start: u32,
-    len: u32,
-    offset_in_obj: u32,
-    out_key_ptr: *mut *const u8,
-    out_key_len: *mut u32,
-    out_val_idx: *mut u32,
-) -> bool {
-    if dom.is_null() || offset_in_obj >= len {
-        return false;
-    }
-    let d = &(*dom).inner;
-    let m = d.object_members(start, len)[offset_in_obj as usize];
-    if !out_key_ptr.is_null() {
-        *out_key_ptr = d.strings().as_ptr().add(m.key_offset as usize);
-    }
-    if !out_key_len.is_null() {
-        *out_key_len = m.key_len;
-    }
-    if !out_val_idx.is_null() {
-        *out_val_idx = m.value_idx;
-    }
-    true
+    *p.add(hdr + bytes.len()) = 0;
+    encode_tagged_ptr(SKJSON_TAG_STRING, p)
 }
 
 #[no_mangle]
@@ -1004,8 +881,7 @@ pub unsafe extern "C" fn skia_rs_json_pack_short_string(
     if out8.is_null() {
         return false;
     }
-    let bytes = slice_from_raw(src, len);
-    match json::pack_short_string(bytes) {
+    match json::pack_short_string(slice_from_raw(src, len)) {
         Some(packed) => {
             slice::from_raw_parts_mut(out8, 8).copy_from_slice(&packed);
             true
@@ -1014,112 +890,165 @@ pub unsafe extern "C" fn skia_rs_json_pack_short_string(
     }
 }
 
-pub struct SkiaRsJsonWriter {
-    inner: JsonWriter,
-}
-
 #[no_mangle]
-pub extern "C" fn skia_rs_json_writer_new() -> *mut SkiaRsJsonWriter {
-    Box::into_raw(Box::new(SkiaRsJsonWriter {
-        inner: JsonWriter::new(),
-    }))
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn skia_rs_json_writer_destroy(w: *mut SkiaRsJsonWriter) {
-    if !w.is_null() {
-        drop(Box::from_raw(w));
-    }
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn skia_rs_json_writer_null(w: *mut SkiaRsJsonWriter) {
-    if !w.is_null() {
-        (*w).inner.write_null();
-    }
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn skia_rs_json_writer_bool(w: *mut SkiaRsJsonWriter, b: bool) {
-    if !w.is_null() {
-        (*w).inner.write_bool(b);
-    }
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn skia_rs_json_writer_number(w: *mut SkiaRsJsonWriter, v: f64) {
-    if !w.is_null() {
-        (*w).inner.write_number(v);
-    }
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn skia_rs_json_writer_string(
-    w: *mut SkiaRsJsonWriter,
-    s: *const u8,
+pub unsafe extern "C" fn skia_rs_json_parse_into_arena(
+    data: *const u8,
     len: usize,
+    alloc_cb: extern "C" fn(*mut c_void, usize) -> *mut u8,
+    alloc_ctx: *mut c_void,
+    out_root8: *mut u8,
+) -> bool {
+    if out_root8.is_null() {
+        return false;
+    }
+    let null_val: [u8; 8] = [SKJSON_TAG_NULL, 0, 0, 0, 0, 0, 0, 0];
+    if data.is_null() || len == 0 {
+        ptr::copy_nonoverlapping(null_val.as_ptr(), out_root8, 8);
+        return false;
+    }
+    let Ok(dom) = json::parse_json(slice_from_raw(data, len)) else {
+        ptr::copy_nonoverlapping(null_val.as_ptr(), out_root8, 8);
+        return false;
+    };
+    let count = dom.node_count();
+    if count == 0 {
+        ptr::copy_nonoverlapping(null_val.as_ptr(), out_root8, 8);
+        return false;
+    }
+    let hdr_val = mem::size_of::<usize>().max(8);
+    let strings = dom.strings();
+    let mut values: Vec<[u8; 8]> = Vec::with_capacity(count);
+    for i in 0..count {
+        let val = match dom.node(i as u32).unwrap() {
+            JsonNode::Null => null_val,
+            JsonNode::Bool(b) => [SKJSON_TAG_BOOL, b as u8, 0, 0, 0, 0, 0, 0],
+            JsonNode::Int(v) => {
+                let mut b = [SKJSON_TAG_INT, 0, 0, 0, 0, 0, 0, 0];
+                b[4..8].copy_from_slice(&v.to_ne_bytes());
+                b
+            }
+            JsonNode::Float(f) => {
+                let mut b = [SKJSON_TAG_FLOAT, 0, 0, 0, 0, 0, 0, 0];
+                b[4..8].copy_from_slice(&f.to_ne_bytes());
+                b
+            }
+            JsonNode::String { offset, len } => {
+                let s = &strings[offset as usize..(offset + len) as usize];
+                materialize_json_string(s, alloc_cb, alloc_ctx)
+            }
+            JsonNode::Array { start, len } => {
+                let items = dom.array_items(start, len);
+                let p = alloc_cb(alloc_ctx, hdr_val + items.len() * 8);
+                *(p as *mut usize) = items.len();
+                let dst = p.add(hdr_val) as *mut [u8; 8];
+                for (k, &idx) in items.iter().enumerate() {
+                    *dst.add(k) = values[idx as usize];
+                }
+                encode_tagged_ptr(SKJSON_TAG_ARRAY, p)
+            }
+            JsonNode::Object { start, len } => {
+                let members = dom.object_members(start, len);
+                let p = alloc_cb(alloc_ctx, hdr_val + members.len() * 16);
+                *(p as *mut usize) = members.len();
+                let dst = p.add(hdr_val) as *mut [[u8; 8]; 2];
+                for (k, m) in members.iter().enumerate() {
+                    let ks = &strings[m.key_offset as usize..(m.key_offset + m.key_len) as usize];
+                    *dst.add(k) = [
+                        materialize_json_string(ks, alloc_cb, alloc_ctx),
+                        values[m.value_idx as usize],
+                    ];
+                }
+                encode_tagged_ptr(SKJSON_TAG_OBJECT, p)
+            }
+        };
+        values.push(val);
+    }
+    ptr::copy_nonoverlapping(values[count - 1].as_ptr(), out_root8, 8);
+    true
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn skia_rs_json_serialize_value(
+    val8: *const u8,
+    out: *mut SkiaRsXmlJsonBytes,
 ) {
-    if !w.is_null() {
-        (*w).inner.write_string(slice_from_raw(s, len));
+    if out.is_null() {
+        return;
     }
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn skia_rs_json_writer_begin_array(w: *mut SkiaRsJsonWriter) {
-    if !w.is_null() {
-        (*w).inner.begin_array();
+    if val8.is_null() {
+        *out = SkiaRsXmlJsonBytes::empty();
+        return;
     }
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn skia_rs_json_writer_end_array(w: *mut SkiaRsJsonWriter) {
-    if !w.is_null() {
-        (*w).inner.end_array();
+    enum StackItem {
+        Val(*const [u8; 8]),
+        EndArray,
+        EndObject,
+        Comma,
+        Colon,
     }
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn skia_rs_json_writer_begin_object(w: *mut SkiaRsJsonWriter) {
-    if !w.is_null() {
-        (*w).inner.begin_object();
-    }
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn skia_rs_json_writer_end_object(w: *mut SkiaRsJsonWriter) {
-    if !w.is_null() {
-        (*w).inner.end_object();
-    }
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn skia_rs_json_writer_comma(w: *mut SkiaRsJsonWriter) {
-    if !w.is_null() {
-        (*w).inner.comma();
-    }
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn skia_rs_json_writer_colon(w: *mut SkiaRsJsonWriter) {
-    if !w.is_null() {
-        (*w).inner.colon();
-    }
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn skia_rs_json_writer_data(
-    w: *const SkiaRsJsonWriter,
-    out_len: *mut usize,
-) -> *const u8 {
-    if w.is_null() {
-        if !out_len.is_null() {
-            *out_len = 0;
+    let hdr_str = mem::size_of::<usize>();
+    let hdr_val = mem::size_of::<usize>().max(8);
+    let mut w = JsonWriter::new();
+    let mut stack = vec![StackItem::Val(val8 as *const [u8; 8])];
+    while let Some(item) = stack.pop() {
+        match item {
+            StackItem::EndArray => w.end_array(),
+            StackItem::EndObject => w.end_object(),
+            StackItem::Comma => w.comma(),
+            StackItem::Colon => w.colon(),
+            StackItem::Val(vp) => {
+                let b = *vp;
+                match b[0] & SKJSON_TAG_MASK {
+                    SKJSON_TAG_NULL => w.write_null(),
+                    SKJSON_TAG_BOOL => w.write_bool(b[1] != 0),
+                    SKJSON_TAG_INT => {
+                        w.write_number(i32::from_ne_bytes([b[4], b[5], b[6], b[7]]) as f64);
+                    }
+                    SKJSON_TAG_FLOAT => {
+                        w.write_number(f32::from_ne_bytes([b[4], b[5], b[6], b[7]]) as f64);
+                    }
+                    SKJSON_TAG_SHORT_STRING => {
+                        let n = b[1..].iter().position(|&c| c == 0).unwrap_or(7);
+                        w.write_string(&b[1..1 + n]);
+                    }
+                    SKJSON_TAG_STRING => {
+                        let p = decode_tagged_ptr(b);
+                        let len = *(p as *const usize);
+                        w.write_string(slice_from_raw(p.add(hdr_str), len));
+                    }
+                    SKJSON_TAG_ARRAY => {
+                        let p = decode_tagged_ptr(b);
+                        let len = *(p as *const usize);
+                        let items = p.add(hdr_val) as *const [u8; 8];
+                        w.begin_array();
+                        stack.push(StackItem::EndArray);
+                        for i in (0..len).rev() {
+                            if i + 1 < len {
+                                stack.push(StackItem::Comma);
+                            }
+                            stack.push(StackItem::Val(items.add(i)));
+                        }
+                    }
+                    SKJSON_TAG_OBJECT => {
+                        let p = decode_tagged_ptr(b);
+                        let len = *(p as *const usize);
+                        let members = p.add(hdr_val) as *const [[u8; 8]; 2];
+                        w.begin_object();
+                        stack.push(StackItem::EndObject);
+                        for i in (0..len).rev() {
+                            if i + 1 < len {
+                                stack.push(StackItem::Comma);
+                            }
+                            let mp = members.add(i) as *const [u8; 8];
+                            stack.push(StackItem::Val(mp.add(1)));
+                            stack.push(StackItem::Colon);
+                            stack.push(StackItem::Val(mp));
+                        }
+                    }
+                    _ => w.write_null(),
+                }
+            }
         }
-        return ptr::null();
     }
-    let bytes = (*w).inner.as_bytes();
-    if !out_len.is_null() {
-        *out_len = bytes.len();
-    }
-    bytes.as_ptr()
+    *out = SkiaRsXmlJsonBytes::from_vec(w.into_bytes());
 }

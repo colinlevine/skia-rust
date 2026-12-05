@@ -564,6 +564,579 @@ pub fn premul_colors_in_place(colors: &mut [[f32; 4]]) -> bool {
     changed
 }
 
+/// Owned, hashable dedup key matching `SkPDFGradientShader::Key`.
+#[derive(Debug, Clone)]
+pub struct GradientKey {
+    pub grad_type: GradientType,
+    pub colors: Vec<[f32; 4]>,
+    pub offsets: Vec<f32>,
+    pub points: [[f32; 2]; 2],
+    pub radii: [f32; 2],
+    pub tile_mode: i32,
+    pub premul_interp: bool,
+    pub canvas_transform: [f32; 9],
+    pub shader_transform: [f32; 9],
+    pub bbox: [i32; 4],
+}
+
+#[inline]
+fn canon_f32_bits(v: f32) -> u32 {
+    if v == 0.0 {
+        0.0f32.to_bits()
+    } else {
+        v.to_bits()
+    }
+}
+
+impl PartialEq for GradientKey {
+    fn eq(&self, other: &Self) -> bool {
+        if self.grad_type != other.grad_type
+            || self.tile_mode != other.tile_mode
+            || self.premul_interp != other.premul_interp
+            || self.bbox != other.bbox
+            || self.colors.len() != other.colors.len()
+            || self.offsets.len() != other.offsets.len()
+        {
+            return false;
+        }
+        if self.points != other.points || self.radii != other.radii {
+            return false;
+        }
+        if self.canvas_transform != other.canvas_transform
+            || self.shader_transform != other.shader_transform
+        {
+            return false;
+        }
+        for (a, b) in self.colors.iter().zip(other.colors.iter()) {
+            for i in 0..4 {
+                if a[i].to_bits() != b[i].to_bits() {
+                    return false;
+                }
+            }
+        }
+        for (a, b) in self.offsets.iter().zip(other.offsets.iter()) {
+            if a.to_bits() != b.to_bits() {
+                return false;
+            }
+        }
+        true
+    }
+}
+impl Eq for GradientKey {}
+
+impl std::hash::Hash for GradientKey {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        (self.grad_type as i32).hash(state);
+        self.tile_mode.hash(state);
+        self.premul_interp.hash(state);
+        self.bbox.hash(state);
+        for p in &self.points {
+            canon_f32_bits(p[0]).hash(state);
+            canon_f32_bits(p[1]).hash(state);
+        }
+        for &r in &self.radii {
+            canon_f32_bits(r).hash(state);
+        }
+        for &m in &self.canvas_transform {
+            canon_f32_bits(m).hash(state);
+        }
+        for &m in &self.shader_transform {
+            canon_f32_bits(m).hash(state);
+        }
+        for c in &self.colors {
+            for &v in c {
+                v.to_bits().hash(state);
+            }
+        }
+        for &o in &self.offsets {
+            o.to_bits().hash(state);
+        }
+    }
+}
+
+/// Callbacks for emitting PDF objects and streams from the gradient pipeline.
+pub trait GradientEmitter {
+    fn emit_raw_object(&mut self, bytes: &[u8]) -> i32;
+    fn emit_stream(&mut self, dict_bytes: &[u8], payload: &[u8], compress: bool) -> i32;
+    fn emit_smask_gs(&mut self, smask_ref: i32, invert: bool, smask_mode: i32) -> i32;
+}
+
+/// Exact bit-for-bit port of `SkMatrix::setConcat(a, b)` (matching all 3
+/// precision branches: scale+translate in `f32`, perspective `rowcol3` in
+/// `f32`, and affine-with-skew `muladdmul` in `f64` + translate add in `f32`).
+fn mul_mat3(a: &[f32; 9], b: &[f32; 9]) -> [f32; 9] {
+    let a_id = a[0] == 1.0 && a[1] == 0.0 && a[2] == 0.0
+        && a[3] == 0.0 && a[4] == 1.0 && a[5] == 0.0
+        && a[6] == 0.0 && a[7] == 0.0 && a[8] == 1.0;
+    if a_id {
+        return *b;
+    }
+    let b_id = b[0] == 1.0 && b[1] == 0.0 && b[2] == 0.0
+        && b[3] == 0.0 && b[4] == 1.0 && b[5] == 0.0
+        && b[6] == 0.0 && b[7] == 0.0 && b[8] == 1.0;
+    if b_id {
+        return *a;
+    }
+    let has_persp = a[6] != 0.0 || a[7] != 0.0 || a[8] != 1.0
+        || b[6] != 0.0 || b[7] != 0.0 || b[8] != 1.0;
+    let has_skew = a[1] != 0.0 || a[3] != 0.0 || b[1] != 0.0 || b[3] != 0.0;
+    if !has_persp && !has_skew {
+        return [
+            a[0] * b[0],
+            0.0,
+            a[0] * b[2] + a[2],
+            0.0,
+            a[4] * b[4],
+            a[4] * b[5] + a[5],
+            0.0,
+            0.0,
+            1.0,
+        ];
+    }
+    if has_persp {
+        let mut out = [0.0f32; 9];
+        for r in 0..3 {
+            for c in 0..3 {
+                out[r * 3 + c] =
+                    a[r * 3] * b[c] + a[r * 3 + 1] * b[3 + c] + a[r * 3 + 2] * b[6 + c];
+            }
+        }
+        return out;
+    }
+    let muladdmul = |x: f32, y: f32, z: f32, w: f32| -> f32 {
+        ((x as f64) * (y as f64) + (z as f64) * (w as f64)) as f32
+    };
+    [
+        muladdmul(a[0], b[0], a[1], b[3]),
+        muladdmul(a[0], b[1], a[1], b[4]),
+        muladdmul(a[0], b[2], a[1], b[5]) + a[2],
+        muladdmul(a[3], b[0], a[4], b[3]),
+        muladdmul(a[3], b[1], a[4], b[4]),
+        muladdmul(a[3], b[2], a[4], b[5]) + a[5],
+        0.0,
+        0.0,
+        1.0,
+    ]
+}
+
+fn invert_affine(m: &[f32; 9]) -> Option<[f32; 9]> {
+    let (sx, kx, tx, ky, sy, ty) = (m[0], m[1], m[2], m[3], m[4], m[5]);
+    if kx == 0.0 && ky == 0.0 {
+        if sx == 1.0 && sy == 1.0 {
+            if tx == 0.0 && ty == 0.0 {
+                return Some(*m);
+            }
+            if !tx.is_finite() || !ty.is_finite() {
+                return None;
+            }
+            return Some([1.0, 0.0, -tx, 0.0, 1.0, -ty, 0.0, 0.0, 1.0]);
+        }
+        let inv_sx = 1.0f32 / sx;
+        let inv_sy = 1.0f32 / sy;
+        if !inv_sx.is_finite() || !inv_sy.is_finite() {
+            return None;
+        }
+        let inv_tx = -tx * inv_sx;
+        let inv_ty = -ty * inv_sy;
+        if !inv_tx.is_finite() || !inv_ty.is_finite() {
+            return None;
+        }
+        return Some([inv_sx, 0.0, inv_tx, 0.0, inv_sy, inv_ty, 0.0, 0.0, 1.0]);
+    }
+    let det = (sx as f64) * (sy as f64) - (kx as f64) * (ky as f64);
+    const SK_NEARLY_ZERO: f32 = 1.0 / 4096.0;
+    const NEARLY_ZERO_CUBE: f32 = SK_NEARLY_ZERO * SK_NEARLY_ZERO * SK_NEARLY_ZERO;
+    if (det as f32).abs() <= NEARLY_ZERO_CUBE || !det.is_finite() {
+        return None;
+    }
+    let inv_det = 1.0 / det;
+    let out = [
+        (sy as f64 * inv_det) as f32,
+        (-kx as f64 * inv_det) as f32,
+        (((kx as f64) * (ty as f64) - (sy as f64) * (tx as f64)) * inv_det) as f32,
+        (-ky as f64 * inv_det) as f32,
+        (sx as f64 * inv_det) as f32,
+        (((ky as f64) * (tx as f64) - (sx as f64) * (ty as f64)) * inv_det) as f32,
+        0.0,
+        0.0,
+        1.0,
+    ];
+    if out.iter().all(|v| v.is_finite()) {
+        Some(out)
+    } else {
+        None
+    }
+}
+
+fn map_point_affine(m: &[f32; 9], p: [f32; 2]) -> [f32; 2] {
+    if m[1] == 0.0 && m[3] == 0.0 {
+        if m[0] == 1.0 && m[4] == 1.0 {
+            [p[0] + m[2], p[1] + m[5]]
+        } else {
+            [p[0] * m[0] + m[2], p[1] * m[4] + m[5]]
+        }
+    } else {
+        // Exact `SkMatrix::Affine_vpts` order: `src * scale + swz * skew + trans`.
+        [
+            (p[0] * m[0] + p[1] * m[1]) + m[2],
+            (p[1] * m[4] + p[0] * m[3]) + m[5],
+        ]
+    }
+}
+
+fn map_rect_affine(m: &[f32; 9], r: [f32; 4]) -> [f32; 4] {
+    if m[1] == 0.0 && m[3] == 0.0 {
+        let (l, t, ri, b) = if m[0] == 1.0 && m[4] == 1.0 {
+            (r[0] + m[2], r[1] + m[5], r[2] + m[2], r[3] + m[5])
+        } else {
+            (
+                r[0] * m[0] + m[2],
+                r[1] * m[4] + m[5],
+                r[2] * m[0] + m[2],
+                r[3] * m[4] + m[5],
+            )
+        };
+        return [l.min(ri), t.min(b), l.max(ri), t.max(b)];
+    }
+    let corners = [
+        map_point_affine(m, [r[0], r[1]]),
+        map_point_affine(m, [r[2], r[1]]),
+        map_point_affine(m, [r[2], r[3]]),
+        map_point_affine(m, [r[0], r[3]]),
+    ];
+    let mut min_x = corners[0][0];
+    let mut max_x = corners[0][0];
+    let mut min_y = corners[0][1];
+    let mut max_y = corners[0][1];
+    for c in &corners[1..] {
+        if c[0] < min_x {
+            min_x = c[0];
+        }
+        if c[0] > max_x {
+            max_x = c[0];
+        }
+        if c[1] < min_y {
+            min_y = c[1];
+        }
+        if c[1] > max_y {
+            max_y = c[1];
+        }
+    }
+    [min_x, min_y, max_x, max_y]
+}
+
+fn map_radius_affine(m: &[f32; 9], radius: f32) -> f32 {
+    let d0 = point_length(m[0] * radius, m[3] * radius);
+    let d1 = point_length(m[1] * radius, m[4] * radius);
+    (d0 * d1).sqrt()
+}
+
+fn create_interpolation_function(c0: [f32; 4], c1: [f32; 4]) -> skia_rs_pdf_core::pdf_obj::PdfDict {
+    use skia_rs_pdf_core::pdf_obj::{PdfArray, PdfDict};
+    let mut dict = PdfDict::with_capacity(5);
+    let mut a0 = PdfArray::with_capacity(3);
+    a0.push_color_component_f(c0[0]);
+    a0.push_color_component_f(c0[1]);
+    a0.push_color_component_f(c0[2]);
+    dict.insert_array("C0", a0);
+
+    let mut a1 = PdfArray::with_capacity(3);
+    a1.push_color_component_f(c1[0]);
+    a1.push_color_component_f(c1[1]);
+    a1.push_color_component_f(c1[2]);
+    dict.insert_array("C1", a1);
+
+    let mut domain = PdfArray::with_capacity(2);
+    domain.push_int(0);
+    domain.push_int(1);
+    dict.insert_array("Domain", domain);
+    dict.insert_int("FunctionType", 2);
+    dict.insert_scalar("N", 1.0);
+    dict
+}
+
+fn gradient_stitch_dict(colors_in: &[[f32; 4]], offsets_in: &[f32]) -> skia_rs_pdf_core::pdf_obj::PdfDict {
+    use skia_rs_pdf_core::pdf_obj::{PdfArray, PdfDict};
+    let (colors, offsets) = normalize_stitch_stops(colors_in, offsets_in);
+    if colors.len() == 2 {
+        return create_interpolation_function(colors[0], colors[1]);
+    }
+    let mut dict = PdfDict::with_capacity(5);
+    let mut domain = PdfArray::with_capacity(2);
+    domain.push_int(0);
+    domain.push_int(1);
+    dict.insert_array("Domain", domain);
+    dict.insert_int("FunctionType", 3);
+
+    let mut encode = PdfArray::with_capacity((colors.len() - 1) * 2);
+    let mut bounds = PdfArray::with_capacity(colors.len().saturating_sub(2));
+    let mut functions = PdfArray::with_capacity(colors.len() - 1);
+    for idx in 1..colors.len() {
+        if idx > 1 {
+            bounds.push_scalar(offsets[idx - 1]);
+        }
+        encode.push_scalar(0.0);
+        encode.push_scalar(1.0);
+        functions.push_dict(create_interpolation_function(colors[idx - 1], colors[idx]));
+    }
+    dict.insert_array("Encode", encode);
+    dict.insert_array("Bounds", bounds);
+    dict.insert_array("Functions", functions);
+    dict
+}
+
+fn make_function_shader(key: &GradientKey, emitter: &mut impl GradientEmitter) -> i32 {
+    use skia_rs_pdf_core::pdf_obj::{matrix_array, PdfArray, PdfDict};
+
+    let mut final_matrix = mul_mat3(&key.canvas_transform, &key.shader_transform);
+    let has_persp = final_matrix[6] != 0.0 || final_matrix[7] != 0.0 || final_matrix[8] != 1.0;
+    let do_stitch =
+        should_use_stitch_functions(key.grad_type, key.tile_mode, has_persp, key.premul_interp);
+
+    let mut pdf_shader = PdfDict::new();
+    let shading_type: i32;
+
+    if do_stitch {
+        pdf_shader.insert_dict("Function", gradient_stitch_dict(&key.colors, &key.offsets));
+        if key.tile_mode == TILE_MODE_CLAMP {
+            let mut extend = PdfArray::with_capacity(2);
+            extend.push_bool(true);
+            extend.push_bool(true);
+            pdf_shader.insert_array("Extend", extend);
+        }
+        let mut coords = PdfArray::with_capacity(6);
+        match key.grad_type {
+            GradientType::Linear => {
+                shading_type = ShadingType::Axial as i32;
+                coords.push_scalar(key.points[0][0]);
+                coords.push_scalar(key.points[0][1]);
+                coords.push_scalar(key.points[1][0]);
+                coords.push_scalar(key.points[1][1]);
+            }
+            GradientType::Radial => {
+                shading_type = ShadingType::Radial as i32;
+                coords.push_scalar(key.points[0][0]);
+                coords.push_scalar(key.points[0][1]);
+                coords.push_int(0);
+                coords.push_scalar(key.points[0][0]);
+                coords.push_scalar(key.points[0][1]);
+                coords.push_scalar(key.radii[0]);
+            }
+            GradientType::Conical => {
+                shading_type = ShadingType::Radial as i32;
+                let mut r1 = key.radii[0];
+                let mut r2 = key.radii[1];
+                fix_up_radius(key.points[0], &mut r1, key.points[1], &mut r2);
+                coords.push_scalar(key.points[0][0]);
+                coords.push_scalar(key.points[0][1]);
+                coords.push_scalar(r1);
+                coords.push_scalar(key.points[1][0]);
+                coords.push_scalar(key.points[1][1]);
+                coords.push_scalar(r2);
+            }
+            _ => return -1,
+        }
+        pdf_shader.insert_array("Coords", coords);
+    } else {
+        shading_type = ShadingType::Function as i32;
+        let mut transform_points = key.points;
+        match key.grad_type {
+            GradientType::Linear => {}
+            GradientType::Radial => {
+                transform_points[1] = transform_points[0];
+                transform_points[1][0] += key.radii[0];
+            }
+            GradientType::Conical | GradientType::Sweep => {
+                transform_points[1] = transform_points[0];
+                transform_points[1][0] += 1.0;
+            }
+            GradientType::None => return -1,
+        }
+        let mapper_matrix = unit_to_points_matrix(transform_points);
+        final_matrix = mul_mat3(&final_matrix, &mapper_matrix);
+
+        let mut persp_inv = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
+        if final_matrix[6] != 0.0 || final_matrix[7] != 0.0 || final_matrix[8] != 1.0 {
+            let Some((affine, pinv)) = split_perspective(&final_matrix) else {
+                return -1;
+            };
+            final_matrix = affine;
+            persp_inv = pinv;
+        }
+        let Some(inv_final) = invert_affine(&final_matrix) else {
+            return -1;
+        };
+        let bbox = map_rect_affine(
+            &inv_final,
+            [
+                key.bbox[0] as f32,
+                key.bbox[1] as f32,
+                key.bbox[2] as f32,
+                key.bbox[3] as f32,
+            ],
+        );
+
+        let mut pts = key.points;
+        let mut radii = key.radii;
+        if key.grad_type == GradientType::Conical {
+            let Some(inv_mapper) = invert_affine(&mapper_matrix) else {
+                return -1;
+            };
+            pts[0] = map_point_affine(&inv_mapper, pts[0]);
+            pts[1] = map_point_affine(&inv_mapper, pts[1]);
+            radii[0] = map_radius_affine(&inv_mapper, radii[0]);
+            radii[1] = map_radius_affine(&inv_mapper, radii[1]);
+        }
+
+        let info = GradientInfo {
+            colors: &key.colors,
+            offsets: &key.offsets,
+            points: pts,
+            radii,
+            tile_mode: key.tile_mode,
+            premul_interp: key.premul_interp,
+        };
+        let ps_code = emit_ps_gradient_code(key.grad_type, &info, &persp_inv);
+
+        let mut domain = PdfArray::with_capacity(4);
+        domain.push_scalar(bbox[0]);
+        domain.push_scalar(bbox[2]);
+        domain.push_scalar(bbox[1]);
+        domain.push_scalar(bbox[3]);
+        pdf_shader.insert_array("Domain", domain.clone());
+
+        let mut ps_dict = PdfDict::with_capacity(3);
+        ps_dict.insert_int("FunctionType", 4);
+        ps_dict.insert_array("Domain", domain);
+        let mut range = PdfArray::with_capacity(6);
+        for v in [0, 1, 0, 1, 0, 1] {
+            range.push_int(v);
+        }
+        ps_dict.insert_array("Range", range);
+        let fn_ref = emitter.emit_stream(&ps_dict.to_bytes(), &ps_code, true);
+        pdf_shader.insert_ref("Function", fn_ref);
+    }
+
+    pdf_shader.insert_int("ShadingType", shading_type);
+    pdf_shader.insert_name("ColorSpace", "DeviceRGB");
+
+    let mut pattern = PdfDict::with_type("Pattern");
+    pattern.insert_int("PatternType", 2);
+    pattern.insert_array("Matrix", matrix_array(&final_matrix));
+    pattern.insert_dict("Shading", pdf_shader);
+    emitter.emit_raw_object(&pattern.to_bytes())
+}
+
+fn find_or_make_gradient_shader(
+    cache: &mut std::collections::HashMap<GradientKey, i32>,
+    key: GradientKey,
+    make_alpha_shader: bool,
+    emitter: &mut impl GradientEmitter,
+) -> i32 {
+    if let Some(&cached) = cache.get(&key) {
+        return cached;
+    }
+    let shader_ref = if make_alpha_shader {
+        use skia_rs_pdf_core::pdf_obj::{make_tiling_pattern_dict, rect_array};
+        use skia_rs_pdf_core::resource_dict::make_resource_dict_bytes;
+
+        let mut opaque_state = key.clone();
+        if !opaque_state.premul_interp {
+            for c in &mut opaque_state.colors {
+                c[3] = 1.0;
+            }
+        }
+        let color_shader = find_or_make_gradient_shader(cache, opaque_state, false, emitter);
+        if color_shader < 0 {
+            -1
+        } else {
+            let mut lum_state = key.clone();
+            for c in &mut lum_state.colors {
+                let a = c[3];
+                *c = [a, a, a, 1.0];
+            }
+            lum_state.premul_interp = false;
+            let lum_shader = find_or_make_gradient_shader(cache, lum_state, false, emitter);
+            let lum_shaders: &[i32] = if lum_shader >= 0 { &[lum_shader] } else { &[] };
+            let lum_res = make_resource_dict_bytes(&[], lum_shaders, &[], &[]);
+            let bbox_f = [
+                key.bbox[0] as f32,
+                key.bbox[1] as f32,
+                key.bbox[2] as f32,
+                key.bbox[3] as f32,
+            ];
+            let lum_content = create_pattern_fill_content(-1, lum_shader, bbox_f);
+            let id_mat = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
+            let form_dict = crate::form_xobject::serialize_form_xobject_dict(
+                &id_mat,
+                rect_array(bbox_f[0], bbox_f[1], bbox_f[2], bbox_f[3]).to_bytes(),
+                lum_res,
+                -1,
+                Some("DeviceRGB"),
+            );
+            let alpha_mask = emitter.emit_stream(&form_dict, &lum_content, true);
+            let alpha_gs = emitter.emit_smask_gs(
+                alpha_mask,
+                false,
+                crate::graphic_state::SMaskMode::Luminosity as i32,
+            );
+            let gs_slice: &[i32] = if alpha_gs >= 0 { &[alpha_gs] } else { &[] };
+            let color_res = make_resource_dict_bytes(gs_slice, &[color_shader], &[], &[]);
+            let color_content = create_pattern_fill_content(alpha_gs, color_shader, bbox_f);
+            let tiling_dict = make_tiling_pattern_dict(bbox_f, false, false, color_res, &id_mat);
+            emitter.emit_stream(&tiling_dict.to_bytes(), &color_content, true)
+        }
+    } else {
+        make_function_shader(&key, emitter)
+    };
+    cache.insert(key, shader_ref);
+    shader_ref
+}
+
+/// Complete safe-Rust entry point for `SkPDFGradientShader::Make`.
+#[allow(clippy::too_many_arguments)]
+pub fn make_gradient_shader_cached(
+    cache: &mut std::collections::HashMap<GradientKey, i32>,
+    grad_type: GradientType,
+    colors: &[[f32; 4]],
+    offsets: &[f32],
+    points: [[f32; 2]; 2],
+    radii: [f32; 2],
+    tile_mode: i32,
+    mut premul_interp: bool,
+    canvas_transform: [f32; 9],
+    shader_transform: [f32; 9],
+    bbox: [i32; 4],
+    is_shader_opaque: bool,
+    rasterize_alpha_for_printing: bool,
+    emitter: &mut impl GradientEmitter,
+) -> i32 {
+    if grad_type == GradientType::None || colors.is_empty() {
+        return -1;
+    }
+    let mut owned_colors = colors.to_vec();
+    if premul_interp && !premul_colors_in_place(&mut owned_colors) {
+        premul_interp = false;
+    }
+    let make_alpha = !is_shader_opaque && colors_have_alpha(&owned_colors);
+    if rasterize_alpha_for_printing && make_alpha {
+        return -1;
+    }
+    let key = GradientKey {
+        grad_type,
+        colors: owned_colors,
+        offsets: offsets.to_vec(),
+        points,
+        radii,
+        tile_mode,
+        premul_interp,
+        canvas_transform,
+        shader_transform,
+        bbox,
+    };
+    find_or_make_gradient_shader(cache, key, make_alpha, emitter)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -712,5 +1285,27 @@ dup dup 0 gt exch 1 le and {\n\
             String::from_utf8(bytes).unwrap(),
             "/G5 gs\n/Pattern CS/Pattern cs/P9 SCN/P9 scn\n0 0 100 200 re\nf*\n"
         );
+    }
+
+    #[test]
+    fn test_mul_mat3_matches_skmatrix_precision_branches() {
+        // Scale+translate uses f32 (matches SkMatrix::setConcat fast path)
+        let a = [409.60001f32, 0.0, 0.80000305, 0.0, 880.64001, 420.35999, 0.0, 0.0, 1.0];
+        let b = [1.0f32, 0.0, 0.001953125, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
+        let st = mul_mat3(&a, &b);
+        assert_eq!(st[2].to_bits(), (a[0] * b[2] + a[2]).to_bits());
+
+        // Affine with skew rounds muladdmul to f32 BEFORE adding a[2]
+        let sk_a = [109.999992f32, -7.4841813e-9, 0.00001, -7.4841813e-9, -109.999992, 860.0, 0.0, 0.0, 1.0];
+        let sk_b = [1.0f32, 0.0, 0.1234567, 0.0, 1.0, -0.7654321, 0.0, 0.0, 1.0];
+        let af = mul_mat3(&sk_a, &sk_b);
+        let expected_tx = ((sk_a[0] as f64 * sk_b[2] as f64 + sk_a[1] as f64 * sk_b[5] as f64) as f32) + sk_a[2];
+        assert_eq!(af[2].to_bits(), expected_tx.to_bits());
+
+        // Perspective uses f32 rowcol3
+        let p_a = [1.3f32, 0.7, 10.1, -0.4, 1.1, 20.3, 0.001, -0.002, 1.0];
+        let p_b = [36.565815f32, -21.658152, 69.0, -15.6304398, -18.880716, 64.0, 0.0, 0.0, 1.0];
+        let pm = mul_mat3(&p_a, &p_b);
+        assert_eq!(pm[2].to_bits(), (p_a[0] * p_b[2] + p_a[1] * p_b[5] + p_a[2] * p_b[8]).to_bits());
     }
 }

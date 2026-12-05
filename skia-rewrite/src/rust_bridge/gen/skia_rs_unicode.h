@@ -12,9 +12,9 @@
 extern "C" {
 #endif
 
-#ifndef SKIA_RS_FWD_SkiaRsBreakIteratorCache_DEFINED
-#define SKIA_RS_FWD_SkiaRsBreakIteratorCache_DEFINED
-typedef struct SkiaRsBreakIteratorCache SkiaRsBreakIteratorCache;
+#ifndef SKIA_RS_FWD_RawSkICULib_DEFINED
+#define SKIA_RS_FWD_RawSkICULib_DEFINED
+typedef struct RawSkICULib RawSkICULib;
 #endif
 #ifndef SKIA_RS_FWD_SkiaRsUnicodeBidiRegion_DEFINED
 #define SKIA_RS_FWD_SkiaRsUnicodeBidiRegion_DEFINED
@@ -28,10 +28,6 @@ typedef struct SkiaRsUnicodeBidiRegions SkiaRsUnicodeBidiRegions;
 #define SKIA_RS_FWD_SkiaRsUnicodeBytes_DEFINED
 typedef struct SkiaRsUnicodeBytes SkiaRsUnicodeBytes;
 #endif
-#ifndef SKIA_RS_FWD_SkiaRsUnicodeHandles_DEFINED
-#define SKIA_RS_FWD_SkiaRsUnicodeHandles_DEFINED
-typedef struct SkiaRsUnicodeHandles SkiaRsUnicodeHandles;
-#endif
 #ifndef SKIA_RS_FWD_SkiaRsUnicodePositions_DEFINED
 #define SKIA_RS_FWD_SkiaRsUnicodePositions_DEFINED
 typedef struct SkiaRsUnicodePositions SkiaRsUnicodePositions;
@@ -39,6 +35,45 @@ typedef struct SkiaRsUnicodePositions SkiaRsUnicodePositions;
 #ifndef SKIA_RS_FWD_SkiaRsUnicodeU16s_DEFINED
 #define SKIA_RS_FWD_SkiaRsUnicodeU16s_DEFINED
 typedef struct SkiaRsUnicodeU16s SkiaRsUnicodeU16s;
+#endif
+
+#ifndef SKIA_RS_TYPE_RawSkICULib_DEFINED
+#define SKIA_RS_TYPE_RawSkICULib_DEFINED
+struct RawSkICULib {
+    const char* (*f_u_error_name)(int32_t);
+    int8_t (*f_u_has_binary_property)(int32_t, int32_t);
+    int32_t (*f_u_get_int_property_value)(int32_t, int32_t);
+    int8_t (*f_u_iscntrl)(int32_t);
+    int8_t (*f_u_isspace)(int32_t);
+    int8_t (*f_u_is_whitespace)(int32_t);
+    int32_t (*f_u_str_to_upper)(uint16_t*, int32_t, const uint16_t*, int32_t, const char*, int32_t*);
+    void (*f_ubidi_close)(void*);
+    int32_t (*f_ubidi_get_direction)(const void*);
+    int32_t (*f_ubidi_get_length)(const void*);
+    uint8_t (*f_ubidi_get_level_at)(const void*, int32_t);
+    void* (*f_ubidi_open_sized)(int32_t, int32_t, int32_t*);
+    void (*f_ubidi_reorder_visual)(const uint8_t*, int32_t, int32_t*);
+    void (*f_ubidi_set_para)(void*, const uint16_t*, int32_t, uint8_t, uint8_t*, int32_t*);
+    void (*f_ubrk_close)(void*);
+    int32_t (*f_ubrk_current)(const void*);
+    int32_t (*f_ubrk_first)(void*);
+    int32_t (*f_ubrk_following)(void*, int32_t);
+    int32_t (*f_ubrk_get_rule_status)(void*);
+    int32_t (*f_ubrk_next)(void*);
+    void* (*f_ubrk_open)(int32_t, const char*, const uint16_t*, int32_t, int32_t*);
+    int32_t (*f_ubrk_preceding)(void*, int32_t);
+    void (*f_ubrk_set_text)(void*, const uint16_t*, int32_t, int32_t*);
+    void (*f_ubrk_set_utext)(void*, void*, int32_t*);
+    int32_t (*f_uloc_for_language_tag)(const char*, char*, int32_t, int32_t*, int32_t*);
+    const char* (*f_uloc_get_default)(void);
+    int32_t (*f_uscript_get_script)(int32_t, int32_t*);
+    void* (*f_utext_close)(void*);
+    void* (*f_utext_open_uchars)(void*, const uint16_t*, int64_t, int32_t*);
+    void* (*f_utext_open_utf8)(void*, const char*, int64_t, int32_t*);
+    void* (*f_ubrk_clone)(const void*, int32_t*);
+    void* (*f_ubrk_safe_clone)(const void*, void*, int32_t*, int32_t*);
+    const char* (*f_ubrk_get_locale_by_type)(const void*, int32_t, int32_t*);
+};
 #endif
 
 #ifndef SKIA_RS_TYPE_SkiaRsUnicodeBidiRegion_DEFINED
@@ -68,15 +103,6 @@ struct SkiaRsUnicodeBytes {
 };
 #endif
 
-#ifndef SKIA_RS_TYPE_SkiaRsUnicodeHandles_DEFINED
-#define SKIA_RS_TYPE_SkiaRsUnicodeHandles_DEFINED
-struct SkiaRsUnicodeHandles {
-    size_t* ptr;
-    size_t len;
-    size_t cap;
-};
-#endif
-
 #ifndef SKIA_RS_TYPE_SkiaRsUnicodePositions_DEFINED
 #define SKIA_RS_TYPE_SkiaRsUnicodePositions_DEFINED
 struct SkiaRsUnicodePositions {
@@ -99,7 +125,6 @@ void skia_rs_unicode_free_bytes(SkiaRsUnicodeBytes buf);
 void skia_rs_unicode_free_u16s(SkiaRsUnicodeU16s buf);
 void skia_rs_unicode_free_positions(SkiaRsUnicodePositions buf);
 void skia_rs_unicode_free_bidi_regions(SkiaRsUnicodeBidiRegions buf);
-void skia_rs_unicode_free_handles(SkiaRsUnicodeHandles buf);
 bool skia_rs_unicode_has_tabulation_flag(uint32_t flags);
 bool skia_rs_unicode_has_hard_line_break_flag(uint32_t flags);
 bool skia_rs_unicode_has_soft_line_break_flag(uint32_t flags);
@@ -120,20 +145,18 @@ bool skia_rs_unicode_is_emoji_modifier(int32_t ch);
 bool skia_rs_unicode_is_emoji_modifier_base(int32_t ch);
 bool skia_rs_unicode_is_regional_indicator(int32_t ch);
 bool skia_rs_unicode_is_ideographic(int32_t ch);
-void skia_rs_unicode_map_utf16_positions_to_utf8(const uint8_t* utf8, size_t utf8_len, const size_t* utf16_positions, size_t utf16_pos_len, SkiaRsUnicodePositions* out);
 uint8_t skia_rs_unicode_direction_to_para_level(int32_t dir);
 void skia_rs_unicode_extract_bidi_regions(const uint8_t* utf8, size_t utf8_len, size_t utf16_len, bool is_mixed, uint8_t (*get_level_cb)(const void*, size_t), const void* ctx, SkiaRsUnicodeBidiRegions* out);
-void skia_rs_unicode_reorder_visual(const uint8_t* run_levels, size_t levels_count, int32_t* logical_from_visual);
-uint32_t skia_rs_unicode_code_point_flags(bool is_space, bool is_whitespace, bool is_control, bool is_ideographic, bool is_default_ignorable, bool include_ideographic);
-bool skia_rs_unicode_is_hard_line_break_property(int32_t lb_prop, int32_t lb_line_feed, int32_t lb_mandatory_break);
-void skia_rs_unicode_scan_utf8_hard_line_breaks(const uint8_t* utf8, size_t utf8_len, bool (*is_hard_break_cb)(const void*, int32_t), const void* ctx, SkiaRsUnicodePositions* out);
-void skia_rs_unicode_compute_flags_utf8(uint8_t* utf8, size_t utf8_len, bool replace_tabs, const size_t* line_breaks, size_t line_breaks_len, const size_t* graphemes, size_t graphemes_len, const uint32_t* ascii_flags, bool (*is_hard_break_cb)(const void*, int32_t), uint32_t (*query_cp_flags_cb)(const void*, int32_t), const void* ctx, uint32_t* out_flags, size_t out_flags_len);
-void skia_rs_unicode_compute_flags_utf16(uint16_t* utf16, size_t utf16_len, bool replace_tabs, const size_t* graphemes, size_t graphemes_len, const size_t* line_break_positions, const int32_t* line_break_statuses, size_t line_breaks_len, uint32_t (*query_cp_flags_cb)(const void*, int32_t), const void* ctx, uint32_t* out_flags, size_t out_flags_len);
-SkiaRsBreakIteratorCache* skia_rs_unicode_break_cache_new(void);
-void skia_rs_unicode_break_cache_destroy(SkiaRsBreakIteratorCache* cache, SkiaRsUnicodeHandles* out_to_close);
-int32_t skia_rs_unicode_break_cache_lookup(const SkiaRsBreakIteratorCache* cache, int32_t break_type, const uint8_t* locale, size_t locale_len, size_t* out_handle, uint64_t* out_entry_id);
-void skia_rs_unicode_break_cache_set_handle(SkiaRsBreakIteratorCache* cache, uint64_t entry_id, size_t handle);
-size_t skia_rs_unicode_break_cache_insert(SkiaRsBreakIteratorCache* cache, int32_t break_type, const uint8_t* req_locale, size_t req_locale_len, bool has_actual_locale, const uint8_t* actual_locale, size_t actual_locale_len, size_t new_handle, SkiaRsUnicodeHandles* out_to_close);
+void* skia_rs_unicode_icu_make_break_iter(const void* icu_lib, int32_t break_type, const char* bcp47);
+bool skia_rs_unicode_icu_break_set_utf8(const void* icu_lib, void* iter, const uint8_t* text, int32_t len);
+bool skia_rs_unicode_icu_break_set_utf16(const void* icu_lib, void* iter, const uint16_t* text, int32_t len);
+bool skia_rs_unicode_icu_to_upper(const void* icu_lib, const uint8_t* utf8, size_t utf8_len, const char* locale, SkiaRsUnicodeBytes* out);
+bool skia_rs_unicode_icu_extract_bidi(const void* icu_lib, const uint8_t* utf8, size_t utf8_len, int32_t dir, SkiaRsUnicodeBidiRegions* out);
+bool skia_rs_unicode_icu_get_words(const void* icu_lib, const uint8_t* utf8, size_t utf8_len, const char* locale, bool as_utf8, SkiaRsUnicodePositions* out);
+bool skia_rs_unicode_icu_get_sentences(const void* icu_lib, const uint8_t* utf8, size_t utf8_len, SkiaRsUnicodePositions* out);
+bool skia_rs_unicode_icu_compute_flags_utf8(const void* icu_lib, uint8_t* utf8, size_t utf8_len, bool replace_tabs, uint32_t* out_flags, size_t out_flags_len);
+bool skia_rs_unicode_icu_compute_flags_utf16(const void* icu_lib, uint16_t* utf16, size_t utf16_len, bool replace_tabs, uint32_t* out_flags, size_t out_flags_len);
+bool skia_rs_unicode_icu_is_hard_break(const void* icu_lib, int32_t ch);
 
 #ifdef __cplusplus
 }  // extern "C"

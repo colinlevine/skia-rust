@@ -9,6 +9,7 @@ pub mod decorations;
 pub mod painter;
 pub mod paragraph;
 pub mod run;
+pub mod state;
 pub mod text_line;
 pub mod text_wrapper;
 

@@ -128,9 +128,7 @@ struct RuntimeUniformMeta {
 
 uint32_t skia_rs_runtime_compute_effect_hash(const uint8_t* source, size_t source_len, const RuntimeEffectOptionsFfi* options);
 uint64_t skia_rs_runtime_compute_cache_key(const uint8_t* source, size_t source_len);
-size_t skia_rs_runtime_uniform_element_size(int32_t uniform_type);
 size_t skia_rs_runtime_uniform_size_in_bytes(int32_t uniform_type, int32_t count);
-bool skia_rs_runtime_uniform_type_from_sksl(int8_t sksl_type, int32_t* out_type);
 RuntimeUniformMeta skia_rs_runtime_layout_var_as_uniform(const RuntimeVarUniformInput* input, size_t* offset);
 size_t skia_rs_runtime_total_uniform_size(bool has_uniforms, size_t last_offset, size_t last_size);
 bool skia_rs_runtime_child_type_from_type_kind(int8_t type_kind, int32_t* out_child_type);

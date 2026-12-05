@@ -12,274 +12,46 @@
 extern "C" {
 #endif
 
-#ifndef SKIA_RS_FWD_FfiWgslElementDesc_DEFINED
-#define SKIA_RS_FWD_FfiWgslElementDesc_DEFINED
-typedef struct FfiWgslElementDesc FfiWgslElementDesc;
+#ifndef SKIA_RS_FWD_FfiWgslSettings_DEFINED
+#define SKIA_RS_FWD_FfiWgslSettings_DEFINED
+typedef struct FfiWgslSettings FfiWgslSettings;
 #endif
-#ifndef SKIA_RS_FWD_FfiWgslExprDesc_DEFINED
-#define SKIA_RS_FWD_FfiWgslExprDesc_DEFINED
-typedef struct FfiWgslExprDesc FfiWgslExprDesc;
-#endif
-#ifndef SKIA_RS_FWD_FfiWgslFieldDesc_DEFINED
-#define SKIA_RS_FWD_FfiWgslFieldDesc_DEFINED
-typedef struct FfiWgslFieldDesc FfiWgslFieldDesc;
-#endif
-#ifndef SKIA_RS_FWD_FfiWgslFuncDeclDesc_DEFINED
-#define SKIA_RS_FWD_FfiWgslFuncDeclDesc_DEFINED
-typedef struct FfiWgslFuncDeclDesc FfiWgslFuncDeclDesc;
-#endif
-#ifndef SKIA_RS_FWD_FfiWgslStmtDesc_DEFINED
-#define SKIA_RS_FWD_FfiWgslStmtDesc_DEFINED
-typedef struct FfiWgslStmtDesc FfiWgslStmtDesc;
-#endif
-#ifndef SKIA_RS_FWD_FfiWgslSwitchCaseDesc_DEFINED
-#define SKIA_RS_FWD_FfiWgslSwitchCaseDesc_DEFINED
-typedef struct FfiWgslSwitchCaseDesc FfiWgslSwitchCaseDesc;
-#endif
-#ifndef SKIA_RS_FWD_FfiWgslTypeDesc_DEFINED
-#define SKIA_RS_FWD_FfiWgslTypeDesc_DEFINED
-typedef struct FfiWgslTypeDesc FfiWgslTypeDesc;
-#endif
-#ifndef SKIA_RS_FWD_FfiWgslVarDesc_DEFINED
-#define SKIA_RS_FWD_FfiWgslVarDesc_DEFINED
-typedef struct FfiWgslVarDesc FfiWgslVarDesc;
-#endif
-#ifndef SKIA_RS_FWD_Position_DEFINED
-#define SKIA_RS_FWD_Position_DEFINED
-typedef struct Position Position;
-#endif
-#ifndef SKIA_RS_FWD_WgslSettings_DEFINED
-#define SKIA_RS_FWD_WgslSettings_DEFINED
-typedef struct WgslSettings WgslSettings;
-#endif
-#ifndef SKIA_RS_FWD_WgslShaderCaps_DEFINED
-#define SKIA_RS_FWD_WgslShaderCaps_DEFINED
-typedef struct WgslShaderCaps WgslShaderCaps;
+#ifndef SKIA_RS_FWD_FfiWgslShaderCaps_DEFINED
+#define SKIA_RS_FWD_FfiWgslShaderCaps_DEFINED
+typedef struct FfiWgslShaderCaps FfiWgslShaderCaps;
 #endif
 
-#ifndef SKIA_RS_TYPE_FfiWgslElementKind_DEFINED
-#define SKIA_RS_TYPE_FfiWgslElementKind_DEFINED
-typedef uint8_t FfiWgslElementKind;
-enum {
-    FfiWgslElementKind_Extension = 0,
-    FfiWgslElementKind_Function = 1,
-    FfiWgslElementKind_FunctionPrototype = 2,
-    FfiWgslElementKind_GlobalVar = 3,
-    FfiWgslElementKind_InterfaceBlock = 4,
-    FfiWgslElementKind_Modifiers = 5,
-    FfiWgslElementKind_StructDefinition = 6,
+#ifndef SKIA_RS_TYPE_FfiWgslSettings_DEFINED
+#define SKIA_RS_TYPE_FfiWgslSettings_DEFINED
+struct FfiWgslSettings {
+    int32_t default_uniform_binding;
+    int32_t default_uniform_set;
+    int8_t kind;
+    bool force_high_precision;
+    bool sharpen_textures;
+    bool optimize;
+    bool use_last_frag_color;
+    bool output_secondary_color;
+    bool use_subgroups;
+    uint8_t pretty_print;
+    uint8_t include_synthetic_code;
+    bool emit_debug_comments;
 };
 #endif
 
-#ifndef SKIA_RS_TYPE_FfiWgslExprKind_DEFINED
-#define SKIA_RS_TYPE_FfiWgslExprKind_DEFINED
-typedef uint8_t FfiWgslExprKind;
-enum {
-    FfiWgslExprKind_Binary = 0,
-    FfiWgslExprKind_ConstructorArray = 1,
-    FfiWgslExprKind_ConstructorStruct = 2,
-    FfiWgslExprKind_ConstructorArrayCast = 3,
-    FfiWgslExprKind_ConstructorCompound = 4,
-    FfiWgslExprKind_ConstructorDiagonalMatrix = 5,
-    FfiWgslExprKind_ConstructorSplat = 6,
-    FfiWgslExprKind_ConstructorMatrixResize = 7,
-    FfiWgslExprKind_ConstructorScalarCast = 8,
-    FfiWgslExprKind_ConstructorCompoundCast = 9,
-    FfiWgslExprKind_Empty = 10,
-    FfiWgslExprKind_FieldAccess = 11,
-    FfiWgslExprKind_FunctionCall = 12,
-    FfiWgslExprKind_Index = 13,
-    FfiWgslExprKind_LiteralBool = 14,
-    FfiWgslExprKind_LiteralInt = 15,
-    FfiWgslExprKind_LiteralFloat = 16,
-    FfiWgslExprKind_Postfix = 17,
-    FfiWgslExprKind_Prefix = 18,
-    FfiWgslExprKind_Setting = 19,
-    FfiWgslExprKind_Swizzle = 20,
-    FfiWgslExprKind_Ternary = 21,
-    FfiWgslExprKind_VariableReference = 22,
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_FfiWgslStmtKind_DEFINED
-#define SKIA_RS_TYPE_FfiWgslStmtKind_DEFINED
-typedef uint8_t FfiWgslStmtKind;
-enum {
-    FfiWgslStmtKind_Block = 0,
-    FfiWgslStmtKind_Break = 1,
-    FfiWgslStmtKind_Continue = 2,
-    FfiWgslStmtKind_Discard = 3,
-    FfiWgslStmtKind_Do = 4,
-    FfiWgslStmtKind_Expression = 5,
-    FfiWgslStmtKind_For = 6,
-    FfiWgslStmtKind_If = 7,
-    FfiWgslStmtKind_Nop = 8,
-    FfiWgslStmtKind_Return = 9,
-    FfiWgslStmtKind_Switch = 10,
-    FfiWgslStmtKind_VarDeclaration = 11,
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_Layout_DEFINED
-#define SKIA_RS_TYPE_Layout_DEFINED
-typedef uint8_t Layout;
-enum {
-    Layout_Invalid = 0,
-    Layout_Std140 = 1,
-    Layout_Std140F16 = 2,
-    Layout_Std430 = 3,
-    Layout_Std430F16 = 4,
-    Layout_Metal = 5,
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_Position_DEFINED
-#define SKIA_RS_TYPE_Position_DEFINED
-struct Position {
-    int32_t start_offset;
-    int32_t end_offset;
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_FfiWgslElementDesc_DEFINED
-#define SKIA_RS_TYPE_FfiWgslElementDesc_DEFINED
-struct FfiWgslElementDesc {
-    const uint8_t* name_ptr;
-    size_t name_len;
-    const uint8_t* instance_ptr;
-    size_t instance_len;
-    Position pos;
-    Layout layout;
-    uint32_t a;
-    uint32_t b;
-    int32_t array_size;
-    uint8_t kind;
-    uint8_t _pad[7];
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_FfiWgslExprDesc_DEFINED
-#define SKIA_RS_TYPE_FfiWgslExprDesc_DEFINED
-struct FfiWgslExprDesc {
-    const uint8_t* text_ptr;
-    size_t text_len;
-    int64_t int_val;
-    float float_val;
-    uint32_t expr_type;
-    uint32_t aux_type_or_func;
-    uint32_t a;
-    uint32_t b;
-    uint32_t c;
-    Position pos;
-    uint8_t kind;
-    uint8_t op;
-    int8_t owner_kind;
-    int8_t ref_kind;
-    bool has_const_int;
-    uint8_t _pad[3];
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_FfiWgslFieldDesc_DEFINED
-#define SKIA_RS_TYPE_FfiWgslFieldDesc_DEFINED
-struct FfiWgslFieldDesc {
-    const uint8_t* name_ptr;
-    size_t name_len;
-    Position pos;
-    Layout layout;
-    int32_t modifier_flags;
-    uint32_t type_id;
-    uint32_t _pad;
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_FfiWgslFuncDeclDesc_DEFINED
-#define SKIA_RS_TYPE_FfiWgslFuncDeclDesc_DEFINED
-struct FfiWgslFuncDeclDesc {
-    const uint8_t* name_ptr;
-    size_t name_len;
-    const uint8_t* mangled_name_ptr;
-    size_t mangled_name_len;
-    uint32_t return_type;
-    int32_t modifier_flags;
-    uint32_t main_coords_param;
-    int8_t intrinsic_kind;
-    bool is_main;
-    uint8_t _pad[2];
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_FfiWgslStmtDesc_DEFINED
-#define SKIA_RS_TYPE_FfiWgslStmtDesc_DEFINED
-struct FfiWgslStmtDesc {
-    uint32_t a;
-    uint32_t b;
-    uint32_t c;
-    uint32_t d;
-    int32_t array_size;
-    int32_t unroll_count;
-    Position pos;
-    uint8_t kind;
-    bool is_empty;
-    bool flag;
-    bool has_unroll_info;
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_FfiWgslSwitchCaseDesc_DEFINED
-#define SKIA_RS_TYPE_FfiWgslSwitchCaseDesc_DEFINED
-struct FfiWgslSwitchCaseDesc {
-    int64_t value;
-    uint32_t stmt;
-    bool is_default;
-    uint8_t _pad[3];
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_FfiWgslTypeDesc_DEFINED
-#define SKIA_RS_TYPE_FfiWgslTypeDesc_DEFINED
-struct FfiWgslTypeDesc {
-    const uint8_t* name_ptr;
-    size_t name_len;
-    const uint8_t* display_name_ptr;
-    size_t display_name_len;
-    const uint8_t* abbreviated_name_ptr;
-    size_t abbreviated_name_len;
-    size_t slot_count;
-    Position pos;
-    uint32_t resolved_type;
-    uint32_t component_type;
-    uint32_t column_type;
-    int32_t columns;
-    int32_t rows;
-    int32_t dimensions;
-    int8_t type_kind;
-    int8_t number_kind;
-    int8_t texture_access;
-    uint8_t builtin_tag;
-    bool high_precision;
-    bool is_interface_block;
-    uint8_t _pad[2];
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_FfiWgslVarDesc_DEFINED
-#define SKIA_RS_TYPE_FfiWgslVarDesc_DEFINED
-struct FfiWgslVarDesc {
-    const uint8_t* name_ptr;
-    size_t name_len;
-    const uint8_t* mangled_name_ptr;
-    size_t mangled_name_len;
-    Position pos;
-    Position var_decl_pos;
-    Layout layout;
-    uint32_t type_id;
-    uint32_t interface_block_type;
-    int32_t modifier_flags;
-    int32_t write_count;
-    int8_t storage;
-    bool is_builtin;
-    uint8_t _pad[2];
+#ifndef SKIA_RS_TYPE_FfiWgslShaderCaps_DEFINED
+#define SKIA_RS_TYPE_FfiWgslShaderCaps_DEFINED
+struct FfiWgslShaderCaps {
+    bool subgroup_support;
+    bool subgroup_maximal_reconvergence;
+    bool must_do_op_between_floor_and_abs;
+    bool must_guard_division_even_after_explicit_zero_check;
+    bool atan2_implemented_as_atan_y_over_x;
+    bool float_is_32_bits;
+    bool integer_support;
+    bool builtin_determinant_support;
+    bool rewrite_matrix_vector_multiply;
+    bool perlin_noise_rounding_fix;
 };
 #endif
 
@@ -293,16 +65,7 @@ typedef void (*WgslErrorCallback)(void* ctx, int32_t start_offset, int32_t end_o
 typedef void (*WgslStringCallback)(void* ctx, const uint8_t* ptr, size_t len);
 #endif
 
-void* skia_rs_sksl_wgsl_program_new(void);
-void skia_rs_sksl_wgsl_program_free(void* prog);
-uint32_t skia_rs_sksl_wgsl_add_type(void* prog, const FfiWgslTypeDesc* desc, const FfiWgslFieldDesc* fields, size_t field_count);
-uint32_t skia_rs_sksl_wgsl_add_var(void* prog, const FfiWgslVarDesc* desc);
-void skia_rs_sksl_wgsl_set_var_initial_value(void* prog, uint32_t var_id, uint32_t init_expr);
-uint32_t skia_rs_sksl_wgsl_add_func(void* prog, const FfiWgslFuncDeclDesc* desc, const uint32_t* params, size_t param_count);
-uint32_t skia_rs_sksl_wgsl_add_expr(void* prog, const FfiWgslExprDesc* desc, const uint32_t* children, size_t child_count, const int8_t* swizzle, size_t swizzle_count);
-uint32_t skia_rs_sksl_wgsl_add_stmt(void* prog, const FfiWgslStmtDesc* desc, const uint32_t* children, size_t child_count, const FfiWgslSwitchCaseDesc* cases, size_t case_count);
-uint32_t skia_rs_sksl_wgsl_add_element(void* prog, const FfiWgslElementDesc* desc, bool is_shared);
-bool skia_rs_sksl_wgsl_generate(const void* prog, const WgslShaderCaps* caps, const WgslSettings* settings, void* ctx, WgslStringCallback on_output, WgslErrorCallback on_error);
+bool skia_rs_sksl_wgsl_generate(const void* prog, const FfiWgslShaderCaps* caps, const FfiWgslSettings* settings, void* ctx, WgslStringCallback on_output, WgslErrorCallback on_error);
 
 #ifdef __cplusplus
 }  // extern "C"

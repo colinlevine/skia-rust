@@ -618,6 +618,32 @@ pub fn subset_bitmap_key(
     Some((intersected, new_key))
 }
 
+/// Runs `ContourBuffer` over a flat slice of path verbs & xy coordinates in one shot.
+/// Verb codes: `0` = Move (1 pt), `1` = Line (2 pts), `2` = Quad (3 pts),
+/// `3` = ConicQuad (3 pts), `4` = Cubic (4 pts), `5` = Close (0 pts).
+pub fn emit_path_verbs(
+    verbs: &[u8],
+    pts: &[f32],
+    preserve_empty_verbs: bool,
+    discard_empty_area: bool,
+) -> (Vec<u8>, bool) {
+    let mut cb = ContourBuffer::new(preserve_empty_verbs, discard_empty_area);
+    let mut i = 0usize;
+    let pt = |idx: usize| Point { x: pts[idx], y: pts[idx + 1] };
+    for &v in verbs {
+        match v {
+            0 if i + 2 <= pts.len() => { cb.append_move(pt(i)); i += 2; }
+            1 if i + 4 <= pts.len() => { cb.append_line(pt(i), pt(i + 2)); i += 4; }
+            2 if i + 6 <= pts.len() => { cb.append_quad(pt(i), pt(i + 2), pt(i + 4)); i += 6; }
+            3 if i + 6 <= pts.len() => { cb.append_conic_quad(pt(i), pt(i + 2), pt(i + 4)); i += 6; }
+            4 if i + 8 <= pts.len() => { cb.append_cubic(pt(i), pt(i + 2), pt(i + 4), pt(i + 6)); i += 8; }
+            5 => cb.append_close(),
+            _ => break,
+        }
+    }
+    cb.finish()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

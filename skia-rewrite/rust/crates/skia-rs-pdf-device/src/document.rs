@@ -337,6 +337,465 @@ pub fn format_iso8601(dt: DateTime) -> String {
     dt.to_iso8601()
 }
 
+/// Stored link annotation for the current page (`SkPDFLink`).
+#[derive(Debug, Clone)]
+pub struct PdfLink {
+    /// `1` = URL, `2` = NamedDestination.
+    pub kind: i32,
+    pub data: Vec<u8>,
+    pub rect: [f32; 4],
+    pub elem_id: i32,
+}
+
+/// Stored named destination (`SkPDFNamedDestination`).
+#[derive(Debug, Clone)]
+pub struct PdfNamedDest {
+    pub name: Vec<u8>,
+    pub x: f32,
+    pub y: f32,
+    pub page_ref: i32,
+}
+
+/// Rust-owned document state for `SkPDFDocument`: owns the offset map,
+/// graphic state / gradient dedup caches, page list, link annotations,
+/// named destinations, and PDF catalog/footer serialization.
+#[derive(Default)]
+pub struct PdfDocumentState {
+    pub offset_map: OffsetMap,
+    pub next_font_subset_tag: u32,
+    pub fill_gs_map: std::collections::HashMap<crate::graphic_state::FillGraphicState, i32>,
+    pub stroke_gs_map: std::collections::HashMap<crate::graphic_state::StrokeGraphicState, i32>,
+    pub invert_function_ref: i32,
+    pub no_smask_gs_ref: i32,
+    pub gradient_pattern_map: std::collections::HashMap<crate::gradient::GradientKey, i32>,
+    pub pages: Vec<skia_rs_pdf_core::pdf_obj::PdfDict>,
+    pub page_refs: Vec<i32>,
+    pub current_page_links: Vec<PdfLink>,
+    pub named_destinations: Vec<PdfNamedDest>,
+}
+
+impl PdfDocumentState {
+    pub fn new() -> Self {
+        Self {
+            offset_map: OffsetMap::new(),
+            next_font_subset_tag: 0,
+            fill_gs_map: std::collections::HashMap::new(),
+            stroke_gs_map: std::collections::HashMap::new(),
+            invert_function_ref: -1,
+            no_smask_gs_ref: -1,
+            gradient_pattern_map: std::collections::HashMap::new(),
+            pages: Vec::new(),
+            page_refs: Vec::new(),
+            current_page_links: Vec::new(),
+            named_destinations: Vec::new(),
+        }
+    }
+
+    pub fn next_subset_tag(&mut self) -> [u8; 7] {
+        next_font_subset_tag(&mut self.next_font_subset_tag)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn get_graphic_state_for_paint(
+        &mut self,
+        style: i32,
+        alpha: f32,
+        stroke_width: f32,
+        stroke_miter: f32,
+        stroke_cap: u8,
+        stroke_join: u8,
+        blend_mode: i32,
+        emit_raw_new: &mut dyn FnMut(&[u8]) -> i32,
+    ) -> i32 {
+        use crate::graphic_state::{
+            build_graphic_state_spec, serialize_fill_gs_dict, serialize_stroke_gs_dict,
+            FillGraphicState, GraphicStateSpec, StrokeGraphicState,
+        };
+        match build_graphic_state_spec(
+            style,
+            alpha,
+            stroke_width,
+            stroke_miter,
+            stroke_cap,
+            stroke_join,
+            blend_mode,
+        ) {
+            GraphicStateSpec::Fill {
+                alpha,
+                blend_mode,
+                blend_mode_name,
+            } => {
+                let key = FillGraphicState { alpha, blend_mode };
+                if let Some(&r) = self.fill_gs_map.get(&key) {
+                    return r;
+                }
+                let dict = serialize_fill_gs_dict(alpha, blend_mode_name);
+                let r = emit_raw_new(&dict);
+                self.fill_gs_map.insert(key, r);
+                r
+            }
+            GraphicStateSpec::Stroke {
+                alpha,
+                line_cap,
+                line_join,
+                line_width,
+                miter_limit,
+                stroke_adjust,
+                blend_mode,
+                blend_mode_name,
+            } => {
+                let key = StrokeGraphicState {
+                    stroke_width: line_width,
+                    stroke_miter: miter_limit,
+                    alpha,
+                    stroke_cap,
+                    stroke_join,
+                    blend_mode,
+                };
+                if let Some(&r) = self.stroke_gs_map.get(&key) {
+                    return r;
+                }
+                let dict = serialize_stroke_gs_dict(
+                    alpha,
+                    line_cap,
+                    line_join,
+                    line_width,
+                    miter_limit,
+                    stroke_adjust,
+                    blend_mode_name,
+                );
+                let r = emit_raw_new(&dict);
+                self.stroke_gs_map.insert(key, r);
+                r
+            }
+        }
+    }
+
+    pub fn get_smask_graphic_state(
+        &mut self,
+        smask_ref: i32,
+        invert: bool,
+        smask_mode: i32,
+        emit_raw_new: &mut dyn FnMut(&[u8]) -> i32,
+        emit_stream: &mut dyn FnMut(&[u8], &[u8], bool) -> i32,
+    ) -> i32 {
+        use crate::graphic_state::{
+            serialize_invert_function_dict, serialize_smask_gs_dict, PS_INVERT_FUNCTION,
+        };
+        let tr_ref = if invert {
+            if self.invert_function_ref < 0 {
+                let inv_dict = serialize_invert_function_dict();
+                self.invert_function_ref = emit_stream(&inv_dict, PS_INVERT_FUNCTION, true);
+            }
+            Some(self.invert_function_ref)
+        } else {
+            None
+        };
+        let dict = serialize_smask_gs_dict(smask_ref, tr_ref, smask_mode);
+        emit_raw_new(&dict)
+    }
+
+    pub fn get_no_smask_graphic_state(
+        &mut self,
+        emit_raw_new: &mut dyn FnMut(&[u8]) -> i32,
+    ) -> i32 {
+        if self.no_smask_gs_ref < 0 {
+            let dict = crate::graphic_state::serialize_no_smask_gs_dict();
+            self.no_smask_gs_ref = emit_raw_new(&dict);
+        }
+        self.no_smask_gs_ref
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn make_gradient_shader(
+        &mut self,
+        grad_type: crate::gradient::GradientType,
+        colors: &[[f32; 4]],
+        offsets: &[f32],
+        points: [[f32; 2]; 2],
+        radii: [f32; 2],
+        tile_mode: i32,
+        premul_interp: bool,
+        canvas_transform: [f32; 9],
+        shader_transform: [f32; 9],
+        bbox: [i32; 4],
+        is_shader_opaque: bool,
+        rasterize_alpha_for_printing: bool,
+        emit_raw_new: &mut dyn FnMut(&[u8]) -> i32,
+        emit_stream: &mut dyn FnMut(&[u8], &[u8], bool) -> i32,
+    ) -> i32 {
+        struct DocGradEmitter<'a> {
+            emit_raw_new: &'a mut dyn FnMut(&[u8]) -> i32,
+            emit_stream: &'a mut dyn FnMut(&[u8], &[u8], bool) -> i32,
+        }
+        impl<'a> crate::gradient::GradientEmitter for DocGradEmitter<'a> {
+            fn emit_raw_object(&mut self, bytes: &[u8]) -> i32 {
+                (self.emit_raw_new)(bytes)
+            }
+            fn emit_stream(&mut self, dict_bytes: &[u8], payload: &[u8], compress: bool) -> i32 {
+                (self.emit_stream)(dict_bytes, payload, compress)
+            }
+            fn emit_smask_gs(&mut self, smask_ref: i32, invert: bool, smask_mode: i32) -> i32 {
+                debug_assert!(!invert);
+                let dict =
+                    crate::graphic_state::serialize_smask_gs_dict(smask_ref, None, smask_mode);
+                (self.emit_raw_new)(&dict)
+            }
+        }
+        let mut emitter = DocGradEmitter {
+            emit_raw_new,
+            emit_stream,
+        };
+        crate::gradient::make_gradient_shader_cached(
+            &mut self.gradient_pattern_map,
+            grad_type,
+            colors,
+            offsets,
+            points,
+            radii,
+            tile_mode,
+            premul_interp,
+            canvas_transform,
+            shader_transform,
+            bbox,
+            is_shader_opaque,
+            rasterize_alpha_for_printing,
+            &mut emitter,
+        )
+    }
+
+    pub fn add_named_destination(&mut self, name: &[u8], x: f32, y: f32, page_ref: i32) {
+        self.named_destinations.push(PdfNamedDest {
+            name: name.to_vec(),
+            x,
+            y,
+            page_ref,
+        });
+    }
+
+    pub fn add_page_link(&mut self, kind: i32, data: &[u8], rect: [f32; 4], elem_id: i32) {
+        self.current_page_links.push(PdfLink {
+            kind,
+            data: data.to_vec(),
+            rect,
+            elem_id,
+        });
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn end_page(
+        &mut self,
+        media_w: f32,
+        media_h: f32,
+        resource_dict_raw: Vec<u8>,
+        page_content: &[u8],
+        struct_parents_key: i32,
+        create_struct_parent_key: &mut dyn FnMut(i32, i32) -> i32,
+        reserve_ref: &mut dyn FnMut() -> i32,
+        emit_raw: &mut dyn FnMut(i32, &[u8]),
+        emit_stream: &mut dyn FnMut(&[u8], &[u8], bool) -> i32,
+    ) {
+        use skia_rs_pdf_core::pdf_obj::{rect_array, PdfArray, PdfDict};
+        let mut page = PdfDict::with_type("Page");
+        page.insert_raw("Resources", resource_dict_raw);
+        page.insert_array("MediaBox", rect_array(0.0, 0.0, media_w, media_h));
+
+        if !self.current_page_links.is_empty() {
+            let mut annots = PdfArray::with_capacity(self.current_page_links.len());
+            let links = std::mem::take(&mut self.current_page_links);
+            for link in links {
+                let mut annot = PdfDict::with_type("Annot");
+                annot.insert_name("Subtype", "Link");
+                annot.insert_int("F", 4);
+                let mut border = PdfArray::with_capacity(3);
+                border.push_int(0);
+                border.push_int(0);
+                border.push_int(0);
+                annot.insert_array("Border", border);
+                annot.insert_array(
+                    "Rect",
+                    rect_array(link.rect[0], link.rect[1], link.rect[2], link.rect[3]),
+                );
+                let utf8 = validate_null_terminated_utf8(&link.data).unwrap_or(&[]);
+                if link.kind == 1 {
+                    let mut action = PdfDict::with_type("Action");
+                    action.insert_name("S", "URI");
+                    action.insert_byte_string("URI", utf8);
+                    annot.insert_dict("A", action);
+                } else if link.kind == 2 {
+                    annot.insert_name_escaped("Dest", utf8);
+                }
+                let annot_ref = reserve_ref();
+                if link.elem_id != 0 {
+                    let key = create_struct_parent_key(link.elem_id, annot_ref);
+                    if key >= 0 {
+                        annot.insert_int("StructParent", key);
+                    }
+                }
+                emit_raw(annot_ref, &annot.to_bytes());
+                annots.push_ref(annot_ref);
+            }
+            page.insert_array("Annots", annots);
+        }
+
+        let contents_ref = emit_stream(&[], page_content, true);
+        page.insert_ref("Contents", contents_ref);
+        if struct_parents_key >= 0 {
+            page.insert_int("StructParents", struct_parents_key);
+        }
+        page.insert_name("Tabs", "S");
+        self.pages.push(page);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn close_emit_catalog(
+        &mut self,
+        is_pdfa: bool,
+        xmp_ref: i32,
+        has_title: bool,
+        meta_lang: &[u8],
+        emit_tags_and_outline: &mut dyn FnMut(&[i32]) -> (i32, i32, Vec<u8>),
+        reserve_ref: &mut dyn FnMut() -> i32,
+        emit_raw: &mut dyn FnMut(i32, &[u8]),
+        emit_stream: &mut dyn FnMut(&[u8], &[u8], bool) -> i32,
+    ) -> i32 {
+        use skia_rs_pdf_core::pdf_obj::{PdfArray, PdfDict, PdfVal};
+        if self.pages.is_empty() {
+            return -1;
+        }
+        let mut catalog = PdfDict::with_type("Catalog");
+        if is_pdfa {
+            catalog.insert_ref("Metadata", xmp_ref);
+            let mut icc_dict = PdfDict::with_capacity(2);
+            icc_dict.insert_int("N", 3);
+            let mut range = PdfArray::with_capacity(6);
+            for v in [0, 1, 0, 1, 0, 1] {
+                range.push_int(v);
+            }
+            icc_dict.insert_array("Range", range);
+            let icc_ref = emit_stream(&icc_dict.to_bytes(), srgb_icm_profile(), true);
+
+            let mut intent = PdfDict::with_type("OutputIntent");
+            intent.insert_name("S", "GTS_PDFA1");
+            intent.insert_text_string("RegistryName", b"http://www.color.org");
+            intent.insert_text_string("OutputConditionIdentifier", b"Custom");
+            intent.insert_text_string("Info", b"sRGB IEC61966-2.1");
+            intent.insert_ref("DestOutputProfile", icc_ref);
+            let mut intents = PdfArray::with_capacity(1);
+            intents.push_dict(intent);
+            catalog.insert_array("OutputIntents", intents);
+        }
+
+        let (nodes, pages_root_ref) = plan_page_tree(&self.page_refs, || reserve_ref());
+        let mut pages = std::mem::take(&mut self.pages);
+        for node in nodes {
+            match node {
+                PageTreeNodeDesc::EmitLeaf {
+                    leaf_index,
+                    ref_num,
+                    parent_ref,
+                } => {
+                    pages[leaf_index].insert_ref("Parent", parent_ref);
+                    emit_raw(ref_num, &pages[leaf_index].to_bytes());
+                }
+                PageTreeNodeDesc::EmitInternal {
+                    ref_num,
+                    parent_ref,
+                    descendant_count,
+                    kids_refs,
+                } => {
+                    let mut d = PdfDict::with_type("Pages");
+                    d.insert_int("Count", descendant_count);
+                    let mut kids = PdfArray::with_capacity(kids_refs.len());
+                    for r in kids_refs {
+                        kids.push_ref(r);
+                    }
+                    d.insert_array("Kids", kids);
+                    if parent_ref != 0 {
+                        d.insert_ref("Parent", parent_ref);
+                    }
+                    emit_raw(ref_num, &d.to_bytes());
+                }
+            }
+        }
+        catalog.insert_ref("Pages", pages_root_ref);
+
+        if !self.named_destinations.is_empty() {
+            let dests_list = std::mem::take(&mut self.named_destinations);
+            let mut dests = PdfDict::with_capacity(dests_list.len());
+            for dest in dests_list {
+                let mut arr = PdfArray::with_capacity(5);
+                arr.push_ref(dest.page_ref);
+                arr.push_name_escaped(b"XYZ");
+                arr.push_scalar(dest.x);
+                arr.push_scalar(dest.y);
+                arr.push_int(0);
+                let utf8 = validate_null_terminated_utf8(&dest.name).unwrap_or(&[]);
+                dests.insert_escaped_key(utf8, PdfVal::Array(arr));
+            }
+            let dests_ref = reserve_ref();
+            emit_raw(dests_ref, &dests.to_bytes());
+            catalog.insert_ref("Dests", dests_ref);
+        }
+
+        let (struct_tree_root_ref, outline_ref, root_lang) =
+            emit_tags_and_outline(&self.page_refs);
+        if struct_tree_root_ref >= 0 {
+            let mut mark_info = PdfDict::with_type("MarkInfo");
+            mark_info.insert_bool("Marked", true);
+            catalog.insert_dict("MarkInfo", mark_info);
+            catalog.insert_ref("StructTreeRoot", struct_tree_root_ref);
+            if outline_ref >= 0 {
+                catalog.insert_ref("Outlines", outline_ref);
+            }
+        }
+
+        if has_title {
+            let mut vp = PdfDict::with_type("ViewerPreferences");
+            vp.insert_bool("DisplayDocTitle", true);
+            catalog.insert_dict("ViewerPreferences", vp);
+        }
+
+        let lang = if !meta_lang.is_empty() {
+            meta_lang
+        } else {
+            &root_lang
+        };
+        if !lang.is_empty() {
+            catalog.insert_text_string("Lang", lang);
+        }
+
+        let catalog_ref = reserve_ref();
+        emit_raw(catalog_ref, &catalog.to_bytes());
+        catalog_ref
+    }
+
+    pub fn format_footer(
+        &self,
+        current_bytes_written: usize,
+        info_dict_ref: i32,
+        doc_catalog_ref: i32,
+        uuid: Option<[u8; 16]>,
+    ) -> Vec<u8> {
+        use skia_rs_pdf_core::{metadata::make_pdf_id_bytes, pdf_obj::PdfDict};
+        let mut out = Vec::with_capacity(128 + self.offset_map.offsets().len() * 20);
+        let xref_offset = self
+            .offset_map
+            .emit_cross_reference_table(current_bytes_written, &mut out);
+        let mut trailer = PdfDict::with_capacity(4);
+        trailer.insert_int("Size", self.offset_map.object_count());
+        trailer.insert_ref("Root", doc_catalog_ref);
+        trailer.insert_ref("Info", info_dict_ref);
+        if let Some(u) = uuid {
+            trailer.insert_raw("ID", make_pdf_id_bytes(&u, &u));
+        }
+        out.extend_from_slice(b"trailer\n");
+        trailer.emit(&mut out);
+        format_startxref_eof(xref_offset, &mut out);
+        out
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

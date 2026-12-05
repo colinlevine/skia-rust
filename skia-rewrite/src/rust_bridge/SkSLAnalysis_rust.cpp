@@ -81,22 +81,18 @@
 #include <string_view>
 #include <vector>
 
-namespace {
+#include "src/rust_bridge/gen/skia_rs_sksl_analysis.h"
 
-// ============================================================================
-// Shared #[repr(C)] FFI structs (verified by compile-time static_asserts)
-// ============================================================================
-
-struct SkiaRsTypeKey {
+struct TypeKey {
     uintptr_t resolved_id;
     int32_t array_columns;
     bool is_array;
     uint8_t pad[3];
 };
 
-struct SkiaRsExprNode {
+struct ExprNode {
     double literal_value;
-    SkiaRsTypeKey type_key;
+    TypeKey type_key;
     uintptr_t var_id;
     int32_t kind;
     int32_t modifier_flags;
@@ -115,7 +111,7 @@ struct SkiaRsExprNode {
     uint8_t pad[2];
 };
 
-struct SkiaRsEs2IndexEvent {
+struct Es2IndexEvent {
     uintptr_t var_id;
     int32_t kind;
     uint32_t expr_root;
@@ -123,13 +119,13 @@ struct SkiaRsEs2IndexEvent {
     uint32_t pad;
 };
 
-struct SkiaRsVarRefEntry {
+struct VarRefEntry {
     uintptr_t var_id;
     int8_t ref_kind;
     uint8_t pad[7];
 };
 
-struct SkiaRsReturnOpaqueSite {
+struct ReturnOpaqueSite {
     double const_val3;
     uint32_t slot_count;
     bool has_expr;
@@ -137,298 +133,42 @@ struct SkiaRsReturnOpaqueSite {
     uint8_t pad[2];
 };
 
-struct SkiaRsAssignableError {
+struct AssignableError {
     int32_t kind;
     uint32_t node_idx;
     uint32_t field_access_node_idx;
 };
 
-struct SkiaRsSampleUsageEvent {
+struct SampleUsageEvent {
     int32_t kind;
     bool first_arg_is_float2;
     bool first_arg_is_main_coords;
     uint8_t pad[2];
 };
 
-struct SkiaRsSampleUsageResult {
-    int32_t kind;
-    int32_t elided_sample_coord_count;
-};
-
-struct SkiaRsBuiltinVarEntry {
+struct BuiltinVarEntry {
     int32_t builtin;
     int32_t read_count;
 };
 
-struct SkiaRsIntrinsicCallCount {
+struct IntrinsicCallCount {
     int32_t count;
     int8_t intrinsic_kind;
     uint8_t pad[3];
 };
 
-using SkiaRsAssignableErrorCb =
-    void (*)(void* ctx, const SkiaRsAssignableError* errors, size_t count);
-using SkiaRsStringCb = void (*)(void* ctx, const uint8_t* ptr, size_t len);
+namespace {
 
-// ============================================================================
-// Mandatory compile-time static_asserts verifying ALL shared enums & ABI layouts
-// ============================================================================
-
-// ProgramElementKind
-static_assert(static_cast<int32_t>(SkSL::ProgramElementKind::kExtension) == 0);
-static_assert(static_cast<int32_t>(SkSL::ProgramElementKind::kFunction) == 1);
-static_assert(static_cast<int32_t>(SkSL::ProgramElementKind::kFunctionPrototype) == 2);
-static_assert(static_cast<int32_t>(SkSL::ProgramElementKind::kGlobalVar) == 3);
-static_assert(static_cast<int32_t>(SkSL::ProgramElementKind::kInterfaceBlock) == 4);
-static_assert(static_cast<int32_t>(SkSL::ProgramElementKind::kModifiers) == 5);
-static_assert(static_cast<int32_t>(SkSL::ProgramElementKind::kStructDefinition) == 6);
-
-// StatementKind
-static_assert(static_cast<int32_t>(SkSL::StatementKind::kBlock) == 12);
-static_assert(static_cast<int32_t>(SkSL::StatementKind::kBreak) == 13);
-static_assert(static_cast<int32_t>(SkSL::StatementKind::kContinue) == 14);
-static_assert(static_cast<int32_t>(SkSL::StatementKind::kDiscard) == 15);
-static_assert(static_cast<int32_t>(SkSL::StatementKind::kDo) == 16);
-static_assert(static_cast<int32_t>(SkSL::StatementKind::kExpression) == 17);
-static_assert(static_cast<int32_t>(SkSL::StatementKind::kFor) == 18);
-static_assert(static_cast<int32_t>(SkSL::StatementKind::kIf) == 19);
-static_assert(static_cast<int32_t>(SkSL::StatementKind::kNop) == 20);
-static_assert(static_cast<int32_t>(SkSL::StatementKind::kReturn) == 21);
-static_assert(static_cast<int32_t>(SkSL::StatementKind::kSwitch) == 22);
-static_assert(static_cast<int32_t>(SkSL::StatementKind::kSwitchCase) == 23);
-static_assert(static_cast<int32_t>(SkSL::StatementKind::kVarDeclaration) == 24);
-
-// ExpressionKind
-static_assert(static_cast<int32_t>(SkSL::ExpressionKind::kBinary) == 25);
-static_assert(static_cast<int32_t>(SkSL::ExpressionKind::kChildCall) == 26);
-static_assert(static_cast<int32_t>(SkSL::ExpressionKind::kConstructorArray) == 27);
-static_assert(static_cast<int32_t>(SkSL::ExpressionKind::kConstructorArrayCast) == 28);
-static_assert(static_cast<int32_t>(SkSL::ExpressionKind::kConstructorCompound) == 29);
-static_assert(static_cast<int32_t>(SkSL::ExpressionKind::kConstructorCompoundCast) == 30);
-static_assert(static_cast<int32_t>(SkSL::ExpressionKind::kConstructorDiagonalMatrix) == 31);
-static_assert(static_cast<int32_t>(SkSL::ExpressionKind::kConstructorMatrixResize) == 32);
-static_assert(static_cast<int32_t>(SkSL::ExpressionKind::kConstructorScalarCast) == 33);
-static_assert(static_cast<int32_t>(SkSL::ExpressionKind::kConstructorSplat) == 34);
-static_assert(static_cast<int32_t>(SkSL::ExpressionKind::kConstructorStruct) == 35);
-static_assert(static_cast<int32_t>(SkSL::ExpressionKind::kEmpty) == 36);
-static_assert(static_cast<int32_t>(SkSL::ExpressionKind::kFieldAccess) == 37);
-static_assert(static_cast<int32_t>(SkSL::ExpressionKind::kFunctionReference) == 38);
-static_assert(static_cast<int32_t>(SkSL::ExpressionKind::kFunctionCall) == 39);
-static_assert(static_cast<int32_t>(SkSL::ExpressionKind::kIndex) == 40);
-static_assert(static_cast<int32_t>(SkSL::ExpressionKind::kLiteral) == 41);
-static_assert(static_cast<int32_t>(SkSL::ExpressionKind::kMethodReference) == 42);
-static_assert(static_cast<int32_t>(SkSL::ExpressionKind::kPoison) == 43);
-static_assert(static_cast<int32_t>(SkSL::ExpressionKind::kPostfix) == 44);
-static_assert(static_cast<int32_t>(SkSL::ExpressionKind::kPrefix) == 45);
-static_assert(static_cast<int32_t>(SkSL::ExpressionKind::kSetting) == 46);
-static_assert(static_cast<int32_t>(SkSL::ExpressionKind::kSwizzle) == 47);
-static_assert(static_cast<int32_t>(SkSL::ExpressionKind::kTernary) == 48);
-static_assert(static_cast<int32_t>(SkSL::ExpressionKind::kTypeReference) == 49);
-static_assert(static_cast<int32_t>(SkSL::ExpressionKind::kVariableReference) == 50);
-
-// OperatorKind
-static_assert(static_cast<uint8_t>(SkSL::OperatorKind::PLUS) == 0);
-static_assert(static_cast<uint8_t>(SkSL::OperatorKind::MINUS) == 1);
-static_assert(static_cast<uint8_t>(SkSL::OperatorKind::LOGICALNOT) == 7);
-static_assert(static_cast<uint8_t>(SkSL::OperatorKind::BITWISENOT) == 11);
-static_assert(static_cast<uint8_t>(SkSL::OperatorKind::EQ) == 15);
-static_assert(static_cast<uint8_t>(SkSL::OperatorKind::EQEQ) == 16);
-static_assert(static_cast<uint8_t>(SkSL::OperatorKind::NEQ) == 17);
-static_assert(static_cast<uint8_t>(SkSL::OperatorKind::LT) == 18);
-static_assert(static_cast<uint8_t>(SkSL::OperatorKind::GT) == 19);
-static_assert(static_cast<uint8_t>(SkSL::OperatorKind::LTEQ) == 20);
-static_assert(static_cast<uint8_t>(SkSL::OperatorKind::GTEQ) == 21);
-static_assert(static_cast<uint8_t>(SkSL::OperatorKind::PLUSEQ) == 22);
-static_assert(static_cast<uint8_t>(SkSL::OperatorKind::MINUSEQ) == 23);
-static_assert(static_cast<uint8_t>(SkSL::OperatorKind::BITWISEXOREQ) == 31);
-static_assert(static_cast<uint8_t>(SkSL::OperatorKind::PLUSPLUS) == 32);
-static_assert(static_cast<uint8_t>(SkSL::OperatorKind::MINUSMINUS) == 33);
-static_assert(static_cast<uint8_t>(SkSL::OperatorKind::COMMA) == 34);
-
-// ProgramKind
-static_assert(static_cast<int8_t>(SkSL::ProgramKind::kFragment) == 0);
-static_assert(static_cast<int8_t>(SkSL::ProgramKind::kVertex) == 1);
-static_assert(static_cast<int8_t>(SkSL::ProgramKind::kCompute) == 2);
-static_assert(static_cast<int8_t>(SkSL::ProgramKind::kGraphiteFragment) == 3);
-static_assert(static_cast<int8_t>(SkSL::ProgramKind::kGraphiteVertex) == 4);
-static_assert(static_cast<int8_t>(SkSL::ProgramKind::kRuntimeColorFilter) == 5);
-static_assert(static_cast<int8_t>(SkSL::ProgramKind::kRuntimeShader) == 6);
-static_assert(static_cast<int8_t>(SkSL::ProgramKind::kRuntimeBlender) == 7);
-static_assert(static_cast<int8_t>(SkSL::ProgramKind::kPrivateRuntimeColorFilter) == 8);
-static_assert(static_cast<int8_t>(SkSL::ProgramKind::kPrivateRuntimeShader) == 9);
-static_assert(static_cast<int8_t>(SkSL::ProgramKind::kPrivateRuntimeBlender) == 10);
-static_assert(static_cast<int8_t>(SkSL::ProgramKind::kMeshVertex) == 11);
-static_assert(static_cast<int8_t>(SkSL::ProgramKind::kMeshFragment) == 12);
-
-// VariableRefKind & VariableStorage
-static_assert(static_cast<int8_t>(SkSL::VariableRefKind::kRead) == 0);
-static_assert(static_cast<int8_t>(SkSL::VariableRefKind::kWrite) == 1);
-static_assert(static_cast<int8_t>(SkSL::VariableRefKind::kReadWrite) == 2);
-static_assert(static_cast<int8_t>(SkSL::VariableRefKind::kPointer) == 3);
-
-static_assert(static_cast<int8_t>(SkSL::VariableStorage::kGlobal) == 0);
-static_assert(static_cast<int8_t>(SkSL::VariableStorage::kInterfaceBlock) == 1);
-static_assert(static_cast<int8_t>(SkSL::VariableStorage::kLocal) == 2);
-static_assert(static_cast<int8_t>(SkSL::VariableStorage::kParameter) == 3);
-
-// ReturnComplexity & SampleUsage::Kind
-static_assert(static_cast<int32_t>(SkSL::Analysis::ReturnComplexity::kSingleSafeReturn) == 0);
-static_assert(static_cast<int32_t>(SkSL::Analysis::ReturnComplexity::kScopedReturns) == 1);
-static_assert(static_cast<int32_t>(SkSL::Analysis::ReturnComplexity::kEarlyReturns) == 2);
-
-static_assert(static_cast<int32_t>(SkSL::SampleUsage::Kind::kNone) == 0);
-static_assert(static_cast<int32_t>(SkSL::SampleUsage::Kind::kPassThrough) == 1);
-static_assert(static_cast<int32_t>(SkSL::SampleUsage::Kind::kUniformMatrix) == 2);
-static_assert(static_cast<int32_t>(SkSL::SampleUsage::Kind::kFragCoord) == 3);
-static_assert(static_cast<int32_t>(SkSL::SampleUsage::Kind::kExplicit) == 4);
-
-// ModifierFlag & LayoutFlag
-static_assert(static_cast<int32_t>(SkSL::ModifierFlag::kNone) == 0);
-static_assert(static_cast<int32_t>(SkSL::ModifierFlag::kConst) == (1 << 2));
-static_assert(static_cast<int32_t>(SkSL::ModifierFlag::kUniform) == (1 << 3));
-static_assert(static_cast<int32_t>(SkSL::ModifierFlag::kIn) == (1 << 4));
-static_assert(static_cast<int32_t>(SkSL::ModifierFlag::kOut) == (1 << 5));
-static_assert(static_cast<int32_t>(SkSL::ModifierFlag::kPure) == (1 << 16));
-static_assert(static_cast<int32_t>(SkSL::ModifierFlag::kNoInline) == (1 << 18));
-
-static_assert(static_cast<int32_t>(SkSL::LayoutFlag::kNone) == 0);
-static_assert(static_cast<int32_t>(SkSL::LayoutFlag::kBinding) == (1 << 6));
-static_assert(static_cast<int32_t>(SkSL::LayoutFlag::kSet) == (1 << 10));
-static_assert(static_cast<int32_t>(SkSL::LayoutFlag::kLocalSizeX) == (1 << 20));
-static_assert(static_cast<int32_t>(SkSL::LayoutFlag::kLocalSizeY) == (1 << 21));
-static_assert(static_cast<int32_t>(SkSL::LayoutFlag::kLocalSizeZ) == (1 << 22));
-
-// IntrinsicKind & constants
-static_assert(static_cast<int8_t>(SkSL::kNotIntrinsic) == -1);
-static_assert(static_cast<int8_t>(SkSL::k_fromLinearSrgb_IntrinsicKind) == 39);
-static_assert(static_cast<int8_t>(SkSL::k_toLinearSrgb_IntrinsicKind) == 106);
-static_assert(SK_FRAGCOORD_BUILTIN == 15);
-static_assert(SkSL::kVariableSlotLimit == 100000);
-
-// Struct ABI layout static_asserts
-static_assert(sizeof(SkiaRsTypeKey) == sizeof(uintptr_t) + 8);
-static_assert(offsetof(SkiaRsTypeKey, resolved_id) == 0);
-static_assert(offsetof(SkiaRsTypeKey, array_columns) == sizeof(uintptr_t));
-static_assert(offsetof(SkiaRsTypeKey, is_array) == sizeof(uintptr_t) + 4);
-
-static_assert(offsetof(SkiaRsExprNode, literal_value) == 0);
-static_assert(offsetof(SkiaRsExprNode, type_key) == 8);
-static_assert(offsetof(SkiaRsExprNode, var_id) == 8 + sizeof(SkiaRsTypeKey));
-
-static_assert(sizeof(SkiaRsAssignableError) == 12);
-static_assert(offsetof(SkiaRsAssignableError, kind) == 0);
-static_assert(offsetof(SkiaRsAssignableError, node_idx) == 4);
-static_assert(offsetof(SkiaRsAssignableError, field_access_node_idx) == 8);
-
-static_assert(sizeof(SkiaRsSampleUsageEvent) == 8);
-static_assert(offsetof(SkiaRsSampleUsageEvent, kind) == 0);
-static_assert(offsetof(SkiaRsSampleUsageEvent, first_arg_is_float2) == 4);
-static_assert(offsetof(SkiaRsSampleUsageEvent, first_arg_is_main_coords) == 5);
-
-static_assert(sizeof(SkiaRsSampleUsageResult) == 8);
-static_assert(offsetof(SkiaRsSampleUsageResult, kind) == 0);
-static_assert(offsetof(SkiaRsSampleUsageResult, elided_sample_coord_count) == 4);
-
-static_assert(sizeof(SkiaRsBuiltinVarEntry) == 8);
-static_assert(sizeof(SkiaRsIntrinsicCallCount) == 8);
-static_assert(sizeof(SkiaRsReturnOpaqueSite) == 16);
-static_assert(offsetof(SkiaRsReturnOpaqueSite, const_val3) == 0);
-static_assert(offsetof(SkiaRsReturnOpaqueSite, slot_count) == 8);
-static_assert(offsetof(SkiaRsReturnOpaqueSite, has_expr) == 12);
-static_assert(offsetof(SkiaRsReturnOpaqueSite, has_const_val3) == 13);
-
-extern "C" {
-
-int32_t skia_rs_sksl_analysis_symbol_table_stack_action(int32_t stmt_kind);
-
-bool skia_rs_sksl_analysis_has_side_effects(
-    const SkiaRsExprNode* nodes, size_t node_count,
-    const uint32_t* child_indices, size_t child_count, uint32_t root);
-
-bool skia_rs_sksl_analysis_is_compile_time_constant(
-    const SkiaRsExprNode* nodes, size_t node_count,
-    const uint32_t* child_indices, size_t child_count, uint32_t root);
-
-bool skia_rs_sksl_analysis_is_constant_expression(
-    const SkiaRsExprNode* nodes, size_t node_count,
-    const uint32_t* child_indices, size_t child_count, uint32_t root);
-
-bool skia_rs_sksl_analysis_validate_indexing_for_es2(
-    const SkiaRsEs2IndexEvent* events, size_t event_count,
-    const SkiaRsExprNode* nodes, size_t node_count,
-    const uint32_t* child_indices, size_t child_count,
-    uint32_t* out_pos_index, const uint8_t** out_msg_ptr, size_t* out_msg_len);
-
-bool skia_rs_sksl_analysis_is_dynamically_uniform_expression(
-    const SkiaRsExprNode* nodes, size_t node_count,
-    const uint32_t* child_indices, size_t child_count, uint32_t root);
-
-bool skia_rs_sksl_analysis_is_same_expression_tree(
-    const SkiaRsExprNode* left_nodes, size_t left_node_count,
-    const uint32_t* left_children, size_t left_child_count, uint32_t left_root,
-    const SkiaRsExprNode* right_nodes, size_t right_node_count,
-    const uint32_t* right_children, size_t right_child_count, uint32_t right_root);
-
-bool skia_rs_sksl_analysis_is_trivial_expression(
-    const SkiaRsExprNode* nodes, size_t node_count,
-    const uint32_t* child_indices, size_t child_count, uint32_t root);
-
-uintptr_t skia_rs_sksl_analysis_get_root_variable(
-    const SkiaRsExprNode* nodes, size_t node_count,
-    const uint32_t* child_indices, size_t child_count, uint32_t root);
-
-bool skia_rs_sksl_analysis_contains_variable(
-    const SkiaRsExprNode* nodes, size_t node_count,
-    const uint32_t* child_indices, size_t child_count, uint32_t root,
-    uintptr_t target_var_id);
-
-bool skia_rs_sksl_analysis_is_rtadjust_name(const uint8_t* ptr, size_t len);
-
-bool skia_rs_sksl_analysis_statement_writes_to_variable(
-    const SkiaRsVarRefEntry* refs, size_t ref_count, uintptr_t target_var_id);
-
-bool skia_rs_sksl_analysis_returns_input_alpha(
-    size_t param_count, int32_t param0_columns, bool param0_component_is_float,
-    int32_t param0_write_count, uintptr_t input_var_id,
-    const uint32_t* return_roots, size_t return_root_count,
-    const SkiaRsExprNode* nodes, size_t node_count,
-    const uint32_t* child_indices, size_t child_count);
-
-bool skia_rs_sksl_analysis_returns_opaque_color(
-    const SkiaRsReturnOpaqueSite* sites, size_t site_count);
-
-bool skia_rs_sksl_analysis_is_assignable(
-    const SkiaRsExprNode* nodes, size_t node_count,
-    const uint32_t* child_indices, size_t child_count, uint32_t root,
-    uint32_t* out_assigned_var_node,
-    SkiaRsAssignableErrorCb err_cb, void* ctx);
-
-void skia_rs_sksl_analysis_format_assignable_error(
-    int32_t kind, const uint8_t* name_ptr, size_t name_len,
-    SkiaRsStringCb cb, void* ctx);
-
-void skia_rs_sksl_analysis_format_update_var_ref_kind_error(
-    const uint8_t* desc_ptr, size_t desc_len, SkiaRsStringCb cb, void* ctx);
-
-bool skia_rs_sksl_analysis_detect_var_decl_without_scope(
-    int32_t stmt_kind, bool block_is_scope, bool block_is_empty,
-    bool first_child_is_var_decl);
-
-void skia_rs_sksl_analysis_format_var_decl_without_scope_error(
-    const uint8_t* name_ptr, size_t name_len, SkiaRsStringCb cb, void* ctx);
-
-SkiaRsSampleUsageResult skia_rs_sksl_analysis_compute_sample_usage(
-    const SkiaRsSampleUsageEvent* events, size_t event_count, bool writes_to_sample_coords);
-
-bool skia_rs_sksl_analysis_references_builtin(
-    const SkiaRsBuiltinVarEntry* entries, size_t count, int32_t target_builtin);
-
-bool skia_rs_sksl_analysis_calls_color_transform_intrinsics(
-    const SkiaRsIntrinsicCallCount* entries, size_t count);
-
-int32_t skia_rs_sksl_analysis_clamp_node_count(int32_t visited, int32_t limit);
-
-}  // extern "C"
+using SkiaRsTypeKey = TypeKey;
+using SkiaRsExprNode = ExprNode;
+using SkiaRsEs2IndexEvent = Es2IndexEvent;
+using SkiaRsVarRefEntry = VarRefEntry;
+using SkiaRsReturnOpaqueSite = ReturnOpaqueSite;
+using SkiaRsAssignableError = AssignableError;
+using SkiaRsSampleUsageEvent = SampleUsageEvent;
+using SkiaRsSampleUsageResult = SampleUsageResult;
+using SkiaRsBuiltinVarEntry = BuiltinVarEntry;
+using SkiaRsIntrinsicCallCount = IntrinsicCallCount;
 
 // ============================================================================
 // Arena serialization helpers

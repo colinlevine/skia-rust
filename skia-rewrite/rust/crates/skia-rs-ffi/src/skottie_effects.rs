@@ -1,8 +1,7 @@
-//! C++/Rust FFI bindings for `skia-rs-skottie-effects` (`P5.18`:
+//! C++/Rust FFI bindings for `skia-rs-skottie-effects` (`P5.18` / `P5.5`:
 //! all 31 files in `modules/skottie/src/effects/`).
 
-use std::ptr;
-use std::slice;
+use std::{ptr, slice};
 
 use skia_rs_skottie_effects::{
     color::{
@@ -27,10 +26,6 @@ use skia_rs_skottie_effects::{
         DISPLACEMENT_SKSL,
     },
 };
-
-// ============================================================================
-// C-ABI structs
-// ============================================================================
 
 #[repr(C)]
 pub struct FfiBrightnessContrastParams {
@@ -205,39 +200,29 @@ pub struct FfiSphereOutput {
     pub has_fancy_light: bool,
 }
 
-// ============================================================================
-// Dispatch (`Effects.cpp`)
-// ============================================================================
-
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_skottie_effects_find_effect(
     mn_ptr: *const u8,
     mn_len: usize,
     legacy_ty: i32,
 ) -> i32 {
-    let mn = if !mn_ptr.is_null() {
-        std::str::from_utf8(slice::from_raw_parts(mn_ptr, mn_len)).ok()
-    } else {
-        None
-    };
+    let mn = (!mn_ptr.is_null())
+        .then(|| std::str::from_utf8(slice::from_raw_parts(mn_ptr, mn_len)).ok())
+        .flatten();
     find_effect_kind(mn, legacy_ty) as i32
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_skottie_effects_find_style(style_ty: i32) -> i32 {
+pub extern "C" fn skia_rs_skottie_effects_find_style(style_ty: i32) -> i32 {
     find_style_kind(style_ty) as i32
 }
-
-// ============================================================================
-// Static & formatted SkSL shader source getters
-// ============================================================================
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_skottie_effects_sksl_source(
     id: u32,
     out_len: *mut usize,
 ) -> *const u8 {
-    let src: Option<&str> = match id {
+    let src = match id {
         0 => Some(BLACK_AND_WHITE_SKSL),
         1 => Some(CONTRAST_EFFECT_SKSL),
         2 => Some(BRIGHTNESS_EFFECT_SKSL),
@@ -247,19 +232,16 @@ pub unsafe extern "C" fn skia_rs_skottie_effects_sksl_source(
         6 => Some(DISPLACEMENT_SKSL),
         _ => None,
     };
-    match src {
-        Some(s) => {
-            if !out_len.is_null() {
-                *out_len = s.len();
-            }
-            s.as_ptr()
+    if let Some(s) = src {
+        if !out_len.is_null() {
+            *out_len = s.len();
         }
-        None => {
-            if !out_len.is_null() {
-                *out_len = 0;
-            }
-            ptr::null()
+        s.as_ptr()
+    } else {
+        if !out_len.is_null() {
+            *out_len = 0;
         }
+        ptr::null()
     }
 }
 
@@ -272,11 +254,11 @@ pub unsafe extern "C" fn skia_rs_skottie_effects_build_fractal_noise_sksl(
     cap: usize,
 ) -> usize {
     let s = build_fractal_noise_sksl(bin_idx, filter, fractal);
-    let bytes = s.as_bytes();
-    if !out_buf.is_null() && cap >= bytes.len() {
-        ptr::copy_nonoverlapping(bytes.as_ptr(), out_buf, bytes.len());
+    let b = s.as_bytes();
+    if !out_buf.is_null() && cap >= b.len() {
+        ptr::copy_nonoverlapping(b.as_ptr(), out_buf, b.len());
     }
-    bytes.len()
+    b.len()
 }
 
 #[no_mangle]
@@ -286,16 +268,12 @@ pub unsafe extern "C" fn skia_rs_skottie_effects_build_sphere_sksl(
     cap: usize,
 ) -> usize {
     let s = build_sphere_sksl(fancy_light);
-    let bytes = s.as_bytes();
-    if !out_buf.is_null() && cap >= bytes.len() {
-        ptr::copy_nonoverlapping(bytes.as_ptr(), out_buf, bytes.len());
+    let b = s.as_bytes();
+    if !out_buf.is_null() && cap >= b.len() {
+        ptr::copy_nonoverlapping(b.as_ptr(), out_buf, b.len());
     }
-    bytes.len()
+    b.len()
 }
-
-// ============================================================================
-// Color effects
-// ============================================================================
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_skottie_effects_black_and_white(
@@ -305,9 +283,9 @@ pub unsafe extern "C" fn skia_rs_skottie_effects_black_and_white(
     if in_coeffs.is_null() || out_coeffs.is_null() {
         return;
     }
-    let inp = slice::from_raw_parts(in_coeffs, 6);
-    let res = black_and_white_coeffs([inp[0], inp[1], inp[2], inp[3], inp[4], inp[5]]);
-    slice::from_raw_parts_mut(out_coeffs, 6).copy_from_slice(&res);
+    let i = slice::from_raw_parts(in_coeffs, 6);
+    slice::from_raw_parts_mut(out_coeffs, 6)
+        .copy_from_slice(&black_and_white_coeffs([i[0], i[1], i[2], i[3], i[4], i[5]]));
 }
 
 #[no_mangle]
@@ -361,15 +339,14 @@ pub unsafe extern "C" fn skia_rs_skottie_effects_color_overlay(
     opacity_pct: f32,
     out_matrix: *mut f32,
 ) {
-    if out_matrix.is_null() {
-        return;
+    if !out_matrix.is_null() {
+        slice::from_raw_parts_mut(out_matrix, 20)
+            .copy_from_slice(&compute_color_overlay_matrix([r, g, b, a], opacity_pct));
     }
-    let m = compute_color_overlay_matrix([r, g, b, a], opacity_pct);
-    slice::from_raw_parts_mut(out_matrix, 20).copy_from_slice(&m);
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_skottie_effects_fill_color(
+pub extern "C" fn skia_rs_skottie_effects_fill_color(
     r: f32,
     g: f32,
     b: f32,
@@ -431,17 +408,8 @@ pub unsafe extern "C" fn skia_rs_skottie_effects_levels_build_lut(
     if out_lut.is_null() {
         return false;
     }
-    let mapper = LevelsChannelMapper {
-        in_black,
-        in_white,
-        out_black,
-        out_white,
-        gamma,
-    };
-    let clip = LevelsClipInfo {
-        clip_black,
-        clip_white,
-    };
+    let mapper = LevelsChannelMapper { in_black, in_white, out_black, out_white, gamma };
+    let clip = LevelsClipInfo { clip_black, clip_white };
     let mut lut = [0u8; 256];
     let ok = build_levels_lut(&mapper, &clip, &mut lut);
     if ok {
@@ -451,7 +419,7 @@ pub unsafe extern "C" fn skia_rs_skottie_effects_levels_build_lut(
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_skottie_effects_easy_levels_mask(channel: f32) -> u8 {
+pub extern "C" fn skia_rs_skottie_effects_easy_levels_mask(channel: f32) -> u8 {
     easy_levels_channel_mask(channel)
 }
 
@@ -474,18 +442,14 @@ pub unsafe extern "C" fn skia_rs_skottie_effects_shift_channels(
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_skottie_effects_tint_weight(amount: f32) -> f32 {
+pub extern "C" fn skia_rs_skottie_effects_tint_weight(amount: f32) -> f32 {
     compute_tint_weight(amount)
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_skottie_effects_tritone_weight(blend_amount: f32) -> f32 {
+pub extern "C" fn skia_rs_skottie_effects_tritone_weight(blend_amount: f32) -> f32 {
     compute_tritone_weight(blend_amount)
 }
-
-// ============================================================================
-// Filters, wipes, styles, geometric effects
-// ============================================================================
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_skottie_effects_corner_pin(
@@ -520,15 +484,9 @@ pub unsafe extern "C" fn skia_rs_skottie_effects_directional_blur(
     out_sigma_x: *mut f32,
 ) {
     let r = compute_directional_blur(direction, blur_length);
-    if !out_rot.is_null() {
-        *out_rot = r.rot_deg;
-    }
-    if !out_neg_rot.is_null() {
-        *out_neg_rot = r.neg_rot_deg;
-    }
-    if !out_sigma_x.is_null() {
-        *out_sigma_x = r.sigma_x;
-    }
+    if !out_rot.is_null() { *out_rot = r.rot_deg; }
+    if !out_neg_rot.is_null() { *out_neg_rot = r.neg_rot_deg; }
+    if !out_sigma_x.is_null() { *out_sigma_x = r.sigma_x; }
 }
 
 #[no_mangle]
@@ -541,9 +499,7 @@ pub unsafe extern "C" fn skia_rs_skottie_effects_drop_shadow(
     shadow_only: f32,
     out: *mut FfiDropShadowParams,
 ) {
-    if out.is_null() {
-        return;
-    }
+    if out.is_null() { return; }
     let r = compute_drop_shadow(color_argb, opacity, direction, distance, softness, shadow_only);
     *out = FfiDropShadowParams {
         color_argb: r.color_argb,
@@ -564,15 +520,9 @@ pub unsafe extern "C" fn skia_rs_skottie_effects_gaussian_blur(
     out_repeat: *mut bool,
 ) {
     let r = compute_gaussian_blur(blurriness, dimensions, repeat_edge);
-    if !out_sigma_x.is_null() {
-        *out_sigma_x = r.sigma_x;
-    }
-    if !out_sigma_y.is_null() {
-        *out_sigma_y = r.sigma_y;
-    }
-    if !out_repeat.is_null() {
-        *out_repeat = r.repeat_edge;
-    }
+    if !out_sigma_x.is_null() { *out_sigma_x = r.sigma_x; }
+    if !out_sigma_y.is_null() { *out_sigma_y = r.sigma_y; }
+    if !out_repeat.is_null() { *out_repeat = r.repeat_edge; }
 }
 
 #[no_mangle]
@@ -588,9 +538,7 @@ pub unsafe extern "C" fn skia_rs_skottie_effects_glow_style(
     choke_pct: f32,
     out: *mut FfiGlowStyleParams,
 ) {
-    if out.is_null() {
-        return;
-    }
+    if out.is_null() { return; }
     let res = compute_glow_style(is_inner, [r, g, b, a], opacity_pct, size, inner_source, choke_pct);
     *out = FfiGlowStyleParams {
         mask_cm: res.mask_cm,
@@ -613,12 +561,8 @@ pub unsafe extern "C" fn skia_rs_skottie_effects_gradient_ramp(
     out_end_radius: *mut f32,
 ) {
     let r = compute_gradient_ramp(shape, [start_x, start_y], [end_x, end_y]);
-    if !out_is_linear.is_null() {
-        *out_is_linear = r.is_linear;
-    }
-    if !out_end_radius.is_null() {
-        *out_end_radius = r.end_radius;
-    }
+    if !out_is_linear.is_null() { *out_is_linear = r.is_linear; }
+    if !out_end_radius.is_null() { *out_end_radius = r.end_radius; }
 }
 
 #[no_mangle]
@@ -630,15 +574,9 @@ pub unsafe extern "C" fn skia_rs_skottie_effects_linear_wipe(
     layer_h: f32,
     out: *mut FfiLinearWipeParams,
 ) {
-    if out.is_null() {
-        return;
-    }
+    if out.is_null() { return; }
     let r = compute_linear_wipe(completion, angle_deg, feather, layer_w, layer_h);
-    *out = FfiLinearWipeParams {
-        kind: r.kind as u32,
-        pts: r.pts,
-        pos: r.pos,
-    };
+    *out = FfiLinearWipeParams { kind: r.kind as u32, pts: r.pts, pos: r.pos };
 }
 
 #[no_mangle]
@@ -655,20 +593,8 @@ pub unsafe extern "C" fn skia_rs_skottie_effects_motion_tile(
     horizontal_phase: bool,
     out: *mut FfiMotionTileParams,
 ) {
-    if out.is_null() {
-        return;
-    }
-    let r = compute_motion_tile(
-        layer_w,
-        layer_h,
-        [cx, cy],
-        tile_w,
-        tile_h,
-        output_w,
-        output_h,
-        phase,
-        horizontal_phase,
-    );
+    if out.is_null() { return; }
+    let r = compute_motion_tile(layer_w, layer_h, [cx, cy], tile_w, tile_h, output_w, output_h, phase, horizontal_phase);
     *out = FfiMotionTileParams {
         tile_rect: r.tile_rect,
         output_rect: r.output_rect,
@@ -686,9 +612,7 @@ pub unsafe extern "C" fn skia_rs_skottie_effects_radial_wipe(
     feather: f32,
     out: *mut FfiRadialWipeParams,
 ) {
-    if out.is_null() {
-        return;
-    }
+    if out.is_null() { return; }
     let r = compute_radial_wipe(completion, start_angle, wipe, feather);
     *out = FfiRadialWipeParams {
         kind: r.kind as u32,
@@ -712,9 +636,7 @@ pub unsafe extern "C" fn skia_rs_skottie_effects_shadow_style(
     distance: f32,
     out: *mut FfiShadowStyleParams,
 ) {
-    if out.is_null() {
-        return;
-    }
+    if out.is_null() { return; }
     let res = compute_shadow_style(is_inner, [r, g, b, a], opacity_pct, angle_deg, size, distance);
     *out = FfiShadowStyleParams {
         cm: res.cm,
@@ -727,15 +649,10 @@ pub unsafe extern "C" fn skia_rs_skottie_effects_shadow_style(
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_skottie_effects_sharpen_kernel(
-    amount: f32,
-    out_kernel: *mut f32,
-) {
-    if out_kernel.is_null() {
-        return;
+pub unsafe extern "C" fn skia_rs_skottie_effects_sharpen_kernel(amount: f32, out_kernel: *mut f32) {
+    if !out_kernel.is_null() {
+        slice::from_raw_parts_mut(out_kernel, 9).copy_from_slice(&compute_sharpen_kernel(amount));
     }
-    let k = compute_sharpen_kernel(amount);
-    slice::from_raw_parts_mut(out_kernel, 9).copy_from_slice(&k);
 }
 
 #[no_mangle]
@@ -749,15 +666,9 @@ pub unsafe extern "C" fn skia_rs_skottie_effects_transform(
     out_scale_y: *mut f32,
 ) {
     let r = compute_transform_effect(opacity_pct, uniform_scale, scale_w, scale_h);
-    if !out_opacity.is_null() {
-        *out_opacity = r.opacity;
-    }
-    if !out_scale_x.is_null() {
-        *out_scale_x = r.scale_x;
-    }
-    if !out_scale_y.is_null() {
-        *out_scale_y = r.scale_y;
-    }
+    if !out_opacity.is_null() { *out_opacity = r.opacity; }
+    if !out_scale_x.is_null() { *out_scale_x = r.scale_x; }
+    if !out_scale_y.is_null() { *out_scale_y = r.scale_y; }
 }
 
 #[no_mangle]
@@ -770,22 +681,10 @@ pub unsafe extern "C" fn skia_rs_skottie_effects_venetian_blinds(
     layer_h: f32,
     out: *mut FfiVenetianBlindsParams,
 ) {
-    if out.is_null() {
-        return;
-    }
+    if out.is_null() { return; }
     let r = compute_venetian_blinds(completion, direction, width, feather, layer_w, layer_h);
-    *out = FfiVenetianBlindsParams {
-        kind: r.kind as u32,
-        g01: r.g01,
-        g23: r.g23,
-        pos: r.pos,
-        pts: r.pts,
-    };
+    *out = FfiVenetianBlindsParams { kind: r.kind as u32, g01: r.g01, g23: r.g23, pos: r.pos, pts: r.pts };
 }
-
-// ============================================================================
-// RuntimeEffect / Shader effects
-// ============================================================================
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_skottie_effects_bulge(
@@ -796,9 +695,7 @@ pub unsafe extern "C" fn skia_rs_skottie_effects_bulge(
     height: f32,
     out: *mut FfiBulgeUniforms,
 ) {
-    if out.is_null() {
-        return;
-    }
+    if out.is_null() { return; }
     let r = compute_bulge_uniforms([cx, cy], [rx, ry], height);
     *out = FfiBulgeUniforms {
         center: r.center,
@@ -813,12 +710,12 @@ pub unsafe extern "C" fn skia_rs_skottie_effects_bulge(
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_skottie_effects_displacement_to_pos(v: f32) -> u32 {
+pub extern "C" fn skia_rs_skottie_effects_displacement_to_pos(v: f32) -> u32 {
     displacement_to_pos(v)
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_skottie_effects_displacement_to_selector(v: f32) -> u32 {
+pub extern "C" fn skia_rs_skottie_effects_displacement_to_selector(v: f32) -> u32 {
     displacement_to_selector(v)
 }
 
@@ -835,17 +732,8 @@ pub unsafe extern "C" fn skia_rs_skottie_effects_displacement(
     displ_h: f32,
     out: *mut FfiDisplacementUniforms,
 ) {
-    if out.is_null() {
-        return;
-    }
-    let r = compute_displacement_uniforms(
-        x_sel,
-        y_sel,
-        [scale_x, scale_y],
-        pos,
-        [child_w, child_h],
-        [displ_w, displ_h],
-    );
+    if out.is_null() { return; }
+    let r = compute_displacement_uniforms(x_sel, y_sel, [scale_x, scale_y], pos, [child_w, child_h], [displ_w, displ_h]);
     *out = FfiDisplacementUniforms {
         selector_matrix: r.selector_matrix,
         selector_offset: r.selector_offset,
@@ -861,9 +749,7 @@ pub unsafe extern "C" fn skia_rs_skottie_effects_fractal_noise_bin(
     out_loops: *mut u32,
 ) -> usize {
     let (bin, loops) = fractal_noise_bin(octaves);
-    if !out_loops.is_null() {
-        *out_loops = loops;
-    }
+    if !out_loops.is_null() { *out_loops = loops; }
     bin
 }
 
@@ -872,38 +758,20 @@ pub unsafe extern "C" fn skia_rs_skottie_effects_fractal_noise(
     inp: *const FfiFractalNoiseInput,
     out: *mut FfiFractalNoiseOutput,
 ) {
-    if inp.is_null() || out.is_null() {
-        return;
-    }
+    if inp.is_null() || out.is_null() { return; }
     let i = &*inp;
     let res = compute_fractal_noise(&FractalNoiseInput {
-        offset: i.offset,
-        sub_offset: i.sub_offset,
-        fractal_type: i.fractal_type,
-        noise_type: i.noise_type,
-        rotation: i.rotation,
-        uniform_scaling: i.uniform_scaling,
-        scale: i.scale,
-        scale_width: i.scale_width,
-        scale_height: i.scale_height,
-        complexity: i.complexity,
-        sub_influence: i.sub_influence,
-        sub_scale: i.sub_scale,
-        sub_rotation: i.sub_rotation,
-        evolution: i.evolution,
-        cycle_evolution: i.cycle_evolution,
-        cycle_revolutions: i.cycle_revolutions,
-        random_seed: i.random_seed,
+        offset: i.offset, sub_offset: i.sub_offset, fractal_type: i.fractal_type,
+        noise_type: i.noise_type, rotation: i.rotation, uniform_scaling: i.uniform_scaling,
+        scale: i.scale, scale_width: i.scale_width, scale_height: i.scale_height,
+        complexity: i.complexity, sub_influence: i.sub_influence, sub_scale: i.sub_scale,
+        sub_rotation: i.sub_rotation, evolution: i.evolution, cycle_evolution: i.cycle_evolution,
+        cycle_revolutions: i.cycle_revolutions, random_seed: i.random_seed,
     });
     *out = FfiFractalNoiseOutput {
-        noise_planes: res.noise_planes,
-        noise_weight: res.noise_weight,
-        octaves: res.octaves,
-        persistence: res.persistence,
-        filter: res.filter,
-        fractal: res.fractal,
-        shader_matrix: res.shader_matrix,
-        sub_matrix_uniform: res.sub_matrix_uniform,
+        noise_planes: res.noise_planes, noise_weight: res.noise_weight, octaves: res.octaves,
+        persistence: res.persistence, filter: res.filter, fractal: res.fractal,
+        shader_matrix: res.shader_matrix, sub_matrix_uniform: res.sub_matrix_uniform,
     };
 }
 
@@ -912,50 +780,31 @@ pub unsafe extern "C" fn skia_rs_skottie_effects_sphere(
     inp: *const FfiSphereInput,
     out: *mut FfiSphereOutput,
 ) {
-    if inp.is_null() || out.is_null() {
-        return;
-    }
+    if inp.is_null() || out.is_null() { return; }
     let i = &*inp;
     let res = compute_sphere(&SphereInput {
-        offset: i.offset,
-        radius: i.radius,
-        rot_x: i.rot_x,
-        rot_y: i.rot_y,
-        rot_z: i.rot_z,
-        rot_order: i.rot_order,
-        render: i.render,
-        light_color: i.light_color,
-        light_intensity: i.light_intensity,
-        light_height: i.light_height,
-        light_direction: i.light_direction,
-        ambient: i.ambient,
-        diffuse: i.diffuse,
-        specular: i.specular,
-        roughness: i.roughness,
+        offset: i.offset, radius: i.radius, rot_x: i.rot_x, rot_y: i.rot_y, rot_z: i.rot_z,
+        rot_order: i.rot_order, render: i.render, light_color: i.light_color,
+        light_intensity: i.light_intensity, light_height: i.light_height,
+        light_direction: i.light_direction, ambient: i.ambient, diffuse: i.diffuse,
+        specular: i.specular, roughness: i.roughness,
     });
     *out = FfiSphereOutput {
-        center: res.center,
-        radius: res.radius,
-        side: res.side,
-        rot_matrix: res.rot_matrix,
-        light_vec: res.light_vec,
-        light_color: res.light_color,
-        ambient_light: res.ambient_light,
-        diffuse_light: res.diffuse_light,
-        specular_light: res.specular_light,
-        specular_exp: res.specular_exp,
-        bounds_ltrb: res.bounds_ltrb,
+        center: res.center, radius: res.radius, side: res.side, rot_matrix: res.rot_matrix,
+        light_vec: res.light_vec, light_color: res.light_color, ambient_light: res.ambient_light,
+        diffuse_light: res.diffuse_light, specular_light: res.specular_light,
+        specular_exp: res.specular_exp, bounds_ltrb: res.bounds_ltrb,
         has_fancy_light: res.has_fancy_light,
     };
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_skottie_effects_sksl_prop_kind(ty: i32) -> i32 {
+pub extern "C" fn skia_rs_skottie_effects_sksl_prop_kind(ty: i32) -> i32 {
     classify_sksl_prop(ty) as i32
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_skottie_effects_sksl_uniform_copy_valid(
+pub extern "C" fn skia_rs_skottie_effects_sksl_uniform_copy_valid(
     meta_count: i32,
     data_len: usize,
     meta_offset: usize,

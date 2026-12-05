@@ -12,21 +12,9 @@
 extern "C" {
 #endif
 
-#ifndef SKIA_RS_FWD_AnimationTiming_DEFINED
-#define SKIA_RS_FWD_AnimationTiming_DEFINED
-typedef struct AnimationTiming AnimationTiming;
-#endif
-#ifndef SKIA_RS_FWD_CubicMapRaw_DEFINED
-#define SKIA_RS_FWD_CubicMapRaw_DEFINED
-typedef struct CubicMapRaw CubicMapRaw;
-#endif
 #ifndef SKIA_RS_FWD_CursorLayout_DEFINED
 #define SKIA_RS_FWD_CursorLayout_DEFINED
 typedef struct CursorLayout CursorLayout;
-#endif
-#ifndef SKIA_RS_FWD_KeyframeRec_DEFINED
-#define SKIA_RS_FWD_KeyframeRec_DEFINED
-typedef struct KeyframeRec KeyframeRec;
 #endif
 #ifndef SKIA_RS_FWD_LerpInfo_DEFINED
 #define SKIA_RS_FWD_LerpInfo_DEFINED
@@ -36,17 +24,25 @@ typedef struct LerpInfo LerpInfo;
 #define SKIA_RS_FWD_MaskModeResolution_DEFINED
 typedef struct MaskModeResolution MaskModeResolution;
 #endif
-#ifndef SKIA_RS_FWD_ToolRenderPlan_DEFINED
-#define SKIA_RS_FWD_ToolRenderPlan_DEFINED
-typedef struct ToolRenderPlan ToolRenderPlan;
+#ifndef SKIA_RS_FWD_SkiaRsAnimationTiming_DEFINED
+#define SKIA_RS_FWD_SkiaRsAnimationTiming_DEFINED
+typedef struct SkiaRsAnimationTiming SkiaRsAnimationTiming;
 #endif
-#ifndef SKIA_RS_FWD_Transform2DParams_DEFINED
-#define SKIA_RS_FWD_Transform2DParams_DEFINED
-typedef struct Transform2DParams Transform2DParams;
+#ifndef SKIA_RS_FWD_SkiaRsKeyframeTrack_DEFINED
+#define SKIA_RS_FWD_SkiaRsKeyframeTrack_DEFINED
+typedef struct SkiaRsKeyframeTrack SkiaRsKeyframeTrack;
 #endif
-#ifndef SKIA_RS_FWD_Transform3DParams_DEFINED
-#define SKIA_RS_FWD_Transform3DParams_DEFINED
-typedef struct Transform3DParams Transform3DParams;
+#ifndef SKIA_RS_FWD_SkiaRsToolRenderPlan_DEFINED
+#define SKIA_RS_FWD_SkiaRsToolRenderPlan_DEFINED
+typedef struct SkiaRsToolRenderPlan SkiaRsToolRenderPlan;
+#endif
+#ifndef SKIA_RS_FWD_SkiaRsTransform2DParams_DEFINED
+#define SKIA_RS_FWD_SkiaRsTransform2DParams_DEFINED
+typedef struct SkiaRsTransform2DParams SkiaRsTransform2DParams;
+#endif
+#ifndef SKIA_RS_FWD_SkiaRsTransform3DParams_DEFINED
+#define SKIA_RS_FWD_SkiaRsTransform3DParams_DEFINED
+typedef struct SkiaRsTransform3DParams SkiaRsTransform3DParams;
 #endif
 
 #ifndef SKIA_RS_TYPE_CursorLayout_DEFINED
@@ -79,61 +75,110 @@ struct MaskModeResolution {
 };
 #endif
 
+#ifndef SKIA_RS_TYPE_SkiaRsAnimationTiming_DEFINED
+#define SKIA_RS_TYPE_SkiaRsAnimationTiming_DEFINED
+struct SkiaRsAnimationTiming {
+    float in_point;
+    float out_point;
+    float duration;
+    float fps;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsToolRenderPlan_DEFINED
+#define SKIA_RS_TYPE_SkiaRsToolRenderPlan_DEFINED
+struct SkiaRsToolRenderPlan {
+    double frame0;
+    double duration;
+    double fps;
+    double fps_scale;
+    int32_t frame_count;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsTransform2DParams_DEFINED
+#define SKIA_RS_TYPE_SkiaRsTransform2DParams_DEFINED
+struct SkiaRsTransform2DParams {
+    float anchor_point[2];
+    float position[2];
+    float scale[2];
+    float rotation;
+    float skew;
+    float skew_axis;
+    float orientation;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsTransform3DParams_DEFINED
+#define SKIA_RS_TYPE_SkiaRsTransform3DParams_DEFINED
+struct SkiaRsTransform3DParams {
+    float anchor_point[3];
+    float position[3];
+    float scale[3];
+    float orientation[3];
+    float rx;
+    float ry;
+    float rz;
+};
+#endif
+
+SkiaRsKeyframeTrack* skia_rs_skottie_core_kf_track_new(bool is_scalar, size_t vec_len, size_t kf_cap);
+void skia_rs_skottie_core_kf_track_destroy(SkiaRsKeyframeTrack* track);
+bool skia_rs_skottie_core_kf_track_push(SkiaRsKeyframeTrack* track, float t, uint32_t val_bits, bool is_hold, bool has_handles, float c0x, float c0y, float c1x, float c1y);
+bool skia_rs_skottie_core_kf_track_push_vec(SkiaRsKeyframeTrack* track, float t, const float* data, size_t len, bool is_hold, bool has_handles, float c0x, float c0y, float c1x, float c1y);
+bool skia_rs_skottie_core_kf_track_finish(SkiaRsKeyframeTrack* track);
+bool skia_rs_skottie_core_kf_track_is_constant(const SkiaRsKeyframeTrack* track);
+LerpInfo skia_rs_skottie_core_kf_track_seek_lerp(SkiaRsKeyframeTrack* track, float t);
+bool skia_rs_skottie_core_kf_track_seek_scalar(SkiaRsKeyframeTrack* track, float t, float* target);
+bool skia_rs_skottie_core_kf_track_seek_vec(SkiaRsKeyframeTrack* track, float t, float* dst, size_t len);
 uint8_t skia_rs_skottie_core_resolve_blend_mode(size_t mode, uint32_t* out_sk_blend_mode);
 const uint8_t* skia_rs_skottie_core_hard_mix_sksl(size_t* out_len);
-uint32_t skia_rs_skottie_core_classify_mapping(bool is_hold, bool has_handles, float c0_x, float c0_y, float c1_x, float c1_y, float prev_c0_x, float prev_c0_y, float prev_c1_x, float prev_c1_y, size_t cm_count, bool* out_append, CubicMapRaw* out_cm);
-size_t skia_rs_skottie_core_find_segment(const KeyframeRec* kfs, size_t count, float t);
-float skia_rs_skottie_core_compute_weight(const KeyframeRec* kf0, const KeyframeRec* kf1, float t, const CubicMapRaw* cms, size_t cm_count);
-LerpInfo skia_rs_skottie_core_get_lerp_info(const KeyframeRec* kfs, size_t kf_count, const CubicMapRaw* cms, size_t cm_count, size_t* cached_seg_idx, float t);
-bool skia_rs_skottie_core_kf_value_equals(uint32_t a_bits, uint32_t b_bits, bool is_scalar);
-bool skia_rs_skottie_core_lerp_scalar(float v0, float v1, float weight, float* target);
-bool skia_rs_skottie_core_lerp_vector(const float* v0, const float* v1, size_t len, float weight, bool is_constant, float* dst);
 bool skia_rs_skottie_core_apply_vector_expression(const float* result, size_t result_len, float* dst, size_t dst_len);
 bool skia_rs_skottie_core_validate_vector_storage(size_t vec_len, size_t kf_count, size_t* out_total);
 LerpInfo skia_rs_skottie_core_vec2_adjust_for_rotation(LerpInfo lerp, size_t values_len, bool track_rotation);
-void skia_rs_skottie_core_vec2_extrapolate_spatial(float (*pos)[2], float (*tan)[2], float path_len, float weight);
+void skia_rs_skottie_core_vec2_extrapolate_spatial(float* pos, const float* tan, float path_len, float weight);
 float skia_rs_skottie_core_vec2_tangent_to_degrees(float tx, float ty);
-bool skia_rs_skottie_core_vec2_needs_spatial_curve(float prev_x, float prev_y, float curr_x, float curr_y, float to_x, float to_y, float ti_x, float ti_y);
-void skia_rs_skottie_core_vector_to_v3(const float* data, size_t len, float (*out_v3)[3]);
-void skia_rs_skottie_core_color_to_rgba4f(const float* data, size_t len, float (*out_rgba)[4]);
+bool skia_rs_skottie_core_vec2_needs_spatial_curve(float px, float py, float cx, float cy, float tox, float toy, float tix, float tiy);
+void skia_rs_skottie_core_vector_to_v3(const float* data, size_t len, float* out_v3);
+void skia_rs_skottie_core_color_to_rgba4f(const float* data, size_t len, float* out_rgba);
 size_t skia_rs_skottie_core_shape_encoding_len(size_t vertex_count);
 void skia_rs_skottie_core_decode_shape(const float* encoded, size_t encoded_len, void (*cb)(void*, uint8_t, float, float, float, float, float, float), void* ctx);
-void skia_rs_skottie_core_compute_transform_2d(const Transform2DParams* params, float (*out_mat9)[9]);
-void skia_rs_skottie_core_compute_3d_rotation(float (*orient)[3], float rx, float ry, float rz, float (*out_rot)[3]);
-void skia_rs_skottie_core_compute_transform_3d(const Transform3DParams* params, float (*out_mat16)[16]);
-bool skia_rs_skottie_core_m44_is_identity(float (*mat16)[16]);
-void skia_rs_skottie_core_compute_camera_poi(uint8_t camera_type, float (*pos)[3], float (*anchor)[3], float (*out_poi)[3]);
-void skia_rs_skottie_core_compute_camera_matrix(float (*pos)[3], float (*poi)[3], float (*rot)[3], float viewport_w, float viewport_h, float zoom, float (*out_mat16)[16]);
-void skia_rs_skottie_core_default_camera_matrix(float viewport_w, float viewport_h, float (*out_mat16)[16]);
+void skia_rs_skottie_core_compute_transform_2d(const SkiaRsTransform2DParams* params, float* out_mat9);
+void skia_rs_skottie_core_compute_3d_rotation(const float* orient, float rx, float ry, float rz, float* out_rot);
+void skia_rs_skottie_core_compute_transform_3d(const SkiaRsTransform3DParams* params, float* out_mat16);
+bool skia_rs_skottie_core_m44_is_identity(const float* mat16);
+void skia_rs_skottie_core_compute_camera_poi(uint8_t camera_type, const float* pos, const float* anchor, float* out_poi);
+void skia_rs_skottie_core_compute_camera_matrix(const float* pos, const float* poi, const float* rot, float vw, float vh, float zoom, float* out_mat16);
+void skia_rs_skottie_core_default_camera_matrix(float vw, float vh, float* out_mat16);
 uint8_t skia_rs_skottie_core_layer_build_info(int32_t layer_type, uint32_t* out_flags);
 bool skia_rs_skottie_core_is_camera_layer(int32_t layer_type);
-bool skia_rs_skottie_core_is_layer_active(float t, float in_point, float out_point);
+bool skia_rs_skottie_core_is_layer_active(float t, float in_pt, float out_pt);
 MaskModeResolution skia_rs_skottie_core_resolve_mask_mode(uint8_t mode, bool raw_inverted, bool is_first_mask);
 bool skia_rs_skottie_core_mask_requires_isolation(uint32_t blend_mode);
 void skia_rs_skottie_core_mask_feather_to_sigma(float fx, float fy, float* out_sx, float* out_sy);
 bool skia_rs_skottie_core_resolve_track_matte_mode(size_t matte_mode, uint32_t* out_mode);
-bool skia_rs_skottie_core_validate_animation_params(float width, float height, float fps, float in_point, float out_point_raw, AnimationTiming* out_timing);
-float skia_rs_skottie_core_compute_seek_frame_time(double t, double in_point, double out_point);
+bool skia_rs_skottie_core_validate_animation_params(float w, float h, float fps, float in_pt, float out_raw, SkiaRsAnimationTiming* out_timing);
+float skia_rs_skottie_core_compute_seek_frame_time(double t, double in_pt, double out_pt);
 bool skia_rs_skottie_core_compute_marker_range(float time, float duration, float frame_rate, float anim_duration, float* out_t0, float* out_t1);
-bool skia_rs_skottie_core_parse_i32_from_f64(double dbl, int32_t* out_val);
-bool skia_rs_skottie_core_parse_usize_from_f64(double dbl, size_t* out_val);
+bool skia_rs_skottie_core_parse_i32_from_f64(double dbl, int32_t* out);
+bool skia_rs_skottie_core_parse_usize_from_f64(double dbl, size_t* out);
 float skia_rs_skottie_core_opacity_to_percent(float alpha);
 float skia_rs_skottie_core_percent_to_opacity(float pct);
 size_t skia_rs_skottie_core_next_utf8_index(const uint8_t* bytes, size_t len, size_t index);
 size_t skia_rs_skottie_core_prev_utf8_index(const uint8_t* bytes, size_t len, size_t index);
 void skia_rs_skottie_core_normalize_selection(size_t a, size_t b, size_t* out_lo, size_t* out_hi);
-size_t skia_rs_skottie_core_closest_glyph_index(float (*centers)[2], size_t count, float px, float py);
+size_t skia_rs_skottie_core_closest_glyph_index(const float* centers_xy, size_t count, float px, float py);
 bool skia_rs_skottie_core_cursor_blink_visible(int64_t elapsed_ms);
 size_t skia_rs_skottie_core_cursor_glyph_index(size_t cursor_idx, size_t prev_utf8_idx, const size_t* clusters, size_t count);
-CursorLayout skia_rs_skottie_core_compute_cursor_layout(float text_size, float scale, size_t cursor_idx, float glyph_advance, float cursor_bounds_w, float cursor_bounds_h, float cursor_weight);
+CursorLayout skia_rs_skottie_core_compute_cursor_layout(float text_size, float scale, size_t cursor_idx, float glyph_advance, float cw, float ch, float weight);
 float skia_rs_skottie_core_preshape_clamp_font_size(float size);
 float skia_rs_skottie_core_preshape_glyph_scale(float font_size);
 void skia_rs_skottie_core_quad_to_lottie_tangents(float p0x, float p0y, float p1x, float p1y, float p2x, float p2y, float* out_ox, float* out_oy, float* out_ix, float* out_iy);
-bool skia_rs_skottie_core_compute_tool_render_plan(double t0, double t1, double anim_duration, double native_fps, double requested_fps, ToolRenderPlan* out_plan);
+bool skia_rs_skottie_core_compute_tool_render_plan(double t0, double t1, double anim_duration, double native_fps, double requested_fps, SkiaRsToolRenderPlan* out_plan);
 bool skia_rs_skottie_core_accept_property_key(bool collapse_mode, const uint8_t* prefix, size_t prefix_len, const uint8_t* name, size_t name_len, const uint8_t* current_node, size_t current_node_len, const uint8_t* suffix, size_t suffix_len, void (*cb)(void*, const uint8_t*, size_t), void* ctx);
-void skia_rs_skottie_core_push_node_path(const uint8_t* current_node, size_t current_node_len, const uint8_t* node_name, size_t node_name_len, void (*cb)(void*, const uint8_t*, size_t), void* ctx);
-void skia_rs_skottie_core_pop_node_path(const uint8_t* current_node, size_t current_node_len, const uint8_t* node_name, size_t node_name_len, void (*cb)(void*, const uint8_t*, size_t), void* ctx);
-void skia_rs_skottie_core_preshaped_font_name(const uint8_t* font_name, size_t font_name_len, void (*cb)(void*, const uint8_t*, size_t), void* ctx);
+void skia_rs_skottie_core_push_node_path(const uint8_t* cur, size_t cur_len, const uint8_t* name, size_t name_len, void (*cb)(void*, const uint8_t*, size_t), void* ctx);
+void skia_rs_skottie_core_pop_node_path(const uint8_t* cur, size_t cur_len, const uint8_t* name, size_t name_len, void (*cb)(void*, const uint8_t*, size_t), void* ctx);
+void skia_rs_skottie_core_preshaped_font_name(const uint8_t* name, size_t name_len, void (*cb)(void*, const uint8_t*, size_t), void* ctx);
 
 #ifdef __cplusplus
 }  // extern "C"

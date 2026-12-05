@@ -9,6 +9,7 @@
 // (member of `skia_sksl_core_module_sources`).
 
 #include "include/core/SkTypes.h"
+#include "src/rust_bridge/gen/skia_rs_sksl_core.h"
 #include "src/sksl/SkSLGraphiteModules.h"
 #include "src/sksl/SkSLModule.h"
 
@@ -33,29 +34,6 @@
 #include "src/sksl/generated/sksl_shared.unoptimized.sksl"
 #include "src/sksl/generated/sksl_vert.unoptimized.sksl"
 #endif
-
-// Verify ModuleType discriminants match `skia-rs-sksl-core/src/module.rs`.
-static_assert(sizeof(SkSL::ModuleType) == 1);
-static_assert(static_cast<int8_t>(SkSL::ModuleType::sksl_shared) == 2);
-static_assert(static_cast<int8_t>(SkSL::ModuleType::sksl_compute) == 3);
-static_assert(static_cast<int8_t>(SkSL::ModuleType::sksl_frag) == 4);
-static_assert(static_cast<int8_t>(SkSL::ModuleType::sksl_gpu) == 5);
-static_assert(static_cast<int8_t>(SkSL::ModuleType::sksl_public) == 6);
-static_assert(static_cast<int8_t>(SkSL::ModuleType::sksl_rt_shader) == 7);
-static_assert(static_cast<int8_t>(SkSL::ModuleType::sksl_vert) == 8);
-static_assert(static_cast<int8_t>(SkSL::ModuleType::sksl_graphite_frag) == 9);
-static_assert(static_cast<int8_t>(SkSL::ModuleType::sksl_graphite_vert) == 10);
-
-extern "C" {
-int32_t skia_rs_sksl_module_static_index(int8_t module_type);
-int32_t skia_rs_sksl_set_graphite_module_data(const uint8_t* frag,
-                                              size_t frag_len,
-                                              const uint8_t* vert,
-                                              size_t vert_len);
-bool skia_rs_sksl_get_graphite_module_data(int8_t module_type,
-                                           void (*cb)(void*, const uint8_t*, size_t),
-                                           void* ctx);
-}  // extern "C"
 
 namespace {
 

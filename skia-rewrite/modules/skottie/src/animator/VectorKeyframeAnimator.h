@@ -25,6 +25,7 @@ class ExpressionManager;
 }
 
 namespace skottie::internal {
+
 class AnimationBuilder;
 class Animator;
 
@@ -37,29 +38,18 @@ public:
 
     sk_sp<KeyframeAnimator> makeFromKeyframes(const AnimationBuilder&,
                                               const skjson::ArrayValue&) override;
-
     sk_sp<Animator> makeFromExpression(ExpressionManager&, const char*) override;
 
 private:
     bool parseValue(const AnimationBuilder&, const skjson::Value&) const override;
-
-    bool parseKFValue(const AnimationBuilder&,
-                      const skjson::ObjectValue&,
-                      const skjson::Value&,
-                      Keyframe::Value*) override;
+    bool parseKFValue(const AnimationBuilder&, const skjson::ObjectValue&,
+                      const skjson::Value&, Keyframe::Value*) override { return false; }
 
     const VectorLenParser  fParseLen;
     const VectorDataParser fParseData;
-
-    std::vector<float>     fStorage;
-    size_t                 fVecLen,         // size of individual vector values we store
-                           fCurrentVec = 0; // vector value index being parsed (corresponding
-                                            // storage offset is fCurrentVec * fVecLen)
     std::vector<float>*    fTarget;
-
-    using INHERITED = AnimatorBuilder;
 };
 
-} // namespace skottie::internal
+}  // namespace skottie::internal
 
-#endif // SkottieVectorKeyframeAnimator_DEFINED
+#endif  // SkottieVectorKeyframeAnimator_DEFINED

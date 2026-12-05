@@ -582,9 +582,45 @@ pub unsafe extern "C" fn skia_rs_para_core_text_style_match_one_attribute(
     let Some(st) = StyleType::from_u8(style_type) else {
         return false;
     };
-    let ta = read_text_style_data(&*a);
-    let tb = read_text_style_data(&*b);
-    ta.match_one_attribute(st, &tb, fg_eq, bg_eq)
+    let va = &*a;
+    let vb = &*b;
+    match st {
+        StyleType::None => false,
+        StyleType::Foreground => {
+            (!va.has_foreground && !vb.has_foreground && va.color == vb.color)
+                || (va.has_foreground && vb.has_foreground && fg_eq)
+        }
+        StyleType::Background => {
+            (!va.has_background && !vb.has_background)
+                || (va.has_background && vb.has_background && bg_eq)
+        }
+        StyleType::Decorations => Decoration::from(va.decoration) == Decoration::from(vb.decoration),
+        StyleType::LetterSpacing => va.letter_spacing == vb.letter_spacing,
+        StyleType::WordSpacing => va.word_spacing == vb.word_spacing,
+        StyleType::Shadow => {
+            if va.shadows_len != vb.shadows_len {
+                return false;
+            }
+            let sa = if va.shadows_ptr.is_null() || va.shadows_len == 0 {
+                &[]
+            } else {
+                slice::from_raw_parts(va.shadows_ptr, va.shadows_len)
+            };
+            let sb = if vb.shadows_ptr.is_null() || vb.shadows_len == 0 {
+                &[]
+            } else {
+                slice::from_raw_parts(vb.shadows_ptr, vb.shadows_len)
+            };
+            sa.iter()
+                .zip(sb.iter())
+                .all(|(&x, &y)| TextShadow::from(x) == TextShadow::from(y))
+        }
+        StyleType::AllAttributes | StyleType::Font => {
+            let ta = read_text_style_data(va);
+            let tb = read_text_style_data(vb);
+            ta.match_one_attribute(st, &tb, fg_eq, bg_eq)
+        }
+    }
 }
 
 #[no_mangle]

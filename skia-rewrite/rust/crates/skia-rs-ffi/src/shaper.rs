@@ -1,18 +1,16 @@
 //! C++/Rust FFI bindings for `skia-rs-shaper` (`P5.7`: `modules/skshaper/`).
 //!
-//! All HarfBuzz C API calls (`hb_blob_*`, `hb_face_*`, `hb_font_*`, `hb_buffer_*`,
-//! `hb_shape`, `hb_ot_*`, `hb_unicode_script`) remain in `third_party/harfbuzz` behind
-//! the thin C++ bridge (`skshaper_rust.cpp`), while all Skia shaping logic lives in
-//! `#![forbid(unsafe_code)]` Rust (`skia-rs-shaper`).
+//! Invokes HarfBuzz C ABI (`hb_buffer_*`, `hb_shape`, `hb_font_*`, `hb_face_*`,
+//! `hb_blob_*`, `hb_ot_font_set_funcs`, `hb_unicode_script`) directly from
+//! `skia-rs-ffi` under `#[cfg(feature = "harfbuzz")]`, keeping all Skia shaping
+//! logic in `#![forbid(unsafe_code)]` Rust (`skia-rs-shaper`).
 
-use std::ffi::c_void;
+use std::ffi::{c_char, c_void};
 use std::ptr;
 use std::slice;
 
 use skia_rs_shaper::blob_handler::BlobRunHandlerState;
-use skia_rs_shaper::harfbuzz::{
-    self, EmitSubRun, HbFaceLruCache, HbFeature, HbWrapHost, RawHbGlyph, ShapedRun,
-};
+use skia_rs_shaper::harfbuzz::{self, EmitSubRun, HbWrapHost, ShapedRun};
 use skia_rs_shaper::iterators::{
     FontFallbackLookup, FontMgrRunState, HbScriptRunState, RunIteratorQueue, UnicodeBidiRunState,
 };
@@ -393,66 +391,6 @@ pub unsafe extern "C" fn skia_rs_shaper_bidi_current_level(handle: *const c_void
 }
 
 // ============================================================================
-// SkUnicodeHbScriptRunIterator FFI
-// ============================================================================
-
-#[no_mangle]
-pub extern "C" fn skia_rs_shaper_script_create(utf8_len: usize, default_script: u32) -> *mut c_void {
-    Box::into_raw(Box::new(HbScriptRunState::new(utf8_len, default_script))) as *mut c_void
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn skia_rs_shaper_script_destroy(handle: *mut c_void) {
-    if !handle.is_null() {
-        drop(Box::from_raw(handle as *mut HbScriptRunState));
-    }
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn skia_rs_shaper_script_consume(
-    handle: *mut c_void,
-    utf8_ptr: *const u8,
-    utf8_len: usize,
-    ctx: *mut c_void,
-    script_for_unichar_fn: extern "C" fn(*mut c_void, i32) -> u32,
-) {
-    if handle.is_null() {
-        return;
-    }
-    let state = &mut *(handle as *mut HbScriptRunState);
-    let bytes = if utf8_len == 0 || utf8_ptr.is_null() {
-        &[][..]
-    } else {
-        slice::from_raw_parts(utf8_ptr, utf8_len)
-    };
-    state.consume(bytes, |u| script_for_unichar_fn(ctx, u));
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn skia_rs_shaper_script_end_of_current_run(handle: *const c_void) -> usize {
-    if handle.is_null() {
-        return 0;
-    }
-    (*(handle as *const HbScriptRunState)).end_of_current_run()
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn skia_rs_shaper_script_at_end(handle: *const c_void) -> bool {
-    if handle.is_null() {
-        return true;
-    }
-    (*(handle as *const HbScriptRunState)).at_end()
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn skia_rs_shaper_script_current_script(handle: *const c_void) -> u32 {
-    if handle.is_null() {
-        return 0;
-    }
-    (*(handle as *const HbScriptRunState)).current_script()
-}
-
-// ============================================================================
 // Primitive Shaper FFI
 // ============================================================================
 
@@ -574,62 +512,8 @@ pub unsafe extern "C" fn skia_rs_shaper_primitive_fill_buffer(
 }
 
 // ============================================================================
-// HarfBuzz fixed-point, extents, features, clusters, and LRU cache FFI
+// Direct HarfBuzz C ABI bindings & Rust-owned face cache / shaping engine
 // ============================================================================
-
-#[no_mangle]
-pub extern "C" fn skia_rs_shaper_hb_position(value: f32) -> i32 {
-    harfbuzz::skhb_position(value)
-}
-
-#[no_mangle]
-pub extern "C" fn skia_rs_shaper_hb_advance(advance: f32, is_subpixel: bool) -> i32 {
-    harfbuzz::skhb_advance_to_hb(advance, is_subpixel)
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn skia_rs_shaper_hb_advances(
-    advances: *const f32,
-    count: usize,
-    is_subpixel: bool,
-    out: *mut i32,
-) {
-    if count == 0 || advances.is_null() || out.is_null() {
-        return;
-    }
-    harfbuzz::skhb_advances_to_hb(
-        slice::from_raw_parts(advances, count),
-        is_subpixel,
-        slice::from_raw_parts_mut(out, count),
-    );
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn skia_rs_shaper_hb_bounds_to_extents(
-    left: f32,
-    top: f32,
-    right: f32,
-    bottom: f32,
-    is_subpixel: bool,
-    out_x_bearing: *mut i32,
-    out_y_bearing: *mut i32,
-    out_width: *mut i32,
-    out_height: *mut i32,
-) {
-    let ext = harfbuzz::skhb_bounds_to_extents(left, top, right, bottom, is_subpixel);
-    if !out_x_bearing.is_null() {
-        *out_x_bearing = ext.x_bearing;
-    }
-    if !out_y_bearing.is_null() {
-        *out_y_bearing = ext.y_bearing;
-    }
-    if !out_width.is_null() {
-        *out_width = ext.width;
-    }
-    if !out_height.is_null() {
-        *out_height = ext.height;
-    }
-}
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -640,175 +524,57 @@ pub struct SkiaRsFeature {
     pub end: usize,
 }
 
+pub type SkiaRsShaperDestroyFn = Option<extern "C" fn(*mut c_void)>;
+
+/// Thin C++ SkFont / SkTypeface callbacks invoked by Rust's HarfBuzz font funcs.
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub struct SkiaRsHbFeature {
-    pub tag: u32,
-    pub value: u32,
-    pub start: u32,
-    pub end: u32,
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn skia_rs_shaper_hb_filter_features(
-    features_ptr: *const SkiaRsFeature,
-    features_len: usize,
-    run_start: usize,
-    run_end: usize,
-    ctx: *mut c_void,
-    push_fn: extern "C" fn(*mut c_void, SkiaRsHbFeature),
-) {
-    if features_len == 0 || features_ptr.is_null() {
-        return;
-    }
-    let raw = slice::from_raw_parts(features_ptr, features_len);
-    let rust_features: Vec<Feature> = raw
-        .iter()
-        .map(|f| Feature {
-            tag: f.tag,
-            value: f.value,
-            start: f.start,
-            end: f.end,
-        })
-        .collect();
-    let filtered: Vec<HbFeature> =
-        harfbuzz::filter_features_for_run(&rust_features, run_start, run_end);
-    for f in filtered {
-        push_fn(
-            ctx,
-            SkiaRsHbFeature {
-                tag: f.tag,
-                value: f.value,
-                start: f.start,
-                end: f.end,
-            },
-        );
-    }
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn skia_rs_shaper_hb_decode_clusters(
-    utf8_ptr: *const u8,
-    utf8_len: usize,
-    run_start: usize,
-    run_end: usize,
-    ctx: *mut c_void,
-    add_fn: extern "C" fn(*mut c_void, u32, u32),
-) {
-    if utf8_len == 0 || utf8_ptr.is_null() {
-        return;
-    }
-    let bytes = slice::from_raw_parts(utf8_ptr, utf8_len);
-    for (cp, cluster) in harfbuzz::decode_utf8_clusters(bytes, run_start, run_end) {
-        add_fn(ctx, cp, cluster);
-    }
-}
-
-#[no_mangle]
-pub extern "C" fn skia_rs_shaper_hb_cache_create(capacity: usize) -> *mut c_void {
-    Box::into_raw(Box::new(HbFaceLruCache::new(capacity))) as *mut c_void
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn skia_rs_shaper_hb_cache_find(
-    cache: *mut c_void,
-    key: u32,
-    out_handle: *mut usize,
-) -> bool {
-    if cache.is_null() {
-        return false;
-    }
-    let c = &mut *(cache as *mut HbFaceLruCache);
-    match c.find(key) {
-        Some(h) => {
-            if !out_handle.is_null() {
-                *out_handle = h;
-            }
-            true
-        }
-        None => false,
-    }
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn skia_rs_shaper_hb_cache_insert(
-    cache: *mut c_void,
-    key: u32,
-    handle: usize,
-    out_evicted: *mut usize,
-) -> bool {
-    if cache.is_null() {
-        return false;
-    }
-    let c = &mut *(cache as *mut HbFaceLruCache);
-    match c.insert(key, handle) {
-        Some(evicted) => {
-            if !out_evicted.is_null() {
-                *out_evicted = evicted;
-            }
-            true
-        }
-        None => false,
-    }
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn skia_rs_shaper_hb_cache_reset(
-    cache: *mut c_void,
-    ctx: *mut c_void,
-    destroy_fn: extern "C" fn(*mut c_void, usize),
-) {
-    if cache.is_null() {
-        return;
-    }
-    let c = &mut *(cache as *mut HbFaceLruCache);
-    for handle in c.reset() {
-        destroy_fn(ctx, handle);
-    }
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn skia_rs_shaper_hb_cache_destroy(cache: *mut c_void) {
-    if !cache.is_null() {
-        drop(Box::from_raw(cache as *mut HbFaceLruCache));
-    }
-}
-
-// ============================================================================
-// HarfBuzz wrapping driver FFI (ShaperDrivenWrapper / ShapeThenWrap / DontWrap)
-// ============================================================================
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct SkiaRsRawHbGlyph {
-    pub codepoint: u32,
-    pub cluster: u32,
-    pub mask: u32,
-    pub x_offset: i32,
-    pub y_offset: i32,
-    pub x_advance: i32,
-    pub y_advance: i32,
-    pub has_visual: bool,
+pub struct SkiaRsShaperFontOps {
+    pub clone_font: extern "C" fn(*const c_void) -> *mut c_void,
+    pub destroy_font: extern "C" fn(*mut c_void),
+    pub font_info: extern "C" fn(*const c_void, *mut f32, *mut f32, *mut bool, *mut u32) -> bool,
+    pub unichar_to_glyph: extern "C" fn(*const c_void, i32) -> u16,
+    pub text_to_glyphs_utf32: extern "C" fn(*const c_void, *const u32, u32, *mut u16),
+    pub get_widths: extern "C" fn(*const c_void, *const u16, u32, *mut f32),
+    pub get_bounds: extern "C" fn(*const c_void, *const u16, u32, bool, *mut f32),
+    pub typeface_open_stream: extern "C" fn(
+        *const c_void,
+        *mut *const u8,
+        *mut usize,
+        *mut *mut c_void,
+        *mut SkiaRsShaperDestroyFn,
+        *mut i32,
+        *mut u32,
+        *mut *mut c_void,
+        *mut SkiaRsShaperDestroyFn,
+    ),
+    pub typeface_get_variations:
+        extern "C" fn(*const c_void, *mut u32, *mut f32, usize) -> usize,
+    pub typeface_copy_table: extern "C" fn(
+        *mut c_void,
+        u32,
+        *mut *const u8,
+        *mut usize,
+        *mut *mut c_void,
+        *mut SkiaRsShaperDestroyFn,
+    ) -> bool,
 }
 
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct SkiaRsHbWrapCallbacks {
     pub ctx: *mut c_void,
+    pub font_ops: *const SkiaRsShaperFontOps,
     pub iter_state: extern "C" fn(*mut c_void, usize, *mut usize, *mut bool),
     pub iter_consume: extern "C" fn(*mut c_void, usize, *mut usize, *mut bool),
     pub current_language: extern "C" fn(*mut c_void, *mut *const u8, *mut usize, *mut usize),
-    pub shape_segment: extern "C" fn(
+    pub current_segment_meta: extern "C" fn(
         *mut c_void,
-        usize,
-        usize,
         *mut usize,
+        *mut *const c_void,
         *mut u8,
         *mut u32,
-        *mut f32,
-        *mut f32,
-        *mut *const SkiaRsRawHbGlyph,
-        *mut usize,
+        *mut *const c_char,
     ),
     pub fetch_line_breaks:
         extern "C" fn(*mut c_void, *const u8, usize, usize, usize, *mut *const i32, *mut usize) -> bool,
@@ -849,8 +615,886 @@ pub struct SkiaRsHbWrapCallbacks {
     pub commit_line: extern "C" fn(*mut c_void),
 }
 
+#[cfg(feature = "harfbuzz")]
+mod hb_impl {
+    use super::*;
+    use skia_rs_shaper::harfbuzz::{HbFaceLruCache, RawHbGlyph};
+    use std::sync::{Mutex, OnceLock};
+
+    pub const HB_SCRIPT_UNKNOWN: u32 = 0x5A7A7A7A; // HB_TAG('Z','z','z','z')
+    const HB_MEMORY_MODE_READONLY: i32 = 1;
+    const HB_BUFFER_CONTENT_TYPE_UNICODE: i32 = 1;
+    const HB_BUFFER_CLUSTER_LEVEL_MONOTONE_CHARACTERS: i32 = 1;
+    const HB_DIRECTION_LTR: i32 = 4;
+    const HB_DIRECTION_RTL: i32 = 5;
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    pub struct HbGlyphInfo {
+        pub codepoint: u32,
+        pub mask: u32,
+        pub cluster: u32,
+        pub var1: u32,
+        pub var2: u32,
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    pub struct HbGlyphPosition {
+        pub x_advance: i32,
+        pub y_advance: i32,
+        pub x_offset: i32,
+        pub y_offset: i32,
+        pub var: u32,
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    pub struct HbGlyphExtents {
+        pub x_bearing: i32,
+        pub y_bearing: i32,
+        pub width: i32,
+        pub height: i32,
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    pub struct HbFeatureC {
+        pub tag: u32,
+        pub value: u32,
+        pub start: u32,
+        pub end: u32,
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    pub struct HbVariationC {
+        pub tag: u32,
+        pub value: f32,
+    }
+
+    type HbDestroyFn = Option<extern "C" fn(*mut c_void)>;
+    type HbRefTableFn = unsafe extern "C" fn(*mut c_void, u32, *mut c_void) -> *mut c_void;
+
+    extern "C" {
+        fn hb_unicode_funcs_get_default() -> *mut c_void;
+        fn hb_unicode_script(ufuncs: *mut c_void, unicode: u32) -> u32;
+        pub fn hb_script_from_iso15924_tag(tag: u32) -> u32;
+
+        pub fn hb_language_from_string(s: *const c_char, len: i32) -> *const c_void;
+
+        pub fn hb_buffer_create() -> *mut c_void;
+        pub fn hb_buffer_destroy(buffer: *mut c_void);
+        fn hb_buffer_clear_contents(buffer: *mut c_void);
+        fn hb_buffer_set_content_type(buffer: *mut c_void, content_type: i32);
+        fn hb_buffer_set_cluster_level(buffer: *mut c_void, cluster_level: i32);
+        fn hb_buffer_add_utf8(
+            buffer: *mut c_void,
+            text: *const c_char,
+            text_length: i32,
+            item_offset: u32,
+            item_length: i32,
+        );
+        fn hb_buffer_add(buffer: *mut c_void, codepoint: u32, cluster: u32);
+        fn hb_buffer_set_direction(buffer: *mut c_void, direction: i32);
+        fn hb_buffer_set_script(buffer: *mut c_void, script: u32);
+        fn hb_buffer_set_language(buffer: *mut c_void, language: *const c_void);
+        fn hb_buffer_guess_segment_properties(buffer: *mut c_void);
+        fn hb_buffer_get_length(buffer: *const c_void) -> u32;
+        fn hb_buffer_reverse(buffer: *mut c_void);
+        fn hb_buffer_get_glyph_infos(
+            buffer: *mut c_void,
+            length: *mut u32,
+        ) -> *const HbGlyphInfo;
+        fn hb_buffer_get_glyph_positions(
+            buffer: *mut c_void,
+            length: *mut u32,
+        ) -> *const HbGlyphPosition;
+
+        fn hb_shape(
+            font: *mut c_void,
+            buffer: *mut c_void,
+            features: *const HbFeatureC,
+            num_features: u32,
+        );
+
+        fn hb_blob_create(
+            data: *const c_char,
+            length: u32,
+            mode: i32,
+            user_data: *mut c_void,
+            destroy: HbDestroyFn,
+        ) -> *mut c_void;
+        fn hb_blob_make_immutable(blob: *mut c_void);
+        fn hb_blob_destroy(blob: *mut c_void);
+
+        fn hb_face_count(blob: *mut c_void) -> u32;
+        fn hb_face_create(blob: *mut c_void, index: u32) -> *mut c_void;
+        fn hb_face_get_glyph_count(face: *const c_void) -> u32;
+        fn hb_face_create_for_tables(
+            func: HbRefTableFn,
+            user_data: *mut c_void,
+            destroy: HbDestroyFn,
+        ) -> *mut c_void;
+        fn hb_face_set_index(face: *mut c_void, index: u32);
+        fn hb_face_set_upem(face: *mut c_void, upem: u32);
+        fn hb_face_destroy(face: *mut c_void);
+
+        fn hb_font_create(face: *mut c_void) -> *mut c_void;
+        fn hb_font_create_sub_font(parent: *mut c_void) -> *mut c_void;
+        fn hb_font_destroy(font: *mut c_void);
+        fn hb_font_set_funcs(
+            font: *mut c_void,
+            klass: *mut c_void,
+            font_data: *mut c_void,
+            destroy: HbDestroyFn,
+        );
+        fn hb_font_set_scale(font: *mut c_void, x_scale: i32, y_scale: i32);
+        fn hb_font_set_variations(
+            font: *mut c_void,
+            variations: *const HbVariationC,
+            variations_length: u32,
+        );
+        fn hb_ot_font_set_funcs(font: *mut c_void);
+
+        fn hb_font_funcs_create() -> *mut c_void;
+        fn hb_font_funcs_make_immutable(ffuncs: *mut c_void);
+        fn hb_font_funcs_set_nominal_glyph_func(
+            ffuncs: *mut c_void,
+            func: unsafe extern "C" fn(*mut c_void, *mut c_void, u32, *mut u32, *mut c_void) -> i32,
+            user_data: *mut c_void,
+            destroy: HbDestroyFn,
+        );
+        fn hb_font_funcs_set_nominal_glyphs_func(
+            ffuncs: *mut c_void,
+            func: unsafe extern "C" fn(
+                *mut c_void,
+                *mut c_void,
+                u32,
+                *const u32,
+                u32,
+                *mut u32,
+                u32,
+                *mut c_void,
+            ) -> u32,
+            user_data: *mut c_void,
+            destroy: HbDestroyFn,
+        );
+        fn hb_font_funcs_set_glyph_h_advance_func(
+            ffuncs: *mut c_void,
+            func: unsafe extern "C" fn(*mut c_void, *mut c_void, u32, *mut c_void) -> i32,
+            user_data: *mut c_void,
+            destroy: HbDestroyFn,
+        );
+        fn hb_font_funcs_set_glyph_h_advances_func(
+            ffuncs: *mut c_void,
+            func: unsafe extern "C" fn(
+                *mut c_void,
+                *mut c_void,
+                u32,
+                *const u32,
+                u32,
+                *mut i32,
+                u32,
+                *mut c_void,
+            ),
+            user_data: *mut c_void,
+            destroy: HbDestroyFn,
+        );
+        fn hb_font_funcs_set_glyph_extents_func(
+            ffuncs: *mut c_void,
+            func: unsafe extern "C" fn(
+                *mut c_void,
+                *mut c_void,
+                u32,
+                *mut HbGlyphExtents,
+                *mut c_void,
+            ) -> i32,
+            user_data: *mut c_void,
+            destroy: HbDestroyFn,
+        );
+    }
+
+    pub unsafe fn unicode_script(u: i32) -> u32 {
+        hb_unicode_script(hb_unicode_funcs_get_default(), u as u32)
+    }
+
+    struct SubFontData {
+        sk_font: *mut c_void,
+        ops: SkiaRsShaperFontOps,
+        is_subpixel: bool,
+    }
+
+    extern "C" fn destroy_sub_font_data(p: *mut c_void) {
+        if !p.is_null() {
+            let boxed = unsafe { Box::from_raw(p as *mut SubFontData) };
+            (boxed.ops.destroy_font)(boxed.sk_font);
+        }
+    }
+
+    struct TableUserData {
+        typeface: *mut c_void,
+        unref_typeface: Option<extern "C" fn(*mut c_void)>,
+        copy_table: extern "C" fn(
+            *mut c_void,
+            u32,
+            *mut *const u8,
+            *mut usize,
+            *mut *mut c_void,
+            *mut Option<extern "C" fn(*mut c_void)>,
+        ) -> bool,
+    }
+
+    extern "C" fn destroy_table_user_data(p: *mut c_void) {
+        if !p.is_null() {
+            let boxed = unsafe { Box::from_raw(p as *mut TableUserData) };
+            if let Some(unref) = boxed.unref_typeface {
+                unref(boxed.typeface);
+            }
+        }
+    }
+
+    unsafe extern "C" fn rs_hb_get_table(
+        _face: *mut c_void,
+        tag: u32,
+        user_data: *mut c_void,
+    ) -> *mut c_void {
+        if user_data.is_null() {
+            return ptr::null_mut();
+        }
+        let ud = &*(user_data as *const TableUserData);
+        let mut data_ptr: *const u8 = ptr::null();
+        let mut data_len: usize = 0;
+        let mut owner: *mut c_void = ptr::null_mut();
+        let mut destroy: Option<extern "C" fn(*mut c_void)> = None;
+        if !(ud.copy_table)(
+            ud.typeface,
+            tag,
+            &mut data_ptr,
+            &mut data_len,
+            &mut owner,
+            &mut destroy,
+        ) {
+            return ptr::null_mut();
+        }
+        hb_blob_create(
+            data_ptr as *const c_char,
+            data_len as u32,
+            HB_MEMORY_MODE_READONLY,
+            owner,
+            destroy,
+        )
+    }
+
+    unsafe extern "C" fn rs_hb_nominal_glyph(
+        _font: *mut c_void,
+        font_data: *mut c_void,
+        unicode: u32,
+        glyph: *mut u32,
+        _user_data: *mut c_void,
+    ) -> i32 {
+        let fd = &*(font_data as *const SubFontData);
+        let g = (fd.ops.unichar_to_glyph)(fd.sk_font, unicode as i32) as u32;
+        *glyph = g;
+        i32::from(g != 0)
+    }
+
+    unsafe extern "C" fn rs_hb_nominal_glyphs(
+        _font: *mut c_void,
+        font_data: *mut c_void,
+        count: u32,
+        mut unicodes: *const u32,
+        unicode_stride: u32,
+        mut glyphs: *mut u32,
+        glyph_stride: u32,
+        _user_data: *mut c_void,
+    ) -> u32 {
+        let fd = &*(font_data as *const SubFontData);
+        let n = count as usize;
+        let mut u_buf = vec![0u32; n];
+        for slot in &mut u_buf {
+            *slot = *unicodes;
+            unicodes = (unicodes as *const u8).add(unicode_stride as usize) as *const u32;
+        }
+        let mut g_buf = vec![0u16; n];
+        (fd.ops.text_to_glyphs_utf32)(fd.sk_font, u_buf.as_ptr(), count, g_buf.as_mut_ptr());
+        let mut done = 0u32;
+        for &g in &g_buf {
+            if g == 0 {
+                break;
+            }
+            *glyphs = g as u32;
+            glyphs = (glyphs as *mut u8).add(glyph_stride as usize) as *mut u32;
+            done += 1;
+        }
+        done
+    }
+
+    unsafe extern "C" fn rs_hb_glyph_h_advance(
+        _font: *mut c_void,
+        font_data: *mut c_void,
+        hb_glyph: u32,
+        _user_data: *mut c_void,
+    ) -> i32 {
+        let fd = &*(font_data as *const SubFontData);
+        let g = hb_glyph as u16;
+        let mut adv = 0.0f32;
+        (fd.ops.get_widths)(fd.sk_font, &g, 1, &mut adv);
+        harfbuzz::skhb_advance_to_hb(adv, fd.is_subpixel)
+    }
+
+    unsafe extern "C" fn rs_hb_glyph_h_advances(
+        _font: *mut c_void,
+        font_data: *mut c_void,
+        count: u32,
+        mut glyphs: *const u32,
+        glyph_stride: u32,
+        mut advances: *mut i32,
+        advance_stride: u32,
+        _user_data: *mut c_void,
+    ) {
+        let fd = &*(font_data as *const SubFontData);
+        let n = count as usize;
+        let mut g_buf = vec![0u16; n];
+        for slot in &mut g_buf {
+            *slot = *glyphs as u16;
+            glyphs = (glyphs as *const u8).add(glyph_stride as usize) as *const u32;
+        }
+        let mut adv_f = vec![0.0f32; n];
+        (fd.ops.get_widths)(fd.sk_font, g_buf.as_ptr(), count, adv_f.as_mut_ptr());
+        let mut adv_hb = vec![0i32; n];
+        harfbuzz::skhb_advances_to_hb(&adv_f, fd.is_subpixel, &mut adv_hb);
+        for &v in &adv_hb {
+            *advances = v;
+            advances = (advances as *mut u8).add(advance_stride as usize) as *mut i32;
+        }
+    }
+
+    unsafe extern "C" fn rs_hb_glyph_extents(
+        _font: *mut c_void,
+        font_data: *mut c_void,
+        hb_glyph: u32,
+        extents: *mut HbGlyphExtents,
+        _user_data: *mut c_void,
+    ) -> i32 {
+        let fd = &*(font_data as *const SubFontData);
+        let g = hb_glyph as u16;
+        let mut ltrb = [0.0f32; 4];
+        (fd.ops.get_bounds)(fd.sk_font, &g, 1, false, ltrb.as_mut_ptr());
+        let ext = harfbuzz::skhb_bounds_to_extents(
+            ltrb[0],
+            ltrb[1],
+            ltrb[2],
+            ltrb[3],
+            fd.is_subpixel,
+        );
+        if !extents.is_null() {
+            (*extents).x_bearing = ext.x_bearing;
+            (*extents).y_bearing = ext.y_bearing;
+            (*extents).width = ext.width;
+            (*extents).height = ext.height;
+        }
+        1
+    }
+
+    static HB_FONT_FUNCS: OnceLock<usize> = OnceLock::new();
+    static HB_FACE_CACHE: OnceLock<Mutex<HbFaceLruCache>> = OnceLock::new();
+
+    unsafe fn get_font_funcs() -> *mut c_void {
+        *HB_FONT_FUNCS.get_or_init(|| {
+            let f = hb_font_funcs_create();
+            hb_font_funcs_set_nominal_glyph_func(f, rs_hb_nominal_glyph, ptr::null_mut(), None);
+            hb_font_funcs_set_nominal_glyphs_func(f, rs_hb_nominal_glyphs, ptr::null_mut(), None);
+            hb_font_funcs_set_glyph_h_advance_func(
+                f,
+                rs_hb_glyph_h_advance,
+                ptr::null_mut(),
+                None,
+            );
+            hb_font_funcs_set_glyph_h_advances_func(
+                f,
+                rs_hb_glyph_h_advances,
+                ptr::null_mut(),
+                None,
+            );
+            hb_font_funcs_set_glyph_extents_func(f, rs_hb_glyph_extents, ptr::null_mut(), None);
+            hb_font_funcs_make_immutable(f);
+            f as usize
+        }) as *mut c_void
+    }
+
+    unsafe fn create_typeface_hb_font(
+        sk_font: *const c_void,
+        ops: &SkiaRsShaperFontOps,
+    ) -> *mut c_void {
+        let mut stream_data: *const u8 = ptr::null();
+        let mut stream_len: usize = 0;
+        let mut stream_owner: *mut c_void = ptr::null_mut();
+        let mut stream_destroy: Option<extern "C" fn(*mut c_void)> = None;
+        let mut ttc_index: i32 = 0;
+        let mut upem: u32 = 0;
+        let mut refed_tf: *mut c_void = ptr::null_mut();
+        let mut unref_tf: Option<extern "C" fn(*mut c_void)> = None;
+
+        (ops.typeface_open_stream)(
+            sk_font,
+            &mut stream_data,
+            &mut stream_len,
+            &mut stream_owner,
+            &mut stream_destroy,
+            &mut ttc_index,
+            &mut upem,
+            &mut refed_tf,
+            &mut unref_tf,
+        );
+
+        let mut face: *mut c_void = ptr::null_mut();
+        if !stream_data.is_null() {
+            let blob = hb_blob_create(
+                stream_data as *const c_char,
+                stream_len as u32,
+                HB_MEMORY_MODE_READONLY,
+                stream_owner,
+                stream_destroy,
+            );
+            if !blob.is_null() {
+                hb_blob_make_immutable(blob);
+                let num_faces = hb_face_count(blob);
+                if num_faces > 0 && (ttc_index as u32) < num_faces {
+                    face = hb_face_create(blob, ttc_index as u32);
+                    if !face.is_null() && hb_face_get_glyph_count(face) == 0 {
+                        hb_face_destroy(face);
+                        face = ptr::null_mut();
+                    }
+                }
+                hb_blob_destroy(blob);
+            }
+        }
+        if face.is_null() {
+            let ud = Box::into_raw(Box::new(TableUserData {
+                typeface: refed_tf,
+                unref_typeface: unref_tf,
+                copy_table: ops.typeface_copy_table,
+            })) as *mut c_void;
+            face = hb_face_create_for_tables(
+                rs_hb_get_table,
+                ud,
+                Some(destroy_table_user_data),
+            );
+            if !face.is_null() {
+                hb_face_set_index(face, ttc_index as u32);
+            }
+        } else if let Some(unref) = unref_tf {
+            unref(refed_tf);
+        }
+
+        if face.is_null() {
+            return ptr::null_mut();
+        }
+        hb_face_set_upem(face, upem);
+
+        let ot_font = hb_font_create(face);
+        hb_face_destroy(face);
+        if ot_font.is_null() {
+            return ptr::null_mut();
+        }
+        hb_ot_font_set_funcs(ot_font);
+
+        let mut axes = [0u32; 8];
+        let mut vals = [0.0f32; 8];
+        let count = (ops.typeface_get_variations)(sk_font, axes.as_mut_ptr(), vals.as_mut_ptr(), 8);
+        if count > 0 {
+            if count <= 8 {
+                let mut vars = [HbVariationC { tag: 0, value: 0.0 }; 8];
+                for i in 0..count {
+                    vars[i] = HbVariationC {
+                        tag: axes[i],
+                        value: vals[i],
+                    };
+                }
+                hb_font_set_variations(ot_font, vars.as_ptr(), count as u32);
+            } else {
+                let mut dyn_axes = vec![0u32; count];
+                let mut dyn_vals = vec![0.0f32; count];
+                let got = (ops.typeface_get_variations)(
+                    sk_font,
+                    dyn_axes.as_mut_ptr(),
+                    dyn_vals.as_mut_ptr(),
+                    count,
+                );
+                if got == count {
+                    let vars: Vec<HbVariationC> = dyn_axes
+                        .iter()
+                        .zip(dyn_vals.iter())
+                        .map(|(&tag, &value)| HbVariationC { tag, value })
+                        .collect();
+                    hb_font_set_variations(ot_font, vars.as_ptr(), vars.len() as u32);
+                }
+            }
+        }
+
+        ot_font
+    }
+
+    unsafe fn get_or_create_sub_font(
+        sk_font: *const c_void,
+        ops: &SkiaRsShaperFontOps,
+        font_size: f32,
+        is_subpixel: bool,
+        typeface_id: u32,
+    ) -> *mut c_void {
+        let mutex = HB_FACE_CACHE.get_or_init(|| Mutex::new(HbFaceLruCache::new(100)));
+        let mut cache = mutex.lock().unwrap_or_else(|e| e.into_inner());
+        let parent_font = match cache.find(typeface_id) {
+            Some(h) => h as *mut c_void,
+            None => {
+                let created = create_typeface_hb_font(sk_font, ops);
+                if let Some(evicted) = cache.insert(typeface_id, created as usize) {
+                    if evicted != 0 {
+                        hb_font_destroy(evicted as *mut c_void);
+                    }
+                }
+                created
+            }
+        };
+        if parent_font.is_null() {
+            return ptr::null_mut();
+        }
+        let sub = hb_font_create_sub_font(parent_font);
+        let fd = Box::into_raw(Box::new(SubFontData {
+            sk_font: (ops.clone_font)(sk_font),
+            ops: *ops,
+            is_subpixel,
+        })) as *mut c_void;
+        hb_font_set_funcs(sub, get_font_funcs(), fd, Some(destroy_sub_font_data));
+        let scale = harfbuzz::skhb_position(font_size);
+        hb_font_set_scale(sub, scale, scale);
+        sub
+    }
+
+    pub unsafe fn purge_caches() {
+        if let Some(mutex) = HB_FACE_CACHE.get() {
+            let mut cache = mutex.lock().unwrap_or_else(|e| e.into_inner());
+            for h in cache.reset() {
+                if h != 0 {
+                    hb_font_destroy(h as *mut c_void);
+                }
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub unsafe fn shape_segment_direct(
+        buffer: *mut c_void,
+        undef_lang: *const c_void,
+        utf8: &[u8],
+        utf8_start: usize,
+        utf8_end: usize,
+        sk_font: *const c_void,
+        ops: &SkiaRsShaperFontOps,
+        cur_level: u8,
+        cur_script: u32,
+        cur_lang: *const c_char,
+        features: &[Feature],
+        text_tracking: f32,
+    ) -> (Vec<skia_rs_shaper::harfbuzz::ShapedGlyph>, Point) {
+        let mut font_size = 0.0f32;
+        let mut font_scale_x = 1.0f32;
+        let mut is_subpixel = false;
+        let mut typeface_id = 0u32;
+        if !(ops.font_info)(
+            sk_font,
+            &mut font_size,
+            &mut font_scale_x,
+            &mut is_subpixel,
+            &mut typeface_id,
+        ) {
+            return (Vec::new(), Point::ZERO);
+        }
+
+        hb_buffer_clear_contents(buffer);
+        hb_buffer_set_content_type(buffer, HB_BUFFER_CONTENT_TYPE_UNICODE);
+        hb_buffer_set_cluster_level(buffer, HB_BUFFER_CLUSTER_LEVEL_MONOTONE_CHARACTERS);
+
+        // Precontext
+        hb_buffer_add_utf8(
+            buffer,
+            utf8.as_ptr() as *const c_char,
+            utf8_start as i32,
+            utf8_start as u32,
+            0,
+        );
+
+        // Codepoints + cluster indices
+        for (cp, cluster) in harfbuzz::decode_utf8_clusters(utf8, utf8_start, utf8_end) {
+            hb_buffer_add(buffer, cp, cluster);
+        }
+
+        // Postcontext
+        if utf8_end <= utf8.len() {
+            hb_buffer_add_utf8(
+                buffer,
+                utf8.as_ptr().add(utf8_end) as *const c_char,
+                (utf8.len() - utf8_end) as i32,
+                0,
+                0,
+            );
+        }
+
+        let direction = if (cur_level & 1) == 0 {
+            HB_DIRECTION_LTR
+        } else {
+            HB_DIRECTION_RTL
+        };
+        hb_buffer_set_direction(buffer, direction);
+        hb_buffer_set_script(buffer, hb_script_from_iso15924_tag(cur_script));
+
+        let mut hb_lang = if cur_lang.is_null() {
+            ptr::null()
+        } else {
+            hb_language_from_string(cur_lang, -1)
+        };
+        if hb_lang.is_null() {
+            hb_lang = undef_lang;
+        }
+        hb_buffer_set_language(buffer, hb_lang);
+        hb_buffer_guess_segment_properties(buffer);
+
+        let hb_font = get_or_create_sub_font(sk_font, ops, font_size, is_subpixel, typeface_id);
+        if hb_font.is_null() {
+            hb_buffer_clear_contents(buffer);
+            return (Vec::new(), Point::ZERO);
+        }
+
+        let hb_feats: Vec<HbFeatureC> = if features.is_empty() {
+            Vec::new()
+        } else {
+            harfbuzz::filter_features_for_run(features, utf8_start, utf8_end)
+                .into_iter()
+                .map(|f| HbFeatureC {
+                    tag: f.tag,
+                    value: f.value,
+                    start: f.start,
+                    end: f.end,
+                })
+                .collect()
+        };
+
+        hb_shape(
+            hb_font,
+            buffer,
+            if hb_feats.is_empty() {
+                ptr::null()
+            } else {
+                hb_feats.as_ptr()
+            },
+            hb_feats.len() as u32,
+        );
+        hb_font_destroy(hb_font);
+
+        let len = hb_buffer_get_length(buffer) as usize;
+        if len == 0 {
+            hb_buffer_clear_contents(buffer);
+            return (Vec::new(), Point::ZERO);
+        }
+
+        if direction == HB_DIRECTION_RTL {
+            hb_buffer_reverse(buffer);
+        }
+
+        let infos = slice::from_raw_parts(hb_buffer_get_glyph_infos(buffer, ptr::null_mut()), len);
+        let poss =
+            slice::from_raw_parts(hb_buffer_get_glyph_positions(buffer, ptr::null_mut()), len);
+
+        let mut glyph_ids = vec![0u16; len];
+        for (i, info) in infos.iter().enumerate() {
+            glyph_ids[i] = info.codepoint as u16;
+        }
+        let mut bounds_ltrb = vec![0.0f32; len * 4];
+        (ops.get_bounds)(
+            sk_font,
+            glyph_ids.as_ptr(),
+            len as u32,
+            true,
+            bounds_ltrb.as_mut_ptr(),
+        );
+
+        let raw_glyphs: Vec<RawHbGlyph> = (0..len)
+            .map(|i| {
+                let l = bounds_ltrb[i * 4];
+                let t = bounds_ltrb[i * 4 + 1];
+                let r = bounds_ltrb[i * 4 + 2];
+                let b = bounds_ltrb[i * 4 + 3];
+                let is_empty = !(l < r && t < b);
+                RawHbGlyph {
+                    codepoint: infos[i].codepoint,
+                    cluster: infos[i].cluster,
+                    mask: infos[i].mask,
+                    x_offset: poss[i].x_offset,
+                    y_offset: poss[i].y_offset,
+                    x_advance: poss[i].x_advance,
+                    y_advance: poss[i].y_advance,
+                    has_visual: !is_empty,
+                }
+            })
+            .collect();
+
+        hb_buffer_clear_contents(buffer);
+        harfbuzz::hb_glyphs_to_shaped(&raw_glyphs, font_size, font_scale_x, text_tracking)
+    }
+}
+
+#[cfg(not(feature = "harfbuzz"))]
+mod hb_impl {
+    use super::*;
+
+    pub const HB_SCRIPT_UNKNOWN: u32 = 0x5A7A7A7A;
+
+    pub unsafe fn hb_script_from_iso15924_tag(tag: u32) -> u32 {
+        tag
+    }
+    pub unsafe fn hb_language_from_string(_s: *const c_char, _len: i32) -> *const c_void {
+        ptr::null()
+    }
+    pub unsafe fn hb_buffer_create() -> *mut c_void {
+        ptr::null_mut()
+    }
+    pub unsafe fn hb_buffer_destroy(_buffer: *mut c_void) {}
+    pub unsafe fn unicode_script(_u: i32) -> u32 {
+        HB_SCRIPT_UNKNOWN
+    }
+    pub unsafe fn purge_caches() {}
+
+    #[allow(clippy::too_many_arguments)]
+    pub unsafe fn shape_segment_direct(
+        _buffer: *mut c_void,
+        _undef_lang: *const c_void,
+        _utf8: &[u8],
+        _utf8_start: usize,
+        _utf8_end: usize,
+        _sk_font: *const c_void,
+        _ops: &SkiaRsShaperFontOps,
+        _cur_level: u8,
+        _cur_script: u32,
+        _cur_lang: *const c_char,
+        _features: &[Feature],
+        _text_tracking: f32,
+    ) -> (Vec<skia_rs_shaper::harfbuzz::ShapedGlyph>, Point) {
+        (Vec::new(), Point::ZERO)
+    }
+}
+
+// ============================================================================
+// HarfBuzz ScriptRunIterator FFI (direct `hb_unicode_script`, zero callbacks)
+// ============================================================================
+
+#[no_mangle]
+pub unsafe extern "C" fn skia_rs_shaper_script_create_hb(
+    utf8_len: usize,
+    use_unknown: bool,
+    script_tag: u32,
+) -> *mut c_void {
+    let default_script = if use_unknown {
+        hb_impl::HB_SCRIPT_UNKNOWN
+    } else {
+        hb_impl::hb_script_from_iso15924_tag(script_tag)
+    };
+    Box::into_raw(Box::new(HbScriptRunState::new(utf8_len, default_script))) as *mut c_void
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn skia_rs_shaper_script_destroy(handle: *mut c_void) {
+    if !handle.is_null() {
+        drop(Box::from_raw(handle as *mut HbScriptRunState));
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn skia_rs_shaper_script_consume_hb(
+    handle: *mut c_void,
+    utf8_ptr: *const u8,
+    utf8_len: usize,
+) {
+    if handle.is_null() {
+        return;
+    }
+    let state = &mut *(handle as *mut HbScriptRunState);
+    let bytes = if utf8_len == 0 || utf8_ptr.is_null() {
+        &[][..]
+    } else {
+        slice::from_raw_parts(utf8_ptr, utf8_len)
+    };
+    state.consume(bytes, |u| hb_impl::unicode_script(u));
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn skia_rs_shaper_script_end_of_current_run(handle: *const c_void) -> usize {
+    if handle.is_null() {
+        return 0;
+    }
+    (*(handle as *const HbScriptRunState)).end_of_current_run()
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn skia_rs_shaper_script_at_end(handle: *const c_void) -> bool {
+    if handle.is_null() {
+        return true;
+    }
+    (*(handle as *const HbScriptRunState)).at_end()
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn skia_rs_shaper_script_current_script(handle: *const c_void) -> u32 {
+    if handle.is_null() {
+        return 0;
+    }
+    (*(handle as *const HbScriptRunState)).current_script()
+}
+
+// ============================================================================
+// HarfBuzz buffer lifecycle & cache purge FFI
+// ============================================================================
+
+pub struct SkiaRsHbBuffer {
+    raw: *mut c_void,
+    undef_lang: *const c_void,
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn skia_rs_shaper_hb_buffer_create() -> *mut SkiaRsHbBuffer {
+    let raw = hb_impl::hb_buffer_create();
+    if raw.is_null() {
+        return ptr::null_mut();
+    }
+    let undef_lang = hb_impl::hb_language_from_string(b"und\0".as_ptr() as *const c_char, -1);
+    Box::into_raw(Box::new(SkiaRsHbBuffer { raw, undef_lang }))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn skia_rs_shaper_hb_buffer_destroy(buf: *mut SkiaRsHbBuffer) {
+    if !buf.is_null() {
+        let b = Box::from_raw(buf);
+        if !b.raw.is_null() {
+            hb_impl::hb_buffer_destroy(b.raw);
+        }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn skia_rs_shaper_hb_purge_caches() {
+    hb_impl::purge_caches();
+}
+
+// ============================================================================
+// HarfBuzz wrapping driver FFI (ShaperDrivenWrapper / ShapeThenWrap / DontWrap)
+// ============================================================================
+
 struct FfiHbWrapHost<'a> {
+    buf: &'a SkiaRsHbBuffer,
+    utf8: &'a [u8],
+    features: Vec<Feature>,
     cbs: &'a SkiaRsHbWrapCallbacks,
+    font_ops: &'a SkiaRsShaperFontOps,
     queue: RunIteratorQueue,
     text_tracking: f32,
     lang_buf: String,
@@ -858,10 +1502,15 @@ struct FfiHbWrapHost<'a> {
 }
 
 impl<'a> FfiHbWrapHost<'a> {
-    fn new(cbs: &'a SkiaRsHbWrapCallbacks, text_tracking: f32) -> Self {
+    fn new(
+        buf: &'a SkiaRsHbBuffer,
+        utf8: &'a [u8],
+        features: Vec<Feature>,
+        cbs: &'a SkiaRsHbWrapCallbacks,
+        font_ops: &'a SkiaRsShaperFontOps,
+        text_tracking: f32,
+    ) -> Self {
         let mut queue = RunIteratorQueue::new();
-        // Priority order matching SkShaper_harfbuzz.cpp lines 900-903:
-        // font=3 (last on tie), bidi=2, script=1, language=0 (first on tie)
         for &(id, prio) in &[(3usize, 3i32), (2, 2), (1, 1), (0, 0)] {
             let mut end = 0usize;
             let mut at_end = true;
@@ -869,7 +1518,11 @@ impl<'a> FfiHbWrapHost<'a> {
             queue.insert(id, prio, end, at_end);
         }
         Self {
+            buf,
+            utf8,
+            features,
             cbs,
+            font_ops,
             queue,
             text_tracking,
             lang_buf: String::new(),
@@ -914,50 +1567,40 @@ impl HbWrapHost for FfiHbWrapHost<'_> {
 
     fn shape_segment(&mut self, utf8_start: usize, utf8_end: usize) -> ShapedRun {
         let mut meta_id = 0usize;
+        let mut sk_font: *const c_void = ptr::null();
         let mut level = 0u8;
         let mut script = 0u32;
-        let mut font_size = 0.0f32;
-        let mut font_scale_x = 1.0f32;
-        let mut raw_ptr: *const SkiaRsRawHbGlyph = ptr::null();
-        let mut raw_len = 0usize;
+        let mut lang: *const c_char = ptr::null();
 
-        (self.cbs.shape_segment)(
+        (self.cbs.current_segment_meta)(
             self.cbs.ctx,
-            utf8_start,
-            utf8_end,
             &mut meta_id,
+            &mut sk_font,
             &mut level,
             &mut script,
-            &mut font_size,
-            &mut font_scale_x,
-            &mut raw_ptr,
-            &mut raw_len,
+            &mut lang,
         );
 
-        let raw_slice: Vec<RawHbGlyph> = if raw_len == 0 || raw_ptr.is_null() {
-            Vec::new()
+        let (glyphs, advance) = if sk_font.is_null() {
+            (Vec::new(), Point::ZERO)
         } else {
-            let src = unsafe { slice::from_raw_parts(raw_ptr, raw_len) };
-            src.iter()
-                .map(|g| RawHbGlyph {
-                    codepoint: g.codepoint,
-                    cluster: g.cluster,
-                    mask: g.mask,
-                    x_offset: g.x_offset,
-                    y_offset: g.y_offset,
-                    x_advance: g.x_advance,
-                    y_advance: g.y_advance,
-                    has_visual: g.has_visual,
-                })
-                .collect()
+            unsafe {
+                hb_impl::shape_segment_direct(
+                    self.buf.raw,
+                    self.buf.undef_lang,
+                    self.utf8,
+                    utf8_start,
+                    utf8_end,
+                    sk_font,
+                    self.font_ops,
+                    level,
+                    script,
+                    lang,
+                    &self.features,
+                    self.text_tracking,
+                )
+            }
         };
-
-        let (glyphs, advance) = harfbuzz::hb_glyphs_to_shaped(
-            &raw_slice,
-            font_size,
-            font_scale_x,
-            self.text_tracking,
-        );
 
         ShapedRun {
             utf8_range: Utf8Range::new(utf8_start, utf8_end.saturating_sub(utf8_start)),
@@ -1148,21 +1791,56 @@ impl HbWrapHost for FfiHbWrapHost<'_> {
     }
 }
 
-/// Runs one of the three HarfBuzz wrapping engines in safe Rust:
+/// Runs one of the three HarfBuzz wrapping engines in safe Rust with direct
+/// HarfBuzz C ABI shaping:
 /// - `mode == 0`: `ShaperDrivenWrapper`
 /// - `mode == 1`: `ShapeThenWrap`
 /// - `mode == 2`: `ShapeDontWrapOrReorder`
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_shaper_hb_wrap(
+    buf: *mut SkiaRsHbBuffer,
     mode: u32,
+    utf8_ptr: *const u8,
+    utf8_len: usize,
+    features_ptr: *const SkiaRsFeature,
+    features_len: usize,
     width: f32,
     text_tracking: f32,
     cbs: *const SkiaRsHbWrapCallbacks,
 ) {
-    if cbs.is_null() {
+    if buf.is_null() || cbs.is_null() {
         return;
     }
-    let mut host = FfiHbWrapHost::new(&*cbs, text_tracking);
+    let cbs_ref = &*cbs;
+    if cbs_ref.font_ops.is_null() {
+        return;
+    }
+    let utf8 = if utf8_len == 0 || utf8_ptr.is_null() {
+        &[][..]
+    } else {
+        slice::from_raw_parts(utf8_ptr, utf8_len)
+    };
+    let features = if features_len == 0 || features_ptr.is_null() {
+        Vec::new()
+    } else {
+        slice::from_raw_parts(features_ptr, features_len)
+            .iter()
+            .map(|f| Feature {
+                tag: f.tag,
+                value: f.value,
+                start: f.start,
+                end: f.end,
+            })
+            .collect()
+    };
+    let mut host = FfiHbWrapHost::new(
+        &*buf,
+        utf8,
+        features,
+        cbs_ref,
+        &*cbs_ref.font_ops,
+        text_tracking,
+    );
     match mode {
         0 => harfbuzz::wrap_shaper_driven(width, &mut host),
         1 => harfbuzz::wrap_shape_then_wrap(width, &mut host),

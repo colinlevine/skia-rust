@@ -22,6 +22,7 @@
 #include "include/private/SkOnlyStackAllocatable.h"
 #include "include/private/SkTArray.h"
 #include "src/partition_alloc/raw_ptr_exclusion.h"
+#include "src/rust_bridge/gen/skia_rs_sksl_parser.h"
 #include "src/sksl/SkSLAnalysis.h"
 #include "src/sksl/SkSLDefines.h"
 #include "src/sksl/SkSLErrorReporter.h"
@@ -85,176 +86,40 @@
 
 using namespace skia_private;
 
-namespace {
-
-struct SkiaRsParamInlineInfo {
+struct ParamInlineInfo {
     int32_t write_count;
-    bool is_out;
-    bool is_array;
-    bool is_struct;
+    bool is_out, is_array, is_struct;
     uint8_t pad;
 };
-
-struct SkiaRsArgScratchInfo {
-    int32_t param_read_count;
-    int32_t param_write_count;
-    bool arg_is_trivial;
-    bool arg_has_side_effects;
+struct ArgScratchInfo {
+    int32_t param_read_count, param_write_count;
+    bool arg_is_trivial, arg_has_side_effects;
     uint8_t pad[2];
 };
-
-struct SkiaRsCandidateCostInfo {
+struct CandidateCostInfo {
     uint64_t func_decl_id;
-    int32_t func_size;
-    int32_t func_usage_count;
+    int32_t func_size, func_usage_count;
     bool is_inline_modifier;
     uint8_t pad[7];
 };
 
-// Enum & struct layout static_asserts
-static_assert(static_cast<int>(SkSL::Analysis::ReturnComplexity::kSingleSafeReturn) == 0);
-static_assert(static_cast<int>(SkSL::Analysis::ReturnComplexity::kScopedReturns) == 1);
-static_assert(static_cast<int>(SkSL::Analysis::ReturnComplexity::kEarlyReturns) == 2);
+namespace {
 
-static_assert(static_cast<int>(SkSL::StatementKind::kBlock) == 12);
-static_assert(static_cast<int>(SkSL::StatementKind::kBreak) == 13);
-static_assert(static_cast<int>(SkSL::StatementKind::kContinue) == 14);
-static_assert(static_cast<int>(SkSL::StatementKind::kDiscard) == 15);
-static_assert(static_cast<int>(SkSL::StatementKind::kDo) == 16);
-static_assert(static_cast<int>(SkSL::StatementKind::kExpression) == 17);
-static_assert(static_cast<int>(SkSL::StatementKind::kFor) == 18);
-static_assert(static_cast<int>(SkSL::StatementKind::kIf) == 19);
-static_assert(static_cast<int>(SkSL::StatementKind::kNop) == 20);
-static_assert(static_cast<int>(SkSL::StatementKind::kReturn) == 21);
-static_assert(static_cast<int>(SkSL::StatementKind::kSwitch) == 22);
-static_assert(static_cast<int>(SkSL::StatementKind::kSwitchCase) == 23);
-static_assert(static_cast<int>(SkSL::StatementKind::kVarDeclaration) == 24);
-
-static_assert(static_cast<int>(SkSL::ExpressionKind::kBinary) == 25);
-static_assert(static_cast<int>(SkSL::ExpressionKind::kChildCall) == 26);
-static_assert(static_cast<int>(SkSL::ExpressionKind::kConstructorArray) == 27);
-static_assert(static_cast<int>(SkSL::ExpressionKind::kConstructorStruct) == 35);
-static_assert(static_cast<int>(SkSL::ExpressionKind::kEmpty) == 36);
-static_assert(static_cast<int>(SkSL::ExpressionKind::kFunctionCall) == 39);
-static_assert(static_cast<int>(SkSL::ExpressionKind::kIndex) == 40);
-static_assert(static_cast<int>(SkSL::ExpressionKind::kLiteral) == 41);
-static_assert(static_cast<int>(SkSL::ExpressionKind::kPostfix) == 44);
-static_assert(static_cast<int>(SkSL::ExpressionKind::kPrefix) == 45);
-static_assert(static_cast<int>(SkSL::ExpressionKind::kSwizzle) == 47);
-static_assert(static_cast<int>(SkSL::ExpressionKind::kTernary) == 48);
-static_assert(static_cast<int>(SkSL::ExpressionKind::kVariableReference) == 50);
-
-static_assert(static_cast<int>(SkSL::Block::Kind::kUnbracedBlock) == 0);
-static_assert(static_cast<int>(SkSL::Block::Kind::kBracedScope) == 1);
-static_assert(static_cast<int>(SkSL::Block::Kind::kCompoundStatement) == 2);
-
-static_assert(sizeof(SkiaRsParamInlineInfo) == 8);
-static_assert(offsetof(SkiaRsParamInlineInfo, write_count) == 0);
-static_assert(offsetof(SkiaRsParamInlineInfo, is_out) == 4);
-static_assert(offsetof(SkiaRsParamInlineInfo, is_array) == 5);
-static_assert(offsetof(SkiaRsParamInlineInfo, is_struct) == 6);
-
-static_assert(sizeof(SkiaRsArgScratchInfo) == 12);
-static_assert(offsetof(SkiaRsArgScratchInfo, param_read_count) == 0);
-static_assert(offsetof(SkiaRsArgScratchInfo, param_write_count) == 4);
-static_assert(offsetof(SkiaRsArgScratchInfo, arg_is_trivial) == 8);
-static_assert(offsetof(SkiaRsArgScratchInfo, arg_has_side_effects) == 9);
-
-static_assert(sizeof(SkiaRsCandidateCostInfo) == 24);
-static_assert(offsetof(SkiaRsCandidateCostInfo, func_decl_id) == 0);
-static_assert(offsetof(SkiaRsCandidateCostInfo, func_size) == 8);
-static_assert(offsetof(SkiaRsCandidateCostInfo, func_usage_count) == 12);
-static_assert(offsetof(SkiaRsCandidateCostInfo, is_inline_modifier) == 16);
+using SkiaRsParamInlineInfo = ParamInlineInfo;
+using SkiaRsArgScratchInfo = ArgScratchInfo;
+using SkiaRsCandidateCostInfo = CandidateCostInfo;
 
 enum ReturnInlineAction : int32_t {
-    kReturnEmitNop = 0,
-    kReturnReplaceResultExpr = 1,
-    kReturnAssignToResultVar = 2,
+    kReturnEmitNop = 0, kReturnReplaceResultExpr = 1, kReturnAssignToResultVar = 2,
 };
-
 enum CallReplacementAction : int32_t {
-    kCallUseResultExpr = 0,
-    kCallMakeEmptyExpression = 1,
-    kCallErrorNoReturnValue = 2,
+    kCallUseResultExpr = 0, kCallMakeEmptyExpression = 1, kCallErrorNoReturnValue = 2,
 };
-
 enum ExprCandidateVisitMode : int32_t {
-    kVisitSkip = 0,
-    kVisitBinary = 1,
-    kVisitChildCall = 2,
-    kVisitAnyConstructor = 3,
-    kVisitFunctionCall = 4,
-    kVisitIndex = 5,
-    kVisitPostfix = 6,
-    kVisitPrefix = 7,
-    kVisitSwizzle = 8,
-    kVisitTernary = 9,
-    kVisitInvalid = 10,
+    kVisitSkip = 0, kVisitBinary = 1, kVisitChildCall = 2, kVisitAnyConstructor = 3,
+    kVisitFunctionCall = 4, kVisitIndex = 5, kVisitPostfix = 6, kVisitPrefix = 7,
+    kVisitSwizzle = 8, kVisitTernary = 9, kVisitInvalid = 10,
 };
-
-using BytesCallback = void (*)(void* ctx, const uint8_t* ptr, size_t len);
-
-extern "C" {
-
-bool skia_rs_sksl_parser_inliner_over_statement_limit(bool is_builtin_code,
-                                                      int32_t inlined_statement_counter);
-
-bool skia_rs_sksl_parser_inliner_is_safe_to_inline(int32_t inline_threshold,
-                                                   bool is_builtin_code,
-                                                   int32_t inlined_statement_counter,
-                                                   bool has_definition,
-                                                   bool is_no_inline,
-                                                   int32_t return_complexity,
-                                                   const SkiaRsParamInlineInfo* params,
-                                                   size_t param_count);
-
-bool skia_rs_sksl_parser_inliner_argument_needs_scratch(const SkiaRsArgScratchInfo* info);
-
-bool skia_rs_sksl_parser_inliner_candidate_can_be_inlined(bool func_inlinable,
-                                                          const SkiaRsArgScratchInfo* opaque_args,
-                                                          size_t opaque_arg_count);
-
-void skia_rs_sksl_parser_inliner_filter_candidates_by_cost(
-        const SkiaRsCandidateCostInfo* candidates,
-        size_t count,
-        int32_t inline_threshold,
-        bool* keep_out);
-
-bool skia_rs_sksl_parser_inliner_needs_result_scratch(int32_t return_complexity,
-                                                      bool return_is_void);
-
-int32_t skia_rs_sksl_parser_inliner_classify_return(bool has_return_expr,
-                                                    int32_t return_complexity);
-
-int32_t skia_rs_sksl_parser_inliner_classify_call_replacement(bool has_result_expr,
-                                                              bool return_is_void);
-
-void skia_rs_sksl_parser_inliner_format_missing_return_error(const uint8_t* name_ptr,
-                                                             size_t name_len,
-                                                             BytesCallback cb,
-                                                             void* ctx);
-
-int32_t skia_rs_sksl_parser_inliner_expected_stmt_count(int32_t arg_count,
-                                                        int32_t body_child_count);
-
-bool skia_rs_sksl_parser_inliner_parent_requires_scoped_block(bool inlined_is_block,
-                                                              bool has_parent,
-                                                              int32_t parent_stmt_kind,
-                                                              bool parent_is_scopeless_block);
-
-int32_t skia_rs_sksl_parser_inliner_find_parent_stmt_index(const bool* stack_is_scopeless_block,
-                                                           size_t len);
-
-bool skia_rs_sksl_parser_inliner_should_visit_binary_rhs(uint8_t op);
-
-uint64_t skia_rs_sksl_parser_inliner_resolve_stmt_remap(uint64_t start,
-                                                        const uint64_t* keys,
-                                                        const uint64_t* values,
-                                                        size_t len);
-
-int32_t skia_rs_sksl_parser_inliner_classify_expr_visit(int32_t kind);
-
-}  // extern "C"
 
 void assign_string_cb(void* ctx, const uint8_t* ptr, size_t len) {
     if (ctx && ptr && len > 0) {

@@ -16,6 +16,10 @@ extern "C" {
 #define SKIA_RS_FWD_SkiaRsPdfBitmapKey_DEFINED
 typedef struct SkiaRsPdfBitmapKey SkiaRsPdfBitmapKey;
 #endif
+#ifndef SKIA_RS_FWD_SkiaRsPdfByteSlice_DEFINED
+#define SKIA_RS_FWD_SkiaRsPdfByteSlice_DEFINED
+typedef struct SkiaRsPdfByteSlice SkiaRsPdfByteSlice;
+#endif
 #ifndef SKIA_RS_FWD_SkiaRsPdfBytes_DEFINED
 #define SKIA_RS_FWD_SkiaRsPdfBytes_DEFINED
 typedef struct SkiaRsPdfBytes SkiaRsPdfBytes;
@@ -24,61 +28,29 @@ typedef struct SkiaRsPdfBytes SkiaRsPdfBytes;
 #define SKIA_RS_FWD_SkiaRsPdfClusterInfo_DEFINED
 typedef struct SkiaRsPdfClusterInfo SkiaRsPdfClusterInfo;
 #endif
-#ifndef SKIA_RS_FWD_SkiaRsPdfCommonFontDesc_DEFINED
-#define SKIA_RS_FWD_SkiaRsPdfCommonFontDesc_DEFINED
-typedef struct SkiaRsPdfCommonFontDesc SkiaRsPdfCommonFontDesc;
-#endif
-#ifndef SKIA_RS_FWD_SkiaRsPdfContourBuffer_DEFINED
-#define SKIA_RS_FWD_SkiaRsPdfContourBuffer_DEFINED
-typedef struct SkiaRsPdfContourBuffer SkiaRsPdfContourBuffer;
-#endif
 #ifndef SKIA_RS_FWD_SkiaRsPdfDateTime_DEFINED
 #define SKIA_RS_FWD_SkiaRsPdfDateTime_DEFINED
 typedef struct SkiaRsPdfDateTime SkiaRsPdfDateTime;
 #endif
-#ifndef SKIA_RS_FWD_SkiaRsPdfDeflateBuffer_DEFINED
-#define SKIA_RS_FWD_SkiaRsPdfDeflateBuffer_DEFINED
-typedef struct SkiaRsPdfDeflateBuffer SkiaRsPdfDeflateBuffer;
+#ifndef SKIA_RS_FWD_SkiaRsPdfDeflateStream_DEFINED
+#define SKIA_RS_FWD_SkiaRsPdfDeflateStream_DEFINED
+typedef struct SkiaRsPdfDeflateStream SkiaRsPdfDeflateStream;
+#endif
+#ifndef SKIA_RS_FWD_SkiaRsPdfGidRef_DEFINED
+#define SKIA_RS_FWD_SkiaRsPdfGidRef_DEFINED
+typedef struct SkiaRsPdfGidRef SkiaRsPdfGidRef;
 #endif
 #ifndef SKIA_RS_FWD_SkiaRsPdfIRect_DEFINED
 #define SKIA_RS_FWD_SkiaRsPdfIRect_DEFINED
 typedef struct SkiaRsPdfIRect SkiaRsPdfIRect;
 #endif
-#ifndef SKIA_RS_FWD_SkiaRsPdfIdTreePair_DEFINED
-#define SKIA_RS_FWD_SkiaRsPdfIdTreePair_DEFINED
-typedef struct SkiaRsPdfIdTreePair SkiaRsPdfIdTreePair;
-#endif
 #ifndef SKIA_RS_FWD_SkiaRsPdfMetadataFields_DEFINED
 #define SKIA_RS_FWD_SkiaRsPdfMetadataFields_DEFINED
 typedef struct SkiaRsPdfMetadataFields SkiaRsPdfMetadataFields;
 #endif
-#ifndef SKIA_RS_FWD_SkiaRsPdfOutlineEmitCallbacks_DEFINED
-#define SKIA_RS_FWD_SkiaRsPdfOutlineEmitCallbacks_DEFINED
-typedef struct SkiaRsPdfOutlineEmitCallbacks SkiaRsPdfOutlineEmitCallbacks;
-#endif
-#ifndef SKIA_RS_FWD_SkiaRsPdfOutlineEntry_DEFINED
-#define SKIA_RS_FWD_SkiaRsPdfOutlineEntry_DEFINED
-typedef struct SkiaRsPdfOutlineEntry SkiaRsPdfOutlineEntry;
-#endif
-#ifndef SKIA_RS_FWD_SkiaRsPdfParentTreePair_DEFINED
-#define SKIA_RS_FWD_SkiaRsPdfParentTreePair_DEFINED
-typedef struct SkiaRsPdfParentTreePair SkiaRsPdfParentTreePair;
-#endif
 #ifndef SKIA_RS_FWD_SkiaRsPdfStructTree_DEFINED
 #define SKIA_RS_FWD_SkiaRsPdfStructTree_DEFINED
 typedef struct SkiaRsPdfStructTree SkiaRsPdfStructTree;
-#endif
-#ifndef SKIA_RS_FWD_SkiaRsPdfTagEmitCallbacks_DEFINED
-#define SKIA_RS_FWD_SkiaRsPdfTagEmitCallbacks_DEFINED
-typedef struct SkiaRsPdfTagEmitCallbacks SkiaRsPdfTagEmitCallbacks;
-#endif
-#ifndef SKIA_RS_FWD_SkiaRsPdfTagEmitElem_DEFINED
-#define SKIA_RS_FWD_SkiaRsPdfTagEmitElem_DEFINED
-typedef struct SkiaRsPdfTagEmitElem SkiaRsPdfTagEmitElem;
-#endif
-#ifndef SKIA_RS_FWD_SkiaRsPdfTagKid_DEFINED
-#define SKIA_RS_FWD_SkiaRsPdfTagKid_DEFINED
-typedef struct SkiaRsPdfTagKid SkiaRsPdfTagKid;
 #endif
 #ifndef SKIA_RS_FWD_SkiaRsPdfType1Converted_DEFINED
 #define SKIA_RS_FWD_SkiaRsPdfType1Converted_DEFINED
@@ -107,6 +79,14 @@ struct SkiaRsPdfBitmapKey {
 };
 #endif
 
+#ifndef SKIA_RS_TYPE_SkiaRsPdfByteSlice_DEFINED
+#define SKIA_RS_TYPE_SkiaRsPdfByteSlice_DEFINED
+struct SkiaRsPdfByteSlice {
+    const uint8_t* ptr;
+    size_t len;
+};
+#endif
+
 #ifndef SKIA_RS_TYPE_SkiaRsPdfBytes_DEFINED
 #define SKIA_RS_TYPE_SkiaRsPdfBytes_DEFINED
 struct SkiaRsPdfBytes {
@@ -114,16 +94,6 @@ struct SkiaRsPdfBytes {
     size_t len;
     size_t cap;
 };
-#endif
-
-#ifndef SKIA_RS_TYPE_SkiaRsPdfCidRangeCb_DEFINED
-#define SKIA_RS_TYPE_SkiaRsPdfCidRangeCb_DEFINED
-typedef void (*SkiaRsPdfCidRangeCb)(void* ctx, uint16_t first_gid, const float* widths, size_t count);
-#endif
-
-#ifndef SKIA_RS_TYPE_SkiaRsPdfCidRunCb_DEFINED
-#define SKIA_RS_TYPE_SkiaRsPdfCidRunCb_DEFINED
-typedef void (*SkiaRsPdfCidRunCb)(void* ctx, uint16_t first_gid, uint16_t last_gid, float advance);
 #endif
 
 #ifndef SKIA_RS_TYPE_SkiaRsPdfClusterInfo_DEFINED
@@ -135,24 +105,6 @@ struct SkiaRsPdfClusterInfo {
     uint32_t glyph_count;
     bool has_text;
     bool valid;
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_SkiaRsPdfCommonFontDesc_DEFINED
-#define SKIA_RS_TYPE_SkiaRsPdfCommonFontDesc_DEFINED
-struct SkiaRsPdfCommonFontDesc {
-    uint32_t flags;
-    float ascent;
-    float descent;
-    float stem_v;
-    float cap_height;
-    int16_t italic_angle;
-    float bbox_left;
-    float bbox_bottom;
-    float bbox_right;
-    float bbox_top;
-    bool has_missing_width;
-    float missing_width;
 };
 #endif
 
@@ -170,16 +122,25 @@ struct SkiaRsPdfDateTime {
 };
 #endif
 
-#ifndef SKIA_RS_TYPE_SkiaRsPdfDeflateChunkCb_DEFINED
-#define SKIA_RS_TYPE_SkiaRsPdfDeflateChunkCb_DEFINED
-typedef void (*SkiaRsPdfDeflateChunkCb)(void* ctx, const uint8_t* data, size_t len);
+#ifndef SKIA_RS_TYPE_SkiaRsPdfDestroyCb_DEFINED
+#define SKIA_RS_TYPE_SkiaRsPdfDestroyCb_DEFINED
+typedef void (*SkiaRsPdfDestroyCb)(void* ctx);
 #endif
 
-#ifndef SKIA_RS_TYPE_SkiaRsPdfIdTreePair_DEFINED
-#define SKIA_RS_TYPE_SkiaRsPdfIdTreePair_DEFINED
-struct SkiaRsPdfIdTreePair {
-    const uint8_t* id_ptr;
-    size_t id_len;
+#ifndef SKIA_RS_TYPE_SkiaRsPdfGetTableCb_DEFINED
+#define SKIA_RS_TYPE_SkiaRsPdfGetTableCb_DEFINED
+typedef const char* (*SkiaRsPdfGetTableCb)(void* user_data, uint32_t tag, uint32_t* out_len, void**out_destroy_ctx, SkiaRsPdfDestroyCb* out_destroy_cb);
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsPdfGetTableTagsCb_DEFINED
+#define SKIA_RS_TYPE_SkiaRsPdfGetTableTagsCb_DEFINED
+typedef uint32_t (*SkiaRsPdfGetTableTagsCb)(void* user_data, uint32_t start_offset, uint32_t* table_count, uint32_t* table_tags);
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsPdfGidRef_DEFINED
+#define SKIA_RS_TYPE_SkiaRsPdfGidRef_DEFINED
+struct SkiaRsPdfGidRef {
+    uint16_t gid;
     int32_t ref_num;
 };
 #endif
@@ -204,96 +165,9 @@ struct SkiaRsPdfMetadataFields {
 };
 #endif
 
-#ifndef SKIA_RS_TYPE_SkiaRsPdfOutlineEmitCallbacks_DEFINED
-#define SKIA_RS_TYPE_SkiaRsPdfOutlineEmitCallbacks_DEFINED
-struct SkiaRsPdfOutlineEmitCallbacks {
-    int32_t (*reserve_ref)(void* ctx);
-    void (*emit_entry)(void* ctx, const SkiaRsPdfOutlineEntry* entry);
-    int32_t (*emit_root)(void* ctx, int32_t outline_ref, int32_t first_ref, int32_t last_ref, size_t count);
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_SkiaRsPdfOutlineEntry_DEFINED
-#define SKIA_RS_TYPE_SkiaRsPdfOutlineEntry_DEFINED
-struct SkiaRsPdfOutlineEntry {
-    int32_t self_ref;
-    const uint8_t* title_ptr;
-    size_t title_len;
-    bool has_dest;
-    uint32_t dest_page_index;
-    float dest_x;
-    float dest_y;
-    int32_t parent_ref;
-    bool has_se;
-    int32_t se_ref;
-    bool has_prev;
-    int32_t prev_ref;
-    bool has_next;
-    int32_t next_ref;
-    bool has_children;
-    int32_t first_ref;
-    int32_t last_ref;
-    size_t count;
-    bool se_before_parent;
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_SkiaRsPdfParentTreePair_DEFINED
-#define SKIA_RS_TYPE_SkiaRsPdfParentTreePair_DEFINED
-struct SkiaRsPdfParentTreePair {
-    int32_t key;
-    int32_t ref_num;
-};
-#endif
-
 #ifndef SKIA_RS_TYPE_SkiaRsPdfSubsetHasCb_DEFINED
 #define SKIA_RS_TYPE_SkiaRsPdfSubsetHasCb_DEFINED
 typedef bool (*SkiaRsPdfSubsetHasCb)(void* ctx, uint16_t gid);
-#endif
-
-#ifndef SKIA_RS_TYPE_SkiaRsPdfTagEmitCallbacks_DEFINED
-#define SKIA_RS_TYPE_SkiaRsPdfTagEmitCallbacks_DEFINED
-struct SkiaRsPdfTagEmitCallbacks {
-    int32_t (*reserve_ref)(void* ctx);
-    int32_t (*emit_struct_elem)(void* ctx, const SkiaRsPdfTagEmitElem* elem);
-    int32_t (*emit_mcid_array)(void* ctx, const int32_t* refs, size_t len);
-    int32_t (*emit_parent_tree)(void* ctx, const SkiaRsPdfParentTreePair* pairs, size_t len);
-    int32_t (*emit_id_tree)(void* ctx, const SkiaRsPdfIdTreePair* pairs, size_t len);
-    int32_t (*emit_root)(void* ctx, int32_t root_ref, int32_t root_elem_ref, int32_t parent_tree_next_key, int32_t parent_tree_ref, bool has_id_tree, int32_t id_tree_ref);
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_SkiaRsPdfTagEmitElem_DEFINED
-#define SKIA_RS_TYPE_SkiaRsPdfTagEmitElem_DEFINED
-struct SkiaRsPdfTagEmitElem {
-    size_t elem_idx;
-    int32_t self_ref;
-    int32_t parent_ref;
-    const uint8_t* struct_type_ptr;
-    size_t struct_type_len;
-    const uint8_t* alt_ptr;
-    size_t alt_len;
-    const uint8_t* lang_ptr;
-    size_t lang_len;
-    bool has_pg_page;
-    uint32_t pg_page_index;
-    const SkiaRsPdfTagKid* kids_ptr;
-    size_t kids_len;
-    const uint8_t* id_ptr;
-    size_t id_len;
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_SkiaRsPdfTagKid_DEFINED
-#define SKIA_RS_TYPE_SkiaRsPdfTagKid_DEFINED
-struct SkiaRsPdfTagKid {
-    uint8_t kind;
-    bool has_page_index;
-    bool has_stm_ref;
-    int32_t val_a;
-    int32_t val_b;
-    uint32_t page_index;
-};
 #endif
 
 #ifndef SKIA_RS_TYPE_SkiaRsPdfType1Converted_DEFINED
@@ -316,15 +190,19 @@ struct SkiaRsPdfUnicodeExEntry {
 };
 #endif
 
+#ifndef SKIA_RS_TYPE_SkiaRsPdfWriteCb_DEFINED
+#define SKIA_RS_TYPE_SkiaRsPdfWriteCb_DEFINED
+typedef void (*SkiaRsPdfWriteCb)(void* ctx, const uint8_t* data, size_t len);
+#endif
+
 void skia_rs_pdf_bytes_free(SkiaRsPdfBytes bytes);
 bool skia_rs_pdf_clusterator_is_reversed(const uint32_t* clusters, uint32_t count);
 SkiaRsPdfClusterInfo skia_rs_pdf_clusterator_next(const uint32_t* clusters, bool has_utf8_text, uint32_t glyph_count, uint32_t text_byte_length, uint32_t* current_glyph_index);
-SkiaRsPdfDeflateBuffer* skia_rs_pdf_deflate_new(bool has_output, int32_t compression_level, bool gzip);
-int32_t skia_rs_pdf_deflate_window_bits(const SkiaRsPdfDeflateBuffer* buf);
-bool skia_rs_pdf_deflate_write(SkiaRsPdfDeflateBuffer* buf, const uint8_t* data, size_t len, SkiaRsPdfDeflateChunkCb flush_cb, void* ctx);
-bool skia_rs_pdf_deflate_finalize(SkiaRsPdfDeflateBuffer* buf, SkiaRsPdfDeflateChunkCb finish_cb, void* ctx);
-size_t skia_rs_pdf_deflate_bytes_written(const SkiaRsPdfDeflateBuffer* buf);
-void skia_rs_pdf_deflate_free(SkiaRsPdfDeflateBuffer* buf);
+SkiaRsPdfDeflateStream* skia_rs_pdf_deflate_stream_new(int32_t compression_level, bool gzip, SkiaRsPdfWriteCb write_cb, void* ctx);
+bool skia_rs_pdf_deflate_stream_write(SkiaRsPdfDeflateStream* stream, const uint8_t* data, size_t len);
+void skia_rs_pdf_deflate_stream_finalize(SkiaRsPdfDeflateStream* stream);
+size_t skia_rs_pdf_deflate_stream_bytes_written(const SkiaRsPdfDeflateStream* stream);
+void skia_rs_pdf_deflate_stream_free(SkiaRsPdfDeflateStream* stream);
 SkiaRsPdfBitmapKey skia_rs_pdf_bitmap_key_from_image(bool has_image, bool has_bitmap, SkiaRsPdfIRect bounds, int32_t origin_x, int32_t origin_y, uint32_t gen_id, uint32_t unique_id);
 bool skia_rs_pdf_subset_bitmap_key(SkiaRsPdfBitmapKey orig_key, SkiaRsPdfIRect img_bounds, SkiaRsPdfIRect subset, SkiaRsPdfIRect* out_intersected, SkiaRsPdfBitmapKey* out_new_key);
 bool skia_rs_pdf_is_valid_name(const uint8_t* name, size_t len);
@@ -332,72 +210,50 @@ SkiaRsPdfBytes skia_rs_pdf_write_name_escaped(const uint8_t* name, size_t len);
 SkiaRsPdfBytes skia_rs_pdf_write_byte_string(const uint8_t* data, size_t len);
 SkiaRsPdfBytes skia_rs_pdf_write_text_string(const uint8_t* data, size_t len, bool* out_valid_utf8);
 SkiaRsPdfBytes skia_rs_pdf_write_indirect_ref(int32_t obj_num);
-bool skia_rs_pdf_should_compress_stream(int32_t compression_level, bool compress_enabled, size_t raw_len);
-bool skia_rs_pdf_should_use_compressed(size_t raw_len, size_t compressed_len);
-const char* skia_rs_pdf_blend_mode_name(int32_t mode);
+bool skia_rs_pdf_prepare_stream(int32_t compression_level, bool compress_enabled, const uint8_t* dict_ptr, size_t dict_len, const uint8_t* data_ptr, size_t data_len, SkiaRsPdfBytes* out_dict_bytes, SkiaRsPdfBytes* out_compressed);
 size_t skia_rs_pdf_color_to_decimal(uint8_t value, uint8_t* out_buf);
 size_t skia_rs_pdf_color_to_decimal_f(float value, uint8_t* out_buf);
-SkiaRsPdfBytes skia_rs_pdf_move_to(float x, float y);
-SkiaRsPdfBytes skia_rs_pdf_append_line(float x, float y);
-SkiaRsPdfBytes skia_rs_pdf_append_rectangle(float left, float top, float right, float bottom);
-SkiaRsPdfBytes skia_rs_pdf_close_path(void);
+SkiaRsPdfBytes skia_rs_pdf_append_rectangle(float l, float t, float r, float b);
 SkiaRsPdfBytes skia_rs_pdf_paint_path(uint32_t style, uint32_t fill_type);
 SkiaRsPdfBytes skia_rs_pdf_apply_graphic_state(int32_t object_index);
-SkiaRsPdfBytes skia_rs_pdf_apply_pattern(int32_t object_index);
 SkiaRsPdfBytes skia_rs_pdf_append_transform(const float* affine);
-SkiaRsPdfContourBuffer* skia_rs_pdf_contour_new(bool preserve_empty_verbs, bool discard_empty_area);
-void skia_rs_pdf_contour_move(SkiaRsPdfContourBuffer* cb, float x0, float y0);
-void skia_rs_pdf_contour_line(SkiaRsPdfContourBuffer* cb, float x0, float y0, float x1, float y1);
-void skia_rs_pdf_contour_quad(SkiaRsPdfContourBuffer* cb, float x0, float y0, float x1, float y1, float x2, float y2);
-void skia_rs_pdf_contour_conic_quad(SkiaRsPdfContourBuffer* cb, float x0, float y0, float x1, float y1, float x2, float y2);
-void skia_rs_pdf_contour_cubic(SkiaRsPdfContourBuffer* cb, float x0, float y0, float x1, float y1, float x2, float y2, float x3, float y3);
-void skia_rs_pdf_contour_close(SkiaRsPdfContourBuffer* cb);
-SkiaRsPdfBytes skia_rs_pdf_contour_finish(SkiaRsPdfContourBuffer* cb, bool* out_wrote_content);
-bool skia_rs_pdf_date_is_zero(const SkiaRsPdfDateTime* dt);
-SkiaRsPdfBytes skia_rs_pdf_format_date(const SkiaRsPdfDateTime* dt);
-SkiaRsPdfBytes skia_rs_pdf_escape_xml(const uint8_t* input_ptr, size_t input_len, const uint8_t* before_ptr, size_t before_len, const uint8_t* after_ptr, size_t after_len);
+SkiaRsPdfBytes skia_rs_pdf_emit_path_verbs(const uint8_t* verbs, size_t verb_count, const float* pts, size_t pt_count, bool preserve_empty_verbs, bool discard_empty_area, bool* out_wrote_content);
+SkiaRsPdfBytes skia_rs_pdf_make_doc_info_dict(const SkiaRsPdfMetadataFields* meta);
 void skia_rs_pdf_create_uuid(const SkiaRsPdfMetadataFields* meta, double msec, const SkiaRsPdfDateTime* now, uint8_t* out_uuid);
 SkiaRsPdfBytes skia_rs_pdf_make_xmp_xml(const SkiaRsPdfMetadataFields* meta, const uint8_t* doc_uuid, const uint8_t* instance_uuid);
-SkiaRsPdfBytes skia_rs_pdf_write_resource_name(uint32_t res_type, int32_t key);
-SkiaRsPdfBytes skia_rs_pdf_format_resource_name(uint32_t res_type, int32_t key);
-const char* skia_rs_pdf_resource_type_dict_key(uint32_t res_type);
+SkiaRsPdfBytes skia_rs_pdf_make_resource_dict(const int32_t* gs, size_t gs_len, const int32_t* sh, size_t sh_len, const int32_t* xo, size_t xo_len, const int32_t* fn_, size_t fn_len);
 SkiaRsPdfBytes skia_rs_pdf_tag_string_from_elem_id(int32_t elem_id);
 SkiaRsPdfStructTree* skia_rs_pdf_tag_tree_new(int32_t outline_mode);
 void skia_rs_pdf_tag_tree_free(SkiaRsPdfStructTree* tree);
-size_t skia_rs_pdf_tag_tree_add_elem(SkiaRsPdfStructTree* tree, bool has_parent, size_t parent_idx, int32_t elem_id, const uint8_t* type_ptr, size_t type_len, const uint8_t* alt_ptr, size_t alt_len, const uint8_t* lang_ptr, size_t lang_len, const int32_t* attr_ids_ptr, size_t attr_ids_len, bool parent_want_title, bool* out_want_title);
+size_t skia_rs_pdf_tag_tree_add_elem(SkiaRsPdfStructTree* tree, bool has_parent, size_t parent_idx, int32_t elem_id, const uint8_t* type_ptr, size_t type_len, const uint8_t* alt_ptr, size_t alt_len, const uint8_t* lang_ptr, size_t lang_len, const int32_t* attr_ids_ptr, size_t attr_ids_len, const uint8_t* attrs_raw_ptr, size_t attrs_raw_len, bool parent_want_title, bool* out_want_title);
 bool skia_rs_pdf_tag_tree_create_mark(SkiaRsPdfStructTree* tree, int32_t elem_id, uint32_t page_index, int32_t* struct_parents_key, size_t* out_elem_idx, size_t* out_mark_idx);
-int32_t skia_rs_pdf_tag_tree_mark_mcid(const SkiaRsPdfStructTree* tree, size_t elem_idx, size_t mark_idx);
-int32_t skia_rs_pdf_tag_tree_mark_elem_id(const SkiaRsPdfStructTree* tree, size_t elem_idx);
-SkiaRsPdfBytes skia_rs_pdf_tag_tree_mark_struct_type(const SkiaRsPdfStructTree* tree, size_t elem_idx);
-void skia_rs_pdf_tag_tree_mark_accumulate(SkiaRsPdfStructTree* tree, size_t elem_idx, size_t mark_idx, float x, float y);
-void skia_rs_pdf_tag_tree_set_content_stream_ref(SkiaRsPdfStructTree* tree, int32_t key, int32_t ref_num);
-int32_t skia_rs_pdf_tag_tree_get_content_stream_ref(const SkiaRsPdfStructTree* tree, int32_t key);
-int32_t skia_rs_pdf_tag_tree_create_struct_parent_key(SkiaRsPdfStructTree* tree, int32_t elem_id, uint32_t page_index, int32_t content_item_ref);
-int32_t skia_rs_pdf_tag_tree_get_content_item_ref(const SkiaRsPdfStructTree* tree, int32_t key);
-void skia_rs_pdf_tag_tree_add_title(SkiaRsPdfStructTree* tree, int32_t elem_id, const uint8_t* title_ptr, size_t title_len);
-SkiaRsPdfBytes skia_rs_pdf_tag_tree_root_language(const SkiaRsPdfStructTree* tree);
-int32_t skia_rs_pdf_tag_tree_emit_root(SkiaRsPdfStructTree* tree, const SkiaRsPdfTagEmitCallbacks* callbacks, void* ctx);
-int32_t skia_rs_pdf_tag_tree_make_outline(const SkiaRsPdfStructTree* tree, const SkiaRsPdfOutlineEmitCallbacks* callbacks, void* ctx);
-void skia_rs_pdf_compute_cid_widths(const uint16_t* glyph_ids, const float* raw_advances, size_t count, uint16_t em_size, int32_t* out_default_advance, SkiaRsPdfCidRunCb run_cb, SkiaRsPdfCidRangeCb range_cb, void* ctx);
-SkiaRsPdfBytes skia_rs_pdf_append_cmap_sections(const int32_t* glyph_to_unicode, size_t glyph_to_unicode_len, const SkiaRsPdfUnicodeExEntry* ex_entries, size_t ex_len, SkiaRsPdfSubsetHasCb subset_has_cb, void* subset_ctx, bool multi_byte_glyphs, uint16_t first_glyph_id, uint16_t last_glyph_id);
-SkiaRsPdfBytes skia_rs_pdf_make_tounicode_cmap(const int32_t* glyph_to_unicode, size_t glyph_to_unicode_len, const SkiaRsPdfUnicodeExEntry* ex_entries, size_t ex_len, SkiaRsPdfSubsetHasCb subset_has_cb, void* subset_ctx, bool multi_byte_glyphs, uint16_t first_glyph_id, uint16_t last_glyph_id);
+int32_t skia_rs_pdf_tag_tree_mark_mcid(const SkiaRsPdfStructTree* t, size_t e, size_t m);
+int32_t skia_rs_pdf_tag_tree_mark_elem_id(const SkiaRsPdfStructTree* t, size_t e);
+SkiaRsPdfBytes skia_rs_pdf_tag_tree_mark_struct_type(const SkiaRsPdfStructTree* t, size_t e);
+void skia_rs_pdf_tag_tree_mark_accumulate(SkiaRsPdfStructTree* t, size_t e, size_t m, float x, float y);
+void skia_rs_pdf_tag_tree_set_content_stream_ref(SkiaRsPdfStructTree* t, int32_t k, int32_t r);
+int32_t skia_rs_pdf_tag_tree_create_struct_parent_key(SkiaRsPdfStructTree* t, int32_t elem_id, uint32_t page_index, int32_t content_item_ref);
+void skia_rs_pdf_tag_tree_add_title(SkiaRsPdfStructTree* t, int32_t elem_id, const uint8_t* ptr, size_t len);
+SkiaRsPdfBytes skia_rs_pdf_make_tounicode_cmap(const int32_t* g2u, size_t g2u_len, const SkiaRsPdfUnicodeExEntry* ex, size_t ex_len, SkiaRsPdfSubsetHasCb subset_cb, void* subset_ctx, bool multi_byte, uint16_t first_gid, uint16_t last_gid, bool sections_only);
+bool skia_rs_pdf_can_subset_table_based(void);
+SkiaRsPdfBytes skia_rs_pdf_subset_font_bytes(const uint8_t* data, size_t len, uint32_t index, const uint16_t* gids, size_t gid_count, bool retain_zero);
+SkiaRsPdfBytes skia_rs_pdf_subset_font_tables(void* user_data, SkiaRsPdfGetTableCb get_table_cb, SkiaRsPdfGetTableTagsCb get_table_tags_cb, uint32_t index, const uint16_t* gids, size_t gid_count, bool retain_zero);
 SkiaRsPdfType1Converted skia_rs_pdf_convert_type1_font_stream(const uint8_t* src, size_t len);
-float skia_rs_pdf_from_font_units(float scaled, uint16_t em_size);
-bool skia_rs_pdf_font_can_embed(uint8_t metrics_flags);
-bool skia_rs_pdf_font_can_subset(uint8_t metrics_flags);
-uint8_t skia_rs_pdf_font_resolve_type(uint8_t metrics_flags, uint8_t metrics_font_type, bool has_mask_filter, bool can_subset_table_based);
-void skia_rs_pdf_font_compute_resource_range(uint8_t base_font_type, bool glyph_is_empty, bool glyph_has_unmodified_path, uint16_t gid, int32_t typeface_glyph_count, uint8_t* out_effective_type, uint16_t* out_subset_code, uint16_t* out_first_nonzero, uint16_t* out_last_glyph);
-SkiaRsPdfCommonFontDesc skia_rs_pdf_font_common_descriptor(uint32_t style_flags, int16_t ascent, int16_t descent, int16_t stem_v, int16_t cap_height, int16_t italic_angle, int32_t bbox_left, int32_t bbox_top, int32_t bbox_right, int32_t bbox_bottom, uint16_t em_size, int16_t default_width);
-const char* skia_rs_pdf_type3_stretch_name(int32_t font_style_width);
-int32_t skia_rs_pdf_type3_font_weight(int32_t font_style_weight);
-SkiaRsPdfBytes skia_rs_pdf_type3_char_name(uint16_t gid);
-SkiaRsPdfBytes skia_rs_pdf_format_glyph_width_and_bbox(float width, int32_t left, int32_t top, int32_t right, int32_t bottom);
-SkiaRsPdfBytes skia_rs_pdf_format_type3_drawable_charproc(float advance_x, const uint8_t* char_name_ptr, size_t char_name_len);
-SkiaRsPdfBytes skia_rs_pdf_format_type3_color_bitmap_charproc(float advance_x, int32_t img_width, int32_t img_height, int32_t offset_x, int32_t offset_y, float bitmap_scale, const uint8_t* char_name_ptr, size_t char_name_len);
-SkiaRsPdfBytes skia_rs_pdf_format_type3_gray_bitmap_charproc(float advance_x, int32_t box_left, int32_t box_top, int32_t box_right, int32_t box_bottom, float bitmap_scale, int32_t offset_x, int32_t offset_y, int32_t smask_gs_ref, int32_t img_width, int32_t img_height);
-void skia_rs_pdf_expand_bw_mask_to_gray8(const uint8_t* src, size_t width, size_t height, size_t src_row_bytes, uint8_t* dst);
-bool skia_rs_pdf_can_subset_table_based_version(uint32_t major, uint32_t minor, uint32_t micro);
-uint32_t skia_rs_pdf_harfbuzz_subset_flags(bool retain_zero_glyph);
+bool skia_rs_pdf_font_can_embed(uint8_t flags);
+bool skia_rs_pdf_font_can_subset(uint8_t flags);
+uint8_t skia_rs_pdf_font_resolve_type(uint8_t flags, uint8_t ty, bool mask, bool tbl);
+void skia_rs_pdf_font_compute_resource_range(uint8_t base_ty, bool empty, bool unmodified_path, uint16_t gid, int32_t tf_count, uint8_t* out_ty, uint16_t* out_code, uint16_t* out_first, uint16_t* out_last);
+SkiaRsPdfBytes skia_rs_pdf_font_serialize_descriptor(bool has_info, const uint8_t* ps_ptr, size_t ps_len, uint32_t style, int16_t ascent, int16_t descent, int16_t stem_v, int16_t cap_height, int16_t italic_angle, int32_t bl, int32_t bt, int32_t br, int32_t bb, uint16_t em_size, int16_t default_w, uint8_t file_kind, int32_t file_ref);
+SkiaRsPdfBytes skia_rs_pdf_font_serialize_type0_cid(uint8_t font_type, int32_t desc_ref, const uint8_t* ps_ptr, size_t ps_len, const uint16_t* gids, const float* advs, size_t count, uint16_t em_size);
+SkiaRsPdfBytes skia_rs_pdf_font_serialize_type0(const uint8_t* ps_ptr, size_t ps_len, int32_t cid_ref, int32_t to_unicode_ref);
+SkiaRsPdfBytes skia_rs_pdf_font_serialize_type1(int32_t desc_ref, bool has_ps, const uint8_t* ps_ptr, size_t ps_len, uint16_t em_size, const float* advs, size_t adv_count, const SkiaRsPdfByteSlice* names, size_t name_count);
+SkiaRsPdfBytes skia_rs_pdf_font_serialize_type3_descriptor(const uint8_t* fam_ptr, size_t fam_len, int32_t width, int32_t weight, bool has_metrics, const uint8_t* ps_ptr, size_t ps_len, int16_t italic, uint32_t style, int16_t cap_h, int16_t stem_v, float x_h);
+SkiaRsPdfBytes skia_rs_pdf_font_serialize_type3(float em_size, const SkiaRsPdfGidRef* xobjs, size_t xo_cnt, const int32_t* gs, size_t gs_cnt, const int32_t* enc, size_t enc_cnt, const float* widths, size_t w_cnt, int32_t bl, int32_t bt, int32_t br, int32_t bb, int32_t last_char, int32_t to_uni_ref, int32_t desc_ref, const SkiaRsPdfGidRef* char_procs, size_t cp_cnt);
+SkiaRsPdfBytes skia_rs_pdf_format_glyph_width_and_bbox(float w, int32_t l, int32_t t, int32_t r, int32_t b);
+SkiaRsPdfBytes skia_rs_pdf_format_type3_drawable_charproc(float adv_x, uint16_t gid);
+SkiaRsPdfBytes skia_rs_pdf_format_type3_color_bitmap_charproc(float adv_x, int32_t img_w, int32_t img_h, int32_t off_x, int32_t off_y, float scale, uint16_t gid);
+SkiaRsPdfBytes skia_rs_pdf_format_type3_gray_bitmap_charproc(float adv_x, int32_t bl, int32_t bt, int32_t br, int32_t bb, float scale, int32_t off_x, int32_t off_y, int32_t smask_gs_ref, int32_t img_w, int32_t img_h);
+void skia_rs_pdf_expand_bw_mask_to_gray8(const uint8_t* src, size_t w, size_t h, size_t src_rb, uint8_t* dst);
 
 #ifdef __cplusplus
 }  // extern "C"

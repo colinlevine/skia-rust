@@ -16,9 +16,6 @@ class Decorations {
 
     private:
 
-    void calculateThickness(TextStyle textStyle, sk_sp<SkTypeface> typeface);
-    void calculatePosition(TextDecoration decoration, SkScalar ascent);
-    void calculatePaint(const TextStyle& textStyle);
     void calculateWaves(const TextStyle& textStyle, SkRect clip);
     void calculateGaps(const TextLine::ClipContext& context, const SkRect& rect, SkScalar baseline, SkScalar halo);
 

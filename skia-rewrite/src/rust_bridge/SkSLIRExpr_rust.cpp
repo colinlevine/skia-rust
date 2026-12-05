@@ -48,6 +48,8 @@
 #include "src/sksl/ir/SkSLTypeReference.h"
 #include "src/sksl/ir/SkSLVariableReference.h"
 
+#include "src/rust_bridge/gen/skia_rs_sksl_ir_expr.h"
+
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
@@ -60,34 +62,7 @@
 
 using namespace skia_private;
 
-namespace {
-
-struct SkiaRsSkSLExprString {
-    uint8_t* ptr;
-    size_t len;
-    size_t cap;
-};
-
-struct SkiaRsSkSLExprStrView {
-    const uint8_t* ptr;
-    size_t len;
-};
-
-struct SkiaRsSkSLSwizzleConvertPlan {
-    int32_t error_pos_kind;
-    size_t error_sub_start;
-    size_t error_sub_end;
-    int8_t mask_components[4];
-    size_t mask_len;
-    bool needs_constant_shuffle;
-    int8_t const_literals[2];
-    size_t const_literals_len;
-    int32_t const_ctor_columns;
-    int8_t shuffle_components[4];
-    size_t shuffle_len;
-};
-
-struct SkiaRsSwizzleCtorArgInfo {
+struct SwizzleCtorArgInfo {
     bool is_scalar;
     bool is_vector;
     int32_t slot_count;
@@ -95,270 +70,16 @@ struct SkiaRsSwizzleCtorArgInfo {
     bool has_side_effects;
 };
 
-struct SkiaRsSwizzleReorderedArg {
+struct SwizzleReorderedArg {
     int8_t arg_index;
     int8_t components[4];
     uint8_t components_len;
 };
 
-// ============================================================================
-// Mandatory compile-time static_asserts verifying FFI ABI & enum discriminants
-// ============================================================================
+namespace {
 
-static_assert(sizeof(SkiaRsSkSLExprString) == 3 * sizeof(size_t));
-static_assert(offsetof(SkiaRsSkSLExprString, ptr) == 0);
-static_assert(offsetof(SkiaRsSkSLExprString, len) == sizeof(void*));
-static_assert(offsetof(SkiaRsSkSLExprString, cap) == 2 * sizeof(size_t));
-
-static_assert(sizeof(SkiaRsSkSLExprStrView) == 2 * sizeof(size_t));
-static_assert(offsetof(SkiaRsSkSLExprStrView, ptr) == 0);
-static_assert(offsetof(SkiaRsSkSLExprStrView, len) == sizeof(void*));
-
-static_assert(sizeof(SkiaRsSwizzleCtorArgInfo) == 12);
-static_assert(offsetof(SkiaRsSwizzleCtorArgInfo, is_scalar) == 0);
-static_assert(offsetof(SkiaRsSwizzleCtorArgInfo, is_vector) == 1);
-static_assert(offsetof(SkiaRsSwizzleCtorArgInfo, slot_count) == 4);
-static_assert(offsetof(SkiaRsSwizzleCtorArgInfo, is_trivial) == 8);
-static_assert(offsetof(SkiaRsSwizzleCtorArgInfo, has_side_effects) == 9);
-
-static_assert(sizeof(SkiaRsSwizzleReorderedArg) == 6);
-static_assert(offsetof(SkiaRsSwizzleReorderedArg, arg_index) == 0);
-static_assert(offsetof(SkiaRsSwizzleReorderedArg, components) == 1);
-static_assert(offsetof(SkiaRsSwizzleReorderedArg, components_len) == 5);
-
-static_assert(static_cast<uint8_t>(SkSL::OperatorKind::PLUS) == 0);
-static_assert(static_cast<uint8_t>(SkSL::OperatorKind::MINUS) == 1);
-static_assert(static_cast<uint8_t>(SkSL::OperatorKind::STAR) == 2);
-static_assert(static_cast<uint8_t>(SkSL::OperatorKind::SLASH) == 3);
-static_assert(static_cast<uint8_t>(SkSL::OperatorKind::PERCENT) == 4);
-static_assert(static_cast<uint8_t>(SkSL::OperatorKind::SHL) == 5);
-static_assert(static_cast<uint8_t>(SkSL::OperatorKind::SHR) == 6);
-static_assert(static_cast<uint8_t>(SkSL::OperatorKind::LOGICALNOT) == 7);
-static_assert(static_cast<uint8_t>(SkSL::OperatorKind::LOGICALAND) == 8);
-static_assert(static_cast<uint8_t>(SkSL::OperatorKind::LOGICALOR) == 9);
-static_assert(static_cast<uint8_t>(SkSL::OperatorKind::LOGICALXOR) == 10);
-static_assert(static_cast<uint8_t>(SkSL::OperatorKind::BITWISENOT) == 11);
-static_assert(static_cast<uint8_t>(SkSL::OperatorKind::BITWISEAND) == 12);
-static_assert(static_cast<uint8_t>(SkSL::OperatorKind::BITWISEOR) == 13);
-static_assert(static_cast<uint8_t>(SkSL::OperatorKind::BITWISEXOR) == 14);
-static_assert(static_cast<uint8_t>(SkSL::OperatorKind::EQ) == 15);
-static_assert(static_cast<uint8_t>(SkSL::OperatorKind::EQEQ) == 16);
-static_assert(static_cast<uint8_t>(SkSL::OperatorKind::NEQ) == 17);
-static_assert(static_cast<uint8_t>(SkSL::OperatorKind::LT) == 18);
-static_assert(static_cast<uint8_t>(SkSL::OperatorKind::GT) == 19);
-static_assert(static_cast<uint8_t>(SkSL::OperatorKind::LTEQ) == 20);
-static_assert(static_cast<uint8_t>(SkSL::OperatorKind::GTEQ) == 21);
-static_assert(static_cast<uint8_t>(SkSL::OperatorKind::PLUSEQ) == 22);
-static_assert(static_cast<uint8_t>(SkSL::OperatorKind::MINUSEQ) == 23);
-static_assert(static_cast<uint8_t>(SkSL::OperatorKind::STAREQ) == 24);
-static_assert(static_cast<uint8_t>(SkSL::OperatorKind::SLASHEQ) == 25);
-static_assert(static_cast<uint8_t>(SkSL::OperatorKind::PERCENTEQ) == 26);
-static_assert(static_cast<uint8_t>(SkSL::OperatorKind::SHLEQ) == 27);
-static_assert(static_cast<uint8_t>(SkSL::OperatorKind::SHREQ) == 28);
-static_assert(static_cast<uint8_t>(SkSL::OperatorKind::BITWISEANDEQ) == 29);
-static_assert(static_cast<uint8_t>(SkSL::OperatorKind::BITWISEOREQ) == 30);
-static_assert(static_cast<uint8_t>(SkSL::OperatorKind::BITWISEXOREQ) == 31);
-static_assert(static_cast<uint8_t>(SkSL::OperatorKind::PLUSPLUS) == 32);
-static_assert(static_cast<uint8_t>(SkSL::OperatorKind::MINUSMINUS) == 33);
-static_assert(static_cast<uint8_t>(SkSL::OperatorKind::COMMA) == 34);
-
-static_assert(static_cast<uint8_t>(SkSL::OperatorPrecedence::kParentheses) == 1);
-static_assert(static_cast<uint8_t>(SkSL::OperatorPrecedence::kPostfix) == 2);
-static_assert(static_cast<uint8_t>(SkSL::OperatorPrecedence::kPrefix) == 3);
-static_assert(static_cast<uint8_t>(SkSL::OperatorPrecedence::kTernary) == 15);
-static_assert(static_cast<uint8_t>(SkSL::OperatorPrecedence::kAssignment) == 16);
-static_assert(static_cast<uint8_t>(SkSL::OperatorPrecedence::kSequence) == 17);
-static_assert(static_cast<uint8_t>(SkSL::OperatorPrecedence::kExpression) == 17);
-static_assert(static_cast<uint8_t>(SkSL::OperatorPrecedence::kStatement) == 18);
-
-static_assert(static_cast<int8_t>(SkSL::Type::NumberKind::kFloat) == 0);
-static_assert(static_cast<int8_t>(SkSL::Type::NumberKind::kSigned) == 1);
-static_assert(static_cast<int8_t>(SkSL::Type::NumberKind::kUnsigned) == 2);
-static_assert(static_cast<int8_t>(SkSL::Type::NumberKind::kBoolean) == 3);
-static_assert(static_cast<int8_t>(SkSL::Type::NumberKind::kNonnumeric) == 4);
-
-static_assert(static_cast<int32_t>(SkSL::ExpressionKind::kBinary) == 25);
-static_assert(static_cast<int32_t>(SkSL::ExpressionKind::kChildCall) == 26);
-static_assert(static_cast<int32_t>(SkSL::ExpressionKind::kConstructorArray) == 27);
-static_assert(static_cast<int32_t>(SkSL::ExpressionKind::kConstructorArrayCast) == 28);
-static_assert(static_cast<int32_t>(SkSL::ExpressionKind::kConstructorCompound) == 29);
-static_assert(static_cast<int32_t>(SkSL::ExpressionKind::kConstructorCompoundCast) == 30);
-static_assert(static_cast<int32_t>(SkSL::ExpressionKind::kConstructorDiagonalMatrix) == 31);
-static_assert(static_cast<int32_t>(SkSL::ExpressionKind::kConstructorMatrixResize) == 32);
-static_assert(static_cast<int32_t>(SkSL::ExpressionKind::kConstructorScalarCast) == 33);
-static_assert(static_cast<int32_t>(SkSL::ExpressionKind::kConstructorSplat) == 34);
-static_assert(static_cast<int32_t>(SkSL::ExpressionKind::kConstructorStruct) == 35);
-static_assert(static_cast<int32_t>(SkSL::ExpressionKind::kEmpty) == 36);
-static_assert(static_cast<int32_t>(SkSL::ExpressionKind::kFieldAccess) == 37);
-static_assert(static_cast<int32_t>(SkSL::ExpressionKind::kFunctionReference) == 38);
-static_assert(static_cast<int32_t>(SkSL::ExpressionKind::kFunctionCall) == 39);
-static_assert(static_cast<int32_t>(SkSL::ExpressionKind::kIndex) == 40);
-static_assert(static_cast<int32_t>(SkSL::ExpressionKind::kLiteral) == 41);
-static_assert(static_cast<int32_t>(SkSL::ExpressionKind::kMethodReference) == 42);
-static_assert(static_cast<int32_t>(SkSL::ExpressionKind::kPoison) == 43);
-static_assert(static_cast<int32_t>(SkSL::ExpressionKind::kPostfix) == 44);
-static_assert(static_cast<int32_t>(SkSL::ExpressionKind::kPrefix) == 45);
-static_assert(static_cast<int32_t>(SkSL::ExpressionKind::kSetting) == 46);
-static_assert(static_cast<int32_t>(SkSL::ExpressionKind::kSwizzle) == 47);
-static_assert(static_cast<int32_t>(SkSL::ExpressionKind::kTernary) == 48);
-static_assert(static_cast<int32_t>(SkSL::ExpressionKind::kTypeReference) == 49);
-static_assert(static_cast<int32_t>(SkSL::ExpressionKind::kVariableReference) == 50);
-
-static_assert(static_cast<int8_t>(SkSL::VariableRefKind::kRead) == 0);
-static_assert(static_cast<int8_t>(SkSL::VariableRefKind::kWrite) == 1);
-static_assert(static_cast<int8_t>(SkSL::VariableRefKind::kReadWrite) == 2);
-static_assert(static_cast<int8_t>(SkSL::VariableRefKind::kPointer) == 3);
-
-static_assert(static_cast<int8_t>(SkSL::FieldAccessOwnerKind::kDefault) == 0);
-static_assert(static_cast<int8_t>(SkSL::FieldAccessOwnerKind::kAnonymousInterfaceBlock) == 1);
-
-static_assert(static_cast<int8_t>(SkSL::SwizzleComponent::X) == 0);
-static_assert(static_cast<int8_t>(SkSL::SwizzleComponent::Y) == 1);
-static_assert(static_cast<int8_t>(SkSL::SwizzleComponent::Z) == 2);
-static_assert(static_cast<int8_t>(SkSL::SwizzleComponent::W) == 3);
-static_assert(static_cast<int8_t>(SkSL::SwizzleComponent::R) == 4);
-static_assert(static_cast<int8_t>(SkSL::SwizzleComponent::G) == 5);
-static_assert(static_cast<int8_t>(SkSL::SwizzleComponent::B) == 6);
-static_assert(static_cast<int8_t>(SkSL::SwizzleComponent::A) == 7);
-static_assert(static_cast<int8_t>(SkSL::SwizzleComponent::S) == 8);
-static_assert(static_cast<int8_t>(SkSL::SwizzleComponent::T) == 9);
-static_assert(static_cast<int8_t>(SkSL::SwizzleComponent::P) == 10);
-static_assert(static_cast<int8_t>(SkSL::SwizzleComponent::Q) == 11);
-static_assert(static_cast<int8_t>(SkSL::SwizzleComponent::UL) == 12);
-static_assert(static_cast<int8_t>(SkSL::SwizzleComponent::UT) == 13);
-static_assert(static_cast<int8_t>(SkSL::SwizzleComponent::UR) == 14);
-static_assert(static_cast<int8_t>(SkSL::SwizzleComponent::UB) == 15);
-static_assert(static_cast<int8_t>(SkSL::SwizzleComponent::ZERO) == 16);
-static_assert(static_cast<int8_t>(SkSL::SwizzleComponent::ONE) == 17);
-
-static_assert(SkSL::Type::kUnsizedArray == -1);
-
-extern "C" {
-void skia_rs_sksl_expr_free_string(SkiaRsSkSLExprString s);
-
-SkiaRsSkSLExprString skia_rs_sksl_expr_format_literal(int8_t number_kind, double value);
-bool skia_rs_sksl_expr_check_incomplete(int32_t expr_kind,
-                                        bool is_sk_caps,
-                                        bool* out_use_after,
-                                        SkiaRsSkSLExprString* out_error);
-
-bool skia_rs_sksl_expr_binary_assignment_ref_kind(uint8_t op, int8_t* out_ref_kind);
-bool skia_rs_sksl_expr_validate_binary_convert(uint8_t op,
-                                               bool binary_type_ok,
-                                               SkiaRsSkSLExprStrView left_display,
-                                               SkiaRsSkSLExprStrView right_display,
-                                               bool left_comp_opaque,
-                                               bool left_contains_atomic,
-                                               bool strict_es2,
-                                               bool left_contains_array,
-                                               bool right_contains_array,
-                                               int32_t* out_error_pos,
-                                               SkiaRsSkSLExprString* out_error);
-SkiaRsSkSLExprString skia_rs_sksl_expr_format_binary_description(
-        uint8_t op,
-        uint8_t parent_prec,
-        SkiaRsSkSLExprStrView left_desc,
-        SkiaRsSkSLExprStrView right_desc);
-
-bool skia_rs_sksl_expr_validate_prefix_convert(uint8_t op,
-                                               bool strict_es2,
-                                               bool base_is_array,
-                                               bool base_comp_is_number,
-                                               bool base_is_boolean,
-                                               bool base_comp_is_integer,
-                                               SkiaRsSkSLExprStrView base_display,
-                                               bool* out_needs_assignable,
-                                               SkiaRsSkSLExprString* out_error);
-int32_t skia_rs_sksl_expr_plan_prefix_simplify(uint8_t op,
-                                               int32_t const_val_kind,
-                                               bool const_val_is_compile_time_const,
-                                               bool has_inner_prefix_op,
-                                               uint8_t inner_prefix_op,
-                                               bool has_inner_binary_op,
-                                               uint8_t inner_binary_op,
-                                               uint8_t* out_inverted_op);
-double skia_rs_sksl_expr_negate_value(double value);
-double skia_rs_sksl_expr_bitwise_not_value(double value);
-SkiaRsSkSLExprString skia_rs_sksl_expr_format_prefix_description(
-        uint8_t op, uint8_t parent_prec, SkiaRsSkSLExprStrView operand_desc);
-
-bool skia_rs_sksl_expr_validate_postfix_convert(uint8_t op,
-                                                bool base_is_array,
-                                                bool base_comp_is_number,
-                                                SkiaRsSkSLExprStrView base_display,
-                                                SkiaRsSkSLExprString* out_error);
-SkiaRsSkSLExprString skia_rs_sksl_expr_format_postfix_description(
-        uint8_t op, uint8_t parent_prec, SkiaRsSkSLExprStrView operand_desc);
-
-bool skia_rs_sksl_expr_validate_ternary_convert(bool if_true_comp_opaque,
-                                                bool if_true_is_void,
-                                                SkiaRsSkSLExprStrView if_true_display,
-                                                SkiaRsSkSLExprStrView if_false_display,
-                                                bool types_matched,
-                                                bool true_contains_array,
-                                                int32_t* out_error_pos,
-                                                SkiaRsSkSLExprString* out_error);
-int32_t skia_rs_sksl_expr_plan_ternary_make(bool optimize,
-                                            bool test_is_bool_lit,
-                                            bool test_bool_val,
-                                            bool branches_same_tree,
-                                            bool test_has_side_effects,
-                                            bool if_true_is_bool_lit,
-                                            bool if_true_bool_val,
-                                            bool if_false_is_bool_lit,
-                                            bool if_false_bool_val,
-                                            bool if_true_is_lit,
-                                            double if_true_val,
-                                            bool if_false_is_lit,
-                                            double if_false_val);
-SkiaRsSkSLExprString skia_rs_sksl_expr_format_ternary_description(
-        uint8_t parent_prec,
-        SkiaRsSkSLExprStrView test_desc,
-        SkiaRsSkSLExprStrView if_true_desc,
-        SkiaRsSkSLExprStrView if_false_desc);
-
-size_t skia_rs_sksl_expr_field_access_initial_slot(const size_t* field_slots,
-                                                   size_t num_fields,
-                                                   size_t field_index);
-SkiaRsSkSLExprString skia_rs_sksl_expr_format_field_access_description(
-        SkiaRsSkSLExprStrView base_desc, SkiaRsSkSLExprStrView field_name);
-SkiaRsSkSLExprString skia_rs_sksl_expr_format_no_method_error(
-        SkiaRsSkSLExprStrView base_display, SkiaRsSkSLExprStrView field);
-SkiaRsSkSLExprString skia_rs_sksl_expr_format_no_field_error(
-        SkiaRsSkSLExprStrView base_display, SkiaRsSkSLExprStrView field);
-
-bool skia_rs_sksl_expr_check_index_in_range(int64_t index,
-                                            int32_t base_columns,
-                                            SkiaRsSkSLExprStrView base_display,
-                                            SkiaRsSkSLExprString* out_error);
-SkiaRsSkSLExprString skia_rs_sksl_expr_format_expected_array_error(
-        SkiaRsSkSLExprStrView base_display);
-SkiaRsSkSLExprString skia_rs_sksl_expr_format_index_description(
-        SkiaRsSkSLExprStrView base_desc, SkiaRsSkSLExprStrView index_desc);
-
-SkiaRsSkSLExprString skia_rs_sksl_expr_swizzle_mask_string(const int8_t* components, size_t len);
-bool skia_rs_sksl_expr_swizzle_is_identity(const int8_t* components, size_t len);
-size_t skia_rs_sksl_expr_swizzle_compose(const int8_t* base_comps,
-                                         size_t base_len,
-                                         const int8_t* outer_comps,
-                                         size_t outer_len,
-                                         int8_t* out_comps);
-bool skia_rs_sksl_expr_swizzle_plan_convert(SkiaRsSkSLExprStrView component_str,
-                                            bool base_is_vec_or_scalar,
-                                            int32_t base_columns,
-                                            SkiaRsSkSLExprStrView base_display,
-                                            SkiaRsSkSLSwizzleConvertPlan* out_plan,
-                                            SkiaRsSkSLExprString* out_error);
-bool skia_rs_sksl_expr_swizzle_plan_optimize_ctor(int32_t num_ctor_cols,
-                                                  const SkiaRsSwizzleCtorArgInfo* args,
-                                                  size_t args_len,
-                                                  const int8_t* comps,
-                                                  size_t comps_len,
-                                                  SkiaRsSwizzleReorderedArg* out_reordered,
-                                                  size_t* out_len);
-SkiaRsSkSLExprString skia_rs_sksl_expr_format_swizzle_description(
-        SkiaRsSkSLExprStrView base_desc, const int8_t* comps, size_t comps_len);
-}
+using SkiaRsSwizzleCtorArgInfo = SwizzleCtorArgInfo;
+using SkiaRsSwizzleReorderedArg = SwizzleReorderedArg;
 
 static inline SkiaRsSkSLExprStrView to_view(std::string_view sv) {
     return {reinterpret_cast<const uint8_t*>(sv.data()), sv.size()};

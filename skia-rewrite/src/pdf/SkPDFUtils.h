@@ -28,6 +28,7 @@ class SkBitmap;
 class SkImage;
 class SkPDFArray;
 class SkPDFDict;
+class SkPDFObject;
 class SkPath;
 class SkShader;
 enum class SkBlendMode;
@@ -136,7 +137,7 @@ bool InverseTransformBBox(const SkMatrix& matrix, SkRect* bbox);
 void PopulateTilingPatternDict(SkPDFDict* pattern,
                                SkRect& bbox,
                                bool tileX, bool tileY,
-                               std::unique_ptr<SkPDFDict> resources,
+                               std::unique_ptr<SkPDFObject> resources,
                                const SkMatrix& matrix);
 
 bool ToBitmap(const SkImage* img, SkBitmap* dst);

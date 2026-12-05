@@ -48,6 +48,8 @@
 #include "src/sksl/transform/SkSLProgramWriter.h"
 #include "src/sksl/transform/SkSLTransform.h"
 
+#include "src/rust_bridge/gen/skia_rs_sksl_ir_types.h"
+
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
@@ -60,150 +62,6 @@
 using namespace skia_private;
 
 namespace {
-
-struct SkiaRsSkSLIRString {
-    uint8_t* ptr;
-    size_t len;
-    size_t cap;
-};
-
-using SkiaRsSkSLIRErrorCb = void (*)(void*, int32_t, size_t, const uint8_t*, size_t);
-
-struct SkiaRsSkSLSwitchCaseLabel {
-    bool is_default;
-    int64_t value;
-};
-
-// ============================================================================
-// Mandatory compile-time static_asserts verifying FFI ABI & enum discriminants
-// ============================================================================
-
-static_assert(static_cast<int32_t>(SkSL::Block::Kind::kUnbracedBlock) == 0);
-static_assert(static_cast<int32_t>(SkSL::Block::Kind::kBracedScope) == 1);
-static_assert(static_cast<int32_t>(SkSL::Block::Kind::kCompoundStatement) == 2);
-
-static_assert(static_cast<int32_t>(SkSL::StatementKind::kBlock) == 12);
-static_assert(static_cast<int32_t>(SkSL::StatementKind::kBreak) == 13);
-static_assert(static_cast<int32_t>(SkSL::StatementKind::kContinue) == 14);
-static_assert(static_cast<int32_t>(SkSL::StatementKind::kDiscard) == 15);
-static_assert(static_cast<int32_t>(SkSL::StatementKind::kDo) == 16);
-static_assert(static_cast<int32_t>(SkSL::StatementKind::kExpression) == 17);
-static_assert(static_cast<int32_t>(SkSL::StatementKind::kFor) == 18);
-static_assert(static_cast<int32_t>(SkSL::StatementKind::kIf) == 19);
-static_assert(static_cast<int32_t>(SkSL::StatementKind::kNop) == 20);
-static_assert(static_cast<int32_t>(SkSL::StatementKind::kReturn) == 21);
-static_assert(static_cast<int32_t>(SkSL::StatementKind::kSwitch) == 22);
-static_assert(static_cast<int32_t>(SkSL::StatementKind::kSwitchCase) == 23);
-static_assert(static_cast<int32_t>(SkSL::StatementKind::kVarDeclaration) == 24);
-
-static_assert(static_cast<int8_t>(SkSL::ProgramKind::kFragment) == 0);
-static_assert(static_cast<int8_t>(SkSL::ProgramKind::kGraphiteFragment) == 3);
-static_assert(static_cast<int8_t>(SkSL::VariableRefKind::kRead) == 0);
-static_assert(static_cast<int8_t>(SkSL::VariableRefKind::kWrite) == 1);
-static_assert(static_cast<int8_t>(SkSL::VariableRefKind::kReadWrite) == 2);
-static_assert(static_cast<int8_t>(SkSL::VariableRefKind::kPointer) == 3);
-
-static_assert(sizeof(SKSL_INT) == sizeof(int64_t));
-static_assert(sizeof(SkiaRsSkSLSwitchCaseLabel) == 16);
-static_assert(offsetof(SkiaRsSkSLSwitchCaseLabel, is_default) == 0);
-static_assert(offsetof(SkiaRsSkSLSwitchCaseLabel, value) == 8);
-
-extern "C" {
-void skia_rs_sksl_ir_free_string(SkiaRsSkSLIRString s);
-
-int32_t skia_rs_sksl_ir_block_make_plan(int32_t kind,
-                                        bool has_nonempty_symbols,
-                                        const bool* child_empty,
-                                        size_t child_count,
-                                        size_t* out_unwrap_index);
-int32_t skia_rs_sksl_ir_block_compound_plan(bool existing_present,
-                                            bool existing_empty,
-                                            bool existing_is_compound,
-                                            bool additional_present,
-                                            bool additional_empty);
-SkiaRsSkSLIRString skia_rs_sksl_ir_block_description(bool is_scope,
-                                                     bool is_empty,
-                                                     const uint8_t* const* child_ptrs,
-                                                     const size_t* child_lens,
-                                                     size_t child_count);
-
-bool skia_rs_sksl_ir_do_validate(bool strict_es2, SkiaRsSkSLIRErrorCb err_cb, void* err_ctx);
-SkiaRsSkSLIRString skia_rs_sksl_ir_do_description(const uint8_t* stmt_ptr,
-                                                  size_t stmt_len,
-                                                  const uint8_t* test_ptr,
-                                                  size_t test_len);
-
-bool skia_rs_sksl_ir_while_validate(bool strict_es2, SkiaRsSkSLIRErrorCb err_cb, void* err_ctx);
-int32_t skia_rs_sksl_ir_for_classify_init(bool is_simple,
-                                          bool is_vardecl_block,
-                                          SkiaRsSkSLIRErrorCb err_cb,
-                                          void* err_ctx);
-bool skia_rs_sksl_ir_for_should_replace_with_nop(bool has_unroll_info,
-                                                 int32_t unroll_count,
-                                                 bool body_is_empty);
-SkiaRsSkSLIRString skia_rs_sksl_ir_for_description(bool has_init,
-                                                   const uint8_t* init_ptr,
-                                                   size_t init_len,
-                                                   bool has_test,
-                                                   const uint8_t* test_ptr,
-                                                   size_t test_len,
-                                                   bool has_next,
-                                                   const uint8_t* next_ptr,
-                                                   size_t next_len,
-                                                   const uint8_t* body_ptr,
-                                                   size_t body_len);
-
-int32_t skia_rs_sksl_ir_if_make_plan(bool optimize,
-                                     bool true_is_empty,
-                                     bool true_is_nop,
-                                     bool false_present,
-                                     bool false_is_empty,
-                                     bool false_is_nop,
-                                     bool has_const_bool,
-                                     bool const_bool_val,
-                                     bool* out_flag_a,
-                                     bool* out_flag_b);
-SkiaRsSkSLIRString skia_rs_sksl_ir_if_description(const uint8_t* test_ptr,
-                                                  size_t test_len,
-                                                  const uint8_t* true_ptr,
-                                                  size_t true_len,
-                                                  bool has_false,
-                                                  const uint8_t* false_ptr,
-                                                  size_t false_len);
-
-SkiaRsSkSLIRString skia_rs_sksl_ir_switch_case_description(bool is_default,
-                                                           int64_t value,
-                                                           const uint8_t* stmt_ptr,
-                                                           size_t stmt_len);
-SkiaRsSkSLIRString skia_rs_sksl_ir_switch_description(const uint8_t* val_ptr,
-                                                      size_t val_len,
-                                                      const uint8_t* block_ptr,
-                                                      size_t block_len);
-bool skia_rs_sksl_ir_switch_find_duplicates(const SkiaRsSkSLSwitchCaseLabel* cases,
-                                            size_t case_count,
-                                            SkiaRsSkSLIRErrorCb err_cb,
-                                            void* err_ctx);
-bool skia_rs_sksl_ir_switch_match_static(const SkiaRsSkSLSwitchCaseLabel* cases,
-                                         size_t case_count,
-                                         int64_t switch_value,
-                                         size_t* out_matched_index);
-bool skia_rs_sksl_ir_switch_capture_range(size_t start_index,
-                                          const bool* cond_exits,
-                                          const bool* uncond_exits,
-                                          size_t case_count,
-                                          size_t* out_end_exclusive,
-                                          bool* out_remove_breaks);
-
-bool skia_rs_sksl_ir_discard_validate(int8_t program_kind,
-                                      SkiaRsSkSLIRErrorCb err_cb,
-                                      void* err_ctx);
-
-int32_t skia_rs_sksl_ir_expr_stmt_make_plan(bool optimize,
-                                            bool has_side_effects,
-                                            bool is_assign_var_rw);
-SkiaRsSkSLIRString skia_rs_sksl_ir_expr_stmt_description(const uint8_t* expr_ptr,
-                                                         size_t expr_len);
-}  // extern "C"
 
 inline std::string take_rust_string(SkiaRsSkSLIRString s) {
     std::string out(reinterpret_cast<const char*>(s.ptr), s.len);

@@ -1,4 +1,4 @@
-//! C++/Rust FFI bindings for `skia-rs-skottie-core` (`P5.16`:
+//! C++/Rust FFI bindings for `skia-rs-skottie-core` (`P5.16` / `P5.5`:
 //! `modules/skottie/src/*.cpp`, `src/animator/*.cpp`, `utils/*.cpp`).
 
 use std::ffi::c_void;
@@ -6,24 +6,19 @@ use std::slice;
 
 use skia_rs_skottie_core::{
     blend_modes::{resolve_blend_mode, BlendModeKind, HARD_MIX_SKSL},
-    camera::{
-        compute_camera_matrix, compute_camera_poi, default_camera_matrix, CameraType,
-    },
-    cubic_bezier::{classify_mapping, CubicMapRaw},
+    camera::{compute_camera_matrix, compute_camera_poi, default_camera_matrix, CameraType},
     json_parse::{
         opacity_to_percent, parse_i32_from_f64, parse_usize_from_f64, percent_to_opacity,
     },
     keyframe::{
-        apply_vector_expression, color_value_to_rgba4f, compute_weight, find_segment,
-        get_lerp_info, keyframe_value_equals, lerp_scalar, lerp_vector,
-        validate_vector_storage_size, vec2_adjust_for_rotation, vec2_extrapolate_spatial,
-        vec2_needs_spatial_curve, vec2_tangent_to_degrees, vector_value_to_v3, KeyframeRec,
-        LerpInfo,
+        apply_vector_expression, color_value_to_rgba4f, validate_vector_storage_size,
+        vec2_adjust_for_rotation, vec2_extrapolate_spatial, vec2_needs_spatial_curve,
+        vec2_tangent_to_degrees, vector_value_to_v3, KeyframeTrack, LerpInfo,
     },
     layer::{
         compute_marker_range, compute_seek_frame_time, is_camera_layer, is_layer_active,
         layer_build_info, mask_feather_to_sigma, mask_requires_isolation, resolve_mask_mode,
-        resolve_track_matte_mode, validate_animation_params, AnimationTiming, MaskModeResolution,
+        resolve_track_matte_mode, validate_animation_params, MaskModeResolution,
     },
     shape_interp::{decode_shape, shape_encoding_len},
     transform::{
@@ -34,13 +29,163 @@ use skia_rs_skottie_core::{
         accept_property_key, closest_glyph_index, compute_cursor_layout, compute_tool_render_plan,
         cursor_blink_visible, cursor_glyph_index, next_utf8_index, normalize_selection,
         pop_node_path, preshape_clamp_font_size, preshape_glyph_scale, preshaped_font_name,
-        prev_utf8_index, push_node_path, quad_to_lottie_tangents, CursorLayout, ToolRenderPlan,
+        prev_utf8_index, push_node_path, quad_to_lottie_tangents, CursorLayout,
     },
 };
 
-// ============================================================================
-// BlendModes
-// ============================================================================
+#[repr(C)]
+pub struct SkiaRsTransform2DParams {
+    pub anchor_point: [f32; 2],
+    pub position: [f32; 2],
+    pub scale: [f32; 2],
+    pub rotation: f32,
+    pub skew: f32,
+    pub skew_axis: f32,
+    pub orientation: f32,
+}
+
+#[repr(C)]
+pub struct SkiaRsTransform3DParams {
+    pub anchor_point: [f32; 3],
+    pub position: [f32; 3],
+    pub scale: [f32; 3],
+    pub orientation: [f32; 3],
+    pub rx: f32,
+    pub ry: f32,
+    pub rz: f32,
+}
+
+#[repr(C)]
+pub struct SkiaRsAnimationTiming {
+    pub in_point: f32,
+    pub out_point: f32,
+    pub duration: f32,
+    pub fps: f32,
+}
+
+#[repr(C)]
+pub struct SkiaRsToolRenderPlan {
+    pub frame0: f64,
+    pub duration: f64,
+    pub fps: f64,
+    pub fps_scale: f64,
+    pub frame_count: i32,
+}
+
+/// Opaque Rust-owned keyframe track handle.
+pub struct SkiaRsKeyframeTrack {
+    inner: KeyframeTrack,
+}
+
+#[no_mangle]
+pub extern "C" fn skia_rs_skottie_core_kf_track_new(
+    is_scalar: bool,
+    vec_len: usize,
+    kf_cap: usize,
+) -> *mut SkiaRsKeyframeTrack {
+    Box::into_raw(Box::new(SkiaRsKeyframeTrack {
+        inner: KeyframeTrack::new(is_scalar, vec_len, kf_cap),
+    }))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn skia_rs_skottie_core_kf_track_destroy(track: *mut SkiaRsKeyframeTrack) {
+    if !track.is_null() {
+        drop(Box::from_raw(track));
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn skia_rs_skottie_core_kf_track_push(
+    track: *mut SkiaRsKeyframeTrack,
+    t: f32,
+    val_bits: u32,
+    is_hold: bool,
+    has_handles: bool,
+    c0x: f32,
+    c0y: f32,
+    c1x: f32,
+    c1y: f32,
+) -> bool {
+    if track.is_null() {
+        return false;
+    }
+    (*track)
+        .inner
+        .push_keyframe(t, val_bits, is_hold, has_handles, [c0x, c0y], [c1x, c1y])
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn skia_rs_skottie_core_kf_track_push_vec(
+    track: *mut SkiaRsKeyframeTrack,
+    t: f32,
+    data: *const f32,
+    len: usize,
+    is_hold: bool,
+    has_handles: bool,
+    c0x: f32,
+    c0y: f32,
+    c1x: f32,
+    c1y: f32,
+) -> bool {
+    if track.is_null() || (len > 0 && data.is_null()) {
+        return false;
+    }
+    let s = if len == 0 { &[] } else { slice::from_raw_parts(data, len) };
+    (*track)
+        .inner
+        .push_vector_keyframe(t, s, is_hold, has_handles, [c0x, c0y], [c1x, c1y])
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn skia_rs_skottie_core_kf_track_finish(
+    track: *mut SkiaRsKeyframeTrack,
+) -> bool {
+    !track.is_null() && (*track).inner.finish()
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn skia_rs_skottie_core_kf_track_is_constant(
+    track: *const SkiaRsKeyframeTrack,
+) -> bool {
+    track.is_null() || (*track).inner.is_constant()
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn skia_rs_skottie_core_kf_track_seek_lerp(
+    track: *mut SkiaRsKeyframeTrack,
+    t: f32,
+) -> LerpInfo {
+    if track.is_null() {
+        return LerpInfo { weight: 0.0, v0_bits: 0, v1_bits: 0 };
+    }
+    (*track).inner.seek_lerp(t)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn skia_rs_skottie_core_kf_track_seek_scalar(
+    track: *mut SkiaRsKeyframeTrack,
+    t: f32,
+    target: *mut f32,
+) -> bool {
+    if track.is_null() || target.is_null() {
+        return false;
+    }
+    (*track).inner.seek_scalar(t, &mut *target)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn skia_rs_skottie_core_kf_track_seek_vec(
+    track: *mut SkiaRsKeyframeTrack,
+    t: f32,
+    dst: *mut f32,
+    len: usize,
+) -> bool {
+    if track.is_null() || dst.is_null() || len == 0 {
+        return false;
+    }
+    (*track).inner.seek_vector(t, slice::from_raw_parts_mut(dst, len))
+}
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_skottie_core_resolve_blend_mode(
@@ -50,9 +195,7 @@ pub unsafe extern "C" fn skia_rs_skottie_core_resolve_blend_mode(
     match resolve_blend_mode(mode) {
         BlendModeKind::Normal => 0,
         BlendModeKind::Standard(bm) => {
-            if !out_sk_blend_mode.is_null() {
-                *out_sk_blend_mode = bm;
-            }
+            if !out_sk_blend_mode.is_null() { *out_sk_blend_mode = bm; }
             1
         }
         BlendModeKind::HardMix => 2,
@@ -62,155 +205,8 @@ pub unsafe extern "C" fn skia_rs_skottie_core_resolve_blend_mode(
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_skottie_core_hard_mix_sksl(out_len: *mut usize) -> *const u8 {
-    if !out_len.is_null() {
-        *out_len = HARD_MIX_SKSL.len();
-    }
+    if !out_len.is_null() { *out_len = HARD_MIX_SKSL.len(); }
     HARD_MIX_SKSL.as_ptr()
-}
-
-// ============================================================================
-// Cubic Bezier & Keyframes
-// ============================================================================
-
-#[no_mangle]
-pub unsafe extern "C" fn skia_rs_skottie_core_classify_mapping(
-    is_hold: bool,
-    has_handles: bool,
-    c0_x: f32,
-    c0_y: f32,
-    c1_x: f32,
-    c1_y: f32,
-    prev_c0_x: f32,
-    prev_c0_y: f32,
-    prev_c1_x: f32,
-    prev_c1_y: f32,
-    cm_count: usize,
-    out_append: *mut bool,
-    out_cm: *mut CubicMapRaw,
-) -> u32 {
-    let dec = classify_mapping(
-        is_hold,
-        has_handles,
-        [c0_x, c0_y],
-        [c1_x, c1_y],
-        [prev_c0_x, prev_c0_y],
-        [prev_c1_x, prev_c1_y],
-        cm_count,
-    );
-    if !out_append.is_null() {
-        *out_append = dec.append_cubic;
-    }
-    if !out_cm.is_null() && dec.append_cubic {
-        *out_cm = dec.cubic_map;
-    }
-    dec.mapping
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn skia_rs_skottie_core_find_segment(
-    kfs: *const KeyframeRec,
-    count: usize,
-    t: f32,
-) -> usize {
-    if kfs.is_null() || count < 2 {
-        return 0;
-    }
-    let slice = slice::from_raw_parts(kfs, count);
-    find_segment(slice, t).0
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn skia_rs_skottie_core_compute_weight(
-    kf0: *const KeyframeRec,
-    kf1: *const KeyframeRec,
-    t: f32,
-    cms: *const CubicMapRaw,
-    cm_count: usize,
-) -> f32 {
-    if kf0.is_null() || kf1.is_null() {
-        return 0.0;
-    }
-    let cm_slice = if cms.is_null() || cm_count == 0 {
-        &[]
-    } else {
-        slice::from_raw_parts(cms, cm_count)
-    };
-    compute_weight(*kf0, *kf1, t, cm_slice)
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn skia_rs_skottie_core_get_lerp_info(
-    kfs: *const KeyframeRec,
-    kf_count: usize,
-    cms: *const CubicMapRaw,
-    cm_count: usize,
-    cached_seg_idx: *mut usize,
-    t: f32,
-) -> LerpInfo {
-    if kfs.is_null() || kf_count == 0 {
-        return LerpInfo {
-            weight: 0.0,
-            v0_bits: 0,
-            v1_bits: 0,
-        };
-    }
-    let kf_slice = slice::from_raw_parts(kfs, kf_count);
-    let cm_slice = if cms.is_null() || cm_count == 0 {
-        &[]
-    } else {
-        slice::from_raw_parts(cms, cm_count)
-    };
-    let cached = if !cached_seg_idx.is_null() && *cached_seg_idx != usize::MAX {
-        Some(*cached_seg_idx)
-    } else {
-        None
-    };
-
-    let (info, next_cached) = get_lerp_info(kf_slice, cm_slice, cached, t);
-    if !cached_seg_idx.is_null() {
-        *cached_seg_idx = next_cached.unwrap_or(usize::MAX);
-    }
-    info
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn skia_rs_skottie_core_kf_value_equals(
-    a_bits: u32,
-    b_bits: u32,
-    is_scalar: bool,
-) -> bool {
-    keyframe_value_equals(a_bits, b_bits, is_scalar)
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn skia_rs_skottie_core_lerp_scalar(
-    v0: f32,
-    v1: f32,
-    weight: f32,
-    target: *mut f32,
-) -> bool {
-    if target.is_null() {
-        return false;
-    }
-    lerp_scalar(v0, v1, weight, &mut *target)
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn skia_rs_skottie_core_lerp_vector(
-    v0: *const f32,
-    v1: *const f32,
-    len: usize,
-    weight: f32,
-    is_constant: bool,
-    dst: *mut f32,
-) -> bool {
-    if len == 0 || v0.is_null() || v1.is_null() || dst.is_null() {
-        return false;
-    }
-    let s0 = slice::from_raw_parts(v0, len);
-    let s1 = slice::from_raw_parts(v1, len);
-    let sd = slice::from_raw_parts_mut(dst, len);
-    lerp_vector(s0, s1, weight, is_constant, sd)
 }
 
 #[no_mangle]
@@ -220,16 +216,9 @@ pub unsafe extern "C" fn skia_rs_skottie_core_apply_vector_expression(
     dst: *mut f32,
     dst_len: usize,
 ) -> bool {
-    if dst_len == 0 || dst.is_null() {
-        return false;
-    }
-    let r = if result.is_null() || result_len == 0 {
-        &[]
-    } else {
-        slice::from_raw_parts(result, result_len)
-    };
-    let d = slice::from_raw_parts_mut(dst, dst_len);
-    apply_vector_expression(r, d)
+    if dst_len == 0 || dst.is_null() { return false; }
+    let r = if result.is_null() || result_len == 0 { &[] } else { slice::from_raw_parts(result, result_len) };
+    apply_vector_expression(r, slice::from_raw_parts_mut(dst, dst_len))
 }
 
 #[no_mangle]
@@ -239,18 +228,13 @@ pub unsafe extern "C" fn skia_rs_skottie_core_validate_vector_storage(
     out_total: *mut usize,
 ) -> bool {
     match validate_vector_storage_size(vec_len, kf_count) {
-        Some(total) => {
-            if !out_total.is_null() {
-                *out_total = total;
-            }
-            true
-        }
+        Some(total) => { if !out_total.is_null() { *out_total = total; } true }
         None => false,
     }
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_skottie_core_vec2_adjust_for_rotation(
+pub extern "C" fn skia_rs_skottie_core_vec2_adjust_for_rotation(
     lerp: LerpInfo,
     values_len: usize,
     track_rotation: bool,
@@ -260,76 +244,54 @@ pub unsafe extern "C" fn skia_rs_skottie_core_vec2_adjust_for_rotation(
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_skottie_core_vec2_extrapolate_spatial(
-    pos: *mut [f32; 2],
-    tan: *const [f32; 2],
+    pos: *mut f32,
+    tan: *const f32,
     path_len: f32,
     weight: f32,
 ) {
-    if pos.is_null() || tan.is_null() {
-        return;
-    }
-    *pos = vec2_extrapolate_spatial(*pos, *tan, path_len, weight);
+    if pos.is_null() || tan.is_null() { return; }
+    let p = slice::from_raw_parts_mut(pos, 2);
+    let t = slice::from_raw_parts(tan, 2);
+    let out = vec2_extrapolate_spatial([p[0], p[1]], [t[0], t[1]], path_len, weight);
+    p.copy_from_slice(&out);
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_skottie_core_vec2_tangent_to_degrees(tx: f32, ty: f32) -> f32 {
+pub extern "C" fn skia_rs_skottie_core_vec2_tangent_to_degrees(tx: f32, ty: f32) -> f32 {
     vec2_tangent_to_degrees([tx, ty])
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_skottie_core_vec2_needs_spatial_curve(
-    prev_x: f32,
-    prev_y: f32,
-    curr_x: f32,
-    curr_y: f32,
-    to_x: f32,
-    to_y: f32,
-    ti_x: f32,
-    ti_y: f32,
+pub extern "C" fn skia_rs_skottie_core_vec2_needs_spatial_curve(
+    px: f32, py: f32, cx: f32, cy: f32, tox: f32, toy: f32, tix: f32, tiy: f32,
 ) -> bool {
-    vec2_needs_spatial_curve([prev_x, prev_y], [curr_x, curr_y], [to_x, to_y], [ti_x, ti_y])
+    vec2_needs_spatial_curve([px, py], [cx, cy], [tox, toy], [tix, tiy])
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_skottie_core_vector_to_v3(
     data: *const f32,
     len: usize,
-    out_v3: *mut [f32; 3],
+    out_v3: *mut f32,
 ) {
-    if out_v3.is_null() {
-        return;
-    }
-    let s = if data.is_null() || len == 0 {
-        &[]
-    } else {
-        slice::from_raw_parts(data, len)
-    };
-    *out_v3 = vector_value_to_v3(s);
+    if out_v3.is_null() { return; }
+    let s = if data.is_null() || len == 0 { &[] } else { slice::from_raw_parts(data, len) };
+    slice::from_raw_parts_mut(out_v3, 3).copy_from_slice(&vector_value_to_v3(s));
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_skottie_core_color_to_rgba4f(
     data: *const f32,
     len: usize,
-    out_rgba: *mut [f32; 4],
+    out_rgba: *mut f32,
 ) {
-    if out_rgba.is_null() {
-        return;
-    }
-    let s = if data.is_null() || len == 0 {
-        &[]
-    } else {
-        slice::from_raw_parts(data, len)
-    };
-    *out_rgba = color_value_to_rgba4f(s);
+    if out_rgba.is_null() { return; }
+    let s = if data.is_null() || len == 0 { &[] } else { slice::from_raw_parts(data, len) };
+    slice::from_raw_parts_mut(out_rgba, 4).copy_from_slice(&color_value_to_rgba4f(s));
 }
 
-// ============================================================================
-// Shape decoding
-// ============================================================================
-
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_skottie_core_shape_encoding_len(vertex_count: usize) -> usize {
+pub extern "C" fn skia_rs_skottie_core_shape_encoding_len(vertex_count: usize) -> usize {
     shape_encoding_len(vertex_count)
 }
 
@@ -340,124 +302,107 @@ pub unsafe extern "C" fn skia_rs_skottie_core_decode_shape(
     cb: Option<extern "C" fn(*mut c_void, u8, f32, f32, f32, f32, f32, f32)>,
     ctx: *mut c_void,
 ) {
-    let Some(emit) = cb else {
-        return;
-    };
-    if encoded.is_null() || encoded_len == 0 {
-        return;
-    }
-    let slice = slice::from_raw_parts(encoded, encoded_len);
-    for cmd in decode_shape(slice) {
-        emit(
-            ctx,
-            cmd.kind,
-            cmd.c0[0],
-            cmd.c0[1],
-            cmd.c1[0],
-            cmd.c1[1],
-            cmd.p1[0],
-            cmd.p1[1],
-        );
+    let Some(emit) = cb else { return; };
+    if encoded.is_null() || encoded_len == 0 { return; }
+    for cmd in decode_shape(slice::from_raw_parts(encoded, encoded_len)) {
+        emit(ctx, cmd.kind, cmd.c0[0], cmd.c0[1], cmd.c1[0], cmd.c1[1], cmd.p1[0], cmd.p1[1]);
     }
 }
 
-// ============================================================================
-// Transforms & Camera
-// ============================================================================
-
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_skottie_core_compute_transform_2d(
-    params: *const Transform2DParams,
-    out_mat9: *mut [f32; 9],
+    params: *const SkiaRsTransform2DParams,
+    out_mat9: *mut f32,
 ) {
-    if params.is_null() || out_mat9.is_null() {
-        return;
-    }
-    *out_mat9 = compute_transform_2d(&*params);
+    if params.is_null() || out_mat9.is_null() { return; }
+    let p = &*params;
+    let m = compute_transform_2d(&Transform2DParams {
+        anchor_point: p.anchor_point, position: p.position, scale: p.scale,
+        rotation: p.rotation, skew: p.skew, skew_axis: p.skew_axis, orientation: p.orientation,
+    });
+    slice::from_raw_parts_mut(out_mat9, 9).copy_from_slice(&m);
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_skottie_core_compute_3d_rotation(
-    orient: *const [f32; 3],
+    orient: *const f32,
     rx: f32,
     ry: f32,
     rz: f32,
-    out_rot: *mut [f32; 3],
+    out_rot: *mut f32,
 ) {
-    if orient.is_null() || out_rot.is_null() {
-        return;
-    }
-    *out_rot = compute_3d_rotation(*orient, rx, ry, rz);
+    if orient.is_null() || out_rot.is_null() { return; }
+    let o = slice::from_raw_parts(orient, 3);
+    slice::from_raw_parts_mut(out_rot, 3)
+        .copy_from_slice(&compute_3d_rotation([o[0], o[1], o[2]], rx, ry, rz));
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_skottie_core_compute_transform_3d(
-    params: *const Transform3DParams,
-    out_mat16: *mut [f32; 16],
+    params: *const SkiaRsTransform3DParams,
+    out_mat16: *mut f32,
 ) {
-    if params.is_null() || out_mat16.is_null() {
-        return;
-    }
-    *out_mat16 = compute_transform_3d(&*params);
+    if params.is_null() || out_mat16.is_null() { return; }
+    let p = &*params;
+    let m = compute_transform_3d(&Transform3DParams {
+        anchor_point: p.anchor_point, position: p.position, scale: p.scale,
+        orientation: p.orientation, rx: p.rx, ry: p.ry, rz: p.rz,
+    });
+    slice::from_raw_parts_mut(out_mat16, 16).copy_from_slice(&m);
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_skottie_core_m44_is_identity(mat16: *const [f32; 16]) -> bool {
-    if mat16.is_null() {
-        return true;
-    }
-    m44_is_identity(&*mat16)
+pub unsafe extern "C" fn skia_rs_skottie_core_m44_is_identity(mat16: *const f32) -> bool {
+    if mat16.is_null() { return true; }
+    let mut a = [0.0f32; 16];
+    a.copy_from_slice(slice::from_raw_parts(mat16, 16));
+    m44_is_identity(&a)
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_skottie_core_compute_camera_poi(
     camera_type: u8,
-    pos: *const [f32; 3],
-    anchor: *const [f32; 3],
-    out_poi: *mut [f32; 3],
+    pos: *const f32,
+    anchor: *const f32,
+    out_poi: *mut f32,
 ) {
-    if pos.is_null() || anchor.is_null() || out_poi.is_null() {
-        return;
-    }
-    let ty = if camera_type == 0 {
-        CameraType::OneNode
-    } else {
-        CameraType::TwoNode
-    };
-    *out_poi = compute_camera_poi(ty, *pos, *anchor);
+    if pos.is_null() || anchor.is_null() || out_poi.is_null() { return; }
+    let p = slice::from_raw_parts(pos, 3);
+    let a = slice::from_raw_parts(anchor, 3);
+    let ty = if camera_type == 0 { CameraType::OneNode } else { CameraType::TwoNode };
+    slice::from_raw_parts_mut(out_poi, 3)
+        .copy_from_slice(&compute_camera_poi(ty, [p[0], p[1], p[2]], [a[0], a[1], a[2]]));
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_skottie_core_compute_camera_matrix(
-    pos: *const [f32; 3],
-    poi: *const [f32; 3],
-    rot: *const [f32; 3],
-    viewport_w: f32,
-    viewport_h: f32,
+    pos: *const f32,
+    poi: *const f32,
+    rot: *const f32,
+    vw: f32,
+    vh: f32,
     zoom: f32,
-    out_mat16: *mut [f32; 16],
+    out_mat16: *mut f32,
 ) {
-    if pos.is_null() || poi.is_null() || rot.is_null() || out_mat16.is_null() {
-        return;
-    }
-    *out_mat16 = compute_camera_matrix(*pos, *poi, *rot, viewport_w, viewport_h, zoom);
+    if pos.is_null() || poi.is_null() || rot.is_null() || out_mat16.is_null() { return; }
+    let p = slice::from_raw_parts(pos, 3);
+    let q = slice::from_raw_parts(poi, 3);
+    let r = slice::from_raw_parts(rot, 3);
+    slice::from_raw_parts_mut(out_mat16, 16).copy_from_slice(&compute_camera_matrix(
+        [p[0], p[1], p[2]], [q[0], q[1], q[2]], [r[0], r[1], r[2]], vw, vh, zoom,
+    ));
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_skottie_core_default_camera_matrix(
-    viewport_w: f32,
-    viewport_h: f32,
-    out_mat16: *mut [f32; 16],
+    vw: f32,
+    vh: f32,
+    out_mat16: *mut f32,
 ) {
-    if out_mat16.is_null() {
-        return;
+    if !out_mat16.is_null() {
+        slice::from_raw_parts_mut(out_mat16, 16).copy_from_slice(&default_camera_matrix(vw, vh));
     }
-    *out_mat16 = default_camera_matrix(viewport_w, viewport_h);
 }
-
-// ============================================================================
-// Layer / Composition / Animation timing
-// ============================================================================
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_skottie_core_layer_build_info(
@@ -465,28 +410,22 @@ pub unsafe extern "C" fn skia_rs_skottie_core_layer_build_info(
     out_flags: *mut u32,
 ) -> u8 {
     let (kind, flags) = layer_build_info(layer_type);
-    if !out_flags.is_null() {
-        *out_flags = flags;
-    }
+    if !out_flags.is_null() { *out_flags = flags; }
     kind as u8
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_skottie_core_is_camera_layer(layer_type: i32) -> bool {
+pub extern "C" fn skia_rs_skottie_core_is_camera_layer(layer_type: i32) -> bool {
     is_camera_layer(layer_type)
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_skottie_core_is_layer_active(
-    t: f32,
-    in_point: f32,
-    out_point: f32,
-) -> bool {
-    is_layer_active(t, in_point, out_point)
+pub extern "C" fn skia_rs_skottie_core_is_layer_active(t: f32, in_pt: f32, out_pt: f32) -> bool {
+    is_layer_active(t, in_pt, out_pt)
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_skottie_core_resolve_mask_mode(
+pub extern "C" fn skia_rs_skottie_core_resolve_mask_mode(
     mode: u8,
     raw_inverted: bool,
     is_first_mask: bool,
@@ -495,7 +434,7 @@ pub unsafe extern "C" fn skia_rs_skottie_core_resolve_mask_mode(
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_skottie_core_mask_requires_isolation(blend_mode: u32) -> bool {
+pub extern "C" fn skia_rs_skottie_core_mask_requires_isolation(blend_mode: u32) -> bool {
     mask_requires_isolation(blend_mode)
 }
 
@@ -507,12 +446,8 @@ pub unsafe extern "C" fn skia_rs_skottie_core_mask_feather_to_sigma(
     out_sy: *mut f32,
 ) {
     let [sx, sy] = mask_feather_to_sigma([fx, fy]);
-    if !out_sx.is_null() {
-        *out_sx = sx;
-    }
-    if !out_sy.is_null() {
-        *out_sy = sy;
-    }
+    if !out_sx.is_null() { *out_sx = sx; }
+    if !out_sy.is_null() { *out_sy = sy; }
 }
 
 #[no_mangle]
@@ -521,29 +456,26 @@ pub unsafe extern "C" fn skia_rs_skottie_core_resolve_track_matte_mode(
     out_mode: *mut u32,
 ) -> bool {
     match resolve_track_matte_mode(matte_mode) {
-        Some(m) => {
-            if !out_mode.is_null() {
-                *out_mode = m;
-            }
-            true
-        }
+        Some(m) => { if !out_mode.is_null() { *out_mode = m; } true }
         None => false,
     }
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_skottie_core_validate_animation_params(
-    width: f32,
-    height: f32,
+    w: f32,
+    h: f32,
     fps: f32,
-    in_point: f32,
-    out_point_raw: f32,
-    out_timing: *mut AnimationTiming,
+    in_pt: f32,
+    out_raw: f32,
+    out_timing: *mut SkiaRsAnimationTiming,
 ) -> bool {
-    match validate_animation_params(width, height, fps, in_point, out_point_raw) {
-        Some(timing) => {
+    match validate_animation_params(w, h, fps, in_pt, out_raw) {
+        Some(t) => {
             if !out_timing.is_null() {
-                *out_timing = timing;
+                *out_timing = SkiaRsAnimationTiming {
+                    in_point: t.in_point, out_point: t.out_point, duration: t.duration, fps: t.fps,
+                };
             }
             true
         }
@@ -552,12 +484,12 @@ pub unsafe extern "C" fn skia_rs_skottie_core_validate_animation_params(
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_skottie_core_compute_seek_frame_time(
+pub extern "C" fn skia_rs_skottie_core_compute_seek_frame_time(
     t: f64,
-    in_point: f64,
-    out_point: f64,
+    in_pt: f64,
+    out_pt: f64,
 ) -> f32 {
-    compute_seek_frame_time(t, in_point, out_point)
+    compute_seek_frame_time(t, in_pt, out_pt)
 }
 
 #[no_mangle]
@@ -571,34 +503,18 @@ pub unsafe extern "C" fn skia_rs_skottie_core_compute_marker_range(
 ) -> bool {
     match compute_marker_range(time, duration, frame_rate, anim_duration) {
         Some((t0, t1)) => {
-            if !out_t0.is_null() {
-                *out_t0 = t0;
-            }
-            if !out_t1.is_null() {
-                *out_t1 = t1;
-            }
+            if !out_t0.is_null() { *out_t0 = t0; }
+            if !out_t1.is_null() { *out_t1 = t1; }
             true
         }
         None => false,
     }
 }
 
-// ============================================================================
-// JsonParse / Property
-// ============================================================================
-
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_skottie_core_parse_i32_from_f64(
-    dbl: f64,
-    out_val: *mut i32,
-) -> bool {
+pub unsafe extern "C" fn skia_rs_skottie_core_parse_i32_from_f64(dbl: f64, out: *mut i32) -> bool {
     match parse_i32_from_f64(dbl) {
-        Some(v) => {
-            if !out_val.is_null() {
-                *out_val = v;
-            }
-            true
-        }
+        Some(v) => { if !out.is_null() { *out = v; } true }
         None => false,
     }
 }
@@ -606,32 +522,23 @@ pub unsafe extern "C" fn skia_rs_skottie_core_parse_i32_from_f64(
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_skottie_core_parse_usize_from_f64(
     dbl: f64,
-    out_val: *mut usize,
+    out: *mut usize,
 ) -> bool {
     match parse_usize_from_f64(dbl) {
-        Some(v) => {
-            if !out_val.is_null() {
-                *out_val = v;
-            }
-            true
-        }
+        Some(v) => { if !out.is_null() { *out = v; } true }
         None => false,
     }
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_skottie_core_opacity_to_percent(alpha: f32) -> f32 {
+pub extern "C" fn skia_rs_skottie_core_opacity_to_percent(alpha: f32) -> f32 {
     opacity_to_percent(alpha)
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_skottie_core_percent_to_opacity(pct: f32) -> f32 {
+pub extern "C" fn skia_rs_skottie_core_percent_to_opacity(pct: f32) -> f32 {
     percent_to_opacity(pct)
 }
-
-// ============================================================================
-// Utils (SkottieUtils / TextEditor / TextPreshape / SkottieTool)
-// ============================================================================
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_skottie_core_next_utf8_index(
@@ -639,9 +546,7 @@ pub unsafe extern "C" fn skia_rs_skottie_core_next_utf8_index(
     len: usize,
     index: usize,
 ) -> usize {
-    if bytes.is_null() || len == 0 {
-        return index;
-    }
+    if bytes.is_null() || len == 0 { return index; }
     next_utf8_index(slice::from_raw_parts(bytes, len), index)
 }
 
@@ -651,9 +556,7 @@ pub unsafe extern "C" fn skia_rs_skottie_core_prev_utf8_index(
     len: usize,
     index: usize,
 ) -> usize {
-    if bytes.is_null() || len == 0 {
-        return index;
-    }
+    if bytes.is_null() || len == 0 { return index; }
     prev_utf8_index(slice::from_raw_parts(bytes, len), index)
 }
 
@@ -665,29 +568,25 @@ pub unsafe extern "C" fn skia_rs_skottie_core_normalize_selection(
     out_hi: *mut usize,
 ) {
     let (lo, hi) = normalize_selection(a, b);
-    if !out_lo.is_null() {
-        *out_lo = lo;
-    }
-    if !out_hi.is_null() {
-        *out_hi = hi;
-    }
+    if !out_lo.is_null() { *out_lo = lo; }
+    if !out_hi.is_null() { *out_hi = hi; }
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_skottie_core_closest_glyph_index(
-    centers: *const [f32; 2],
+    centers_xy: *const f32,
     count: usize,
     px: f32,
     py: f32,
 ) -> usize {
-    if centers.is_null() || count == 0 {
-        return 0;
-    }
-    closest_glyph_index(slice::from_raw_parts(centers, count), [px, py])
+    if centers_xy.is_null() || count == 0 { return 0; }
+    let flat = slice::from_raw_parts(centers_xy, count * 2);
+    let pairs: Vec<[f32; 2]> = flat.chunks_exact(2).map(|c| [c[0], c[1]]).collect();
+    closest_glyph_index(&pairs, [px, py])
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_skottie_core_cursor_blink_visible(elapsed_ms: i64) -> bool {
+pub extern "C" fn skia_rs_skottie_core_cursor_blink_visible(elapsed_ms: i64) -> bool {
     cursor_blink_visible(elapsed_ms)
 }
 
@@ -698,71 +597,43 @@ pub unsafe extern "C" fn skia_rs_skottie_core_cursor_glyph_index(
     clusters: *const usize,
     count: usize,
 ) -> usize {
-    let cl = if clusters.is_null() || count == 0 {
-        &[]
-    } else {
-        slice::from_raw_parts(clusters, count)
-    };
+    let cl = if clusters.is_null() || count == 0 { &[] } else { slice::from_raw_parts(clusters, count) };
     cursor_glyph_index(cursor_idx, prev_utf8_idx, cl)
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_skottie_core_compute_cursor_layout(
+pub extern "C" fn skia_rs_skottie_core_compute_cursor_layout(
     text_size: f32,
     scale: f32,
     cursor_idx: usize,
     glyph_advance: f32,
-    cursor_bounds_w: f32,
-    cursor_bounds_h: f32,
-    cursor_weight: f32,
+    cw: f32,
+    ch: f32,
+    weight: f32,
 ) -> CursorLayout {
-    compute_cursor_layout(
-        text_size,
-        scale,
-        cursor_idx,
-        glyph_advance,
-        cursor_bounds_w,
-        cursor_bounds_h,
-        cursor_weight,
-    )
+    compute_cursor_layout(text_size, scale, cursor_idx, glyph_advance, cw, ch, weight)
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_skottie_core_preshape_clamp_font_size(size: f32) -> f32 {
+pub extern "C" fn skia_rs_skottie_core_preshape_clamp_font_size(size: f32) -> f32 {
     preshape_clamp_font_size(size)
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_skottie_core_preshape_glyph_scale(font_size: f32) -> f32 {
+pub extern "C" fn skia_rs_skottie_core_preshape_glyph_scale(font_size: f32) -> f32 {
     preshape_glyph_scale(font_size)
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_skottie_core_quad_to_lottie_tangents(
-    p0x: f32,
-    p0y: f32,
-    p1x: f32,
-    p1y: f32,
-    p2x: f32,
-    p2y: f32,
-    out_ox: *mut f32,
-    out_oy: *mut f32,
-    out_ix: *mut f32,
-    out_iy: *mut f32,
+    p0x: f32, p0y: f32, p1x: f32, p1y: f32, p2x: f32, p2y: f32,
+    out_ox: *mut f32, out_oy: *mut f32, out_ix: *mut f32, out_iy: *mut f32,
 ) {
     let (o, i) = quad_to_lottie_tangents([p0x, p0y], [p1x, p1y], [p2x, p2y]);
-    if !out_ox.is_null() {
-        *out_ox = o[0];
-    }
-    if !out_oy.is_null() {
-        *out_oy = o[1];
-    }
-    if !out_ix.is_null() {
-        *out_ix = i[0];
-    }
-    if !out_iy.is_null() {
-        *out_iy = i[1];
-    }
+    if !out_ox.is_null() { *out_ox = o[0]; }
+    if !out_oy.is_null() { *out_oy = o[1]; }
+    if !out_ix.is_null() { *out_ix = i[0]; }
+    if !out_iy.is_null() { *out_iy = i[1]; }
 }
 
 #[no_mangle]
@@ -772,12 +643,15 @@ pub unsafe extern "C" fn skia_rs_skottie_core_compute_tool_render_plan(
     anim_duration: f64,
     native_fps: f64,
     requested_fps: f64,
-    out_plan: *mut ToolRenderPlan,
+    out_plan: *mut SkiaRsToolRenderPlan,
 ) -> bool {
     match compute_tool_render_plan(t0, t1, anim_duration, native_fps, requested_fps) {
-        Some(plan) => {
+        Some(p) => {
             if !out_plan.is_null() {
-                *out_plan = plan;
+                *out_plan = SkiaRsToolRenderPlan {
+                    frame0: p.frame0, duration: p.duration, fps: p.fps,
+                    fps_scale: p.fps_scale, frame_count: p.frame_count,
+                };
             }
             true
         }
@@ -786,90 +660,54 @@ pub unsafe extern "C" fn skia_rs_skottie_core_compute_tool_render_plan(
 }
 
 unsafe fn bytes_to_str<'a>(ptr: *const u8, len: usize) -> &'a str {
-    if ptr.is_null() || len == 0 {
-        ""
-    } else {
-        std::str::from_utf8(slice::from_raw_parts(ptr, len)).unwrap_or("")
-    }
+    if ptr.is_null() || len == 0 { "" } else { std::str::from_utf8(slice::from_raw_parts(ptr, len)).unwrap_or("") }
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_skottie_core_accept_property_key(
     collapse_mode: bool,
-    prefix: *const u8,
-    prefix_len: usize,
-    name: *const u8,
-    name_len: usize,
-    current_node: *const u8,
-    current_node_len: usize,
-    suffix: *const u8,
-    suffix_len: usize,
+    prefix: *const u8, prefix_len: usize,
+    name: *const u8, name_len: usize,
+    current_node: *const u8, current_node_len: usize,
+    suffix: *const u8, suffix_len: usize,
     cb: Option<extern "C" fn(*mut c_void, *const u8, usize)>,
     ctx: *mut c_void,
 ) -> bool {
-    let key = accept_property_key(
+    match accept_property_key(
         collapse_mode,
         bytes_to_str(prefix, prefix_len),
         bytes_to_str(name, name_len),
         bytes_to_str(current_node, current_node_len),
         bytes_to_str(suffix, suffix_len),
-    );
-    match key {
-        Some(s) => {
-            if let Some(emit) = cb {
-                emit(ctx, s.as_ptr(), s.len());
-            }
-            true
-        }
+    ) {
+        Some(s) => { if let Some(emit) = cb { emit(ctx, s.as_ptr(), s.len()); } true }
         None => false,
     }
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_skottie_core_push_node_path(
-    current_node: *const u8,
-    current_node_len: usize,
-    node_name: *const u8,
-    node_name_len: usize,
-    cb: Option<extern "C" fn(*mut c_void, *const u8, usize)>,
-    ctx: *mut c_void,
+    cur: *const u8, cur_len: usize, name: *const u8, name_len: usize,
+    cb: Option<extern "C" fn(*mut c_void, *const u8, usize)>, ctx: *mut c_void,
 ) {
-    let out = push_node_path(
-        bytes_to_str(current_node, current_node_len),
-        bytes_to_str(node_name, node_name_len),
-    );
-    if let Some(emit) = cb {
-        emit(ctx, out.as_ptr(), out.len());
-    }
+    let out = push_node_path(bytes_to_str(cur, cur_len), bytes_to_str(name, name_len));
+    if let Some(emit) = cb { emit(ctx, out.as_ptr(), out.len()); }
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_skottie_core_pop_node_path(
-    current_node: *const u8,
-    current_node_len: usize,
-    node_name: *const u8,
-    node_name_len: usize,
-    cb: Option<extern "C" fn(*mut c_void, *const u8, usize)>,
-    ctx: *mut c_void,
+    cur: *const u8, cur_len: usize, name: *const u8, name_len: usize,
+    cb: Option<extern "C" fn(*mut c_void, *const u8, usize)>, ctx: *mut c_void,
 ) {
-    let out = pop_node_path(
-        bytes_to_str(current_node, current_node_len),
-        bytes_to_str(node_name, node_name_len),
-    );
-    if let Some(emit) = cb {
-        emit(ctx, out.as_ptr(), out.len());
-    }
+    let out = pop_node_path(bytes_to_str(cur, cur_len), bytes_to_str(name, name_len));
+    if let Some(emit) = cb { emit(ctx, out.as_ptr(), out.len()); }
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_skottie_core_preshaped_font_name(
-    font_name: *const u8,
-    font_name_len: usize,
-    cb: Option<extern "C" fn(*mut c_void, *const u8, usize)>,
-    ctx: *mut c_void,
+    name: *const u8, name_len: usize,
+    cb: Option<extern "C" fn(*mut c_void, *const u8, usize)>, ctx: *mut c_void,
 ) {
-    let out = preshaped_font_name(bytes_to_str(font_name, font_name_len));
-    if let Some(emit) = cb {
-        emit(ctx, out.as_ptr(), out.len());
-    }
+    let out = preshaped_font_name(bytes_to_str(name, name_len));
+    if let Some(emit) = cb { emit(ctx, out.as_ptr(), out.len()); }
 }

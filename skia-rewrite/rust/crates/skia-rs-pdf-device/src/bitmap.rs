@@ -199,6 +199,45 @@ pub fn emit_zero_chunks(n: usize, mut write_chunk: impl FnMut(&[u8])) {
     }
 }
 
+/// Serializes a PDF Image XObject dictionary (including `/Filter`, optional `/ColorTransform`,
+/// `/SMask`, `/ColorSpace` or `[/ICCBased <ref>]`, and `/Length`), matching `emit_image_stream`.
+#[allow(clippy::too_many_arguments)]
+pub fn serialize_image_stream_dict(
+    width: i32,
+    height: i32,
+    color_space_name: &'static str,
+    icc_ref: i32,
+    smask_ref: i32,
+    length: usize,
+    format: StreamFormat,
+) -> Vec<u8> {
+    use skia_rs_pdf_core::pdf_obj::{PdfArray, PdfDict};
+    let mut dict = PdfDict::with_type("XObject");
+    dict.insert_name("Subtype", "Image");
+    dict.insert_int("Width", width);
+    dict.insert_int("Height", height);
+    if icc_ref >= 0 {
+        let mut icc = PdfArray::with_capacity(2);
+        icc.push_name_escaped(b"ICCBased");
+        icc.push_ref(icc_ref);
+        dict.insert_array("ColorSpace", icc);
+    } else {
+        dict.insert_name("ColorSpace", color_space_name);
+    }
+    if smask_ref >= 0 {
+        dict.insert_ref("SMask", smask_ref);
+    }
+    dict.insert_int("BitsPerComponent", 8);
+    if let Some(filter) = format.filter_name() {
+        dict.insert_name("Filter", filter);
+    }
+    if format == StreamFormat::Dct {
+        dict.insert_int("ColorTransform", 0);
+    }
+    dict.insert_int("Length", length as i32);
+    dict.to_bytes()
+}
+
 /// Convenience helper returning all extracted RGB bytes for tests.
 pub fn extract_bgra_rgb_vec(pixels: &[u32], width: usize, height: usize) -> Vec<u8> {
     let mut out = Vec::with_capacity(width * height * 3);

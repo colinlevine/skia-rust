@@ -22,6 +22,7 @@
 #include "src/core/SkRasterPipelineContextUtils.h"
 #include "src/core/SkRasterPipelineOpContexts.h"
 #include "src/core/SkRasterPipelineOpList.h"
+#include "src/rust_bridge/gen/skia_rs_sksl_rp.h"
 #include "src/sksl/tracing/SkSLDebugTracePriv.h"
 #include "src/sksl/tracing/SkSLTraceHook.h"
 
@@ -39,439 +40,51 @@
 
 using namespace skia_private;
 
+struct SlotLayout {
+    size_t alloc_size, alignment, values_float_count, stack_float_count, immutable_float_count;
+};
+
 namespace {
 
-// ============================================================================
-// Shared #[repr(C)] FFI structs (verified by compile-time static_asserts)
-// ============================================================================
-
-struct SkiaRsBuilderView {
-    void* list_ctx;
-    size_t (*len_fn)(void*);
-    SkSL::RP::Instruction (*get_fn)(void*, size_t);
-    void (*set_fn)(void*, size_t, SkSL::RP::Instruction);
-    void (*push_fn)(void*, SkSL::RP::Instruction);
-    bool (*pop_fn)(void*);
-    int32_t num_labels;
-    int32_t execution_mask_writes_enabled;
-    int32_t current_stack_id;
-    int32_t pad;
-};
-
-struct SkiaRsSlotLayout {
-    size_t alloc_size;
-    size_t alignment;
-    size_t values_float_count;
-    size_t stack_float_count;
-    size_t immutable_float_count;
-};
-
-struct SkiaRsMakeStagesConfig {
-    int32_t num_value_slots;
-    int32_t num_uniform_slots;
-    int32_t num_immutable_slots;
-    int32_t num_labels;
-    size_t stride_n;
-    bool emit_non_tailcall_rewinds;
-    uint8_t pad[7];
-};
+using SkiaRsBuilderView = FfiBuilderView;
+using SkiaRsSlotLayout = SlotLayout;
+using SkiaRsMakeStagesConfig = FfiMakeStagesConfig;
+using SkiaRsStage = FfiStage;
+using SkiaRsDumpSlotDebugInfo = FfiDumpSlotDebugInfo;
+using SkiaRsStringView = FfiStringView;
+using SkiaRsDumpDebugTrace = FfiDumpDebugTrace;
 
 enum SkiaRsStageCtxKind : uint8_t {
-    kCtxNone = 0,
-    kCtxBitPunInt = 1,
-    kCtxInitLaneMasks = 2,
-    kCtxBranch = 3,
-    kCtxBranchIfAllLanesActive = 4,
-    kCtxBranchIfEqual = 5,
-    kCtxPtrOffset = 6,
-    kCtxConstant = 7,
-    kCtxBinaryOp = 8,
-    kCtxTernaryOp = 9,
-    kCtxSwizzle = 10,
-    kCtxShuffle = 11,
-    kCtxMatrixMultiply = 12,
-    kCtxUniform = 13,
-    kCtxSwizzleCopy = 14,
-    kCtxCopyIndirect = 15,
-    kCtxSwizzleCopyIndirect = 16,
-    kCtxCaseOp = 17,
-    kCtxTraceLine = 18,
-    kCtxTraceScope = 19,
-    kCtxTraceFunc = 20,
-    kCtxTraceVar = 21,
+    kCtxNone = 0, kCtxBitPunInt = 1, kCtxInitLaneMasks = 2, kCtxBranch = 3,
+    kCtxBranchIfAllLanesActive = 4, kCtxBranchIfEqual = 5, kCtxPtrOffset = 6,
+    kCtxConstant = 7, kCtxBinaryOp = 8, kCtxTernaryOp = 9, kCtxSwizzle = 10,
+    kCtxShuffle = 11, kCtxMatrixMultiply = 12, kCtxUniform = 13, kCtxSwizzleCopy = 14,
+    kCtxCopyIndirect = 15, kCtxSwizzleCopyIndirect = 16, kCtxCaseOp = 17,
+    kCtxTraceLine = 18, kCtxTraceScope = 19, kCtxTraceFunc = 20, kCtxTraceVar = 21,
 };
 
-struct SkiaRsStage {
-    int32_t op;
-    uint32_t u0;
-    uint32_t u1;
-    uint32_t u2;
-    uint32_t u3;
-    uint32_t u4;
-    int32_t i0;
-    int32_t i1;
-    uint16_t offsets16[16];
-    uint8_t bytes4[4];
-    uint8_t ctx_kind;
-    bool flag0;
-    uint8_t pad[2];
-};
-
-struct SkiaRsDumpSlotDebugInfo {
-    const uint8_t* name_ptr;
-    size_t name_len;
-    int32_t group_index;
-    int32_t pos_start_offset;
-    int32_t fn_return_value;
-    uint8_t columns;
-    uint8_t rows;
-    uint8_t component_index;
-    int8_t number_kind;
-    bool pos_valid;
-    uint8_t pad[7];
-};
-
-struct SkiaRsStringView {
-    const uint8_t* ptr;
-    size_t len;
-};
-
-struct SkiaRsDumpDebugTrace {
-    const SkiaRsDumpSlotDebugInfo* slot_info_ptr;
-    size_t slot_info_len;
-    const SkiaRsDumpSlotDebugInfo* uniform_info_ptr;
-    size_t uniform_info_len;
-    const SkiaRsStringView* func_names_ptr;
-    size_t func_names_len;
-};
-
-// ============================================================================
-// Mandatory compile-time static_asserts verifying EVERY shared enum & struct
-// ============================================================================
-
-static_assert(SkSL::RP::NA == -1);
-static_assert(kNumRasterPipelineHighpOps == 528);
-static_assert(static_cast<int>(SkRasterPipelineOp::move_src_dst) == 0);
-static_assert(static_cast<int>(SkRasterPipelineOp::lerp_u8) == 56);
-static_assert(static_cast<int>(SkRasterPipelineOp::init_lane_masks) == 236);
-static_assert(static_cast<int>(SkRasterPipelineOp::trace_scope) == 527);
-
-static_assert(static_cast<int>(SkSL::RP::ProgramOp::label) == 528);
-static_assert(static_cast<int>(SkSL::RP::ProgramOp::invoke_shader) == 529);
-static_assert(static_cast<int>(SkSL::RP::ProgramOp::invoke_color_filter) == 530);
-static_assert(static_cast<int>(SkSL::RP::ProgramOp::invoke_blender) == 531);
-static_assert(static_cast<int>(SkSL::RP::ProgramOp::invoke_to_linear_srgb) == 532);
-static_assert(static_cast<int>(SkSL::RP::ProgramOp::invoke_from_linear_srgb) == 533);
-
-static_assert(static_cast<int>(SkSL::RP::BuilderOp::label) == 528);
-static_assert(static_cast<int>(SkSL::RP::BuilderOp::invoke_from_linear_srgb) == 533);
-static_assert(static_cast<int>(SkSL::RP::BuilderOp::push_clone) == 534);
-static_assert(static_cast<int>(SkSL::RP::BuilderOp::push_clone_from_stack) == 535);
-static_assert(static_cast<int>(SkSL::RP::BuilderOp::push_clone_indirect_from_stack) == 536);
-static_assert(static_cast<int>(SkSL::RP::BuilderOp::push_constant) == 537);
-static_assert(static_cast<int>(SkSL::RP::BuilderOp::push_immutable) == 538);
-static_assert(static_cast<int>(SkSL::RP::BuilderOp::push_immutable_indirect) == 539);
-static_assert(static_cast<int>(SkSL::RP::BuilderOp::push_slots) == 540);
-static_assert(static_cast<int>(SkSL::RP::BuilderOp::push_slots_indirect) == 541);
-static_assert(static_cast<int>(SkSL::RP::BuilderOp::push_uniform) == 542);
-static_assert(static_cast<int>(SkSL::RP::BuilderOp::push_uniform_indirect) == 543);
-static_assert(static_cast<int>(SkSL::RP::BuilderOp::copy_stack_to_slots) == 544);
-static_assert(static_cast<int>(SkSL::RP::BuilderOp::copy_stack_to_slots_unmasked) == 545);
-static_assert(static_cast<int>(SkSL::RP::BuilderOp::copy_stack_to_slots_indirect) == 546);
-static_assert(static_cast<int>(SkSL::RP::BuilderOp::copy_uniform_to_slots_unmasked) == 547);
-static_assert(static_cast<int>(SkSL::RP::BuilderOp::store_immutable_value) == 548);
-static_assert(static_cast<int>(SkSL::RP::BuilderOp::swizzle_copy_stack_to_slots) == 549);
-static_assert(static_cast<int>(SkSL::RP::BuilderOp::swizzle_copy_stack_to_slots_indirect) == 550);
-static_assert(static_cast<int>(SkSL::RP::BuilderOp::discard_stack) == 551);
-static_assert(static_cast<int>(SkSL::RP::BuilderOp::pad_stack) == 552);
-static_assert(static_cast<int>(SkSL::RP::BuilderOp::select) == 553);
-static_assert(static_cast<int>(SkSL::RP::BuilderOp::push_condition_mask) == 554);
-static_assert(static_cast<int>(SkSL::RP::BuilderOp::pop_condition_mask) == 555);
-static_assert(static_cast<int>(SkSL::RP::BuilderOp::push_loop_mask) == 556);
-static_assert(static_cast<int>(SkSL::RP::BuilderOp::pop_loop_mask) == 557);
-static_assert(static_cast<int>(SkSL::RP::BuilderOp::pop_and_reenable_loop_mask) == 558);
-static_assert(static_cast<int>(SkSL::RP::BuilderOp::push_return_mask) == 559);
-static_assert(static_cast<int>(SkSL::RP::BuilderOp::pop_return_mask) == 560);
-static_assert(static_cast<int>(SkSL::RP::BuilderOp::push_src_rgba) == 561);
-static_assert(static_cast<int>(SkSL::RP::BuilderOp::push_dst_rgba) == 562);
-static_assert(static_cast<int>(SkSL::RP::BuilderOp::push_device_xy01) == 563);
-static_assert(static_cast<int>(SkSL::RP::BuilderOp::pop_src_rgba) == 564);
-static_assert(static_cast<int>(SkSL::RP::BuilderOp::pop_dst_rgba) == 565);
-static_assert(static_cast<int>(SkSL::RP::BuilderOp::trace_var_indirect) == 566);
-static_assert(static_cast<int>(SkSL::RP::BuilderOp::branch_if_no_active_lanes_on_stack_top_equal) == 567);
-static_assert(static_cast<int>(SkSL::RP::BuilderOp::unsupported) == 568);
-
-// Verify key SkSL op contiguous ordering assumptions used by Rust arithmetic
-static_assert(static_cast<int>(SkSL::RP::BuilderOp::add_imm_float) + 1 ==
-              static_cast<int>(SkSL::RP::BuilderOp::add_n_floats));
-static_assert(static_cast<int>(SkSL::RP::BuilderOp::add_n_floats) + 4 ==
-              static_cast<int>(SkSL::RP::BuilderOp::add_4_floats));
-static_assert(static_cast<int>(SkSL::RP::BuilderOp::bitwise_and_imm_int) - 3 ==
-              static_cast<int>(SkSL::RP::BuilderOp::bitwise_and_imm_4_ints));
-static_assert(static_cast<int>(SkSL::RP::BuilderOp::copy_constant) + 3 ==
-              static_cast<int>(SkSL::RP::BuilderOp::splat_4_constants));
-static_assert(static_cast<int>(SkSL::RP::BuilderOp::swizzle_1) + 3 ==
-              static_cast<int>(SkSL::RP::BuilderOp::swizzle_4));
-static_assert(static_cast<int>(SkSL::RP::BuilderOp::swizzle_copy_slot_masked) + 3 ==
-              static_cast<int>(SkSL::RP::BuilderOp::swizzle_copy_4_slots_masked));
-static_assert(static_cast<int>(SkSL::RP::BuilderOp::mix_n_floats) + 4 ==
-              static_cast<int>(SkSL::RP::BuilderOp::mix_4_floats));
-
-static_assert(static_cast<int>(SkSL::Type::NumberKind::kFloat) == 0);
-static_assert(static_cast<int>(SkSL::Type::NumberKind::kSigned) == 1);
-static_assert(static_cast<int>(SkSL::Type::NumberKind::kUnsigned) == 2);
-static_assert(static_cast<int>(SkSL::Type::NumberKind::kBoolean) == 3);
-static_assert(static_cast<int>(SkSL::Type::NumberKind::kNonnumeric) == 4);
-
-static_assert(sizeof(SkSL::RP::SlotRange) == 8);
-static_assert(offsetof(SkSL::RP::SlotRange, index) == 0);
-static_assert(offsetof(SkSL::RP::SlotRange, count) == 4);
-
-static_assert(sizeof(SkSL::RP::Instruction) == 32);
-static_assert(offsetof(SkSL::RP::Instruction, fOp) == 0);
-static_assert(offsetof(SkSL::RP::Instruction, fSlotA) == 4);
-static_assert(offsetof(SkSL::RP::Instruction, fSlotB) == 8);
-static_assert(offsetof(SkSL::RP::Instruction, fImmA) == 12);
-static_assert(offsetof(SkSL::RP::Instruction, fImmB) == 16);
-static_assert(offsetof(SkSL::RP::Instruction, fImmC) == 20);
-static_assert(offsetof(SkSL::RP::Instruction, fImmD) == 24);
-static_assert(offsetof(SkSL::RP::Instruction, fStackID) == 28);
-
-static_assert(sizeof(SkiaRsBuilderView) == 64);
-static_assert(offsetof(SkiaRsBuilderView, list_ctx) == 0);
-static_assert(offsetof(SkiaRsBuilderView, num_labels) == 48);
-static_assert(offsetof(SkiaRsBuilderView, execution_mask_writes_enabled) == 52);
-static_assert(offsetof(SkiaRsBuilderView, current_stack_id) == 56);
-
-static_assert(sizeof(SkiaRsSlotLayout) == 40);
-static_assert(offsetof(SkiaRsSlotLayout, alloc_size) == 0);
-static_assert(offsetof(SkiaRsSlotLayout, alignment) == 8);
-static_assert(offsetof(SkiaRsSlotLayout, values_float_count) == 16);
-static_assert(offsetof(SkiaRsSlotLayout, stack_float_count) == 24);
-static_assert(offsetof(SkiaRsSlotLayout, immutable_float_count) == 32);
-
-static_assert(sizeof(SkiaRsMakeStagesConfig) == 32);
-static_assert(offsetof(SkiaRsMakeStagesConfig, num_value_slots) == 0);
-static_assert(offsetof(SkiaRsMakeStagesConfig, num_uniform_slots) == 4);
-static_assert(offsetof(SkiaRsMakeStagesConfig, num_immutable_slots) == 8);
-static_assert(offsetof(SkiaRsMakeStagesConfig, num_labels) == 12);
-static_assert(offsetof(SkiaRsMakeStagesConfig, stride_n) == 16);
-static_assert(offsetof(SkiaRsMakeStagesConfig, emit_non_tailcall_rewinds) == 24);
-
-static_assert(sizeof(SkiaRsStage) == 72);
-static_assert(offsetof(SkiaRsStage, op) == 0);
-static_assert(offsetof(SkiaRsStage, u0) == 4);
-static_assert(offsetof(SkiaRsStage, i0) == 24);
-static_assert(offsetof(SkiaRsStage, offsets16) == 32);
-static_assert(offsetof(SkiaRsStage, bytes4) == 64);
-static_assert(offsetof(SkiaRsStage, ctx_kind) == 68);
-static_assert(offsetof(SkiaRsStage, flag0) == 69);
-
-static_assert(sizeof(SkiaRsDumpSlotDebugInfo) == 40);
-static_assert(offsetof(SkiaRsDumpSlotDebugInfo, name_ptr) == 0);
-static_assert(offsetof(SkiaRsDumpSlotDebugInfo, name_len) == 8);
-static_assert(offsetof(SkiaRsDumpSlotDebugInfo, group_index) == 16);
-static_assert(offsetof(SkiaRsDumpSlotDebugInfo, pos_start_offset) == 20);
-static_assert(offsetof(SkiaRsDumpSlotDebugInfo, fn_return_value) == 24);
-static_assert(offsetof(SkiaRsDumpSlotDebugInfo, columns) == 28);
-static_assert(offsetof(SkiaRsDumpSlotDebugInfo, rows) == 29);
-static_assert(offsetof(SkiaRsDumpSlotDebugInfo, component_index) == 30);
-static_assert(offsetof(SkiaRsDumpSlotDebugInfo, number_kind) == 31);
-static_assert(offsetof(SkiaRsDumpSlotDebugInfo, pos_valid) == 32);
-
-static_assert(sizeof(SkiaRsStringView) == 16);
-static_assert(sizeof(SkiaRsDumpDebugTrace) == 48);
-
-// ============================================================================
-// Rust FFI declarations
-// ============================================================================
-
-extern "C" {
-
-void skia_rs_sksl_rp_builder_append_instruction(SkiaRsBuilderView* view,
-                                                int32_t op,
-                                                int32_t slot_a,
-                                                int32_t slot_b,
-                                                int32_t imm_a,
-                                                int32_t imm_b,
-                                                int32_t imm_c,
-                                                int32_t imm_d);
-void skia_rs_sksl_rp_builder_unary_op(SkiaRsBuilderView* view, int32_t op, int32_t slots);
-void skia_rs_sksl_rp_builder_binary_op(SkiaRsBuilderView* view, int32_t op, int32_t slots);
-void skia_rs_sksl_rp_builder_ternary_op(SkiaRsBuilderView* view, int32_t op, int32_t slots);
-void skia_rs_sksl_rp_builder_dot_floats(SkiaRsBuilderView* view, int32_t slots);
-void skia_rs_sksl_rp_builder_refract_floats(SkiaRsBuilderView* view);
-void skia_rs_sksl_rp_builder_inverse_matrix(SkiaRsBuilderView* view, int32_t n);
-void skia_rs_sksl_rp_builder_pad_stack(SkiaRsBuilderView* view, int32_t count);
-bool skia_rs_sksl_rp_builder_simplify_immediate_unmasked_op(SkiaRsBuilderView* view);
-void skia_rs_sksl_rp_builder_discard_stack(SkiaRsBuilderView* view, int32_t count, int32_t stack_id);
-void skia_rs_sksl_rp_builder_label(SkiaRsBuilderView* view, int32_t label_id);
-void skia_rs_sksl_rp_builder_jump(SkiaRsBuilderView* view, int32_t label_id);
-void skia_rs_sksl_rp_builder_branch_if_any_lanes_active(SkiaRsBuilderView* view, int32_t label_id);
-void skia_rs_sksl_rp_builder_branch_if_all_lanes_active(SkiaRsBuilderView* view, int32_t label_id);
-void skia_rs_sksl_rp_builder_branch_if_no_lanes_active(SkiaRsBuilderView* view, int32_t label_id);
-void skia_rs_sksl_rp_builder_branch_if_no_active_lanes_on_stack_top_equal(
-        SkiaRsBuilderView* view, int32_t value, int32_t label_id);
-void skia_rs_sksl_rp_builder_push_slots_or_immutable(SkiaRsBuilderView* view,
-                                                     SkSL::RP::SlotRange src,
-                                                     int32_t op);
-void skia_rs_sksl_rp_builder_push_slots_or_immutable_indirect(SkiaRsBuilderView* view,
-                                                              SkSL::RP::SlotRange fixed_range,
-                                                              int32_t dynamic_stack_id,
-                                                              SkSL::RP::SlotRange limit_range,
-                                                              int32_t op);
-void skia_rs_sksl_rp_builder_push_uniform(SkiaRsBuilderView* view, SkSL::RP::SlotRange src);
-void skia_rs_sksl_rp_builder_push_uniform_indirect(SkiaRsBuilderView* view,
-                                                   SkSL::RP::SlotRange fixed_range,
-                                                   int32_t dynamic_stack_id,
-                                                   SkSL::RP::SlotRange limit_range);
-void skia_rs_sksl_rp_builder_trace_var_indirect(SkiaRsBuilderView* view,
-                                                int32_t trace_mask_stack_id,
-                                                SkSL::RP::SlotRange fixed_range,
-                                                int32_t dynamic_stack_id,
-                                                SkSL::RP::SlotRange limit_range);
-void skia_rs_sksl_rp_builder_push_constant_i(SkiaRsBuilderView* view, int32_t val, int32_t count);
-void skia_rs_sksl_rp_builder_push_duplicates(SkiaRsBuilderView* view, int32_t count);
-void skia_rs_sksl_rp_builder_push_clone(SkiaRsBuilderView* view,
-                                        int32_t num_slots,
-                                        int32_t offset_from_stack_top);
-void skia_rs_sksl_rp_builder_push_clone_from_stack(SkiaRsBuilderView* view,
-                                                   SkSL::RP::SlotRange range,
-                                                   int32_t other_stack_id,
-                                                   int32_t offset_from_stack_top);
-void skia_rs_sksl_rp_builder_push_clone_indirect_from_stack(SkiaRsBuilderView* view,
-                                                            SkSL::RP::SlotRange fixed_offset,
-                                                            int32_t dynamic_stack_id,
-                                                            int32_t other_stack_id,
-                                                            int32_t offset_from_stack_top);
-void skia_rs_sksl_rp_builder_pop_slots(SkiaRsBuilderView* view, SkSL::RP::SlotRange dst);
-void skia_rs_sksl_rp_builder_simplify_pop_slots_unmasked(SkiaRsBuilderView* view,
-                                                         SkSL::RP::SlotRange* dst);
-void skia_rs_sksl_rp_builder_pop_slots_unmasked(SkiaRsBuilderView* view, SkSL::RP::SlotRange dst);
-void skia_rs_sksl_rp_builder_exchange_src(SkiaRsBuilderView* view);
-void skia_rs_sksl_rp_builder_pop_src_rgba(SkiaRsBuilderView* view);
-void skia_rs_sksl_rp_builder_copy_stack_to_slots(SkiaRsBuilderView* view,
-                                                 SkSL::RP::SlotRange dst,
-                                                 int32_t offset_from_stack_top);
-void skia_rs_sksl_rp_builder_copy_stack_to_slots_indirect(SkiaRsBuilderView* view,
-                                                          SkSL::RP::SlotRange fixed_range,
-                                                          int32_t dynamic_stack_id,
-                                                          SkSL::RP::SlotRange limit_range);
-void skia_rs_sksl_rp_builder_copy_constant(SkiaRsBuilderView* view,
-                                           int32_t slot,
-                                           int32_t constant_value);
-void skia_rs_sksl_rp_builder_copy_slots_unmasked(SkiaRsBuilderView* view,
-                                                 SkSL::RP::SlotRange dst,
-                                                 SkSL::RP::SlotRange src);
-void skia_rs_sksl_rp_builder_copy_immutable_unmasked(SkiaRsBuilderView* view,
-                                                     SkSL::RP::SlotRange dst,
-                                                     SkSL::RP::SlotRange src);
-void skia_rs_sksl_rp_builder_copy_uniform_to_slots_unmasked(SkiaRsBuilderView* view,
-                                                            SkSL::RP::SlotRange dst,
-                                                            SkSL::RP::SlotRange src);
-void skia_rs_sksl_rp_builder_copy_stack_to_slots_unmasked(SkiaRsBuilderView* view,
-                                                          SkSL::RP::SlotRange dst,
-                                                          int32_t offset_from_stack_top);
-void skia_rs_sksl_rp_builder_pop_return_mask(SkiaRsBuilderView* view);
-void skia_rs_sksl_rp_builder_push_condition_mask(SkiaRsBuilderView* view);
-void skia_rs_sksl_rp_builder_merge_condition_mask(SkiaRsBuilderView* view);
-void skia_rs_sksl_rp_builder_zero_slots_unmasked(SkiaRsBuilderView* view, SkSL::RP::SlotRange dst);
-void skia_rs_sksl_rp_builder_swizzle_copy_stack_to_slots(SkiaRsBuilderView* view,
-                                                         SkSL::RP::SlotRange dst,
-                                                         const int8_t* comp_ptr,
-                                                         size_t comp_len,
-                                                         int32_t offset_from_stack_top);
-void skia_rs_sksl_rp_builder_swizzle_copy_stack_to_slots_indirect(
-        SkiaRsBuilderView* view,
-        SkSL::RP::SlotRange fixed_range,
-        int32_t dynamic_stack_id,
-        SkSL::RP::SlotRange limit_range,
-        const int8_t* comp_ptr,
-        size_t comp_len,
-        int32_t offset_from_stack_top);
-void skia_rs_sksl_rp_builder_swizzle(SkiaRsBuilderView* view,
-                                     int32_t consumed_slots,
-                                     const int8_t* comp_ptr,
-                                     size_t comp_len);
-void skia_rs_sksl_rp_builder_transpose(SkiaRsBuilderView* view, int32_t columns, int32_t rows);
-void skia_rs_sksl_rp_builder_diagonal_matrix(SkiaRsBuilderView* view, int32_t columns, int32_t rows);
-void skia_rs_sksl_rp_builder_matrix_resize(SkiaRsBuilderView* view,
-                                           int32_t orig_cols,
-                                           int32_t orig_rows,
-                                           int32_t new_cols,
-                                           int32_t new_rows);
-void skia_rs_sksl_rp_builder_matrix_multiply(SkiaRsBuilderView* view,
-                                             int32_t left_cols,
-                                             int32_t left_rows,
-                                             int32_t right_cols,
-                                             int32_t right_rows);
-void skia_rs_sksl_rp_builder_invoke_shader(SkiaRsBuilderView* view, int32_t child_idx);
-void skia_rs_sksl_rp_builder_invoke_color_filter(SkiaRsBuilderView* view, int32_t child_idx);
-void skia_rs_sksl_rp_builder_invoke_blender(SkiaRsBuilderView* view, int32_t child_idx);
-void skia_rs_sksl_rp_builder_invoke_to_linear_srgb(SkiaRsBuilderView* view);
-void skia_rs_sksl_rp_builder_invoke_from_linear_srgb(SkiaRsBuilderView* view);
-
-void skia_rs_sksl_rp_temp_stack_max_depths(const SkSL::RP::Instruction* instrs_ptr,
-                                           size_t instrs_len,
-                                           int32_t* out_total_slots,
-                                           bool* out_underflow,
-                                           void (*depths_cb)(void*, const int32_t*, size_t),
-                                           void* cb_ctx);
-
-bool skia_rs_sksl_rp_compute_slot_layout(int32_t num_value_slots,
-                                         int32_t num_uniform_slots,
-                                         int32_t num_temp_stack_slots,
-                                         int32_t num_immutable_slots,
-                                         int32_t num_labels,
-                                         size_t stride_n,
-                                         SkiaRsSlotLayout* out_layout);
-
-void skia_rs_sksl_rp_make_stages(const SkSL::RP::Instruction* instrs_ptr,
-                                 size_t instrs_len,
-                                 const int32_t* depths_ptr,
-                                 size_t depths_len,
-                                 const SkiaRsMakeStagesConfig* cfg_ptr,
-                                 void (*imm_cb)(void*, const int32_t*, size_t),
-                                 void (*stages_cb)(void*, const SkiaRsStage*, size_t),
-                                 void* cb_ctx);
-
-void skia_rs_sksl_rp_resolve_branch_offsets(const int32_t* branch_from_ptr,
-                                            const int32_t* branch_labels_ptr,
-                                            size_t branch_count,
-                                            const int32_t* label_offsets_ptr,
-                                            size_t num_labels,
-                                            int32_t* out_rel_ptr);
-
-void skia_rs_sksl_rp_dump_program(const SkSL::RP::Instruction* instrs_ptr,
-                                  size_t instrs_len,
-                                  const int32_t* depths_ptr,
-                                  size_t depths_len,
-                                  const SkiaRsMakeStagesConfig* cfg_ptr,
-                                  const SkiaRsDumpDebugTrace* debug_trace_ptr,
-                                  bool write_instruction_count,
-                                  void (*out_cb)(void*, const uint8_t*, size_t),
-                                  void* cb_ctx);
-
-}  // extern "C"
-
-// ============================================================================
-// Instruction-list callbacks for SkSL::RP::Builder
-// ============================================================================
+inline ::SlotRange rs_range(SkSL::RP::SlotRange r) { return ::SlotRange{r.index, r.count}; }
+inline ::SlotRange* rs_range_ptr(SkSL::RP::SlotRange* r) {
+    return reinterpret_cast<::SlotRange*>(r);
+}
+inline const ::Instruction* rs_instrs(const SkSL::RP::Instruction* p) {
+    return reinterpret_cast<const ::Instruction*>(p);
+}
 
 size_t instr_vec_len(void* ctx) {
     return static_cast<const TArray<SkSL::RP::Instruction>*>(ctx)->size();
 }
-
-SkSL::RP::Instruction instr_vec_get(void* ctx, size_t idx) {
-    return (*static_cast<const TArray<SkSL::RP::Instruction>*>(ctx))[SkToInt(idx)];
+::Instruction instr_vec_get(void* ctx, size_t idx) {
+    return sk_bit_cast<::Instruction>(
+            (*static_cast<const TArray<SkSL::RP::Instruction>*>(ctx))[SkToInt(idx)]);
 }
-
-void instr_vec_set(void* ctx, size_t idx, SkSL::RP::Instruction inst) {
-    (*static_cast<TArray<SkSL::RP::Instruction>*>(ctx))[SkToInt(idx)] = inst;
+void instr_vec_set(void* ctx, size_t idx, ::Instruction inst) {
+    (*static_cast<TArray<SkSL::RP::Instruction>*>(ctx))[SkToInt(idx)] =
+            sk_bit_cast<SkSL::RP::Instruction>(inst);
 }
-
-void instr_vec_push(void* ctx, SkSL::RP::Instruction inst) {
-    static_cast<TArray<SkSL::RP::Instruction>*>(ctx)->push_back(inst);
+void instr_vec_push(void* ctx, ::Instruction inst) {
+    static_cast<TArray<SkSL::RP::Instruction>*>(ctx)->push_back(
+            sk_bit_cast<SkSL::RP::Instruction>(inst));
 }
 
 bool instr_vec_pop(void* ctx) {
@@ -611,7 +224,7 @@ void Builder::branch_if_no_active_lanes_on_stack_top_equal(int value, int labelI
 
 void Builder::push_slots_or_immutable(SlotRange src, BuilderOp op) {
     SKIA_RS_BUILDER_CALL(skia_rs_sksl_rp_builder_push_slots_or_immutable,
-                         src, static_cast<int32_t>(op));
+                         rs_range(src), static_cast<int32_t>(op));
 }
 
 void Builder::push_slots_or_immutable_indirect(SlotRange fixedRange,
@@ -619,18 +232,18 @@ void Builder::push_slots_or_immutable_indirect(SlotRange fixedRange,
                                                SlotRange limitRange,
                                                BuilderOp op) {
     SKIA_RS_BUILDER_CALL(skia_rs_sksl_rp_builder_push_slots_or_immutable_indirect,
-                         fixedRange, dynamicStackID, limitRange, static_cast<int32_t>(op));
+                         rs_range(fixedRange), dynamicStackID, rs_range(limitRange), static_cast<int32_t>(op));
 }
 
 void Builder::push_uniform(SlotRange src) {
-    SKIA_RS_BUILDER_CALL(skia_rs_sksl_rp_builder_push_uniform, src);
+    SKIA_RS_BUILDER_CALL(skia_rs_sksl_rp_builder_push_uniform, rs_range(src));
 }
 
 void Builder::push_uniform_indirect(SlotRange fixedRange,
                                     int dynamicStackID,
                                     SlotRange limitRange) {
     SKIA_RS_BUILDER_CALL(skia_rs_sksl_rp_builder_push_uniform_indirect,
-                         fixedRange, dynamicStackID, limitRange);
+                         rs_range(fixedRange), dynamicStackID, rs_range(limitRange));
 }
 
 void Builder::trace_var_indirect(int traceMaskStackID,
@@ -638,7 +251,7 @@ void Builder::trace_var_indirect(int traceMaskStackID,
                                  int dynamicStackID,
                                  SlotRange limitRange) {
     SKIA_RS_BUILDER_CALL(skia_rs_sksl_rp_builder_trace_var_indirect,
-                         traceMaskStackID, fixedRange, dynamicStackID, limitRange);
+                         traceMaskStackID, rs_range(fixedRange), dynamicStackID, rs_range(limitRange));
 }
 
 void Builder::push_constant_i(int32_t val, int count) {
@@ -655,7 +268,7 @@ void Builder::push_clone(int numSlots, int offsetFromStackTop) {
 
 void Builder::push_clone_from_stack(SlotRange range, int otherStackID, int offsetFromStackTop) {
     SKIA_RS_BUILDER_CALL(skia_rs_sksl_rp_builder_push_clone_from_stack,
-                         range, otherStackID, offsetFromStackTop);
+                         rs_range(range), otherStackID, offsetFromStackTop);
 }
 
 void Builder::push_clone_indirect_from_stack(SlotRange fixedOffset,
@@ -663,19 +276,19 @@ void Builder::push_clone_indirect_from_stack(SlotRange fixedOffset,
                                              int otherStackID,
                                              int offsetFromStackTop) {
     SKIA_RS_BUILDER_CALL(skia_rs_sksl_rp_builder_push_clone_indirect_from_stack,
-                         fixedOffset, dynamicStackID, otherStackID, offsetFromStackTop);
+                         rs_range(fixedOffset), dynamicStackID, otherStackID, offsetFromStackTop);
 }
 
 void Builder::pop_slots(SlotRange dst) {
-    SKIA_RS_BUILDER_CALL(skia_rs_sksl_rp_builder_pop_slots, dst);
+    SKIA_RS_BUILDER_CALL(skia_rs_sksl_rp_builder_pop_slots, rs_range(dst));
 }
 
 void Builder::simplifyPopSlotsUnmasked(SlotRange* dst) {
-    SKIA_RS_BUILDER_CALL(skia_rs_sksl_rp_builder_simplify_pop_slots_unmasked, dst);
+    SKIA_RS_BUILDER_CALL(skia_rs_sksl_rp_builder_simplify_pop_slots_unmasked, rs_range_ptr(dst));
 }
 
 void Builder::pop_slots_unmasked(SlotRange dst) {
-    SKIA_RS_BUILDER_CALL(skia_rs_sksl_rp_builder_pop_slots_unmasked, dst);
+    SKIA_RS_BUILDER_CALL(skia_rs_sksl_rp_builder_pop_slots_unmasked, rs_range(dst));
 }
 
 void Builder::exchange_src() {
@@ -687,14 +300,14 @@ void Builder::pop_src_rgba() {
 }
 
 void Builder::copy_stack_to_slots(SlotRange dst, int offsetFromStackTop) {
-    SKIA_RS_BUILDER_CALL(skia_rs_sksl_rp_builder_copy_stack_to_slots, dst, offsetFromStackTop);
+    SKIA_RS_BUILDER_CALL(skia_rs_sksl_rp_builder_copy_stack_to_slots, rs_range(dst), offsetFromStackTop);
 }
 
 void Builder::copy_stack_to_slots_indirect(SlotRange fixedRange,
                                            int dynamicStackID,
                                            SlotRange limitRange) {
     SKIA_RS_BUILDER_CALL(skia_rs_sksl_rp_builder_copy_stack_to_slots_indirect,
-                         fixedRange, dynamicStackID, limitRange);
+                         rs_range(fixedRange), dynamicStackID, rs_range(limitRange));
 }
 
 void Builder::copy_constant(Slot slot, int constantValue) {
@@ -702,20 +315,20 @@ void Builder::copy_constant(Slot slot, int constantValue) {
 }
 
 void Builder::copy_slots_unmasked(SlotRange dst, SlotRange src) {
-    SKIA_RS_BUILDER_CALL(skia_rs_sksl_rp_builder_copy_slots_unmasked, dst, src);
+    SKIA_RS_BUILDER_CALL(skia_rs_sksl_rp_builder_copy_slots_unmasked, rs_range(dst), rs_range(src));
 }
 
 void Builder::copy_immutable_unmasked(SlotRange dst, SlotRange src) {
-    SKIA_RS_BUILDER_CALL(skia_rs_sksl_rp_builder_copy_immutable_unmasked, dst, src);
+    SKIA_RS_BUILDER_CALL(skia_rs_sksl_rp_builder_copy_immutable_unmasked, rs_range(dst), rs_range(src));
 }
 
 void Builder::copy_uniform_to_slots_unmasked(SlotRange dst, SlotRange src) {
-    SKIA_RS_BUILDER_CALL(skia_rs_sksl_rp_builder_copy_uniform_to_slots_unmasked, dst, src);
+    SKIA_RS_BUILDER_CALL(skia_rs_sksl_rp_builder_copy_uniform_to_slots_unmasked, rs_range(dst), rs_range(src));
 }
 
 void Builder::copy_stack_to_slots_unmasked(SlotRange dst, int offsetFromStackTop) {
     SKIA_RS_BUILDER_CALL(skia_rs_sksl_rp_builder_copy_stack_to_slots_unmasked,
-                         dst, offsetFromStackTop);
+                         rs_range(dst), offsetFromStackTop);
 }
 
 void Builder::pop_return_mask() {
@@ -731,14 +344,14 @@ void Builder::merge_condition_mask() {
 }
 
 void Builder::zero_slots_unmasked(SlotRange dst) {
-    SKIA_RS_BUILDER_CALL(skia_rs_sksl_rp_builder_zero_slots_unmasked, dst);
+    SKIA_RS_BUILDER_CALL(skia_rs_sksl_rp_builder_zero_slots_unmasked, rs_range(dst));
 }
 
 void Builder::swizzle_copy_stack_to_slots(SlotRange dst,
                                           SkSpan<const int8_t> components,
                                           int offsetFromStackTop) {
     SKIA_RS_BUILDER_CALL(skia_rs_sksl_rp_builder_swizzle_copy_stack_to_slots,
-                         dst, components.data(), components.size(), offsetFromStackTop);
+                         rs_range(dst), components.data(), components.size(), offsetFromStackTop);
 }
 
 void Builder::swizzle_copy_stack_to_slots_indirect(SlotRange fixedRange,
@@ -747,7 +360,7 @@ void Builder::swizzle_copy_stack_to_slots_indirect(SlotRange fixedRange,
                                                    SkSpan<const int8_t> components,
                                                    int offsetFromStackTop) {
     SKIA_RS_BUILDER_CALL(skia_rs_sksl_rp_builder_swizzle_copy_stack_to_slots_indirect,
-                         fixedRange, dynamicStackID, limitRange,
+                         rs_range(fixedRange), dynamicStackID, rs_range(limitRange),
                          components.data(), components.size(), offsetFromStackTop);
 }
 
@@ -821,7 +434,7 @@ Program::StackDepths Program::tempStackMaxDepths() const {
             out->push_back(ptr[i]);
         }
     };
-    skia_rs_sksl_rp_temp_stack_max_depths(fInstructions.data(),
+    skia_rs_sksl_rp_temp_stack_max_depths(rs_instrs(fInstructions.data()),
                                           fInstructions.size(),
                                           &totalSlots,
                                           &underflow,
@@ -852,7 +465,7 @@ Program::Program(TArray<Instruction> instrs,
             out->push_back(ptr[i]);
         }
     };
-    skia_rs_sksl_rp_temp_stack_max_depths(fInstructions.data(),
+    skia_rs_sksl_rp_temp_stack_max_depths(rs_instrs(fInstructions.data()),
                                           fInstructions.size(),
                                           &totalSlots,
                                           &underflow,
@@ -1099,7 +712,7 @@ void Program::makeStages(TArray<Stage>* pipeline,
         }
     };
 
-    skia_rs_sksl_rp_make_stages(fInstructions.data(),
+    skia_rs_sksl_rp_make_stages(rs_instrs(fInstructions.data()),
                                 fInstructions.size(),
                                 fTempStackMaxDepths.data(),
                                 fTempStackMaxDepths.size(),
@@ -1304,7 +917,7 @@ void Program::dump(SkWStream* out, bool writeInstructionCount) const {
         static_cast<SkWStream*>(ctx)->write(ptr, len);
     };
 
-    skia_rs_sksl_rp_dump_program(fInstructions.data(),
+    skia_rs_sksl_rp_dump_program(rs_instrs(fInstructions.data()),
                                  fInstructions.size(),
                                  fTempStackMaxDepths.data(),
                                  fTempStackMaxDepths.size(),

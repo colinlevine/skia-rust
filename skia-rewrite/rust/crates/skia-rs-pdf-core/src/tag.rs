@@ -242,6 +242,7 @@ pub struct StructElem {
     pub lang: Vec<u8>,
     pub ref_num: i32,
     pub attribute_elem_ids: Vec<i32>,
+    pub attributes_raw: Option<Vec<u8>>,
 }
 
 #[derive(Debug, Clone)]
@@ -285,6 +286,7 @@ pub struct EmittedStructElem<'a> {
     pub lang: &'a [u8],
     pub pg_page_index: Option<u32>,
     pub kids: Vec<EmittedKid>,
+    pub attributes_raw: Option<&'a [u8]>,
     pub id_string: Option<String>,
 }
 
@@ -369,6 +371,31 @@ impl StructTree {
         attribute_elem_ids: &[i32],
         parent_want_title: bool,
     ) -> (usize, bool) {
+        self.add_elem_with_attrs(
+            parent_idx,
+            elem_id,
+            type_str,
+            alt,
+            lang,
+            attribute_elem_ids,
+            None,
+            parent_want_title,
+        )
+    }
+
+    /// Adds a `StructureElementNode` with optional pre-serialized `/A` attribute bytes.
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_elem_with_attrs(
+        &mut self,
+        parent_idx: Option<usize>,
+        elem_id: i32,
+        type_str: &str,
+        alt: &[u8],
+        lang: &[u8],
+        attribute_elem_ids: &[i32],
+        attributes_raw: Option<Vec<u8>>,
+        parent_want_title: bool,
+    ) -> (usize, bool) {
         let want_title = parent_want_title
             || (self.outline == OutlineMode::StructureElementHeaders
                 && parse_header_level(type_str).is_some());
@@ -393,6 +420,7 @@ impl StructTree {
             lang: lang.to_vec(),
             ref_num: -1,
             attribute_elem_ids: attribute_elem_ids.to_vec(),
+            attributes_raw,
         });
         self.elem_for_id.insert(elem_id, idx);
         if let Some(p) = parent_idx {
@@ -718,6 +746,7 @@ impl StructTree {
             lang: &elem.lang,
             pg_page_index,
             kids,
+            attributes_raw: elem.attributes_raw.as_deref(),
             id_string,
         };
         let returned_ref = emitter.emit_struct_elem(&emitted);
@@ -976,6 +1005,237 @@ impl StructTree {
             let count = nodes[0].descendents_emitted;
             emitter.emit_outline_root(outline_ref, first_ref, last_ref, count)
         }
+    }
+
+    /// Emits `/StructTreeRoot`, all used `/StructElem`s, `/ParentTree`, and `/IDTree`
+    /// directly as serialized PDF object bytes via a single `emit_raw(ref_num, bytes)` callback.
+    pub fn emit_struct_tree_root_raw(
+        &mut self,
+        page_refs: &[i32],
+        reserve_ref: &mut dyn FnMut() -> i32,
+        emit_raw: &mut dyn FnMut(i32, &[u8]),
+    ) -> i32 {
+        struct RawEmitter<'a> {
+            page_refs: &'a [i32],
+            reserve_ref: &'a mut dyn FnMut() -> i32,
+            emit_raw: &'a mut dyn FnMut(i32, &[u8]),
+        }
+        impl<'a> RawEmitter<'a> {
+            fn page_ref(&self, idx: u32) -> i32 {
+                self.page_refs[idx as usize]
+            }
+            fn emit_new(&mut self, bytes: &[u8]) -> i32 {
+                let r = (self.reserve_ref)();
+                (self.emit_raw)(r, bytes);
+                r
+            }
+        }
+        impl<'a> StructTreeEmitter for RawEmitter<'a> {
+            fn reserve_ref(&mut self) -> i32 {
+                (self.reserve_ref)()
+            }
+            fn emit_struct_elem(&mut self, e: &EmittedStructElem<'_>) -> i32 {
+                use crate::pdf_obj::{PdfArray, PdfDict};
+                let mut dict = PdfDict::with_type("StructElem");
+                dict.insert_name_escaped("S", e.struct_type.as_bytes());
+                if !e.alt.is_empty() {
+                    dict.insert_text_string("Alt", e.alt);
+                }
+                if !e.lang.is_empty() {
+                    dict.insert_text_string("Lang", e.lang);
+                }
+                dict.insert_ref("P", e.parent_ref);
+                if let Some(pg) = e.pg_page_index {
+                    dict.insert_ref("Pg", self.page_ref(pg));
+                }
+                let mut kids = PdfArray::with_capacity(e.kids.len());
+                for &k in &e.kids {
+                    match k {
+                        EmittedKid::ChildRef(r) => kids.push_ref(r),
+                        EmittedKid::Mcid(m) => kids.push_int(m),
+                        EmittedKid::Mcr {
+                            page_index,
+                            stm_ref,
+                            mcid,
+                        } => {
+                            let mut mcr = PdfDict::with_type("MCR");
+                            if let Some(pi) = page_index {
+                                mcr.insert_ref("Pg", self.page_ref(pi));
+                            }
+                            if let Some(sr) = stm_ref {
+                                mcr.insert_ref("Stm", sr);
+                            }
+                            mcr.insert_int("MCID", mcid);
+                            kids.push_dict(mcr);
+                        }
+                        EmittedKid::Objr {
+                            obj_ref,
+                            page_index,
+                        } => {
+                            let mut objr = PdfDict::with_type("OBJR");
+                            objr.insert_ref("Obj", obj_ref);
+                            objr.insert_ref("Pg", self.page_ref(page_index));
+                            kids.push_dict(objr);
+                        }
+                    }
+                }
+                dict.insert_optional_array("K", kids);
+                if let Some(attrs) = e.attributes_raw {
+                    dict.insert_raw("A", attrs.to_vec());
+                }
+                if let Some(ref id) = e.id_string {
+                    dict.insert_byte_string("ID", id.as_bytes());
+                }
+                let bytes = dict.to_bytes();
+                (self.emit_raw)(e.self_ref, &bytes);
+                e.self_ref
+            }
+            fn emit_mcid_array(&mut self, elem_refs: &[i32]) -> i32 {
+                use crate::pdf_obj::PdfArray;
+                let mut arr = PdfArray::with_capacity(elem_refs.len());
+                for &r in elem_refs {
+                    arr.push_ref(r);
+                }
+                self.emit_new(&arr.to_bytes())
+            }
+            fn emit_parent_tree(&mut self, nums: &[(i32, i32)]) -> i32 {
+                use crate::pdf_obj::{PdfArray, PdfDict};
+                let mut parent_tree = PdfDict::with_type("ParentTree");
+                let mut arr = PdfArray::with_capacity(nums.len() * 2);
+                for &(k, r) in nums {
+                    arr.push_int(k);
+                    arr.push_ref(r);
+                }
+                parent_tree.insert_array("Nums", arr);
+                self.emit_new(&parent_tree.to_bytes())
+            }
+            fn emit_id_tree(&mut self, sorted_entries: &[(String, i32)]) -> i32 {
+                use crate::pdf_obj::{PdfArray, PdfDict};
+                let mut leaf = PdfDict::new();
+                let mut limits = PdfArray::with_capacity(2);
+                limits.push_byte_string(sorted_entries[0].0.as_bytes());
+                limits.push_byte_string(sorted_entries[sorted_entries.len() - 1].0.as_bytes());
+                leaf.insert_array("Limits", limits);
+                let mut names = PdfArray::with_capacity(sorted_entries.len() * 2);
+                for (id, r) in sorted_entries {
+                    names.push_byte_string(id.as_bytes());
+                    names.push_ref(*r);
+                }
+                leaf.insert_array("Names", names);
+                let leaf_ref = self.emit_new(&leaf.to_bytes());
+                let mut kids = PdfArray::with_capacity(1);
+                kids.push_ref(leaf_ref);
+                let mut root = PdfDict::new();
+                root.insert_array("Kids", kids);
+                self.emit_new(&root.to_bytes())
+            }
+            fn emit_struct_tree_root(
+                &mut self,
+                root_ref: i32,
+                root_elem_ref: i32,
+                parent_tree_next_key: i32,
+                parent_tree_ref: i32,
+                id_tree_ref: Option<i32>,
+            ) -> i32 {
+                use crate::pdf_obj::PdfDict;
+                let mut root = PdfDict::with_type("StructTreeRoot");
+                root.insert_ref("K", root_elem_ref);
+                root.insert_int("ParentTreeNextKey", parent_tree_next_key);
+                root.insert_ref("ParentTree", parent_tree_ref);
+                if let Some(id_ref) = id_tree_ref {
+                    root.insert_ref("IDTree", id_ref);
+                }
+                let bytes = root.to_bytes();
+                (self.emit_raw)(root_ref, &bytes);
+                root_ref
+            }
+        }
+        let mut emitter = RawEmitter {
+            page_refs,
+            reserve_ref,
+            emit_raw,
+        };
+        self.emit_struct_tree_root(&mut emitter)
+    }
+
+    /// Emits the PDF `/Outlines` object directly as serialized PDF object bytes via
+    /// a single `emit_raw(ref_num, bytes)` callback.
+    pub fn make_outline_raw(
+        &self,
+        page_refs: &[i32],
+        reserve_ref: &mut dyn FnMut() -> i32,
+        emit_raw: &mut dyn FnMut(i32, &[u8]),
+    ) -> i32 {
+        struct RawOutline<'a> {
+            page_refs: &'a [i32],
+            reserve_ref: &'a mut dyn FnMut() -> i32,
+            emit_raw: &'a mut dyn FnMut(i32, &[u8]),
+        }
+        impl<'a> OutlineEmitter for RawOutline<'a> {
+            fn reserve_ref(&mut self) -> i32 {
+                (self.reserve_ref)()
+            }
+            fn emit_outline_entry(&mut self, e: &EmittedOutlineEntry) {
+                use crate::pdf_obj::{PdfArray, PdfDict};
+                let mut entry = PdfDict::new();
+                entry.insert_text_string("Title", &e.title);
+                if let Some(pg) = e.dest_page_index {
+                    let mut dest = PdfArray::with_capacity(5);
+                    dest.push_ref(self.page_refs[pg as usize]);
+                    dest.push_name_escaped(b"XYZ");
+                    dest.push_scalar(e.dest_x);
+                    dest.push_scalar(e.dest_y);
+                    dest.push_int(0);
+                    entry.insert_array("Dest", dest);
+                }
+                if e.se_before_parent {
+                    if let Some(se) = e.se_ref {
+                        entry.insert_ref("SE", se);
+                    }
+                    entry.insert_ref("Parent", e.parent_ref);
+                } else {
+                    entry.insert_ref("Parent", e.parent_ref);
+                    if let Some(se) = e.se_ref {
+                        entry.insert_ref("SE", se);
+                    }
+                }
+                if let Some(prev) = e.prev_ref {
+                    entry.insert_ref("Prev", prev);
+                }
+                if let Some(next) = e.next_ref {
+                    entry.insert_ref("Next", next);
+                }
+                if let Some(count) = e.count {
+                    entry.insert_ref("First", e.first_ref.unwrap());
+                    entry.insert_ref("Last", e.last_ref.unwrap());
+                    entry.insert_int("Count", count as i32);
+                }
+                let bytes = entry.to_bytes();
+                (self.emit_raw)(e.self_ref, &bytes);
+            }
+            fn emit_outline_root(
+                &mut self,
+                outline_ref: i32,
+                first_ref: i32,
+                last_ref: i32,
+                count: usize,
+            ) -> i32 {
+                use crate::pdf_obj::PdfDict;
+                let mut outline = PdfDict::with_type("Outlines");
+                outline.insert_ref("First", first_ref);
+                outline.insert_ref("Last", last_ref);
+                outline.insert_int("Count", count as i32);
+                let bytes = outline.to_bytes();
+                (self.emit_raw)(outline_ref, &bytes);
+                outline_ref
+            }
+        }
+        let mut emitter = RawOutline {
+            page_refs,
+            reserve_ref,
+            emit_raw,
+        };
+        self.make_outline(&mut emitter)
     }
 }
 

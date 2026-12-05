@@ -399,6 +399,42 @@ pub fn make_xmp_xml(
     )
 }
 
+/// Serializes the PDF Document Information dictionary matching
+/// `SkPDFMetadata::MakeDocumentInformationDict`.
+pub fn make_document_information_dict_bytes(metadata: &MetadataFields<'_>) -> Vec<u8> {
+    use crate::pdf_obj::PdfDict;
+    let mut dict = PdfDict::new();
+    let fields: [(&'static str, &str); 6] = [
+        ("Title", metadata.title),
+        ("Author", metadata.author),
+        ("Subject", metadata.subject),
+        ("Keywords", metadata.keywords),
+        ("Creator", metadata.creator),
+        ("Producer", metadata.producer),
+    ];
+    for (k, v) in fields {
+        if !v.is_empty() {
+            dict.insert_text_string(k, v.as_bytes());
+        }
+    }
+    if !metadata.creation.is_zero() {
+        dict.insert_text_string("CreationDate", metadata.creation.to_pdf_date().as_bytes());
+    }
+    if !metadata.modified.is_zero() {
+        dict.insert_text_string("ModDate", metadata.modified.to_pdf_date().as_bytes());
+    }
+    dict.to_bytes()
+}
+
+/// Serializes the PDF `/ID` 2-element byte-string array matching `SkPDFMetadata::MakePdfId`.
+pub fn make_pdf_id_bytes(doc: &[u8; 16], instance: &[u8; 16]) -> Vec<u8> {
+    use crate::pdf_obj::PdfArray;
+    let mut arr = PdfArray::with_capacity(2);
+    arr.push_byte_string(doc);
+    arr.push_byte_string(instance);
+    arr.to_bytes()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

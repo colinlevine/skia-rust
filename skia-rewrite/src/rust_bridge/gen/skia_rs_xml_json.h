@@ -20,18 +20,6 @@ typedef struct SkiaRsDomAttr SkiaRsDomAttr;
 #define SKIA_RS_FWD_SkiaRsDomNode_DEFINED
 typedef struct SkiaRsDomNode SkiaRsDomNode;
 #endif
-#ifndef SKIA_RS_FWD_SkiaRsJsonDom_DEFINED
-#define SKIA_RS_FWD_SkiaRsJsonDom_DEFINED
-typedef struct SkiaRsJsonDom SkiaRsJsonDom;
-#endif
-#ifndef SKIA_RS_FWD_SkiaRsJsonNodeInfo_DEFINED
-#define SKIA_RS_FWD_SkiaRsJsonNodeInfo_DEFINED
-typedef struct SkiaRsJsonNodeInfo SkiaRsJsonNodeInfo;
-#endif
-#ifndef SKIA_RS_FWD_SkiaRsJsonWriter_DEFINED
-#define SKIA_RS_FWD_SkiaRsJsonWriter_DEFINED
-typedef struct SkiaRsJsonWriter SkiaRsJsonWriter;
-#endif
 #ifndef SKIA_RS_FWD_SkiaRsXmlDom_DEFINED
 #define SKIA_RS_FWD_SkiaRsXmlDom_DEFINED
 typedef struct SkiaRsXmlDom SkiaRsXmlDom;
@@ -62,19 +50,6 @@ struct SkiaRsDomAttr {
 struct SkiaRsDomNode {
     const SkiaRsXmlDom* dom;
     uint32_t index;
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_SkiaRsJsonNodeInfo_DEFINED
-#define SKIA_RS_TYPE_SkiaRsJsonNodeInfo_DEFINED
-struct SkiaRsJsonNodeInfo {
-    uint8_t kind;
-    bool bool_val;
-    int32_t int_val;
-    float float_val;
-    const uint8_t* ptr;
-    uint32_t start;
-    uint32_t len;
 };
 #endif
 
@@ -136,26 +111,9 @@ void skia_rs_xml_writer_format_start_elem(const uint8_t* name, size_t name_len, 
 void skia_rs_xml_writer_format_attr(const uint8_t* name, size_t name_len, const uint8_t* val, size_t val_len, SkiaRsXmlJsonBytes* out);
 void skia_rs_xml_writer_format_text(const uint8_t* text, size_t text_len, size_t elem_depth, bool needs_close_open_tag, uint32_t flags, SkiaRsXmlJsonBytes* out);
 void skia_rs_xml_writer_format_end_elem(const uint8_t* name, size_t name_len, size_t remaining_depth, bool has_children_or_text, uint32_t flags, SkiaRsXmlJsonBytes* out);
-SkiaRsJsonDom* skia_rs_json_parse(const uint8_t* data, size_t len);
-void skia_rs_json_dom_destroy(SkiaRsJsonDom* dom);
-size_t skia_rs_json_dom_node_count(const SkiaRsJsonDom* dom);
-bool skia_rs_json_dom_get_node(const SkiaRsJsonDom* dom, size_t idx, SkiaRsJsonNodeInfo* out);
-const uint32_t* skia_rs_json_dom_array_items(const SkiaRsJsonDom* dom, uint32_t start, uint32_t len);
-bool skia_rs_json_dom_object_member(const SkiaRsJsonDom* dom, uint32_t start, uint32_t len, uint32_t offset_in_obj, const uint8_t**out_key_ptr, uint32_t* out_key_len, uint32_t* out_val_idx);
 bool skia_rs_json_pack_short_string(const uint8_t* src, size_t len, uint8_t* out8);
-SkiaRsJsonWriter* skia_rs_json_writer_new(void);
-void skia_rs_json_writer_destroy(SkiaRsJsonWriter* w);
-void skia_rs_json_writer_null(SkiaRsJsonWriter* w);
-void skia_rs_json_writer_bool(SkiaRsJsonWriter* w, bool b);
-void skia_rs_json_writer_number(SkiaRsJsonWriter* w, double v);
-void skia_rs_json_writer_string(SkiaRsJsonWriter* w, const uint8_t* s, size_t len);
-void skia_rs_json_writer_begin_array(SkiaRsJsonWriter* w);
-void skia_rs_json_writer_end_array(SkiaRsJsonWriter* w);
-void skia_rs_json_writer_begin_object(SkiaRsJsonWriter* w);
-void skia_rs_json_writer_end_object(SkiaRsJsonWriter* w);
-void skia_rs_json_writer_comma(SkiaRsJsonWriter* w);
-void skia_rs_json_writer_colon(SkiaRsJsonWriter* w);
-const uint8_t* skia_rs_json_writer_data(const SkiaRsJsonWriter* w, size_t* out_len);
+bool skia_rs_json_parse_into_arena(const uint8_t* data, size_t len, uint8_t* (*alloc_cb)(void*, size_t), void* alloc_ctx, uint8_t* out_root8);
+void skia_rs_json_serialize_value(const uint8_t* val8, SkiaRsXmlJsonBytes* out);
 
 #ifdef __cplusplus
 }  // extern "C"

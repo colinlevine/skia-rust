@@ -14,7 +14,7 @@ use skia_rs_runtime_effect::types::{
     ChildType, RuntimeChildDesc, RuntimeEffectAnalysisInput, RuntimeEffectFlagsResult,
     RuntimeEffectOptionsFfi, RuntimeEffectTarget, RuntimeIRect, RuntimeISize,
     RuntimeProgramSettingsFfi, RuntimeRectF, RuntimeStrView, RuntimeUniformMeta,
-    RuntimeVarUniformInput, SkSLType, SkSLTypeKind, StableKey, UniformType, OVERDRAW_NUM_COLORS,
+    RuntimeVarUniformInput, SkSLTypeKind, StableKey, UniformType, OVERDRAW_NUM_COLORS,
 };
 
 #[inline]
@@ -53,36 +53,11 @@ pub unsafe extern "C" fn skia_rs_runtime_compute_cache_key(
 }
 
 #[no_mangle]
-pub extern "C" fn skia_rs_runtime_uniform_element_size(uniform_type: i32) -> usize {
-    match UniformType::from_raw(uniform_type) {
-        Some(t) => effect::uniform_element_size(t),
-        None => 0,
-    }
-}
-
-#[no_mangle]
 pub extern "C" fn skia_rs_runtime_uniform_size_in_bytes(uniform_type: i32, count: i32) -> usize {
     match UniformType::from_raw(uniform_type) {
         Some(t) => effect::uniform_size_in_bytes(t, count),
         None => 0,
     }
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn skia_rs_runtime_uniform_type_from_sksl(
-    sksl_type: i8,
-    out_type: *mut i32,
-) -> bool {
-    let Some(st) = SkSLType::from_raw(sksl_type) else {
-        return false;
-    };
-    let Some(ut) = effect::uniform_type_from_sksl_type(st) else {
-        return false;
-    };
-    if !out_type.is_null() {
-        *out_type = ut as i32;
-    }
-    true
 }
 
 #[no_mangle]

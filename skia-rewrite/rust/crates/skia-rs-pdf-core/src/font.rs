@@ -121,7 +121,7 @@ pub fn compute_font_resource_range(
     }
 }
 
-/// Scaled values for `SkPDFFont::PopulateCommonFontDescriptor`.
+/// Scaled values for `SkPDFFont::PopulateCommonFontDescriptorMetrics`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CommonFontDescriptorMetrics {
     pub flags: u32,
@@ -328,6 +328,292 @@ pub fn harfbuzz_subset_flags(retain_zero_glyph: bool) -> u32 {
         flags |= HB_SUBSET_FLAG_NOTDEF_OUTLINE;
     }
     flags
+}
+
+/// Populates common `/FontDescriptor` entries onto `dict` matching
+/// `SkPDFFont::PopulateCommonFontDescriptorMetrics` byte-for-byte.
+pub fn populate_common_font_descriptor(
+    dict: &mut crate::pdf_obj::PdfDict,
+    postscript_name: &[u8],
+    d: &CommonFontDescriptorMetrics,
+) {
+    use crate::pdf_obj::PdfArray;
+    dict.insert_name_escaped("FontName", postscript_name);
+    dict.insert_int("Flags", d.flags as i32);
+    dict.insert_scalar("Ascent", d.ascent);
+    dict.insert_scalar("Descent", d.descent);
+    dict.insert_scalar("StemV", d.stem_v);
+    dict.insert_scalar("CapHeight", d.cap_height);
+    dict.insert_int("ItalicAngle", d.italic_angle as i32);
+    let mut bbox = PdfArray::with_capacity(4);
+    bbox.push_scalar(d.bbox_left);
+    bbox.push_scalar(d.bbox_bottom);
+    bbox.push_scalar(d.bbox_right);
+    bbox.push_scalar(d.bbox_top);
+    dict.insert_array("FontBBox", bbox);
+    if d.has_missing_width {
+        dict.insert_scalar("MissingWidth", d.missing_width);
+    }
+}
+
+/// Serializes a `/FontDescriptor` dictionary with optional embedded font file ref
+/// (`font_file_key`: `"FontFile"`, `"FontFile2"`, or `"FontFile3"`).
+pub fn serialize_font_descriptor_dict(
+    has_info: bool,
+    postscript_name: &[u8],
+    d: &CommonFontDescriptorMetrics,
+    font_file_key: Option<&'static str>,
+    font_file_ref: i32,
+) -> Vec<u8> {
+    use crate::pdf_obj::PdfDict;
+    let mut dict = PdfDict::with_type("FontDescriptor");
+    if has_info {
+        populate_common_font_descriptor(&mut dict, postscript_name, d);
+        if let Some(key) = font_file_key {
+            if font_file_ref >= 0 {
+                dict.insert_ref(key, font_file_ref);
+            }
+        }
+    }
+    dict.to_bytes()
+}
+
+/// Serializes the descendant CIDFont dictionary for Type0 fonts (TrueType / Type1CID),
+/// computing `/W` and `/DW` directly in safe Rust.
+pub fn serialize_type0_cid_font_dict(
+    font_type: u8,
+    descriptor_ref: i32,
+    postscript_name: &[u8],
+    gids: &[u16],
+    raw_advances: &[f32],
+    em_size: u16,
+) -> Vec<u8> {
+    use crate::cid_widths::{compute_cid_glyph_widths, CidWidthEntry};
+    use crate::pdf_obj::{PdfArray, PdfDict};
+
+    let mut cid = PdfDict::with_type("Font");
+    cid.insert_ref("FontDescriptor", descriptor_ref);
+    cid.insert_name_escaped("BaseFont", postscript_name);
+    match font_type {
+        FONT_TYPE_TYPE1_CID => cid.insert_name("Subtype", "CIDFontType0"),
+        FONT_TYPE_TRUETYPE => {
+            cid.insert_name("Subtype", "CIDFontType2");
+            cid.insert_name("CIDToGIDMap", "Identity");
+        }
+        _ => {}
+    }
+    let mut sys_info = PdfDict::with_capacity(3);
+    sys_info.insert_byte_string("Registry", b"Adobe");
+    sys_info.insert_byte_string("Ordering", b"Identity");
+    sys_info.insert_int("Supplement", 0);
+    cid.insert_dict("CIDSystemInfo", sys_info);
+
+    let widths_res = compute_cid_glyph_widths(gids, raw_advances, em_size);
+    if !widths_res.entries.is_empty() {
+        let mut w_arr = PdfArray::new();
+        for entry in widths_res.entries {
+            match entry {
+                CidWidthEntry::Run {
+                    first_gid,
+                    last_gid,
+                    advance,
+                } => {
+                    w_arr.push_int(first_gid as i32);
+                    w_arr.push_int(last_gid as i32);
+                    w_arr.push_scalar(advance);
+                }
+                CidWidthEntry::Range { first_gid, widths } => {
+                    w_arr.push_int(first_gid as i32);
+                    let mut sub = PdfArray::with_capacity(widths.len());
+                    for w in widths {
+                        sub.push_scalar(w);
+                    }
+                    w_arr.push_array(sub);
+                }
+            }
+        }
+        cid.insert_array("W", w_arr);
+    }
+    cid.insert_int("DW", widths_res.default_advance);
+    cid.to_bytes()
+}
+
+/// Serializes the top-level Type0 `/Font` dictionary.
+pub fn serialize_type0_font_dict(
+    postscript_name: &[u8],
+    cid_font_ref: i32,
+    to_unicode_ref: i32,
+) -> Vec<u8> {
+    use crate::pdf_obj::{PdfArray, PdfDict};
+    let mut font = PdfDict::with_type("Font");
+    font.insert_name("Subtype", "Type0");
+    font.insert_name_escaped("BaseFont", postscript_name);
+    font.insert_name("Encoding", "Identity-H");
+    let mut descendants = PdfArray::with_capacity(1);
+    descendants.push_ref(cid_font_ref);
+    font.insert_array("DescendantFonts", descendants);
+    font.insert_ref("ToUnicode", to_unicode_ref);
+    font.to_bytes()
+}
+
+/// Serializes a Type1 `/Font` dictionary matching `SkPDFEmitType1Font`.
+pub fn serialize_type1_font_dict(
+    descriptor_ref: i32,
+    postscript_name: Option<&[u8]>,
+    em_size: u16,
+    raw_advances: &[f32],
+    glyph_names: &[&[u8]],
+) -> Vec<u8> {
+    use crate::pdf_obj::{PdfArray, PdfDict};
+    let mut font = PdfDict::with_type("Font");
+    font.insert_ref("FontDescriptor", descriptor_ref);
+    font.insert_name("Subtype", "Type1");
+    if let Some(ps) = postscript_name {
+        font.insert_name_escaped("BaseFont", ps);
+    }
+    let glyph_count = raw_advances.len().saturating_sub(1);
+    font.insert_int("FirstChar", 0);
+    font.insert_int("LastChar", glyph_count as i32);
+
+    let mut widths = PdfArray::with_capacity(raw_advances.len());
+    for &adv in raw_advances {
+        widths.push_scalar(from_font_units(adv, em_size));
+    }
+    font.insert_array("Widths", widths);
+
+    let mut enc_diffs = PdfArray::with_capacity(glyph_names.len() + 1);
+    enc_diffs.push_int(0);
+    for &name in glyph_names {
+        if name.is_empty() {
+            enc_diffs.push_name_escaped(b"UNKNOWN");
+        } else {
+            enc_diffs.push_name_escaped(name);
+        }
+    }
+    let mut encoding = PdfDict::with_type("Encoding");
+    encoding.insert_array("Differences", enc_diffs);
+    font.insert_dict("Encoding", encoding);
+    font.to_bytes()
+}
+
+/// Serializes a Type3 `/FontDescriptor` dictionary matching `type3_descriptor`.
+#[allow(clippy::too_many_arguments)]
+pub fn serialize_type3_descriptor_dict(
+    family_name: &[u8],
+    font_style_width: i32,
+    font_style_weight: i32,
+    has_metrics: bool,
+    postscript_name: &[u8],
+    italic_angle: i16,
+    style_flags: u32,
+    cap_height: i16,
+    stem_v: i16,
+    x_height: f32,
+) -> Vec<u8> {
+    use crate::pdf_obj::PdfDict;
+    let mut descriptor = PdfDict::with_type("FontDescriptor");
+    let mut flags: i32 = PDF_SYMBOLIC_FLAG as i32;
+    if !family_name.is_empty() {
+        descriptor.insert_byte_string("FontFamily", family_name);
+    }
+    descriptor.insert_name("FontStretch", type3_stretch_name(font_style_width));
+    descriptor.insert_int("FontWeight", type3_font_weight(font_style_weight));
+    if has_metrics {
+        descriptor.insert_name_escaped("FontName", postscript_name);
+        descriptor.insert_int("ItalicAngle", italic_angle as i32);
+        flags |= style_flags as i32;
+        if cap_height != 0 {
+            descriptor.insert_int("CapHeight", cap_height as i32);
+        }
+        if stem_v != 0 {
+            descriptor.insert_int("StemV", stem_v as i32);
+        }
+        if x_height != 0.0 {
+            descriptor.insert_scalar("XHeight", x_height);
+        }
+    }
+    descriptor.insert_int("Flags", flags);
+    descriptor.to_bytes()
+}
+
+/// Serializes a Type3 `/Font` dictionary matching `emit_subset_type3`.
+#[allow(clippy::too_many_arguments)]
+pub fn serialize_type3_font_dict(
+    em_size: f32,
+    xobjects: &[(u16, i32)],
+    graphic_states: &[i32],
+    enc_diff_gids: &[Option<u16>],
+    widths: &[f32],
+    bbox: [i32; 4],
+    last_char: i32,
+    to_unicode_ref: i32,
+    descriptor_ref: i32,
+    char_procs: &[(u16, i32)],
+) -> Vec<u8> {
+    use crate::pdf_obj::{matrix_array, PdfArray, PdfDict, PdfVal};
+    let mut font = PdfDict::with_type("Font");
+    font.insert_name("Subtype", "Type3");
+    let inv_em = 1.0f32 / em_size;
+    let font_mat = [inv_em, 0.0, 0.0, 0.0, -inv_em, 0.0, 0.0, 0.0, 1.0];
+    font.insert_array("FontMatrix", matrix_array(&font_mat));
+
+    if !xobjects.is_empty() || !graphic_states.is_empty() {
+        let mut resources = PdfDict::new();
+        if !xobjects.is_empty() {
+            let mut xobj_dict = PdfDict::with_capacity(xobjects.len());
+            for &(gid, r) in xobjects {
+                let key = format!("Xg{:X}", gid);
+                xobj_dict.insert_escaped_key(key.as_bytes(), PdfVal::Ref(r));
+            }
+            resources.insert_dict("XObject", xobj_dict);
+        }
+        if !graphic_states.is_empty() {
+            let mut gs_dict = PdfDict::with_capacity(graphic_states.len());
+            for &r in graphic_states {
+                let key = format!("G{}", r);
+                gs_dict.insert_escaped_key(key.as_bytes(), PdfVal::Ref(r));
+            }
+            resources.insert_dict("ExtGState", gs_dict);
+        }
+        font.insert_dict("Resources", resources);
+    }
+
+    let mut enc_diffs = PdfArray::with_capacity(enc_diff_gids.len() + 1);
+    enc_diffs.push_int(0);
+    for &gid_opt in enc_diff_gids {
+        match gid_opt {
+            Some(gid) => enc_diffs.push_name_escaped(type3_char_name(gid).as_bytes()),
+            None => enc_diffs.push_name_escaped(b"g0"),
+        }
+    }
+    let mut encoding = PdfDict::with_type("Encoding");
+    encoding.insert_array("Differences", enc_diffs);
+
+    font.insert_int("FirstChar", 0);
+    font.insert_int("LastChar", last_char);
+    let mut bbox_arr = PdfArray::with_capacity(4);
+    bbox_arr.push_int(bbox[0]);
+    bbox_arr.push_int(bbox[3]);
+    bbox_arr.push_int(bbox[2]);
+    bbox_arr.push_int(bbox[1]);
+    font.insert_array("FontBBox", bbox_arr);
+    font.insert_name("CIDToGIDMap", "Identity");
+    font.insert_ref("ToUnicode", to_unicode_ref);
+    font.insert_ref("FontDescriptor", descriptor_ref);
+
+    let mut w_arr = PdfArray::with_capacity(widths.len());
+    for &w in widths {
+        w_arr.push_scalar(w);
+    }
+    font.insert_array("Widths", w_arr);
+    font.insert_dict("Encoding", encoding);
+
+    let mut cp_dict = PdfDict::with_capacity(char_procs.len());
+    for &(gid, r) in char_procs {
+        cp_dict.insert_escaped_key(type3_char_name(gid).as_bytes(), PdfVal::Ref(r));
+    }
+    font.insert_dict("CharProcs", cp_dict);
+    font.to_bytes()
 }
 
 #[cfg(test)]

@@ -5,16 +5,14 @@
  * found in the LICENSE file.
  */
 
-// Thin C++ bridge for P5.10 (`modules/skparagraph/utils/TestFontCollection.cpp`)
-// delegating font path formatting to safe Rust (`skia-rs-paragraph-core`).
+// Thin C++ bridge for `modules/skparagraph/utils/TestFontCollection.cpp`.
 
 #include "modules/skparagraph/utils/TestFontCollection.h"
 
 #include "include/core/SkStream.h"
 #include "modules/skparagraph/src/ParagraphImpl.h"
 #include "src/core/SkOSFile.h"
-#include "src/core/SkUTF.h"
-#include "tools/Resources.h"
+#include "src/rust_bridge/gen/skia_rs_paragraph_core.h"
 
 #if defined(SK_TYPEFACE_FACTORY_FREETYPE)
 #include "src/ports/SkTypeface_FreeType.h"
@@ -24,31 +22,11 @@
 #include "src/ports/SkTypeface_win_dw.h"
 #endif
 
-#include <cstddef>
-#include <cstdint>
 #include <memory>
 #include <string>
 #include <utility>
 
-extern "C" {
-
-struct SkiaRsParaBytes {
-    uint8_t* ptr;
-    size_t len;
-    size_t cap;
-};
-
-void skia_rs_para_core_join_font_path(const uint8_t* dir_ptr,
-                                      size_t dir_len,
-                                      const uint8_t* path_ptr,
-                                      size_t path_len,
-                                      SkiaRsParaBytes* out);
-void skia_rs_para_core_free_bytes(SkiaRsParaBytes buf);
-
-}  // extern "C"
-
-namespace skia {
-namespace textlayout {
+namespace skia::textlayout {
 
 TestFontCollection::TestFontCollection(const std::string& resourceDir,
                                        bool testOnly,
@@ -57,9 +35,7 @@ TestFontCollection::TestFontCollection(const std::string& resourceDir,
     if (fDirs == resourceDir) {
         return;
     }
-
     fFontProvider = sk_make_sp<TypefaceFontProvider>();
-
     if (loadFonts) {
         SkOSFile::Iter iter(fResourceDir.c_str());
         SkString path;
@@ -67,7 +43,6 @@ TestFontCollection::TestFontCollection(const std::string& resourceDir,
             addFontFromFile(path.c_str());
         }
     }
-
     fFontsFound = fFontProvider->countFamilies();
     if (testOnly) {
         this->setTestFontManager(fFontProvider);
@@ -94,8 +69,7 @@ bool TestFontCollection::addFontFromFile(const std::string& path, const std::str
         return false;
     }
 #if defined(SK_TYPEFACE_FACTORY_FREETYPE)
-    sk_sp<SkTypeface> face =
-            SkTypeface_FreeType::MakeFromStream(std::move(file), SkFontArguments());
+    sk_sp<SkTypeface> face = SkTypeface_FreeType::MakeFromStream(std::move(file), SkFontArguments());
 #elif defined(SK_TYPEFACE_FACTORY_CORETEXT)
     sk_sp<SkTypeface> face = SkTypeface_Mac::MakeFromStream(std::move(file), SkFontArguments());
 #elif defined(SK_TYPEFACE_FACTORY_DIRECTWRITE)
@@ -108,9 +82,7 @@ bool TestFontCollection::addFontFromFile(const std::string& path, const std::str
     } else {
         fFontProvider->registerTypeface(std::move(face), SkString(familyName.c_str()));
     }
-
     return true;
 }
 
-}  // namespace textlayout
-}  // namespace skia
+}  // namespace skia::textlayout

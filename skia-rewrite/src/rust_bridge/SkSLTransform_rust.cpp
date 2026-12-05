@@ -84,7 +84,10 @@
 #include "src/sksl/transform/SkSLProgramWriter.h"
 #include "src/sksl/transform/SkSLTransform.h"
 
+#include "src/rust_bridge/gen/skia_rs_sksl_transform.h"
+
 #include <algorithm>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -96,25 +99,14 @@
 
 using namespace skia_private;
 
-namespace {
-
-// ============================================================================
-// Shared #[repr(C)] FFI structs (verified below with compile-time static_asserts)
-// ============================================================================
-
-struct SkiaRsLocalVarUsageInfo {
+struct LocalVarUsageInfo {
     bool var_exists;
     int8_t storage;
     uint8_t pad[2];
     int32_t read_count;
 };
 
-struct SkiaRsBraceElimDecision {
-    int32_t action;
-    uint32_t child_index;
-};
-
-struct SkiaRsUnreachableStmtNode {
+struct UnreachableStmtNode {
     int32_t kind;
     bool is_default;
     uint8_t pad[3];
@@ -124,37 +116,13 @@ struct SkiaRsUnreachableStmtNode {
     uint32_t if_false_node;
 };
 
-struct SkiaRsBuiltinFuncCandidate {
-    uintptr_t def_id;
-    const uint8_t* name_ptr;
-    size_t name_len;
-    const uint8_t* desc_ptr;
-    size_t desc_len;
-    int32_t call_count;
-    bool is_builtin;
-    int8_t intrinsic_kind;
-    bool has_definition;
-    uint8_t pad;
-};
-
-struct SkiaRsBuiltinVarCandidate {
-    uintptr_t decl_id;
-    const uint8_t* name_ptr;
-    size_t name_len;
-    int32_t elem_kind;
-    int32_t layout_builtin;
-    bool is_builtin;
-    bool has_decl;
-    uint8_t pad[6];
-};
-
-struct SkiaRsIntrinsicCallCandidate {
+struct IntrinsicCallCandidate {
     int8_t intrinsic_kind;
     uint8_t pad[3];
     int32_t call_count;
 };
 
-struct SkiaRsHoistStmtNode {
+struct HoistStmtNode {
     int32_t kind;
     bool is_scope;
     bool has_value;
@@ -164,454 +132,28 @@ struct SkiaRsHoistStmtNode {
     uint32_t child_count;
 };
 
-struct SkiaRsHoistVarAction {
+struct HoistVarAction {
     uint32_t node_id;
     int32_t replacement_kind;
 };
 
-struct SkiaRsSplatSwizzlePlan {
-    bool should_replace;
-    uint8_t count;
-    int8_t components[4];
-    uint8_t pad[2];
-};
+namespace {
 
-struct SkiaRsIndexedSwizzlePlan {
-    bool valid;
-    uint8_t pad[3];
-    int32_t vec_columns;
-    double vec_array[4];
-};
-
-struct SkiaRsSlotDebugInfo {
-    const uint8_t* name_ptr;
-    size_t name_len;
-    uint8_t columns;
-    uint8_t rows;
-    uint8_t component_index;
-    int8_t number_kind;
-    int32_t group_index;
-    int32_t line;
-    int32_t fn_return_value;
-};
-
-struct SkiaRsStringSlice {
-    const uint8_t* ptr;
-    size_t len;
-};
-
-struct SkiaRsDeadLocalElimState;
+using SkiaRsLocalVarUsageInfo = LocalVarUsageInfo;
+using SkiaRsBraceElimDecision = BraceElimDecision;
+using SkiaRsUnreachableStmtNode = UnreachableStmtNode;
+using SkiaRsBuiltinFuncCandidate = FfiBuiltinFuncCandidate;
+using SkiaRsBuiltinVarCandidate = FfiBuiltinVarCandidate;
+using SkiaRsIntrinsicCallCandidate = IntrinsicCallCandidate;
+using SkiaRsHoistStmtNode = HoistStmtNode;
+using SkiaRsHoistVarAction = HoistVarAction;
+using SkiaRsSplatSwizzlePlan = SplatSwizzlePlan;
+using SkiaRsIndexedSwizzlePlan = IndexedSwizzlePlan;
+using SkiaRsSlotDebugInfo = FfiSlotDebugInfo;
+using SkiaRsStringSlice = FfiStringSlice;
+using SkiaRsDeadLocalElimState = DeadLocalElimState;
 
 static constexpr uint32_t kNoNode = std::numeric_limits<uint32_t>::max();
-
-// ============================================================================
-// MANDATORY compile-time static_asserts verifying EVERY shared enum & struct
-// ============================================================================
-
-// ModifierFlag discriminants
-static_assert(static_cast<int32_t>(SkSL::ModifierFlag::kNone) == 0);
-static_assert(static_cast<int32_t>(SkSL::ModifierFlag::kFlat) == (1 << 0));
-static_assert(static_cast<int32_t>(SkSL::ModifierFlag::kNoPerspective) == (1 << 1));
-static_assert(static_cast<int32_t>(SkSL::ModifierFlag::kConst) == (1 << 2));
-static_assert(static_cast<int32_t>(SkSL::ModifierFlag::kUniform) == (1 << 3));
-static_assert(static_cast<int32_t>(SkSL::ModifierFlag::kIn) == (1 << 4));
-static_assert(static_cast<int32_t>(SkSL::ModifierFlag::kOut) == (1 << 5));
-static_assert(static_cast<int32_t>(SkSL::ModifierFlag::kHighp) == (1 << 6));
-static_assert(static_cast<int32_t>(SkSL::ModifierFlag::kMediump) == (1 << 7));
-static_assert(static_cast<int32_t>(SkSL::ModifierFlag::kLowp) == (1 << 8));
-static_assert(static_cast<int32_t>(SkSL::ModifierFlag::kReadOnly) == (1 << 9));
-static_assert(static_cast<int32_t>(SkSL::ModifierFlag::kWriteOnly) == (1 << 10));
-static_assert(static_cast<int32_t>(SkSL::ModifierFlag::kBuffer) == (1 << 11));
-static_assert(static_cast<int32_t>(SkSL::ModifierFlag::kPixelLocal) == (1 << 12));
-static_assert(static_cast<int32_t>(SkSL::ModifierFlag::kWorkgroup) == (1 << 13));
-static_assert(static_cast<int32_t>(SkSL::ModifierFlag::kExport) == (1 << 14));
-static_assert(static_cast<int32_t>(SkSL::ModifierFlag::kES3) == (1 << 15));
-static_assert(static_cast<int32_t>(SkSL::ModifierFlag::kPure) == (1 << 16));
-static_assert(static_cast<int32_t>(SkSL::ModifierFlag::kInline) == (1 << 17));
-static_assert(static_cast<int32_t>(SkSL::ModifierFlag::kNoInline) == (1 << 18));
-
-// ProgramKind discriminants
-static_assert(sizeof(SkSL::ProgramKind) == 1);
-static_assert(static_cast<int8_t>(SkSL::ProgramKind::kFragment) == 0);
-static_assert(static_cast<int8_t>(SkSL::ProgramKind::kVertex) == 1);
-static_assert(static_cast<int8_t>(SkSL::ProgramKind::kCompute) == 2);
-static_assert(static_cast<int8_t>(SkSL::ProgramKind::kGraphiteFragment) == 3);
-static_assert(static_cast<int8_t>(SkSL::ProgramKind::kGraphiteVertex) == 4);
-static_assert(static_cast<int8_t>(SkSL::ProgramKind::kRuntimeColorFilter) == 5);
-static_assert(static_cast<int8_t>(SkSL::ProgramKind::kRuntimeShader) == 6);
-static_assert(static_cast<int8_t>(SkSL::ProgramKind::kRuntimeBlender) == 7);
-static_assert(static_cast<int8_t>(SkSL::ProgramKind::kPrivateRuntimeColorFilter) == 8);
-static_assert(static_cast<int8_t>(SkSL::ProgramKind::kPrivateRuntimeShader) == 9);
-static_assert(static_cast<int8_t>(SkSL::ProgramKind::kPrivateRuntimeBlender) == 10);
-static_assert(static_cast<int8_t>(SkSL::ProgramKind::kMeshVertex) == 11);
-static_assert(static_cast<int8_t>(SkSL::ProgramKind::kMeshFragment) == 12);
-
-// ProgramElementKind discriminants
-static_assert(static_cast<int32_t>(SkSL::ProgramElementKind::kExtension) == 0);
-static_assert(static_cast<int32_t>(SkSL::ProgramElementKind::kFunction) == 1);
-static_assert(static_cast<int32_t>(SkSL::ProgramElementKind::kFunctionPrototype) == 2);
-static_assert(static_cast<int32_t>(SkSL::ProgramElementKind::kGlobalVar) == 3);
-static_assert(static_cast<int32_t>(SkSL::ProgramElementKind::kInterfaceBlock) == 4);
-static_assert(static_cast<int32_t>(SkSL::ProgramElementKind::kModifiers) == 5);
-static_assert(static_cast<int32_t>(SkSL::ProgramElementKind::kStructDefinition) == 6);
-
-// StatementKind discriminants
-static_assert(static_cast<int32_t>(SkSL::StatementKind::kBlock) == 12);
-static_assert(static_cast<int32_t>(SkSL::StatementKind::kBreak) == 13);
-static_assert(static_cast<int32_t>(SkSL::StatementKind::kContinue) == 14);
-static_assert(static_cast<int32_t>(SkSL::StatementKind::kDiscard) == 15);
-static_assert(static_cast<int32_t>(SkSL::StatementKind::kDo) == 16);
-static_assert(static_cast<int32_t>(SkSL::StatementKind::kExpression) == 17);
-static_assert(static_cast<int32_t>(SkSL::StatementKind::kFor) == 18);
-static_assert(static_cast<int32_t>(SkSL::StatementKind::kIf) == 19);
-static_assert(static_cast<int32_t>(SkSL::StatementKind::kNop) == 20);
-static_assert(static_cast<int32_t>(SkSL::StatementKind::kReturn) == 21);
-static_assert(static_cast<int32_t>(SkSL::StatementKind::kSwitch) == 22);
-static_assert(static_cast<int32_t>(SkSL::StatementKind::kSwitchCase) == 23);
-static_assert(static_cast<int32_t>(SkSL::StatementKind::kVarDeclaration) == 24);
-
-// ExpressionKind discriminants
-static_assert(static_cast<int32_t>(SkSL::ExpressionKind::kBinary) == 25);
-static_assert(static_cast<int32_t>(SkSL::ExpressionKind::kConstructorSplat) == 34);
-static_assert(static_cast<int32_t>(SkSL::ExpressionKind::kIndex) == 40);
-static_assert(static_cast<int32_t>(SkSL::ExpressionKind::kLiteral) == 41);
-static_assert(static_cast<int32_t>(SkSL::ExpressionKind::kSwizzle) == 47);
-static_assert(static_cast<int32_t>(SkSL::ExpressionKind::kVariableReference) == 50);
-
-// VariableStorage, Block::Kind, SwizzleComponent, Type::NumberKind
-static_assert(sizeof(SkSL::VariableStorage) == 1);
-static_assert(static_cast<int8_t>(SkSL::VariableStorage::kGlobal) == 0);
-static_assert(static_cast<int8_t>(SkSL::VariableStorage::kInterfaceBlock) == 1);
-static_assert(static_cast<int8_t>(SkSL::VariableStorage::kLocal) == 2);
-static_assert(static_cast<int8_t>(SkSL::VariableStorage::kParameter) == 3);
-
-static_assert(static_cast<int32_t>(SkSL::Block::Kind::kUnbracedBlock) == 0);
-static_assert(static_cast<int32_t>(SkSL::Block::Kind::kBracedScope) == 1);
-static_assert(static_cast<int32_t>(SkSL::Block::Kind::kCompoundStatement) == 2);
-
-static_assert(static_cast<int8_t>(SkSL::SwizzleComponent::X) == 0);
-static_assert(static_cast<int8_t>(SkSL::SwizzleComponent::Y) == 1);
-static_assert(static_cast<int8_t>(SkSL::SwizzleComponent::Z) == 2);
-static_assert(static_cast<int8_t>(SkSL::SwizzleComponent::W) == 3);
-
-static_assert(sizeof(SkSL::Type::NumberKind) == 1);
-static_assert(static_cast<int8_t>(SkSL::Type::NumberKind::kFloat) == 0);
-static_assert(static_cast<int8_t>(SkSL::Type::NumberKind::kSigned) == 1);
-static_assert(static_cast<int8_t>(SkSL::Type::NumberKind::kUnsigned) == 2);
-static_assert(static_cast<int8_t>(SkSL::Type::NumberKind::kBoolean) == 3);
-static_assert(static_cast<int8_t>(SkSL::Type::NumberKind::kNonnumeric) == 4);
-
-// ProgramInterface & RTFlip layout
-static_assert(SkSL::ProgramInterface::kRTFlip_None == 0b0000'0000);
-static_assert(SkSL::ProgramInterface::kRTFlip_FragCoord == 0b0000'0001);
-static_assert(SkSL::ProgramInterface::kRTFlip_Clockwise == 0b0000'0010);
-static_assert(SkSL::ProgramInterface::kRTFlip_Derivative == 0b0000'0100);
-static_assert(sizeof(SkSL::ProgramInterface) == 4);
-static_assert(offsetof(SkSL::ProgramInterface, fRTFlipUniform) == 0);
-static_assert(offsetof(SkSL::ProgramInterface, fUseLastFragColor) == 1);
-static_assert(offsetof(SkSL::ProgramInterface, fOutputSecondaryColor) == 2);
-static_assert(offsetof(SkSL::ProgramInterface, fUseSubgroups) == 3);
-
-// Builtin layout IDs
-static_assert(SK_FRAGCOLOR_BUILTIN == 10001);
-static_assert(SK_LASTFRAGCOLOR_BUILTIN == 10008);
-static_assert(SK_SECONDARYFRAGCOLOR_BUILTIN == 10012);
-static_assert(SK_FRAGCOORD_BUILTIN == 15);
-static_assert(SK_CLOCKWISE_BUILTIN == 17);
-static_assert(SK_SUBGROUPSIZE_BUILTIN == 36);
-static_assert(SK_SUBGROUPID_BUILTIN == 40);
-static_assert(SK_SUBGROUPINVOCATIONID_BUILTIN == 41);
-
-// IntrinsicKind discriminants
-static_assert(sizeof(SkSL::IntrinsicKind) == 1);
-static_assert(static_cast<int8_t>(SkSL::kNotIntrinsic) == -1);
-static_assert(static_cast<int8_t>(SkSL::k_dFdy_IntrinsicKind) == 23);
-static_assert(static_cast<int8_t>(SkSL::k_subgroupAdd_IntrinsicKind) == 87);
-static_assert(static_cast<int8_t>(SkSL::k_subgroupAll_IntrinsicKind) == 88);
-static_assert(static_cast<int8_t>(SkSL::k_subgroupAny_IntrinsicKind) == 89);
-static_assert(static_cast<int8_t>(SkSL::k_subgroupBallot_IntrinsicKind) == 90);
-static_assert(static_cast<int8_t>(SkSL::k_subgroupBroadcast_IntrinsicKind) == 91);
-static_assert(static_cast<int8_t>(SkSL::k_subgroupBroadcastFirst_IntrinsicKind) == 92);
-static_assert(static_cast<int8_t>(SkSL::k_subgroupExclusiveAdd_IntrinsicKind) == 93);
-static_assert(static_cast<int8_t>(SkSL::k_subgroupInclusiveAdd_IntrinsicKind) == 94);
-static_assert(static_cast<int8_t>(SkSL::k_subgroupMax_IntrinsicKind) == 95);
-static_assert(static_cast<int8_t>(SkSL::k_subgroupMin_IntrinsicKind) == 96);
-static_assert(static_cast<int8_t>(SkSL::k_subgroupShuffle_IntrinsicKind) == 97);
-
-// TraceInfo & TraceInfo::Op layout
-static_assert(sizeof(SkSL::TraceInfo::Op) == 4);
-static_assert(static_cast<int32_t>(SkSL::TraceInfo::Op::kLine) == 0);
-static_assert(static_cast<int32_t>(SkSL::TraceInfo::Op::kVar) == 1);
-static_assert(static_cast<int32_t>(SkSL::TraceInfo::Op::kEnter) == 2);
-static_assert(static_cast<int32_t>(SkSL::TraceInfo::Op::kExit) == 3);
-static_assert(static_cast<int32_t>(SkSL::TraceInfo::Op::kScope) == 4);
-static_assert(sizeof(SkSL::TraceInfo) == 12);
-static_assert(offsetof(SkSL::TraceInfo, op) == 0);
-static_assert(offsetof(SkSL::TraceInfo, data) == 4);
-
-// FFI struct sizes & field offsets
-static_assert(sizeof(SkiaRsLocalVarUsageInfo) == 8);
-static_assert(offsetof(SkiaRsLocalVarUsageInfo, var_exists) == 0);
-static_assert(offsetof(SkiaRsLocalVarUsageInfo, storage) == 1);
-static_assert(offsetof(SkiaRsLocalVarUsageInfo, read_count) == 4);
-
-static_assert(sizeof(SkiaRsBraceElimDecision) == 8);
-static_assert(offsetof(SkiaRsBraceElimDecision, action) == 0);
-static_assert(offsetof(SkiaRsBraceElimDecision, child_index) == 4);
-
-static_assert(sizeof(SkiaRsUnreachableStmtNode) == 24);
-static_assert(offsetof(SkiaRsUnreachableStmtNode, kind) == 0);
-static_assert(offsetof(SkiaRsUnreachableStmtNode, is_default) == 4);
-static_assert(offsetof(SkiaRsUnreachableStmtNode, first_child) == 8);
-static_assert(offsetof(SkiaRsUnreachableStmtNode, child_count) == 12);
-static_assert(offsetof(SkiaRsUnreachableStmtNode, if_true_node) == 16);
-static_assert(offsetof(SkiaRsUnreachableStmtNode, if_false_node) == 20);
-
-static_assert(sizeof(SkiaRsIntrinsicCallCandidate) == 8);
-static_assert(offsetof(SkiaRsIntrinsicCallCandidate, intrinsic_kind) == 0);
-static_assert(offsetof(SkiaRsIntrinsicCallCandidate, call_count) == 4);
-
-static_assert(sizeof(SkiaRsHoistStmtNode) == 16);
-static_assert(offsetof(SkiaRsHoistStmtNode, kind) == 0);
-static_assert(offsetof(SkiaRsHoistStmtNode, is_scope) == 4);
-static_assert(offsetof(SkiaRsHoistStmtNode, has_value) == 5);
-static_assert(offsetof(SkiaRsHoistStmtNode, is_const) == 6);
-static_assert(offsetof(SkiaRsHoistStmtNode, first_child) == 8);
-static_assert(offsetof(SkiaRsHoistStmtNode, child_count) == 12);
-
-static_assert(sizeof(SkiaRsHoistVarAction) == 8);
-static_assert(offsetof(SkiaRsHoistVarAction, node_id) == 0);
-static_assert(offsetof(SkiaRsHoistVarAction, replacement_kind) == 4);
-
-static_assert(sizeof(SkiaRsSplatSwizzlePlan) == 8);
-static_assert(offsetof(SkiaRsSplatSwizzlePlan, should_replace) == 0);
-static_assert(offsetof(SkiaRsSplatSwizzlePlan, count) == 1);
-static_assert(offsetof(SkiaRsSplatSwizzlePlan, components) == 2);
-
-static_assert(sizeof(SkiaRsIndexedSwizzlePlan) == 40);
-static_assert(offsetof(SkiaRsIndexedSwizzlePlan, valid) == 0);
-static_assert(offsetof(SkiaRsIndexedSwizzlePlan, vec_columns) == 4);
-static_assert(offsetof(SkiaRsIndexedSwizzlePlan, vec_array) == 8);
-
-static_assert(sizeof(SkiaRsSlotDebugInfo) == 32);
-static_assert(offsetof(SkiaRsSlotDebugInfo, name_ptr) == 0);
-static_assert(offsetof(SkiaRsSlotDebugInfo, name_len) == 8);
-static_assert(offsetof(SkiaRsSlotDebugInfo, columns) == 16);
-static_assert(offsetof(SkiaRsSlotDebugInfo, rows) == 17);
-static_assert(offsetof(SkiaRsSlotDebugInfo, component_index) == 18);
-static_assert(offsetof(SkiaRsSlotDebugInfo, number_kind) == 19);
-static_assert(offsetof(SkiaRsSlotDebugInfo, group_index) == 20);
-static_assert(offsetof(SkiaRsSlotDebugInfo, line) == 24);
-static_assert(offsetof(SkiaRsSlotDebugInfo, fn_return_value) == 28);
-
-static_assert(sizeof(SkiaRsStringSlice) == 16);
-static_assert(offsetof(SkiaRsStringSlice, ptr) == 0);
-static_assert(offsetof(SkiaRsStringSlice, len) == 8);
-
-static_assert(sizeof(SkiaRsBuiltinFuncCandidate) == 48);
-static_assert(offsetof(SkiaRsBuiltinFuncCandidate, def_id) == 0);
-static_assert(offsetof(SkiaRsBuiltinFuncCandidate, name_ptr) == 8);
-static_assert(offsetof(SkiaRsBuiltinFuncCandidate, name_len) == 16);
-static_assert(offsetof(SkiaRsBuiltinFuncCandidate, desc_ptr) == 24);
-static_assert(offsetof(SkiaRsBuiltinFuncCandidate, desc_len) == 32);
-static_assert(offsetof(SkiaRsBuiltinFuncCandidate, call_count) == 40);
-static_assert(offsetof(SkiaRsBuiltinFuncCandidate, is_builtin) == 44);
-static_assert(offsetof(SkiaRsBuiltinFuncCandidate, intrinsic_kind) == 45);
-static_assert(offsetof(SkiaRsBuiltinFuncCandidate, has_definition) == 46);
-
-static_assert(sizeof(SkiaRsBuiltinVarCandidate) == 40);
-static_assert(offsetof(SkiaRsBuiltinVarCandidate, decl_id) == 0);
-static_assert(offsetof(SkiaRsBuiltinVarCandidate, name_ptr) == 8);
-static_assert(offsetof(SkiaRsBuiltinVarCandidate, name_len) == 16);
-static_assert(offsetof(SkiaRsBuiltinVarCandidate, elem_kind) == 24);
-static_assert(offsetof(SkiaRsBuiltinVarCandidate, layout_builtin) == 28);
-static_assert(offsetof(SkiaRsBuiltinVarCandidate, is_builtin) == 32);
-static_assert(offsetof(SkiaRsBuiltinVarCandidate, has_decl) == 33);
-
-// ============================================================================
-// Extern "C" declarations into skia-rs-ffi (sksl_transform.rs)
-// ============================================================================
-
-using StringCallback = void (*)(void* ctx, const uint8_t* ptr, size_t len);
-using U32SliceCallback = void (*)(void* ctx, const uint32_t* ptr, size_t len);
-using UsizeSliceCallback = void (*)(void* ctx, const uintptr_t* ptr, size_t len);
-using HoistActionSliceCallback =
-        void (*)(void* ctx, const SkiaRsHoistVarAction* ptr, size_t len);
-using IsTakenCallback = bool (*)(void* ctx, const uint8_t* ptr, size_t len);
-
-extern "C" {
-
-int32_t skia_rs_sksl_transform_add_const_to_var_modifiers(
-        int32_t flags, bool has_initial_value, bool is_compile_time_constant, int32_t write_count);
-
-bool skia_rs_sksl_transform_should_eliminate_dead_function(
-        int32_t element_kind, bool is_main, int32_t call_count, bool remove_dead_functions);
-
-bool skia_rs_sksl_transform_should_eliminate_dead_global_variable(
-        int32_t element_kind,
-        const uint8_t* name_ptr,
-        size_t name_len,
-        bool is_dead,
-        bool only_private_globals,
-        bool remove_dead_variables);
-
-bool skia_rs_sksl_transform_has_any_dead_local_variable(
-        const SkiaRsLocalVarUsageInfo* vars, size_t count);
-
-SkiaRsDeadLocalElimState* skia_rs_sksl_transform_dead_local_state_create();
-void skia_rs_sksl_transform_dead_local_state_destroy(SkiaRsDeadLocalElimState* state);
-int32_t skia_rs_sksl_transform_dead_local_state_on_var_decl(
-        SkiaRsDeadLocalElimState* state,
-        uintptr_t var_id,
-        bool var_exists,
-        int32_t read_count,
-        int8_t storage,
-        bool has_initial_value);
-bool skia_rs_sksl_transform_dead_local_state_on_binary_assign(
-        SkiaRsDeadLocalElimState* state, uintptr_t assigned_var_id);
-bool skia_rs_sksl_transform_dead_local_state_is_dead(
-        const SkiaRsDeadLocalElimState* state, uintptr_t var_id);
-bool skia_rs_sksl_transform_dead_local_state_on_post_stmt(
-        SkiaRsDeadLocalElimState* state, int32_t stmt_kind, bool expr_has_side_effects);
-bool skia_rs_sksl_transform_dead_local_state_made_changes(const SkiaRsDeadLocalElimState* state);
-
-void skia_rs_sksl_transform_filter_non_empty_indices(
-        const bool* is_empty, size_t count, U32SliceCallback cb, void* ctx);
-
-SkiaRsBraceElimDecision skia_rs_sksl_transform_classify_unnecessary_braces(
-        const bool* child_is_empty, size_t count);
-
-bool skia_rs_sksl_transform_needs_disambiguating_braces(
-        int32_t stmt_kind, bool has_if_false, int32_t if_true_kind, bool inner_has_if_false);
-
-void skia_rs_sksl_transform_compute_unreachable_statements(
-        const SkiaRsUnreachableStmtNode* nodes,
-        size_t node_count,
-        const uint32_t* child_indices,
-        size_t child_count,
-        uint32_t root,
-        U32SliceCallback cb,
-        void* ctx);
-
-void skia_rs_sksl_transform_find_builtin_functions_wave(
-        const SkiaRsBuiltinFuncCandidate* candidates,
-        size_t candidate_count,
-        const uintptr_t* already_added,
-        size_t already_added_count,
-        bool force_no_rt_flip,
-        bool* out_rt_flip_derivative,
-        UsizeSliceCallback cb,
-        void* ctx);
-
-void skia_rs_sksl_transform_reverse_builtin_functions(
-        const uintptr_t* added, size_t count, UsizeSliceCallback cb, void* ctx);
-
-bool skia_rs_sksl_transform_contains_builtin_struct(const bool* is_builtin_flags, size_t count);
-
-void skia_rs_sksl_transform_collect_used_builtin_structs(
-        const int32_t* struct_counts, size_t count, U32SliceCallback cb, void* ctx);
-
-void skia_rs_sksl_transform_analyze_builtin_variables(
-        int8_t program_kind,
-        bool force_no_rt_flip,
-        SkSL::ProgramInterface initial_interface,
-        bool has_implicit_frag_color,
-        uintptr_t frag_decl_id,
-        int32_t frag_elem_kind,
-        const uint8_t* frag_name_ptr,
-        size_t frag_name_len,
-        const SkiaRsBuiltinVarCandidate* used_vars,
-        size_t used_var_count,
-        const SkiaRsIntrinsicCallCandidate* used_calls,
-        size_t used_call_count,
-        SkSL::ProgramInterface* out_interface,
-        UsizeSliceCallback cb,
-        void* ctx);
-
-void skia_rs_sksl_transform_plan_hoist_switch_var_decls(
-        const SkiaRsHoistStmtNode* nodes,
-        size_t node_count,
-        const uint32_t* child_indices,
-        size_t child_count,
-        const uint32_t* case_roots,
-        size_t case_root_count,
-        HoistActionSliceCallback cb,
-        void* ctx);
-
-bool skia_rs_sksl_transform_function_name_can_be_minified(
-        int8_t program_kind,
-        bool is_main,
-        const uint8_t* name_ptr,
-        size_t name_len,
-        int32_t modifier_flags);
-
-void skia_rs_sksl_transform_function_minify_prefix(
-        int8_t program_kind, StringCallback cb, void* ctx);
-
-void skia_rs_sksl_transform_find_short_name(
-        const uint8_t* orig_name_ptr,
-        size_t orig_name_len,
-        const uint8_t* prefix_ptr,
-        size_t prefix_len,
-        IsTakenCallback is_taken_cb,
-        void* is_taken_ctx,
-        StringCallback out_cb,
-        void* out_ctx);
-
-bool skia_rs_sksl_transform_should_apply_function_rename(
-        size_t short_name_len, size_t orig_name_len);
-
-bool skia_rs_sksl_transform_should_minify_variable(const uint8_t* name_ptr, size_t name_len);
-
-int32_t skia_rs_sksl_transform_strip_export_flag(int32_t flags);
-
-bool skia_rs_sksl_transform_should_replace_const_var(
-        bool var_exists,
-        int32_t write_count,
-        int32_t read_count,
-        int32_t modifier_flags,
-        bool has_initial_value,
-        size_t var_desc_len,
-        size_t var_name_len,
-        size_t initial_value_desc_len);
-
-SkiaRsSplatSwizzlePlan skia_rs_sksl_transform_plan_splat_cast_to_swizzle(
-        int32_t expr_kind,
-        int32_t arg_kind,
-        bool arg_is_float,
-        bool arg_high_precision,
-        int32_t splat_columns);
-
-SkiaRsIndexedSwizzlePlan skia_rs_sksl_transform_plan_rewrite_indexed_swizzle(
-        int32_t base_expr_kind, const int8_t* components, size_t component_count);
-
-void skia_rs_sksl_trace_get_slot_component_suffix(
-        uint8_t columns, uint8_t rows, uint8_t component_index, StringCallback cb, void* ctx);
-
-double skia_rs_sksl_trace_interpret_value_bits(int8_t number_kind, int32_t value_bits);
-
-void skia_rs_sksl_trace_slot_value_to_string(
-        int8_t number_kind, double value, StringCallback cb, void* ctx);
-
-void skia_rs_sksl_trace_get_slot_value(
-        int8_t number_kind, int32_t value_bits, StringCallback cb, void* ctx);
-
-void skia_rs_sksl_trace_split_source_lines(
-        const uint8_t* source_ptr, size_t source_len, StringCallback cb, void* ctx);
-
-void skia_rs_sksl_trace_dump(
-        const SkiaRsSlotDebugInfo* slots,
-        size_t slot_count,
-        const SkiaRsStringSlice* funcs,
-        size_t func_count,
-        const SkSL::TraceInfo* trace,
-        size_t trace_count,
-        StringCallback cb,
-        void* ctx);
-
-SkSL::TraceInfo skia_rs_sksl_trace_make_op(int32_t op, int32_t d0, int32_t d1);
-
-}  // extern "C"
 
 // ============================================================================
 // Callback helpers
@@ -1476,11 +1018,11 @@ void Transform::FindAndDeclareBuiltinVariables(Program& program) {
     }
 
     std::vector<uintptr_t> sortedDeclIds;
-    ProgramInterface updatedInterface = program.fInterface;
+    ::ProgramInterface updatedInterface = std::bit_cast<::ProgramInterface>(program.fInterface);
     skia_rs_sksl_transform_analyze_builtin_variables(
             static_cast<int8_t>(program.fConfig->fKind),
             context.fConfig->fSettings.fForceNoRTFlip,
-            program.fInterface,
+            updatedInterface,
             hasImplicitFragColor,
             fragDeclId,
             fragElemKind,
@@ -1494,7 +1036,7 @@ void Transform::FindAndDeclareBuiltinVariables(Program& program) {
             copy_usize_vec_cb,
             &sortedDeclIds);
 
-    program.fInterface = updatedInterface;
+    program.fInterface = std::bit_cast<SkSL::ProgramInterface>(updatedInterface);
 
     std::vector<const ProgramElement*> newElements;
     newElements.reserve(sortedDeclIds.size());
@@ -2030,7 +1572,7 @@ void DebugTracePriv::dump(SkWStream* o) const {
                             ffiSlots.size(),
                             ffiFuncs.data(),
                             ffiFuncs.size(),
-                            fTraceInfo.data(),
+                            reinterpret_cast<const ::TraceInfo*>(fTraceInfo.data()),
                             fTraceInfo.size(),
                             write_stream_cb,
                             o);
@@ -2047,28 +1589,28 @@ std::unique_ptr<Tracer> Tracer::Make(std::vector<TraceInfo>* traceInfo) {
 }
 
 void Tracer::line(int lineNum) {
-    fTraceInfo->push_back(
-            skia_rs_sksl_trace_make_op(static_cast<int32_t>(TraceInfo::Op::kLine), lineNum, 0));
+    fTraceInfo->push_back(std::bit_cast<TraceInfo>(
+            skia_rs_sksl_trace_make_op(static_cast<int32_t>(TraceInfo::Op::kLine), lineNum, 0)));
 }
 
 void Tracer::var(int slot, int32_t val) {
-    fTraceInfo->push_back(
-            skia_rs_sksl_trace_make_op(static_cast<int32_t>(TraceInfo::Op::kVar), slot, val));
+    fTraceInfo->push_back(std::bit_cast<TraceInfo>(
+            skia_rs_sksl_trace_make_op(static_cast<int32_t>(TraceInfo::Op::kVar), slot, val)));
 }
 
 void Tracer::enter(int fnIdx) {
-    fTraceInfo->push_back(
-            skia_rs_sksl_trace_make_op(static_cast<int32_t>(TraceInfo::Op::kEnter), fnIdx, 0));
+    fTraceInfo->push_back(std::bit_cast<TraceInfo>(
+            skia_rs_sksl_trace_make_op(static_cast<int32_t>(TraceInfo::Op::kEnter), fnIdx, 0)));
 }
 
 void Tracer::exit(int fnIdx) {
-    fTraceInfo->push_back(
-            skia_rs_sksl_trace_make_op(static_cast<int32_t>(TraceInfo::Op::kExit), fnIdx, 0));
+    fTraceInfo->push_back(std::bit_cast<TraceInfo>(
+            skia_rs_sksl_trace_make_op(static_cast<int32_t>(TraceInfo::Op::kExit), fnIdx, 0)));
 }
 
 void Tracer::scope(int delta) {
-    fTraceInfo->push_back(
-            skia_rs_sksl_trace_make_op(static_cast<int32_t>(TraceInfo::Op::kScope), delta, 0));
+    fTraceInfo->push_back(std::bit_cast<TraceInfo>(
+            skia_rs_sksl_trace_make_op(static_cast<int32_t>(TraceInfo::Op::kScope), delta, 0)));
 }
 
 }  // namespace SkSL

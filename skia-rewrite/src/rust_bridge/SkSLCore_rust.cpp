@@ -5,26 +5,23 @@
  * found in the LICENSE file.
  */
 
-// Phase 3 Module P3.1 C++/Rust FFI bridge for core SkSL (`skia_sksl_core_sources` subset):
-// Replaces 15 C++ files:
-//   SkSLLexer.cpp, SkSLOperator.cpp, SkSLBuiltinTypes.cpp, SkSLModule.cpp,
-//   SkSLModuleLoader.cpp, SkSLPosition.cpp, SkSLString.cpp, SkSLUtil.cpp,
-//   SkSLOutputStream.cpp, SkSLPool.cpp, SkSLErrorReporter.cpp, SkSLContext.cpp,
-//   SkSLMangler.cpp, SkSLSampleUsage.cpp, SkSLIntrinsicList.cpp
-//
-// Companion bridge files:
-//   SkSLCore_ModuleData_rust.cpp  -> replaces SkSLModuleDataDefault.cpp
-//   SkSLCore_TypeShared_rust.cpp  -> replaces src/core/SkSLTypeShared.cpp
+// Thin C++/Rust FFI bridge for core SkSL (`skia-rs-sksl-core`) + unified GPU codegen IR lowerer.
 
 #include "include/core/SkSpan.h"
 #include "include/core/SkTypes.h"
+#include "include/private/SkEnumBitMask.h"
 #include "include/private/SkMutex.h"
 #include "include/private/SkSLSampleUsage.h"
 #include "include/sksl/SkSLVersion.h"
 #include "src/core/SkNoDestructor.h"
 #include "src/core/SkSLTypeShared.h"
+#include "src/core/SkTHash.h"
+#include "src/rust_bridge/SkSLBridgeCommon.h"
+#include "src/rust_bridge/gen/skia_rs_sksl_core.h"
+#include "src/sksl/SkSLAnalysis.h"
 #include "src/sksl/SkSLBuiltinTypes.h"
 #include "src/sksl/SkSLCompiler.h"
+#include "src/sksl/SkSLConstantFolder.h"
 #include "src/sksl/SkSLContext.h"
 #include "src/sksl/SkSLDefines.h"
 #include "src/sksl/SkSLErrorReporter.h"
@@ -44,13 +41,52 @@
 #include "src/sksl/SkSLString.h"
 #include "src/sksl/SkSLStringStream.h"
 #include "src/sksl/SkSLUtil.h"
+#include "src/sksl/analysis/SkSLProgramUsage.h"
+#include "src/sksl/analysis/SkSLSpecialization.h"
+#include "src/sksl/ir/SkSLBinaryExpression.h"
+#include "src/sksl/ir/SkSLBlock.h"
+#include "src/sksl/ir/SkSLChildCall.h"
+#include "src/sksl/ir/SkSLConstructor.h"
+#include "src/sksl/ir/SkSLConstructorArrayCast.h"
+#include "src/sksl/ir/SkSLConstructorCompound.h"
+#include "src/sksl/ir/SkSLConstructorDiagonalMatrix.h"
+#include "src/sksl/ir/SkSLConstructorMatrixResize.h"
+#include "src/sksl/ir/SkSLDoStatement.h"
+#include "src/sksl/ir/SkSLExpression.h"
+#include "src/sksl/ir/SkSLExpressionStatement.h"
+#include "src/sksl/ir/SkSLExtension.h"
+#include "src/sksl/ir/SkSLFieldAccess.h"
+#include "src/sksl/ir/SkSLForStatement.h"
+#include "src/sksl/ir/SkSLFunctionCall.h"
+#include "src/sksl/ir/SkSLFunctionDeclaration.h"
+#include "src/sksl/ir/SkSLFunctionDefinition.h"
+#include "src/sksl/ir/SkSLFunctionPrototype.h"
 #include "src/sksl/ir/SkSLIRNode.h"
+#include "src/sksl/ir/SkSLIfStatement.h"
+#include "src/sksl/ir/SkSLIndexExpression.h"
+#include "src/sksl/ir/SkSLInterfaceBlock.h"
 #include "src/sksl/ir/SkSLLayout.h"
+#include "src/sksl/ir/SkSLLiteral.h"
 #include "src/sksl/ir/SkSLModifierFlags.h"
+#include "src/sksl/ir/SkSLModifiersDeclaration.h"
+#include "src/sksl/ir/SkSLPostfixExpression.h"
+#include "src/sksl/ir/SkSLPrefixExpression.h"
+#include "src/sksl/ir/SkSLProgram.h"
 #include "src/sksl/ir/SkSLProgramElement.h"
+#include "src/sksl/ir/SkSLReturnStatement.h"
+#include "src/sksl/ir/SkSLSetting.h"
+#include "src/sksl/ir/SkSLStatement.h"
+#include "src/sksl/ir/SkSLStructDefinition.h"
+#include "src/sksl/ir/SkSLSwitchCase.h"
+#include "src/sksl/ir/SkSLSwitchStatement.h"
+#include "src/sksl/ir/SkSLSwizzle.h"
+#include "src/sksl/ir/SkSLSymbol.h"
 #include "src/sksl/ir/SkSLSymbolTable.h"
+#include "src/sksl/ir/SkSLTernaryExpression.h"
 #include "src/sksl/ir/SkSLType.h"
+#include "src/sksl/ir/SkSLVarDeclarations.h"
 #include "src/sksl/ir/SkSLVariable.h"
+#include "src/sksl/ir/SkSLVariableReference.h"
 #include "src/sksl/spirv.h"
 
 #include <algorithm>
@@ -59,493 +95,29 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <memory>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
 
-// ============================================================================
-// Compile-time ABI & enum discriminant static_asserts (C++ <-> Rust FFI)
-// ============================================================================
-
-// 1. SkSL::Token::Kind (all 94 discriminants)
-static_assert(static_cast<int>(SkSL::Token::Kind::TK_END_OF_FILE) == 0);
-static_assert(static_cast<int>(SkSL::Token::Kind::TK_FLOAT_LITERAL) == 1);
-static_assert(static_cast<int>(SkSL::Token::Kind::TK_INT_LITERAL) == 2);
-static_assert(static_cast<int>(SkSL::Token::Kind::TK_BAD_OCTAL) == 3);
-static_assert(static_cast<int>(SkSL::Token::Kind::TK_TRUE_LITERAL) == 4);
-static_assert(static_cast<int>(SkSL::Token::Kind::TK_FALSE_LITERAL) == 5);
-static_assert(static_cast<int>(SkSL::Token::Kind::TK_IF) == 6);
-static_assert(static_cast<int>(SkSL::Token::Kind::TK_ELSE) == 7);
-static_assert(static_cast<int>(SkSL::Token::Kind::TK_FOR) == 8);
-static_assert(static_cast<int>(SkSL::Token::Kind::TK_WHILE) == 9);
-static_assert(static_cast<int>(SkSL::Token::Kind::TK_DO) == 10);
-static_assert(static_cast<int>(SkSL::Token::Kind::TK_SWITCH) == 11);
-static_assert(static_cast<int>(SkSL::Token::Kind::TK_CASE) == 12);
-static_assert(static_cast<int>(SkSL::Token::Kind::TK_DEFAULT) == 13);
-static_assert(static_cast<int>(SkSL::Token::Kind::TK_BREAK) == 14);
-static_assert(static_cast<int>(SkSL::Token::Kind::TK_CONTINUE) == 15);
-static_assert(static_cast<int>(SkSL::Token::Kind::TK_DISCARD) == 16);
-static_assert(static_cast<int>(SkSL::Token::Kind::TK_RETURN) == 17);
-static_assert(static_cast<int>(SkSL::Token::Kind::TK_IN) == 18);
-static_assert(static_cast<int>(SkSL::Token::Kind::TK_OUT) == 19);
-static_assert(static_cast<int>(SkSL::Token::Kind::TK_INOUT) == 20);
-static_assert(static_cast<int>(SkSL::Token::Kind::TK_UNIFORM) == 21);
-static_assert(static_cast<int>(SkSL::Token::Kind::TK_CONST) == 22);
-static_assert(static_cast<int>(SkSL::Token::Kind::TK_FLAT) == 23);
-static_assert(static_cast<int>(SkSL::Token::Kind::TK_NOPERSPECTIVE) == 24);
-static_assert(static_cast<int>(SkSL::Token::Kind::TK_INLINE) == 25);
-static_assert(static_cast<int>(SkSL::Token::Kind::TK_NOINLINE) == 26);
-static_assert(static_cast<int>(SkSL::Token::Kind::TK_PURE) == 27);
-static_assert(static_cast<int>(SkSL::Token::Kind::TK_READONLY) == 28);
-static_assert(static_cast<int>(SkSL::Token::Kind::TK_WRITEONLY) == 29);
-static_assert(static_cast<int>(SkSL::Token::Kind::TK_BUFFER) == 30);
-static_assert(static_cast<int>(SkSL::Token::Kind::TK_STRUCT) == 31);
-static_assert(static_cast<int>(SkSL::Token::Kind::TK_LAYOUT) == 32);
-static_assert(static_cast<int>(SkSL::Token::Kind::TK_HIGHP) == 33);
-static_assert(static_cast<int>(SkSL::Token::Kind::TK_MEDIUMP) == 34);
-static_assert(static_cast<int>(SkSL::Token::Kind::TK_LOWP) == 35);
-static_assert(static_cast<int>(SkSL::Token::Kind::TK_ES3) == 36);
-static_assert(static_cast<int>(SkSL::Token::Kind::TK_EXPORT) == 37);
-static_assert(static_cast<int>(SkSL::Token::Kind::TK_WORKGROUP) == 38);
-static_assert(static_cast<int>(SkSL::Token::Kind::TK_PIXELLOCAL) == 39);
-static_assert(static_cast<int>(SkSL::Token::Kind::TK_RESERVED) == 40);
-static_assert(static_cast<int>(SkSL::Token::Kind::TK_PRIVATE_IDENTIFIER) == 41);
-static_assert(static_cast<int>(SkSL::Token::Kind::TK_IDENTIFIER) == 42);
-static_assert(static_cast<int>(SkSL::Token::Kind::TK_DIRECTIVE) == 43);
-static_assert(static_cast<int>(SkSL::Token::Kind::TK_LPAREN) == 44);
-static_assert(static_cast<int>(SkSL::Token::Kind::TK_RPAREN) == 45);
-static_assert(static_cast<int>(SkSL::Token::Kind::TK_LBRACE) == 46);
-static_assert(static_cast<int>(SkSL::Token::Kind::TK_RBRACE) == 47);
-static_assert(static_cast<int>(SkSL::Token::Kind::TK_LBRACKET) == 48);
-static_assert(static_cast<int>(SkSL::Token::Kind::TK_RBRACKET) == 49);
-static_assert(static_cast<int>(SkSL::Token::Kind::TK_DOT) == 50);
-static_assert(static_cast<int>(SkSL::Token::Kind::TK_COMMA) == 51);
-static_assert(static_cast<int>(SkSL::Token::Kind::TK_PLUSPLUS) == 52);
-static_assert(static_cast<int>(SkSL::Token::Kind::TK_MINUSMINUS) == 53);
-static_assert(static_cast<int>(SkSL::Token::Kind::TK_PLUS) == 54);
-static_assert(static_cast<int>(SkSL::Token::Kind::TK_MINUS) == 55);
-static_assert(static_cast<int>(SkSL::Token::Kind::TK_STAR) == 56);
-static_assert(static_cast<int>(SkSL::Token::Kind::TK_SLASH) == 57);
-static_assert(static_cast<int>(SkSL::Token::Kind::TK_PERCENT) == 58);
-static_assert(static_cast<int>(SkSL::Token::Kind::TK_SHL) == 59);
-static_assert(static_cast<int>(SkSL::Token::Kind::TK_SHR) == 60);
-static_assert(static_cast<int>(SkSL::Token::Kind::TK_BITWISEOR) == 61);
-static_assert(static_cast<int>(SkSL::Token::Kind::TK_BITWISEXOR) == 62);
-static_assert(static_cast<int>(SkSL::Token::Kind::TK_BITWISEAND) == 63);
-static_assert(static_cast<int>(SkSL::Token::Kind::TK_BITWISENOT) == 64);
-static_assert(static_cast<int>(SkSL::Token::Kind::TK_LOGICALOR) == 65);
-static_assert(static_cast<int>(SkSL::Token::Kind::TK_LOGICALXOR) == 66);
-static_assert(static_cast<int>(SkSL::Token::Kind::TK_LOGICALAND) == 67);
-static_assert(static_cast<int>(SkSL::Token::Kind::TK_LOGICALNOT) == 68);
-static_assert(static_cast<int>(SkSL::Token::Kind::TK_QUESTION) == 69);
-static_assert(static_cast<int>(SkSL::Token::Kind::TK_COLON) == 70);
-static_assert(static_cast<int>(SkSL::Token::Kind::TK_EQ) == 71);
-static_assert(static_cast<int>(SkSL::Token::Kind::TK_EQEQ) == 72);
-static_assert(static_cast<int>(SkSL::Token::Kind::TK_NEQ) == 73);
-static_assert(static_cast<int>(SkSL::Token::Kind::TK_GT) == 74);
-static_assert(static_cast<int>(SkSL::Token::Kind::TK_LT) == 75);
-static_assert(static_cast<int>(SkSL::Token::Kind::TK_GTEQ) == 76);
-static_assert(static_cast<int>(SkSL::Token::Kind::TK_LTEQ) == 77);
-static_assert(static_cast<int>(SkSL::Token::Kind::TK_PLUSEQ) == 78);
-static_assert(static_cast<int>(SkSL::Token::Kind::TK_MINUSEQ) == 79);
-static_assert(static_cast<int>(SkSL::Token::Kind::TK_STAREQ) == 80);
-static_assert(static_cast<int>(SkSL::Token::Kind::TK_SLASHEQ) == 81);
-static_assert(static_cast<int>(SkSL::Token::Kind::TK_PERCENTEQ) == 82);
-static_assert(static_cast<int>(SkSL::Token::Kind::TK_SHLEQ) == 83);
-static_assert(static_cast<int>(SkSL::Token::Kind::TK_SHREQ) == 84);
-static_assert(static_cast<int>(SkSL::Token::Kind::TK_BITWISEOREQ) == 85);
-static_assert(static_cast<int>(SkSL::Token::Kind::TK_BITWISEXOREQ) == 86);
-static_assert(static_cast<int>(SkSL::Token::Kind::TK_BITWISEANDEQ) == 87);
-static_assert(static_cast<int>(SkSL::Token::Kind::TK_SEMICOLON) == 88);
-static_assert(static_cast<int>(SkSL::Token::Kind::TK_WHITESPACE) == 89);
-static_assert(static_cast<int>(SkSL::Token::Kind::TK_LINE_COMMENT) == 90);
-static_assert(static_cast<int>(SkSL::Token::Kind::TK_BLOCK_COMMENT) == 91);
-static_assert(static_cast<int>(SkSL::Token::Kind::TK_INVALID) == 92);
-static_assert(static_cast<int>(SkSL::Token::Kind::TK_NONE) == 93);
-
-// 2. SkSL::OperatorKind (all 35 discriminants)
-static_assert(sizeof(SkSL::OperatorKind) == 1);
-static_assert(static_cast<uint8_t>(SkSL::OperatorKind::PLUS) == 0);
-static_assert(static_cast<uint8_t>(SkSL::OperatorKind::MINUS) == 1);
-static_assert(static_cast<uint8_t>(SkSL::OperatorKind::STAR) == 2);
-static_assert(static_cast<uint8_t>(SkSL::OperatorKind::SLASH) == 3);
-static_assert(static_cast<uint8_t>(SkSL::OperatorKind::PERCENT) == 4);
-static_assert(static_cast<uint8_t>(SkSL::OperatorKind::SHL) == 5);
-static_assert(static_cast<uint8_t>(SkSL::OperatorKind::SHR) == 6);
-static_assert(static_cast<uint8_t>(SkSL::OperatorKind::LOGICALNOT) == 7);
-static_assert(static_cast<uint8_t>(SkSL::OperatorKind::LOGICALAND) == 8);
-static_assert(static_cast<uint8_t>(SkSL::OperatorKind::LOGICALOR) == 9);
-static_assert(static_cast<uint8_t>(SkSL::OperatorKind::LOGICALXOR) == 10);
-static_assert(static_cast<uint8_t>(SkSL::OperatorKind::BITWISENOT) == 11);
-static_assert(static_cast<uint8_t>(SkSL::OperatorKind::BITWISEAND) == 12);
-static_assert(static_cast<uint8_t>(SkSL::OperatorKind::BITWISEOR) == 13);
-static_assert(static_cast<uint8_t>(SkSL::OperatorKind::BITWISEXOR) == 14);
-static_assert(static_cast<uint8_t>(SkSL::OperatorKind::EQ) == 15);
-static_assert(static_cast<uint8_t>(SkSL::OperatorKind::EQEQ) == 16);
-static_assert(static_cast<uint8_t>(SkSL::OperatorKind::NEQ) == 17);
-static_assert(static_cast<uint8_t>(SkSL::OperatorKind::LT) == 18);
-static_assert(static_cast<uint8_t>(SkSL::OperatorKind::GT) == 19);
-static_assert(static_cast<uint8_t>(SkSL::OperatorKind::LTEQ) == 20);
-static_assert(static_cast<uint8_t>(SkSL::OperatorKind::GTEQ) == 21);
-static_assert(static_cast<uint8_t>(SkSL::OperatorKind::PLUSEQ) == 22);
-static_assert(static_cast<uint8_t>(SkSL::OperatorKind::MINUSEQ) == 23);
-static_assert(static_cast<uint8_t>(SkSL::OperatorKind::STAREQ) == 24);
-static_assert(static_cast<uint8_t>(SkSL::OperatorKind::SLASHEQ) == 25);
-static_assert(static_cast<uint8_t>(SkSL::OperatorKind::PERCENTEQ) == 26);
-static_assert(static_cast<uint8_t>(SkSL::OperatorKind::SHLEQ) == 27);
-static_assert(static_cast<uint8_t>(SkSL::OperatorKind::SHREQ) == 28);
-static_assert(static_cast<uint8_t>(SkSL::OperatorKind::BITWISEANDEQ) == 29);
-static_assert(static_cast<uint8_t>(SkSL::OperatorKind::BITWISEOREQ) == 30);
-static_assert(static_cast<uint8_t>(SkSL::OperatorKind::BITWISEXOREQ) == 31);
-static_assert(static_cast<uint8_t>(SkSL::OperatorKind::PLUSPLUS) == 32);
-static_assert(static_cast<uint8_t>(SkSL::OperatorKind::MINUSMINUS) == 33);
-static_assert(static_cast<uint8_t>(SkSL::OperatorKind::COMMA) == 34);
-
-// 3. SkSL::OperatorPrecedence (all 18 discriminants)
-static_assert(sizeof(SkSL::OperatorPrecedence) == 1);
-static_assert(static_cast<uint8_t>(SkSL::OperatorPrecedence::kParentheses) == 1);
-static_assert(static_cast<uint8_t>(SkSL::OperatorPrecedence::kPostfix) == 2);
-static_assert(static_cast<uint8_t>(SkSL::OperatorPrecedence::kPrefix) == 3);
-static_assert(static_cast<uint8_t>(SkSL::OperatorPrecedence::kMultiplicative) == 4);
-static_assert(static_cast<uint8_t>(SkSL::OperatorPrecedence::kAdditive) == 5);
-static_assert(static_cast<uint8_t>(SkSL::OperatorPrecedence::kShift) == 6);
-static_assert(static_cast<uint8_t>(SkSL::OperatorPrecedence::kRelational) == 7);
-static_assert(static_cast<uint8_t>(SkSL::OperatorPrecedence::kEquality) == 8);
-static_assert(static_cast<uint8_t>(SkSL::OperatorPrecedence::kBitwiseAnd) == 9);
-static_assert(static_cast<uint8_t>(SkSL::OperatorPrecedence::kBitwiseXor) == 10);
-static_assert(static_cast<uint8_t>(SkSL::OperatorPrecedence::kBitwiseOr) == 11);
-static_assert(static_cast<uint8_t>(SkSL::OperatorPrecedence::kLogicalAnd) == 12);
-static_assert(static_cast<uint8_t>(SkSL::OperatorPrecedence::kLogicalXor) == 13);
-static_assert(static_cast<uint8_t>(SkSL::OperatorPrecedence::kLogicalOr) == 14);
-static_assert(static_cast<uint8_t>(SkSL::OperatorPrecedence::kTernary) == 15);
-static_assert(static_cast<uint8_t>(SkSL::OperatorPrecedence::kAssignment) == 16);
-static_assert(static_cast<uint8_t>(SkSL::OperatorPrecedence::kSequence) == 17);
-static_assert(static_cast<uint8_t>(SkSL::OperatorPrecedence::kStatement) == 18);
-
-// 4. SkSL::IntrinsicKind
-static_assert(sizeof(SkSL::IntrinsicKind) == 1);
-static_assert(static_cast<int8_t>(SkSL::kNotIntrinsic) == -1);
-static_assert(static_cast<int8_t>(SkSL::k_abs_IntrinsicKind) == 0);
-static_assert(static_cast<int8_t>(SkSL::k_atomicAdd_IntrinsicKind) == 9);
-static_assert(static_cast<int8_t>(SkSL::k_dFdx_IntrinsicKind) == 22);
-static_assert(static_cast<int8_t>(SkSL::k_fma_IntrinsicKind) == 36);
-static_assert(static_cast<int8_t>(SkSL::k_inverse_IntrinsicKind) == 45);
-static_assert(static_cast<int8_t>(SkSL::k_mix_IntrinsicKind) == 58);
-static_assert(static_cast<int8_t>(SkSL::k_sample_IntrinsicKind) == 76);
-static_assert(static_cast<int8_t>(SkSL::k_subgroupAdd_IntrinsicKind) == 87);
-static_assert(static_cast<int8_t>(SkSL::k_subgroupShuffle_IntrinsicKind) == 97);
-static_assert(static_cast<int8_t>(SkSL::k_subpassLoad_IntrinsicKind) == 98);
-static_assert(static_cast<int8_t>(SkSL::k_workgroupBarrier_IntrinsicKind) == 115);
-static_assert(static_cast<int8_t>(SkSL::k_workgroupUniformLoad_IntrinsicKind) == 116);
-
-// 5. SkSL::SampleUsage::Kind
-static_assert(static_cast<int32_t>(SkSL::SampleUsage::Kind::kNone) == 0);
-static_assert(static_cast<int32_t>(SkSL::SampleUsage::Kind::kPassThrough) == 1);
-static_assert(static_cast<int32_t>(SkSL::SampleUsage::Kind::kUniformMatrix) == 2);
-static_assert(static_cast<int32_t>(SkSL::SampleUsage::Kind::kFragCoord) == 3);
-static_assert(static_cast<int32_t>(SkSL::SampleUsage::Kind::kExplicit) == 4);
-
-// 6. SkSL::ModuleType (all 11 discriminants)
-static_assert(sizeof(SkSL::ModuleType) == 1);
-static_assert(static_cast<int8_t>(SkSL::ModuleType::program) == 0);
-static_assert(static_cast<int8_t>(SkSL::ModuleType::unknown) == 1);
-static_assert(static_cast<int8_t>(SkSL::ModuleType::sksl_shared) == 2);
-static_assert(static_cast<int8_t>(SkSL::ModuleType::sksl_compute) == 3);
-static_assert(static_cast<int8_t>(SkSL::ModuleType::sksl_frag) == 4);
-static_assert(static_cast<int8_t>(SkSL::ModuleType::sksl_gpu) == 5);
-static_assert(static_cast<int8_t>(SkSL::ModuleType::sksl_public) == 6);
-static_assert(static_cast<int8_t>(SkSL::ModuleType::sksl_rt_shader) == 7);
-static_assert(static_cast<int8_t>(SkSL::ModuleType::sksl_vert) == 8);
-static_assert(static_cast<int8_t>(SkSL::ModuleType::sksl_graphite_frag) == 9);
-static_assert(static_cast<int8_t>(SkSL::ModuleType::sksl_graphite_vert) == 10);
-
-// 7. SkSL::ProgramKind (all 13 discriminants)
-static_assert(sizeof(SkSL::ProgramKind) == 1);
-static_assert(static_cast<int8_t>(SkSL::ProgramKind::kFragment) == 0);
-static_assert(static_cast<int8_t>(SkSL::ProgramKind::kVertex) == 1);
-static_assert(static_cast<int8_t>(SkSL::ProgramKind::kCompute) == 2);
-static_assert(static_cast<int8_t>(SkSL::ProgramKind::kGraphiteFragment) == 3);
-static_assert(static_cast<int8_t>(SkSL::ProgramKind::kGraphiteVertex) == 4);
-static_assert(static_cast<int8_t>(SkSL::ProgramKind::kRuntimeColorFilter) == 5);
-static_assert(static_cast<int8_t>(SkSL::ProgramKind::kRuntimeShader) == 6);
-static_assert(static_cast<int8_t>(SkSL::ProgramKind::kRuntimeBlender) == 7);
-static_assert(static_cast<int8_t>(SkSL::ProgramKind::kPrivateRuntimeColorFilter) == 8);
-static_assert(static_cast<int8_t>(SkSL::ProgramKind::kPrivateRuntimeShader) == 9);
-static_assert(static_cast<int8_t>(SkSL::ProgramKind::kPrivateRuntimeBlender) == 10);
-static_assert(static_cast<int8_t>(SkSL::ProgramKind::kMeshVertex) == 11);
-static_assert(static_cast<int8_t>(SkSL::ProgramKind::kMeshFragment) == 12);
-
-// 8. SkSL::ProgramElementKind (all 7 discriminants)
-static_assert(static_cast<int32_t>(SkSL::ProgramElementKind::kExtension) == 0);
-static_assert(static_cast<int32_t>(SkSL::ProgramElementKind::kFunction) == 1);
-static_assert(static_cast<int32_t>(SkSL::ProgramElementKind::kFunctionPrototype) == 2);
-static_assert(static_cast<int32_t>(SkSL::ProgramElementKind::kGlobalVar) == 3);
-static_assert(static_cast<int32_t>(SkSL::ProgramElementKind::kInterfaceBlock) == 4);
-static_assert(static_cast<int32_t>(SkSL::ProgramElementKind::kModifiers) == 5);
-static_assert(static_cast<int32_t>(SkSL::ProgramElementKind::kStructDefinition) == 6);
-
-// 9. SkSL::GLSLGeneration, SkSL::Version, ShaderCaps::AdvBlendEqInteraction
-static_assert(static_cast<int32_t>(SkSL::GLSLGeneration::k110) == 0);
-static_assert(static_cast<int32_t>(SkSL::GLSLGeneration::k130) == 1);
-static_assert(static_cast<int32_t>(SkSL::GLSLGeneration::k140) == 2);
-static_assert(static_cast<int32_t>(SkSL::GLSLGeneration::k150) == 3);
-static_assert(static_cast<int32_t>(SkSL::GLSLGeneration::k330) == 4);
-static_assert(static_cast<int32_t>(SkSL::GLSLGeneration::k400) == 5);
-static_assert(static_cast<int32_t>(SkSL::GLSLGeneration::k420) == 6);
-static_assert(static_cast<int32_t>(SkSL::GLSLGeneration::k310es) == 7);
-static_assert(static_cast<int32_t>(SkSL::GLSLGeneration::k320es) == 8);
-static_assert(static_cast<int32_t>(SkSL::Version::k100) == 0);
-static_assert(static_cast<int32_t>(SkSL::Version::k300) == 1);
-static_assert(static_cast<int32_t>(SkSL::ShaderCaps::kNotSupported_AdvBlendEqInteraction) == 0);
-static_assert(static_cast<int32_t>(SkSL::ShaderCaps::kAutomatic_AdvBlendEqInteraction) == 1);
-static_assert(static_cast<int32_t>(SkSL::ShaderCaps::kGeneralEnable_AdvBlendEqInteraction) == 2);
-
-// 10. SkSL::Type enums & SpvDim_
-static_assert(sizeof(SkSL::Type::TypeKind) == 1);
-static_assert(static_cast<int8_t>(SkSL::Type::TypeKind::kArray) == 0);
-static_assert(static_cast<int8_t>(SkSL::Type::TypeKind::kAtomic) == 1);
-static_assert(static_cast<int8_t>(SkSL::Type::TypeKind::kGeneric) == 2);
-static_assert(static_cast<int8_t>(SkSL::Type::TypeKind::kLiteral) == 3);
-static_assert(static_cast<int8_t>(SkSL::Type::TypeKind::kMatrix) == 4);
-static_assert(static_cast<int8_t>(SkSL::Type::TypeKind::kOther) == 5);
-static_assert(static_cast<int8_t>(SkSL::Type::TypeKind::kSampler) == 6);
-static_assert(static_cast<int8_t>(SkSL::Type::TypeKind::kSeparateSampler) == 7);
-static_assert(static_cast<int8_t>(SkSL::Type::TypeKind::kScalar) == 8);
-static_assert(static_cast<int8_t>(SkSL::Type::TypeKind::kStruct) == 9);
-static_assert(static_cast<int8_t>(SkSL::Type::TypeKind::kTexture) == 10);
-static_assert(static_cast<int8_t>(SkSL::Type::TypeKind::kVector) == 11);
-static_assert(static_cast<int8_t>(SkSL::Type::TypeKind::kVoid) == 12);
-static_assert(static_cast<int8_t>(SkSL::Type::TypeKind::kColorFilter) == 13);
-static_assert(static_cast<int8_t>(SkSL::Type::TypeKind::kShader) == 14);
-static_assert(static_cast<int8_t>(SkSL::Type::TypeKind::kBlender) == 15);
-
-static_assert(sizeof(SkSL::Type::NumberKind) == 1);
-static_assert(static_cast<int8_t>(SkSL::Type::NumberKind::kFloat) == 0);
-static_assert(static_cast<int8_t>(SkSL::Type::NumberKind::kSigned) == 1);
-static_assert(static_cast<int8_t>(SkSL::Type::NumberKind::kUnsigned) == 2);
-static_assert(static_cast<int8_t>(SkSL::Type::NumberKind::kBoolean) == 3);
-static_assert(static_cast<int8_t>(SkSL::Type::NumberKind::kNonnumeric) == 4);
-
-static_assert(sizeof(SkSL::Type::TextureAccess) == 1);
-static_assert(static_cast<int8_t>(SkSL::Type::TextureAccess::kSample) == 0);
-static_assert(static_cast<int8_t>(SkSL::Type::TextureAccess::kRead) == 1);
-static_assert(static_cast<int8_t>(SkSL::Type::TextureAccess::kWrite) == 2);
-static_assert(static_cast<int8_t>(SkSL::Type::TextureAccess::kReadWrite) == 3);
-
-static_assert(static_cast<int32_t>(SpvDim2D) == 1);
-static_assert(static_cast<int32_t>(SpvDimRect) == 4);
-static_assert(static_cast<int32_t>(SpvDimSubpassData) == 6);
-static_assert(kSkSLTypeCount == 41);
-
-// ============================================================================
-// Extern "C" FFI declarations matching `skia-rs-ffi/src/sksl_core.rs`
-// ============================================================================
-
-namespace {
-
-struct FfiCoercionCost {
-    int32_t normal_cost;
-    int32_t narrowing_cost;
-    bool impossible;
-};
-static_assert(sizeof(FfiCoercionCost) == sizeof(SkSL::CoercionCost));
-static_assert(offsetof(FfiCoercionCost, normal_cost) == offsetof(SkSL::CoercionCost, fNormalCost));
-static_assert(offsetof(FfiCoercionCost, narrowing_cost) ==
-              offsetof(SkSL::CoercionCost, fNarrowingCost));
-static_assert(offsetof(FfiCoercionCost, impossible) == offsetof(SkSL::CoercionCost, fImpossible));
-
-struct FfiOperandTypeInfo {
-    int32_t columns;
-    int32_t rows;
-    bool is_void;
-    bool is_opaque;
-    bool is_scalar;
-    bool is_vector;
-    bool is_matrix;
-    bool component_is_boolean;
-    bool component_is_integer;
-};
-static_assert(sizeof(FfiOperandTypeInfo) == 16);
-static_assert(offsetof(FfiOperandTypeInfo, columns) == 0);
-static_assert(offsetof(FfiOperandTypeInfo, rows) == 4);
-static_assert(offsetof(FfiOperandTypeInfo, is_void) == 8);
-static_assert(offsetof(FfiOperandTypeInfo, component_is_integer) == 14);
-
-struct FfiBinaryTypeInputs {
-    FfiOperandTypeInfo left;
-    FfiOperandTypeInfo right;
-    FfiCoercionCost right_to_left;
-    FfiCoercionCost left_to_right;
-    FfiCoercionCost left_to_bool;
-    FfiCoercionCost right_to_bool;
-    FfiCoercionCost right_comp_to_left_comp;
-    FfiCoercionCost left_comp_to_right_comp;
-    bool allow_narrowing;
-};
-static_assert(offsetof(FfiBinaryTypeInputs, left) == 0);
-static_assert(offsetof(FfiBinaryTypeInputs, right) == 16);
-static_assert(offsetof(FfiBinaryTypeInputs, right_to_left) == 32);
-
-struct FfiBinaryTypeChoice {
-    int32_t columns;
-    int32_t rows;
-    uint8_t kind;
-};
-static_assert(sizeof(FfiBinaryTypeChoice) == 12);
-static_assert(offsetof(FfiBinaryTypeChoice, columns) == 0);
-static_assert(offsetof(FfiBinaryTypeChoice, rows) == 4);
-static_assert(offsetof(FfiBinaryTypeChoice, kind) == 8);
-
-struct FfiBinaryTypeResult {
-    FfiBinaryTypeChoice left;
-    FfiBinaryTypeChoice right;
-    FfiBinaryTypeChoice result;
-};
-static_assert(sizeof(FfiBinaryTypeResult) == 36);
-
-struct FfiShaderCapsInit {
-    bool shader_derivative_support;
-    bool explicit_texture_lod_support;
-    bool flat_interpolation_support;
-    bool no_perspective_interpolation_support;
-    bool sample_mask_support;
-    bool external_texture_support;
-};
-static_assert(sizeof(FfiShaderCapsInit) == 6);
-
-struct FfiBuiltinTypeSpec {
-    const char* name;
-    const char* abbrev;
-    const uint8_t* generic_types;
-    size_t generic_count;
-    int32_t spv_dim;
-    uint8_t id;
-    uint8_t recipe_tag;
-    int8_t number_kind;
-    int8_t priority;
-    int8_t bit_width;
-    int8_t columns;
-    int8_t rows;
-    int8_t type_kind;
-    int8_t texture_access;
-    uint8_t ref_type_id;
-    bool is_depth;
-    bool is_arrayed;
-    bool is_multisampled;
-};
-static_assert(offsetof(FfiBuiltinTypeSpec, name) == 0);
-static_assert(offsetof(FfiBuiltinTypeSpec, abbrev) == sizeof(void*));
-static_assert(offsetof(FfiBuiltinTypeSpec, generic_types) == 2 * sizeof(void*));
-static_assert(offsetof(FfiBuiltinTypeSpec, generic_count) == 3 * sizeof(void*));
-
-}  // namespace
-
-extern "C" {
-
-void skia_rs_sksl_lexer_next(const uint8_t* text,
-                             size_t len,
-                             int32_t* offset,
-                             uint8_t* out_kind,
-                             int32_t* out_offset,
-                             int32_t* out_length);
-
-uint8_t skia_rs_sksl_operator_binary_precedence(uint8_t kind);
-const char* skia_rs_sksl_operator_name(uint8_t kind);
-const uint8_t* skia_rs_sksl_operator_tight_name(uint8_t kind, size_t* out_len);
-bool skia_rs_sksl_operator_is_assignment(uint8_t kind);
-bool skia_rs_sksl_operator_is_compound_assignment(uint8_t kind);
-uint8_t skia_rs_sksl_operator_remove_assignment(uint8_t kind);
-bool skia_rs_sksl_operator_is_relational(uint8_t kind);
-bool skia_rs_sksl_operator_is_only_valid_for_integral_types(uint8_t kind);
-bool skia_rs_sksl_operator_is_valid_for_matrix_or_vector(uint8_t kind);
-bool skia_rs_sksl_operator_is_matrix_multiply(uint8_t kind,
-                                              bool left_is_matrix,
-                                              bool left_is_vector,
-                                              bool right_is_matrix,
-                                              bool right_is_vector);
-bool skia_rs_sksl_operator_determine_binary_type(uint8_t kind,
-                                                 const FfiBinaryTypeInputs* inputs,
-                                                 FfiBinaryTypeResult* out);
-
-int32_t skia_rs_sksl_position_line(int32_t start_offset,
-                                   const uint8_t* source,
-                                   size_t source_len);
-
-size_t skia_rs_sksl_f32_to_string(float value, uint8_t* buf, size_t cap);
-size_t skia_rs_sksl_f64_to_string(double value, uint8_t* buf, size_t cap);
-bool skia_rs_sksl_stod(const uint8_t* data, size_t len, float* out_value);
-bool skia_rs_sksl_stoi(const uint8_t* data, size_t len, int64_t* out_value);
-
-size_t skia_rs_sksl_mangler_unique_name(int32_t* counter,
-                                        const uint8_t* base_name,
-                                        size_t base_len,
-                                        bool (*exists_cb)(void*, const uint8_t*, size_t),
-                                        void* cb_ctx,
-                                        uint8_t* out_buf,
-                                        size_t out_cap);
-
-void skia_rs_sksl_sample_usage_merge(int32_t a_kind,
-                                     bool a_has_perspective,
-                                     int32_t b_kind,
-                                     bool b_has_perspective,
-                                     int32_t* out_kind,
-                                     bool* out_has_perspective);
-
-int8_t skia_rs_sksl_find_intrinsic_kind(const uint8_t* name, size_t len);
-size_t skia_rs_sksl_intrinsic_count();
-bool skia_rs_sksl_intrinsic_entry(size_t index,
-                                  const uint8_t** out_name,
-                                  size_t* out_len,
-                                  int8_t* out_kind);
-
-void skia_rs_sksl_make_shader_caps(bool standalone_or_no_ganesh, FfiShaderCapsInit* out);
-bool skia_rs_sksl_builtin_type_to_sksl_type(uint8_t builtin_id, int8_t* out_type);
-
-bool skia_rs_sksl_should_report_error(const uint8_t* msg, size_t len);
-
-size_t skia_rs_sksl_pool_get_tls();
-bool skia_rs_sksl_pool_is_attached();
-bool skia_rs_sksl_pool_attach(size_t handle);
-bool skia_rs_sksl_pool_detach(size_t handle);
-bool skia_rs_sksl_pool_on_destroy(size_t handle);
-bool skia_rs_sksl_context_validate_lifecycle();
-
-size_t skia_rs_sksl_builtin_type_count();
-bool skia_rs_sksl_builtin_type_spec(size_t index, FfiBuiltinTypeSpec* out);
-const uint8_t* skia_rs_sksl_root_types(size_t* out_len);
-const uint8_t* skia_rs_sksl_private_types(size_t* out_len);
-const uint8_t* skia_rs_sksl_public_type_aliases(size_t* out_len);
-
-const char* skia_rs_sksl_module_type_to_string(int8_t module_type);
-const char* skia_rs_sksl_module_filename(int8_t module_type);
-int8_t skia_rs_sksl_module_program_kind(int8_t module_type);
-uint8_t skia_rs_sksl_module_classify_element(int32_t element_kind);
-
-}  // extern "C"
-
-// ============================================================================
-// 1. SkSL::Lexer (replaces SkSLLexer.cpp)
-// ============================================================================
-
 namespace SkSL {
+
+// ============================================================================
+// 1. Lexer
+// ============================================================================
 
 Token Lexer::next() {
     uint8_t rawKind = 0;
-    int32_t tokOffset = 0;
-    int32_t tokLength = 0;
-    skia_rs_sksl_lexer_next(reinterpret_cast<const uint8_t*>(fText.data()),
-                            fText.size(),
-                            &fOffset,
-                            &rawKind,
-                            &tokOffset,
-                            &tokLength);
+    int32_t tokOffset = 0, tokLength = 0;
+    skia_rs_sksl_lexer_next(
+            skia_rs_sksl::sv_ptr(fText), fText.size(), &fOffset, &rawKind, &tokOffset, &tokLength);
     return Token(static_cast<Token::Kind>(rawKind), tokOffset, tokLength);
 }
 
 // ============================================================================
-// 2. SkSL::Operator (replaces SkSLOperator.cpp)
+// 2. Operator
 // ============================================================================
 
 OperatorPrecedence Operator::getBinaryPrecedence() const {
@@ -566,12 +138,11 @@ const char* Operator::operatorName() const {
 
 std::string_view Operator::tightOperatorName() const {
     size_t len = 0;
-    const uint8_t* ptr =
-            skia_rs_sksl_operator_tight_name(static_cast<uint8_t>(this->kind()), &len);
+    const uint8_t* ptr = skia_rs_sksl_operator_tight_name(static_cast<uint8_t>(this->kind()), &len);
     if (!ptr) {
         SkUNREACHABLE;
     }
-    return std::string_view(reinterpret_cast<const char*>(ptr), len);
+    return skia_rs_sksl::sv_from_raw(ptr, len);
 }
 
 bool Operator::isAssignment() const {
@@ -592,13 +163,11 @@ bool Operator::isRelational() const {
 }
 
 bool Operator::isOnlyValidForIntegralTypes() const {
-    return skia_rs_sksl_operator_is_only_valid_for_integral_types(
-            static_cast<uint8_t>(this->kind()));
+    return skia_rs_sksl_operator_is_only_valid_for_integral_types(static_cast<uint8_t>(this->kind()));
 }
 
 bool Operator::isValidForMatrixOrVector() const {
-    return skia_rs_sksl_operator_is_valid_for_matrix_or_vector(
-            static_cast<uint8_t>(this->kind()));
+    return skia_rs_sksl_operator_is_valid_for_matrix_or_vector(static_cast<uint8_t>(this->kind()));
 }
 
 bool Operator::isMatrixMultiply(const Type& left, const Type& right) const {
@@ -617,15 +186,15 @@ static FfiOperandTypeInfo to_ffi_operand(const Type& t) {
     const Type& comp = t.componentType();
     bool hasDims = t.isScalar() || t.isVector() || t.isMatrix();
     return FfiOperandTypeInfo{
-            hasDims ? t.columns() : 0,
-            hasDims ? t.rows() : 0,
-            t.isVoid(),
-            t.isOpaque(),
-            t.isScalar(),
-            t.isVector(),
-            t.isMatrix(),
-            comp.isBoolean(),
-            comp.isInteger(),
+        hasDims ? t.columns() : 0,
+        hasDims ? t.rows() : 0,
+        t.isVoid(),
+        t.isOpaque(),
+        t.isScalar(),
+        t.isVector(),
+        t.isMatrix(),
+        comp.isBoolean(),
+        comp.isInteger(),
     };
 }
 
@@ -654,15 +223,15 @@ bool Operator::determineBinaryType(const Context& context,
     const Type& leftComp = left.componentType();
     const Type& rightComp = right.componentType();
     FfiBinaryTypeInputs inputs{
-            to_ffi_operand(left),
-            to_ffi_operand(right),
-            to_ffi_cost(right.coercionCost(left)),
-            to_ffi_cost(left.coercionCost(right)),
-            to_ffi_cost(left.coercionCost(*context.fTypes.fBool)),
-            to_ffi_cost(right.coercionCost(*context.fTypes.fBool)),
-            to_ffi_cost(rightComp.coercionCost(leftComp)),
-            to_ffi_cost(leftComp.coercionCost(rightComp)),
-            context.fConfig->fSettings.fAllowNarrowingConversions,
+        to_ffi_operand(left),
+        to_ffi_operand(right),
+        to_ffi_cost(right.coercionCost(left)),
+        to_ffi_cost(left.coercionCost(right)),
+        to_ffi_cost(left.coercionCost(*context.fTypes.fBool)),
+        to_ffi_cost(right.coercionCost(*context.fTypes.fBool)),
+        to_ffi_cost(rightComp.coercionCost(leftComp)),
+        to_ffi_cost(leftComp.coercionCost(rightComp)),
+        context.fConfig->fSettings.fAllowNarrowingConversions,
     };
     FfiBinaryTypeResult res{};
     if (!skia_rs_sksl_operator_determine_binary_type(
@@ -676,34 +245,24 @@ bool Operator::determineBinaryType(const Context& context,
 }
 
 // ============================================================================
-// 3. SkSL::Position (replaces SkSLPosition.cpp)
+// 3. Position, String, OutputStream
 // ============================================================================
 
 int Position::line(std::string_view source) const {
     SkASSERT(this->valid());
-    if (fStartOffset == -1) {
-        return -1;
-    }
-    if (!source.data()) {
+    if (fStartOffset == -1 || !source.data()) {
         return -1;
     }
     SkASSERT(fStartOffset <= (int)source.length());
-    return skia_rs_sksl_position_line(
-            fStartOffset, reinterpret_cast<const uint8_t*>(source.data()), source.length());
+    return skia_rs_sksl_position_line(fStartOffset, skia_rs_sksl::sv_ptr(source), source.length());
 }
 
-// ============================================================================
-// 4. SkSL::String / stod / stoi (replaces SkSLString.cpp)
-// ============================================================================
-
 bool stod(std::string_view s, SKSL_FLOAT* value) {
-    return skia_rs_sksl_stod(
-            reinterpret_cast<const uint8_t*>(s.data()), s.size(), value);
+    return skia_rs_sksl_stod(skia_rs_sksl::sv_ptr(s), s.size(), value);
 }
 
 bool stoi(std::string_view s, SKSL_INT* value) {
-    return skia_rs_sksl_stoi(
-            reinterpret_cast<const uint8_t*>(s.data()), s.size(), value);
+    return skia_rs_sksl_stoi(skia_rs_sksl::sv_ptr(s), s.size(), value);
 }
 
 namespace String {
@@ -742,10 +301,6 @@ void vappendf(std::string* str, const char* fmt, va_list args) {
 
 }  // namespace String
 
-// ============================================================================
-// 5. SkSL::OutputStream (replaces SkSLOutputStream.cpp)
-// ============================================================================
-
 void OutputStream::writeString(const std::string& s) {
     this->write(s.c_str(), s.size());
 }
@@ -773,7 +328,7 @@ void OutputStream::appendVAList(const char format[], va_list args) {
 }
 
 // ============================================================================
-// 6. SkSL::Pool (replaces SkSLPool.cpp)
+// 4. Pool, ErrorReporter, Context, Mangler, SampleUsage, IntrinsicList
 // ============================================================================
 
 Pool::Pool() = default;
@@ -790,9 +345,7 @@ std::unique_ptr<Pool> Pool::Create() {
     return pool;
 }
 
-bool Pool::IsAttached() {
-    return skia_rs_sksl_pool_is_attached();
-}
+bool Pool::IsAttached() { return skia_rs_sksl_pool_is_attached(); }
 
 void Pool::attachToThread() {
     bool ok = skia_rs_sksl_pool_attach(reinterpret_cast<size_t>(fMemPool.get()));
@@ -807,60 +360,41 @@ void Pool::detachFromThread() {
 }
 
 void* Pool::AllocMemory(size_t size) {
-    auto* memPool = reinterpret_cast<MemoryPool*>(skia_rs_sksl_pool_get_tls());
-    if (memPool) {
+    if (auto* memPool = reinterpret_cast<MemoryPool*>(skia_rs_sksl_pool_get_tls())) {
         return memPool->allocate(size);
     }
     return ::operator new(size);
 }
 
 void Pool::FreeMemory(void* ptr) {
-    auto* memPool = reinterpret_cast<MemoryPool*>(skia_rs_sksl_pool_get_tls());
-    if (memPool) {
+    if (auto* memPool = reinterpret_cast<MemoryPool*>(skia_rs_sksl_pool_get_tls())) {
         memPool->release(ptr);
         return;
     }
     ::operator delete(ptr);
 }
 
-// ============================================================================
-// 7. SkSL::ErrorReporter (replaces SkSLErrorReporter.cpp)
-// ============================================================================
-
 void ErrorReporter::error(Position position, std::string_view msg) {
-    if (!skia_rs_sksl_should_report_error(
-                reinterpret_cast<const uint8_t*>(msg.data()), msg.size())) {
+    if (!skia_rs_sksl_should_report_error(skia_rs_sksl::sv_ptr(msg), msg.size())) {
         return;
     }
     ++fErrorCount;
     this->handleError(msg, position);
 }
 
-void TestingOnly_AbortErrorReporter::handleError(std::string_view msg, Position pos) {
+void TestingOnly_AbortErrorReporter::handleError(std::string_view msg, Position) {
     SK_ABORT("%.*s", (int)msg.length(), msg.data());
 }
 
-// ============================================================================
-// 8. SkSL::Context (replaces SkSLContext.cpp)
-// ============================================================================
-
 Context::Context(const BuiltinTypes& types, ErrorReporter& errors)
-        : fTypes(types)
-        , fErrors(&errors) {
+        : fTypes(types), fErrors(&errors) {
     SkASSERT(skia_rs_sksl_context_validate_lifecycle());
 }
 
-Context::~Context() {
-    SkASSERT(skia_rs_sksl_context_validate_lifecycle());
-}
-
-// ============================================================================
-// 9. SkSL::Mangler (replaces SkSLMangler.cpp)
-// ============================================================================
+Context::~Context() { SkASSERT(skia_rs_sksl_context_validate_lifecycle()); }
 
 static bool mangler_symbol_exists_cb(void* ctx, const uint8_t* name, size_t len) {
-    auto* symbolTable = static_cast<SymbolTable*>(ctx);
-    return symbolTable->find(std::string_view(reinterpret_cast<const char*>(name), len)) != nullptr;
+    return static_cast<SymbolTable*>(ctx)->find(skia_rs_sksl::sv_from_raw(name, len)) != nullptr;
 }
 
 std::string Mangler::uniqueName(std::string_view baseName, SymbolTable* symbolTable) {
@@ -868,7 +402,7 @@ std::string Mangler::uniqueName(std::string_view baseName, SymbolTable* symbolTa
     char outBuf[256];
     int32_t counter = fCounter;
     size_t len = skia_rs_sksl_mangler_unique_name(&counter,
-                                                  reinterpret_cast<const uint8_t*>(baseName.data()),
+                                                  skia_rs_sksl::sv_ptr(baseName),
                                                   baseName.size(),
                                                   &mangler_symbol_exists_cb,
                                                   symbolTable,
@@ -877,10 +411,6 @@ std::string Mangler::uniqueName(std::string_view baseName, SymbolTable* symbolTa
     fCounter = counter;
     return std::string(outBuf, std::min(len, sizeof(outBuf)));
 }
-
-// ============================================================================
-// 10. SkSL::SampleUsage (replaces SkSLSampleUsage.cpp)
-// ============================================================================
 
 SampleUsage SampleUsage::merge(const SampleUsage& other) {
     SkASSERT(fKind != Kind::kUniformMatrix && other.fKind != Kind::kUniformMatrix);
@@ -897,10 +427,6 @@ SampleUsage SampleUsage::merge(const SampleUsage& other) {
     return *this;
 }
 
-// ============================================================================
-// 11. SkSL::IntrinsicList (replaces SkSLIntrinsicList.cpp)
-// ============================================================================
-
 const IntrinsicMap& GetIntrinsicMap() {
     static const SkNoDestructor<IntrinsicMap> kAllIntrinsics([] {
         IntrinsicMap map;
@@ -910,8 +436,7 @@ const IntrinsicMap& GetIntrinsicMap() {
             size_t nameLen = 0;
             int8_t kind = -1;
             if (skia_rs_sksl_intrinsic_entry(i, &namePtr, &nameLen, &kind)) {
-                map.set(std::string_view(reinterpret_cast<const char*>(namePtr), nameLen),
-                        static_cast<IntrinsicKind>(kind));
+                map.set(skia_rs_sksl::sv_from_raw(namePtr, nameLen), static_cast<IntrinsicKind>(kind));
             }
         }
         return map;
@@ -920,127 +445,47 @@ const IntrinsicMap& GetIntrinsicMap() {
 }
 
 IntrinsicKind FindIntrinsicKind(std::string_view functionName) {
-    return static_cast<IntrinsicKind>(skia_rs_sksl_find_intrinsic_kind(
-            reinterpret_cast<const uint8_t*>(functionName.data()), functionName.size()));
+    return static_cast<IntrinsicKind>(
+            skia_rs_sksl_find_intrinsic_kind(skia_rs_sksl::sv_ptr(functionName), functionName.size()));
 }
 
 // ============================================================================
-// 12. SkSL::BuiltinTypes (replaces SkSLBuiltinTypes.cpp)
+// 5. BuiltinTypes & Util
 // ============================================================================
 
+using BuiltinTypePtr = const std::unique_ptr<Type> BuiltinTypes::*;
+
 static constexpr BuiltinTypePtr kAllBuiltinTypeMembers[112] = {
-        &BuiltinTypes::fFloat,
-        &BuiltinTypes::fFloat2,
-        &BuiltinTypes::fFloat3,
-        &BuiltinTypes::fFloat4,
-        &BuiltinTypes::fHalf,
-        &BuiltinTypes::fHalf2,
-        &BuiltinTypes::fHalf3,
-        &BuiltinTypes::fHalf4,
-        &BuiltinTypes::fInt,
-        &BuiltinTypes::fInt2,
-        &BuiltinTypes::fInt3,
-        &BuiltinTypes::fInt4,
-        &BuiltinTypes::fUInt,
-        &BuiltinTypes::fUInt2,
-        &BuiltinTypes::fUInt3,
-        &BuiltinTypes::fUInt4,
-        &BuiltinTypes::fShort,
-        &BuiltinTypes::fShort2,
-        &BuiltinTypes::fShort3,
-        &BuiltinTypes::fShort4,
-        &BuiltinTypes::fUShort,
-        &BuiltinTypes::fUShort2,
-        &BuiltinTypes::fUShort3,
-        &BuiltinTypes::fUShort4,
-        &BuiltinTypes::fBool,
-        &BuiltinTypes::fBool2,
-        &BuiltinTypes::fBool3,
-        &BuiltinTypes::fBool4,
-        &BuiltinTypes::fInvalid,
-        &BuiltinTypes::fPoison,
-        &BuiltinTypes::fVoid,
-        &BuiltinTypes::fFloatLiteral,
-        &BuiltinTypes::fIntLiteral,
-        &BuiltinTypes::fFloat2x2,
-        &BuiltinTypes::fFloat2x3,
-        &BuiltinTypes::fFloat2x4,
-        &BuiltinTypes::fFloat3x2,
-        &BuiltinTypes::fFloat3x3,
-        &BuiltinTypes::fFloat3x4,
-        &BuiltinTypes::fFloat4x2,
-        &BuiltinTypes::fFloat4x3,
-        &BuiltinTypes::fFloat4x4,
-        &BuiltinTypes::fHalf2x2,
-        &BuiltinTypes::fHalf2x3,
-        &BuiltinTypes::fHalf2x4,
-        &BuiltinTypes::fHalf3x2,
-        &BuiltinTypes::fHalf3x3,
-        &BuiltinTypes::fHalf3x4,
-        &BuiltinTypes::fHalf4x2,
-        &BuiltinTypes::fHalf4x3,
-        &BuiltinTypes::fHalf4x4,
-        &BuiltinTypes::fVec2,
-        &BuiltinTypes::fVec3,
-        &BuiltinTypes::fVec4,
-        &BuiltinTypes::fIVec2,
-        &BuiltinTypes::fIVec3,
-        &BuiltinTypes::fIVec4,
-        &BuiltinTypes::fUVec2,
-        &BuiltinTypes::fUVec3,
-        &BuiltinTypes::fUVec4,
-        &BuiltinTypes::fBVec2,
-        &BuiltinTypes::fBVec3,
-        &BuiltinTypes::fBVec4,
-        &BuiltinTypes::fMat2,
-        &BuiltinTypes::fMat3,
-        &BuiltinTypes::fMat4,
-        &BuiltinTypes::fMat2x2,
-        &BuiltinTypes::fMat2x3,
-        &BuiltinTypes::fMat2x4,
-        &BuiltinTypes::fMat3x2,
-        &BuiltinTypes::fMat3x3,
-        &BuiltinTypes::fMat3x4,
-        &BuiltinTypes::fMat4x2,
-        &BuiltinTypes::fMat4x3,
-        &BuiltinTypes::fMat4x4,
-        &BuiltinTypes::fTexture2D_sample,
-        &BuiltinTypes::fTextureExternalOES,
-        &BuiltinTypes::fTexture2DRect,
-        &BuiltinTypes::fTexture2D,
-        &BuiltinTypes::fReadOnlyTexture2D,
-        &BuiltinTypes::fWriteOnlyTexture2D,
-        &BuiltinTypes::fGenTexture2D,
-        &BuiltinTypes::fReadableTexture2D,
-        &BuiltinTypes::fWritableTexture2D,
-        &BuiltinTypes::fSampler2D,
-        &BuiltinTypes::fSamplerExternalOES,
-        &BuiltinTypes::fSampler2DRect,
-        &BuiltinTypes::fSampler,
-        &BuiltinTypes::fSubpassInput,
-        &BuiltinTypes::fSubpassInputMS,
-        &BuiltinTypes::fGenType,
-        &BuiltinTypes::fGenHType,
-        &BuiltinTypes::fGenIType,
-        &BuiltinTypes::fGenUType,
-        &BuiltinTypes::fGenBType,
-        &BuiltinTypes::fMat,
-        &BuiltinTypes::fHMat,
-        &BuiltinTypes::fSquareMat,
-        &BuiltinTypes::fSquareHMat,
-        &BuiltinTypes::fVec,
-        &BuiltinTypes::fHVec,
-        &BuiltinTypes::fIVec,
-        &BuiltinTypes::fUVec,
-        &BuiltinTypes::fSVec,
-        &BuiltinTypes::fUSVec,
-        &BuiltinTypes::fBVec,
-        &BuiltinTypes::fSkCaps,
-        &BuiltinTypes::fColorFilter,
-        &BuiltinTypes::fShader,
-        &BuiltinTypes::fBlender,
-        &BuiltinTypes::fAtomicUInt,
-        &BuiltinTypes::fAtomic_uint,
+    &BuiltinTypes::fFloat, &BuiltinTypes::fFloat2, &BuiltinTypes::fFloat3, &BuiltinTypes::fFloat4,
+    &BuiltinTypes::fHalf, &BuiltinTypes::fHalf2, &BuiltinTypes::fHalf3, &BuiltinTypes::fHalf4,
+    &BuiltinTypes::fInt, &BuiltinTypes::fInt2, &BuiltinTypes::fInt3, &BuiltinTypes::fInt4,
+    &BuiltinTypes::fUInt, &BuiltinTypes::fUInt2, &BuiltinTypes::fUInt3, &BuiltinTypes::fUInt4,
+    &BuiltinTypes::fShort, &BuiltinTypes::fShort2, &BuiltinTypes::fShort3, &BuiltinTypes::fShort4,
+    &BuiltinTypes::fUShort, &BuiltinTypes::fUShort2, &BuiltinTypes::fUShort3, &BuiltinTypes::fUShort4,
+    &BuiltinTypes::fBool, &BuiltinTypes::fBool2, &BuiltinTypes::fBool3, &BuiltinTypes::fBool4,
+    &BuiltinTypes::fInvalid, &BuiltinTypes::fPoison, &BuiltinTypes::fVoid, &BuiltinTypes::fFloatLiteral,
+    &BuiltinTypes::fIntLiteral, &BuiltinTypes::fFloat2x2, &BuiltinTypes::fFloat2x3, &BuiltinTypes::fFloat2x4,
+    &BuiltinTypes::fFloat3x2, &BuiltinTypes::fFloat3x3, &BuiltinTypes::fFloat3x4, &BuiltinTypes::fFloat4x2,
+    &BuiltinTypes::fFloat4x3, &BuiltinTypes::fFloat4x4, &BuiltinTypes::fHalf2x2, &BuiltinTypes::fHalf2x3,
+    &BuiltinTypes::fHalf2x4, &BuiltinTypes::fHalf3x2, &BuiltinTypes::fHalf3x3, &BuiltinTypes::fHalf3x4,
+    &BuiltinTypes::fHalf4x2, &BuiltinTypes::fHalf4x3, &BuiltinTypes::fHalf4x4, &BuiltinTypes::fVec2,
+    &BuiltinTypes::fVec3, &BuiltinTypes::fVec4, &BuiltinTypes::fIVec2, &BuiltinTypes::fIVec3,
+    &BuiltinTypes::fIVec4, &BuiltinTypes::fUVec2, &BuiltinTypes::fUVec3, &BuiltinTypes::fUVec4,
+    &BuiltinTypes::fBVec2, &BuiltinTypes::fBVec3, &BuiltinTypes::fBVec4, &BuiltinTypes::fMat2,
+    &BuiltinTypes::fMat3, &BuiltinTypes::fMat4, &BuiltinTypes::fMat2x2, &BuiltinTypes::fMat2x3,
+    &BuiltinTypes::fMat2x4, &BuiltinTypes::fMat3x2, &BuiltinTypes::fMat3x3, &BuiltinTypes::fMat3x4,
+    &BuiltinTypes::fMat4x2, &BuiltinTypes::fMat4x3, &BuiltinTypes::fMat4x4, &BuiltinTypes::fTexture2D_sample,
+    &BuiltinTypes::fTextureExternalOES, &BuiltinTypes::fTexture2DRect, &BuiltinTypes::fTexture2D,
+    &BuiltinTypes::fReadOnlyTexture2D, &BuiltinTypes::fWriteOnlyTexture2D, &BuiltinTypes::fGenTexture2D,
+    &BuiltinTypes::fReadableTexture2D, &BuiltinTypes::fWritableTexture2D, &BuiltinTypes::fSampler2D,
+    &BuiltinTypes::fSamplerExternalOES, &BuiltinTypes::fSampler2DRect, &BuiltinTypes::fSampler,
+    &BuiltinTypes::fSubpassInput, &BuiltinTypes::fSubpassInputMS, &BuiltinTypes::fGenType,
+    &BuiltinTypes::fGenHType, &BuiltinTypes::fGenIType, &BuiltinTypes::fGenUType, &BuiltinTypes::fGenBType,
+    &BuiltinTypes::fMat, &BuiltinTypes::fHMat, &BuiltinTypes::fSquareMat, &BuiltinTypes::fSquareHMat,
+    &BuiltinTypes::fVec, &BuiltinTypes::fHVec, &BuiltinTypes::fIVec, &BuiltinTypes::fUVec,
+    &BuiltinTypes::fSVec, &BuiltinTypes::fUSVec, &BuiltinTypes::fBVec, &BuiltinTypes::fSkCaps,
+    &BuiltinTypes::fColorFilter, &BuiltinTypes::fShader, &BuiltinTypes::fBlender,
+    &BuiltinTypes::fAtomicUInt, &BuiltinTypes::fAtomic_uint,
 };
 
 static Type* builtin_type_by_id(const BuiltinTypes& types, uint8_t id) {
@@ -1053,55 +498,36 @@ static std::unique_ptr<Type> make_builtin_type_from_rust(uint8_t id, const Built
     bool ok = skia_rs_sksl_builtin_type_spec(id, &spec);
     SkASSERT(ok && spec.id == id);
     (void)ok;
-
     switch (spec.recipe_tag) {
-        case 0:  // Scalar
-            return Type::MakeScalarType(spec.name,
-                                        spec.abbrev,
-                                        static_cast<Type::NumberKind>(spec.number_kind),
-                                        spec.priority,
-                                        spec.bit_width);
-        case 1:  // Vector
-            return Type::MakeVectorType(
-                    spec.name, spec.abbrev, *builtin_type_by_id(self, spec.ref_type_id), spec.columns);
-        case 2:  // Matrix
-            return Type::MakeMatrixType(spec.name,
-                                        spec.abbrev,
-                                        *builtin_type_by_id(self, spec.ref_type_id),
-                                        spec.columns,
-                                        spec.rows);
-        case 3:  // Special
-            return Type::MakeSpecialType(
-                    spec.name, spec.abbrev, static_cast<Type::TypeKind>(spec.type_kind));
-        case 4:  // Literal
-            return Type::MakeLiteralType(
-                    spec.name, *builtin_type_by_id(self, spec.ref_type_id), spec.priority);
-        case 5:  // Alias
-            return Type::MakeAliasType(spec.name, *builtin_type_by_id(self, spec.ref_type_id));
-        case 6:  // Texture
-            return Type::MakeTextureType(spec.name,
-                                         static_cast<SpvDim_>(spec.spv_dim),
-                                         spec.is_depth,
-                                         spec.is_arrayed,
-                                         spec.is_multisampled,
-                                         static_cast<Type::TextureAccess>(spec.texture_access));
-        case 7:  // Sampler
-            return Type::MakeSamplerType(spec.name, *builtin_type_by_id(self, spec.ref_type_id));
-        case 8: {  // Generic
+        case 0: return Type::MakeScalarType(spec.name, spec.abbrev,
+                                            static_cast<Type::NumberKind>(spec.number_kind),
+                                            spec.priority, spec.bit_width);
+        case 1: return Type::MakeVectorType(spec.name, spec.abbrev,
+                                            *builtin_type_by_id(self, spec.ref_type_id), spec.columns);
+        case 2: return Type::MakeMatrixType(spec.name, spec.abbrev,
+                                            *builtin_type_by_id(self, spec.ref_type_id),
+                                            spec.columns, spec.rows);
+        case 3: return Type::MakeSpecialType(spec.name, spec.abbrev,
+                                             static_cast<Type::TypeKind>(spec.type_kind));
+        case 4: return Type::MakeLiteralType(spec.name, *builtin_type_by_id(self, spec.ref_type_id),
+                                             spec.priority);
+        case 5: return Type::MakeAliasType(spec.name, *builtin_type_by_id(self, spec.ref_type_id));
+        case 6: return Type::MakeTextureType(spec.name, static_cast<SpvDim_>(spec.spv_dim),
+                                             spec.is_depth, spec.is_arrayed, spec.is_multisampled,
+                                             static_cast<Type::TextureAccess>(spec.texture_access));
+        case 7: return Type::MakeSamplerType(spec.name, *builtin_type_by_id(self, spec.ref_type_id));
+        case 8: {
             std::array<const Type*, 16> memberPtrs{};
             SkASSERT(spec.generic_count <= memberPtrs.size());
             for (size_t i = 0; i < spec.generic_count; ++i) {
                 memberPtrs[i] = builtin_type_by_id(self, spec.generic_types[i]);
             }
             return Type::MakeGenericType(spec.name,
-                                         SkSpan<const Type* const>(memberPtrs.data(),
-                                                                   spec.generic_count),
+                                         SkSpan<const Type* const>(memberPtrs.data(), spec.generic_count),
                                          builtin_type_by_id(self, spec.ref_type_id));
         }
-        case 9:  // Atomic
-            return Type::MakeAtomicType(spec.name, spec.abbrev);
-        default:
-            SkUNREACHABLE;
+        case 9: return Type::MakeAtomicType(spec.name, spec.abbrev);
+        default: SkUNREACHABLE;
     }
 }
 
@@ -1110,125 +536,41 @@ const BuiltinTypes& BuiltinTypes::Get() {
     return *sBuiltinTypes;
 }
 
+#define BT(n) make_builtin_type_from_rust(n, *this)
 BuiltinTypes::BuiltinTypes()
-        : fFloat(make_builtin_type_from_rust(0, *this))
-        , fFloat2(make_builtin_type_from_rust(1, *this))
-        , fFloat3(make_builtin_type_from_rust(2, *this))
-        , fFloat4(make_builtin_type_from_rust(3, *this))
-        , fHalf(make_builtin_type_from_rust(4, *this))
-        , fHalf2(make_builtin_type_from_rust(5, *this))
-        , fHalf3(make_builtin_type_from_rust(6, *this))
-        , fHalf4(make_builtin_type_from_rust(7, *this))
-        , fInt(make_builtin_type_from_rust(8, *this))
-        , fInt2(make_builtin_type_from_rust(9, *this))
-        , fInt3(make_builtin_type_from_rust(10, *this))
-        , fInt4(make_builtin_type_from_rust(11, *this))
-        , fUInt(make_builtin_type_from_rust(12, *this))
-        , fUInt2(make_builtin_type_from_rust(13, *this))
-        , fUInt3(make_builtin_type_from_rust(14, *this))
-        , fUInt4(make_builtin_type_from_rust(15, *this))
-        , fShort(make_builtin_type_from_rust(16, *this))
-        , fShort2(make_builtin_type_from_rust(17, *this))
-        , fShort3(make_builtin_type_from_rust(18, *this))
-        , fShort4(make_builtin_type_from_rust(19, *this))
-        , fUShort(make_builtin_type_from_rust(20, *this))
-        , fUShort2(make_builtin_type_from_rust(21, *this))
-        , fUShort3(make_builtin_type_from_rust(22, *this))
-        , fUShort4(make_builtin_type_from_rust(23, *this))
-        , fBool(make_builtin_type_from_rust(24, *this))
-        , fBool2(make_builtin_type_from_rust(25, *this))
-        , fBool3(make_builtin_type_from_rust(26, *this))
-        , fBool4(make_builtin_type_from_rust(27, *this))
-        , fInvalid(make_builtin_type_from_rust(28, *this))
-        , fPoison(make_builtin_type_from_rust(29, *this))
-        , fVoid(make_builtin_type_from_rust(30, *this))
-        , fFloatLiteral(make_builtin_type_from_rust(31, *this))
-        , fIntLiteral(make_builtin_type_from_rust(32, *this))
-        , fFloat2x2(make_builtin_type_from_rust(33, *this))
-        , fFloat2x3(make_builtin_type_from_rust(34, *this))
-        , fFloat2x4(make_builtin_type_from_rust(35, *this))
-        , fFloat3x2(make_builtin_type_from_rust(36, *this))
-        , fFloat3x3(make_builtin_type_from_rust(37, *this))
-        , fFloat3x4(make_builtin_type_from_rust(38, *this))
-        , fFloat4x2(make_builtin_type_from_rust(39, *this))
-        , fFloat4x3(make_builtin_type_from_rust(40, *this))
-        , fFloat4x4(make_builtin_type_from_rust(41, *this))
-        , fHalf2x2(make_builtin_type_from_rust(42, *this))
-        , fHalf2x3(make_builtin_type_from_rust(43, *this))
-        , fHalf2x4(make_builtin_type_from_rust(44, *this))
-        , fHalf3x2(make_builtin_type_from_rust(45, *this))
-        , fHalf3x3(make_builtin_type_from_rust(46, *this))
-        , fHalf3x4(make_builtin_type_from_rust(47, *this))
-        , fHalf4x2(make_builtin_type_from_rust(48, *this))
-        , fHalf4x3(make_builtin_type_from_rust(49, *this))
-        , fHalf4x4(make_builtin_type_from_rust(50, *this))
-        , fVec2(make_builtin_type_from_rust(51, *this))
-        , fVec3(make_builtin_type_from_rust(52, *this))
-        , fVec4(make_builtin_type_from_rust(53, *this))
-        , fIVec2(make_builtin_type_from_rust(54, *this))
-        , fIVec3(make_builtin_type_from_rust(55, *this))
-        , fIVec4(make_builtin_type_from_rust(56, *this))
-        , fUVec2(make_builtin_type_from_rust(57, *this))
-        , fUVec3(make_builtin_type_from_rust(58, *this))
-        , fUVec4(make_builtin_type_from_rust(59, *this))
-        , fBVec2(make_builtin_type_from_rust(60, *this))
-        , fBVec3(make_builtin_type_from_rust(61, *this))
-        , fBVec4(make_builtin_type_from_rust(62, *this))
-        , fMat2(make_builtin_type_from_rust(63, *this))
-        , fMat3(make_builtin_type_from_rust(64, *this))
-        , fMat4(make_builtin_type_from_rust(65, *this))
-        , fMat2x2(make_builtin_type_from_rust(66, *this))
-        , fMat2x3(make_builtin_type_from_rust(67, *this))
-        , fMat2x4(make_builtin_type_from_rust(68, *this))
-        , fMat3x2(make_builtin_type_from_rust(69, *this))
-        , fMat3x3(make_builtin_type_from_rust(70, *this))
-        , fMat3x4(make_builtin_type_from_rust(71, *this))
-        , fMat4x2(make_builtin_type_from_rust(72, *this))
-        , fMat4x3(make_builtin_type_from_rust(73, *this))
-        , fMat4x4(make_builtin_type_from_rust(74, *this))
-        , fTexture2D_sample(make_builtin_type_from_rust(75, *this))
-        , fTextureExternalOES(make_builtin_type_from_rust(76, *this))
-        , fTexture2DRect(make_builtin_type_from_rust(77, *this))
-        , fTexture2D(make_builtin_type_from_rust(78, *this))
-        , fReadOnlyTexture2D(make_builtin_type_from_rust(79, *this))
-        , fWriteOnlyTexture2D(make_builtin_type_from_rust(80, *this))
-        , fGenTexture2D(make_builtin_type_from_rust(81, *this))
-        , fReadableTexture2D(make_builtin_type_from_rust(82, *this))
-        , fWritableTexture2D(make_builtin_type_from_rust(83, *this))
-        , fSampler2D(make_builtin_type_from_rust(84, *this))
-        , fSamplerExternalOES(make_builtin_type_from_rust(85, *this))
-        , fSampler2DRect(make_builtin_type_from_rust(86, *this))
-        , fSampler(make_builtin_type_from_rust(87, *this))
-        , fSubpassInput(make_builtin_type_from_rust(88, *this))
-        , fSubpassInputMS(make_builtin_type_from_rust(89, *this))
-        , fGenType(make_builtin_type_from_rust(90, *this))
-        , fGenHType(make_builtin_type_from_rust(91, *this))
-        , fGenIType(make_builtin_type_from_rust(92, *this))
-        , fGenUType(make_builtin_type_from_rust(93, *this))
-        , fGenBType(make_builtin_type_from_rust(94, *this))
-        , fMat(make_builtin_type_from_rust(95, *this))
-        , fHMat(make_builtin_type_from_rust(96, *this))
-        , fSquareMat(make_builtin_type_from_rust(97, *this))
-        , fSquareHMat(make_builtin_type_from_rust(98, *this))
-        , fVec(make_builtin_type_from_rust(99, *this))
-        , fHVec(make_builtin_type_from_rust(100, *this))
-        , fIVec(make_builtin_type_from_rust(101, *this))
-        , fUVec(make_builtin_type_from_rust(102, *this))
-        , fSVec(make_builtin_type_from_rust(103, *this))
-        , fUSVec(make_builtin_type_from_rust(104, *this))
-        , fBVec(make_builtin_type_from_rust(105, *this))
-        , fSkCaps(make_builtin_type_from_rust(106, *this))
-        , fColorFilter(make_builtin_type_from_rust(107, *this))
-        , fShader(make_builtin_type_from_rust(108, *this))
-        , fBlender(make_builtin_type_from_rust(109, *this))
-        , fAtomicUInt(make_builtin_type_from_rust(110, *this))
-        , fAtomic_uint(make_builtin_type_from_rust(111, *this)) {
+        : fFloat(BT(0)), fFloat2(BT(1)), fFloat3(BT(2)), fFloat4(BT(3))
+        , fHalf(BT(4)), fHalf2(BT(5)), fHalf3(BT(6)), fHalf4(BT(7))
+        , fInt(BT(8)), fInt2(BT(9)), fInt3(BT(10)), fInt4(BT(11))
+        , fUInt(BT(12)), fUInt2(BT(13)), fUInt3(BT(14)), fUInt4(BT(15))
+        , fShort(BT(16)), fShort2(BT(17)), fShort3(BT(18)), fShort4(BT(19))
+        , fUShort(BT(20)), fUShort2(BT(21)), fUShort3(BT(22)), fUShort4(BT(23))
+        , fBool(BT(24)), fBool2(BT(25)), fBool3(BT(26)), fBool4(BT(27))
+        , fInvalid(BT(28)), fPoison(BT(29)), fVoid(BT(30)), fFloatLiteral(BT(31))
+        , fIntLiteral(BT(32)), fFloat2x2(BT(33)), fFloat2x3(BT(34)), fFloat2x4(BT(35))
+        , fFloat3x2(BT(36)), fFloat3x3(BT(37)), fFloat3x4(BT(38)), fFloat4x2(BT(39))
+        , fFloat4x3(BT(40)), fFloat4x4(BT(41)), fHalf2x2(BT(42)), fHalf2x3(BT(43))
+        , fHalf2x4(BT(44)), fHalf3x2(BT(45)), fHalf3x3(BT(46)), fHalf3x4(BT(47))
+        , fHalf4x2(BT(48)), fHalf4x3(BT(49)), fHalf4x4(BT(50)), fVec2(BT(51))
+        , fVec3(BT(52)), fVec4(BT(53)), fIVec2(BT(54)), fIVec3(BT(55))
+        , fIVec4(BT(56)), fUVec2(BT(57)), fUVec3(BT(58)), fUVec4(BT(59))
+        , fBVec2(BT(60)), fBVec3(BT(61)), fBVec4(BT(62)), fMat2(BT(63))
+        , fMat3(BT(64)), fMat4(BT(65)), fMat2x2(BT(66)), fMat2x3(BT(67))
+        , fMat2x4(BT(68)), fMat3x2(BT(69)), fMat3x3(BT(70)), fMat3x4(BT(71))
+        , fMat4x2(BT(72)), fMat4x3(BT(73)), fMat4x4(BT(74)), fTexture2D_sample(BT(75))
+        , fTextureExternalOES(BT(76)), fTexture2DRect(BT(77)), fTexture2D(BT(78))
+        , fReadOnlyTexture2D(BT(79)), fWriteOnlyTexture2D(BT(80)), fGenTexture2D(BT(81))
+        , fReadableTexture2D(BT(82)), fWritableTexture2D(BT(83)), fSampler2D(BT(84))
+        , fSamplerExternalOES(BT(85)), fSampler2DRect(BT(86)), fSampler(BT(87))
+        , fSubpassInput(BT(88)), fSubpassInputMS(BT(89)), fGenType(BT(90))
+        , fGenHType(BT(91)), fGenIType(BT(92)), fGenUType(BT(93)), fGenBType(BT(94))
+        , fMat(BT(95)), fHMat(BT(96)), fSquareMat(BT(97)), fSquareHMat(BT(98))
+        , fVec(BT(99)), fHVec(BT(100)), fIVec(BT(101)), fUVec(BT(102))
+        , fSVec(BT(103)), fUSVec(BT(104)), fBVec(BT(105)), fSkCaps(BT(106))
+        , fColorFilter(BT(107)), fShader(BT(108)), fBlender(BT(109))
+        , fAtomicUInt(BT(110)), fAtomic_uint(BT(111)) {
     SkASSERT(skia_rs_sksl_builtin_type_count() == std::size(kAllBuiltinTypeMembers));
 }
-
-// ============================================================================
-// 13. SkSL::Util (replaces SkSLUtil.cpp)
-// ============================================================================
+#undef BT
 
 std::unique_ptr<ShaderCaps> ShaderCapsFactory::MakeShaderCaps() {
 #if defined(SKSL_STANDALONE) || !defined(SK_GANESH)
@@ -1253,50 +595,32 @@ void write_stringstream(const StringStream& s, OutputStream& out) {
 }
 
 bool type_to_sksltype(const Context& context, const Type& type, SkSLType* outType) {
-    static_assert(kSkSLTypeCount == 41);
     for (uint8_t id = 0; id < std::size(kAllBuiltinTypeMembers); ++id) {
         int8_t skslType = 0;
-        if (skia_rs_sksl_builtin_type_to_sksl_type(id, &skslType)) {
-            if (type.matches(*builtin_type_by_id(context.fTypes, id))) {
-                *outType = static_cast<SkSLType>(skslType);
-                return true;
-            }
+        if (skia_rs_sksl_builtin_type_to_sksl_type(id, &skslType) &&
+            type.matches(*builtin_type_by_id(context.fTypes, id))) {
+            *outType = static_cast<SkSLType>(skslType);
+            return true;
         }
     }
     return false;
 }
 
 // ============================================================================
-// 14. SkSL::Module (replaces SkSLModule.cpp)
+// 6. Module & ModuleLoader
 // ============================================================================
 
 const char* ModuleTypeToString(ModuleType type) {
     return skia_rs_sksl_module_type_to_string(static_cast<int8_t>(type));
 }
 
-// ============================================================================
-// 15. SkSL::ModuleLoader (replaces SkSLModuleLoader.cpp)
-// ============================================================================
-
 struct ModuleLoader::Impl {
-    Impl();
-
+    Impl() { this->makeRootSymbolTable(); }
     void makeRootSymbolTable();
-
     SkMutex fMutex;
-
-    std::unique_ptr<const Module> fRootModule;
-
-    std::unique_ptr<const Module> fSharedModule;
-    std::unique_ptr<const Module> fGPUModule;
-    std::unique_ptr<const Module> fVertexModule;
-    std::unique_ptr<const Module> fFragmentModule;
-    std::unique_ptr<const Module> fComputeModule;
-    std::unique_ptr<const Module> fGraphiteVertexModule;
-    std::unique_ptr<const Module> fGraphiteFragmentModule;
-
-    std::unique_ptr<const Module> fPublicModule;
-    std::unique_ptr<const Module> fRuntimeShaderModule;
+    std::unique_ptr<const Module> fRootModule, fSharedModule, fGPUModule, fVertexModule,
+            fFragmentModule, fComputeModule, fGraphiteVertexModule, fGraphiteFragmentModule,
+            fPublicModule, fRuntimeShaderModule;
 };
 
 ModuleLoader ModuleLoader::Get() {
@@ -1304,205 +628,110 @@ ModuleLoader ModuleLoader::Get() {
     return ModuleLoader(*sModuleLoaderImpl);
 }
 
-ModuleLoader::ModuleLoader()
-        : fLocalImpl(std::make_unique<Impl>())
-        , fModuleLoader(*fLocalImpl) {
+ModuleLoader::ModuleLoader() : fLocalImpl(std::make_unique<Impl>()), fModuleLoader(*fLocalImpl) {
     fModuleLoader->fMutex.acquire();
 }
 
-ModuleLoader::ModuleLoader(ModuleLoader::Impl& m)
-        : fLocalImpl(nullptr)
-        , fModuleLoader(m) {
+ModuleLoader::ModuleLoader(ModuleLoader::Impl& m) : fLocalImpl(nullptr), fModuleLoader(m) {
     fModuleLoader->fMutex.acquire();
 }
 
-ModuleLoader::~ModuleLoader() {
-    fModuleLoader->fMutex.release();
-}
-
-ModuleLoader::Impl::Impl() {
-    this->makeRootSymbolTable();
-}
+ModuleLoader::~ModuleLoader() { fModuleLoader->fMutex.release(); }
 
 static std::unique_ptr<Module> compile_and_shrink(SkSL::Compiler* compiler,
                                                   ModuleType moduleType,
                                                   const Module* parent) {
     int8_t rawKind = skia_rs_sksl_module_program_kind(static_cast<int8_t>(moduleType));
     SkASSERT(rawKind >= 0);
-    ProgramKind kind = static_cast<ProgramKind>(rawKind);
     const char* filename = skia_rs_sksl_module_filename(static_cast<int8_t>(moduleType));
-    std::string moduleSource = GetModuleData(moduleType, filename);
-
-    std::unique_ptr<Module> m = compiler->compileModule(kind,
+    std::unique_ptr<Module> m = compiler->compileModule(static_cast<ProgramKind>(rawKind),
                                                         moduleType,
-                                                        std::move(moduleSource),
+                                                        GetModuleData(moduleType, filename),
                                                         parent,
                                                         /*shouldInline=*/true);
     if (!m) {
         SK_ABORT("Unable to load module %s", ModuleTypeToString(moduleType));
     }
-
     m->fElements.erase(
-            std::remove_if(m->fElements.begin(),
-                           m->fElements.end(),
+            std::remove_if(m->fElements.begin(), m->fElements.end(),
                            [](const std::unique_ptr<ProgramElement>& element) {
                                uint8_t action = skia_rs_sksl_module_classify_element(
                                        static_cast<int32_t>(element->kind()));
-                               if (action == 0) {
-                                   return false;  // Keep
+                               if (action > 1) {
+                                   SkDEBUGFAILF("Unsupported element: %s\n",
+                                                element->description().c_str());
                                }
-                               if (action == 1) {
-                                   return true;  // Remove FunctionPrototype
-                               }
-                               SkDEBUGFAILF("Unsupported element: %s\n",
-                                            element->description().c_str());
-                               return false;
+                               return action == 1;
                            }),
             m->fElements.end());
-
     m->fElements.shrink_to_fit();
     return m;
 }
 
-const Module* ModuleLoader::rootModule() {
-    return fModuleLoader->fRootModule.get();
-}
+const Module* ModuleLoader::rootModule() { return fModuleLoader->fRootModule.get(); }
 
 void ModuleLoader::addPublicTypeAliases(const SkSL::Module* module) {
-    const SkSL::BuiltinTypes& types = BuiltinTypes::Get();
+    const BuiltinTypes& types = BuiltinTypes::Get();
     SymbolTable* symbols = module->fSymbols.get();
-
-    size_t aliasCount = 0;
-    const uint8_t* aliasIds = skia_rs_sksl_public_type_aliases(&aliasCount);
-    for (size_t i = 0; i < aliasCount; ++i) {
+    size_t n = 0;
+    const uint8_t* aliasIds = skia_rs_sksl_public_type_aliases(&n);
+    for (size_t i = 0; i < n; ++i) {
         symbols->addWithoutOwnershipOrDie(builtin_type_by_id(types, aliasIds[i]));
     }
-
-    size_t privCount = 0;
-    const uint8_t* privIds = skia_rs_sksl_private_types(&privCount);
-    for (size_t i = 0; i < privCount; ++i) {
-        const Type* privType = builtin_type_by_id(types, privIds[i]);
-        symbols->inject(Type::MakeAliasType(privType->name(), *types.fInvalid));
+    const uint8_t* privIds = skia_rs_sksl_private_types(&n);
+    for (size_t i = 0; i < n; ++i) {
+        symbols->inject(Type::MakeAliasType(builtin_type_by_id(types, privIds[i])->name(),
+                                            *types.fInvalid));
     }
 }
 
 const Module* ModuleLoader::loadPublicModule(SkSL::Compiler* compiler) {
     if (!fModuleLoader->fPublicModule) {
-        const Module* sharedModule = this->loadSharedModule(compiler);
         fModuleLoader->fPublicModule =
-                compile_and_shrink(compiler, ModuleType::sksl_public, sharedModule);
+                compile_and_shrink(compiler, ModuleType::sksl_public, this->loadSharedModule(compiler));
         this->addPublicTypeAliases(fModuleLoader->fPublicModule.get());
     }
     return fModuleLoader->fPublicModule.get();
 }
 
-const Module* ModuleLoader::loadPrivateRTShaderModule(SkSL::Compiler* compiler) {
-    if (!fModuleLoader->fRuntimeShaderModule) {
-        const Module* publicModule = this->loadPublicModule(compiler);
-        fModuleLoader->fRuntimeShaderModule =
-                compile_and_shrink(compiler, ModuleType::sksl_rt_shader, publicModule);
+#define DEFINE_LOADER(FnName, Slot, ModType, ParentCall)                                   \
+    const Module* ModuleLoader::FnName(SkSL::Compiler* compiler) {                         \
+        if (!fModuleLoader->Slot) {                                                        \
+            fModuleLoader->Slot = compile_and_shrink(compiler, ModuleType::ModType, ParentCall); \
+        }                                                                                  \
+        return fModuleLoader->Slot.get();                                                  \
     }
-    return fModuleLoader->fRuntimeShaderModule.get();
-}
-
-const Module* ModuleLoader::loadSharedModule(SkSL::Compiler* compiler) {
-    if (!fModuleLoader->fSharedModule) {
-        const Module* rootModule = this->rootModule();
-        fModuleLoader->fSharedModule =
-                compile_and_shrink(compiler, ModuleType::sksl_shared, rootModule);
-    }
-    return fModuleLoader->fSharedModule.get();
-}
-
-const Module* ModuleLoader::loadGPUModule(SkSL::Compiler* compiler) {
-    if (!fModuleLoader->fGPUModule) {
-        const Module* sharedModule = this->loadSharedModule(compiler);
-        fModuleLoader->fGPUModule =
-                compile_and_shrink(compiler, ModuleType::sksl_gpu, sharedModule);
-    }
-    return fModuleLoader->fGPUModule.get();
-}
-
-const Module* ModuleLoader::loadFragmentModule(SkSL::Compiler* compiler) {
-    if (!fModuleLoader->fFragmentModule) {
-        const Module* gpuModule = this->loadGPUModule(compiler);
-        fModuleLoader->fFragmentModule =
-                compile_and_shrink(compiler, ModuleType::sksl_frag, gpuModule);
-    }
-    return fModuleLoader->fFragmentModule.get();
-}
-
-const Module* ModuleLoader::loadVertexModule(SkSL::Compiler* compiler) {
-    if (!fModuleLoader->fVertexModule) {
-        const Module* gpuModule = this->loadGPUModule(compiler);
-        fModuleLoader->fVertexModule =
-                compile_and_shrink(compiler, ModuleType::sksl_vert, gpuModule);
-    }
-    return fModuleLoader->fVertexModule.get();
-}
-
-const Module* ModuleLoader::loadComputeModule(SkSL::Compiler* compiler) {
-    if (!fModuleLoader->fComputeModule) {
-        const Module* gpuModule = this->loadGPUModule(compiler);
-        fModuleLoader->fComputeModule =
-                compile_and_shrink(compiler, ModuleType::sksl_compute, gpuModule);
-    }
-    return fModuleLoader->fComputeModule.get();
-}
-
-const Module* ModuleLoader::loadGraphiteFragmentModule(SkSL::Compiler* compiler) {
-    if (!fModuleLoader->fGraphiteFragmentModule) {
-        const Module* fragmentModule = this->loadFragmentModule(compiler);
-        fModuleLoader->fGraphiteFragmentModule =
-                compile_and_shrink(compiler, ModuleType::sksl_graphite_frag, fragmentModule);
-    }
-    return fModuleLoader->fGraphiteFragmentModule.get();
-}
-
-const Module* ModuleLoader::loadGraphiteVertexModule(SkSL::Compiler* compiler) {
-    if (!fModuleLoader->fGraphiteVertexModule) {
-        const Module* vertexModule = this->loadVertexModule(compiler);
-        fModuleLoader->fGraphiteVertexModule =
-                compile_and_shrink(compiler, ModuleType::sksl_graphite_vert, vertexModule);
-    }
-    return fModuleLoader->fGraphiteVertexModule.get();
-}
+DEFINE_LOADER(loadPrivateRTShaderModule, fRuntimeShaderModule, sksl_rt_shader, this->loadPublicModule(compiler))
+DEFINE_LOADER(loadSharedModule, fSharedModule, sksl_shared, this->rootModule())
+DEFINE_LOADER(loadGPUModule, fGPUModule, sksl_gpu, this->loadSharedModule(compiler))
+DEFINE_LOADER(loadFragmentModule, fFragmentModule, sksl_frag, this->loadGPUModule(compiler))
+DEFINE_LOADER(loadVertexModule, fVertexModule, sksl_vert, this->loadGPUModule(compiler))
+DEFINE_LOADER(loadComputeModule, fComputeModule, sksl_compute, this->loadGPUModule(compiler))
+DEFINE_LOADER(loadGraphiteFragmentModule, fGraphiteFragmentModule, sksl_graphite_frag, this->loadFragmentModule(compiler))
+DEFINE_LOADER(loadGraphiteVertexModule, fGraphiteVertexModule, sksl_graphite_vert, this->loadVertexModule(compiler))
+#undef DEFINE_LOADER
 
 void ModuleLoader::Impl::makeRootSymbolTable() {
     auto rootModule = std::make_unique<Module>();
     rootModule->fSymbols = std::make_unique<SymbolTable>(/*builtin=*/true);
-
     const BuiltinTypes& types = BuiltinTypes::Get();
-
-    size_t rootCount = 0;
-    const uint8_t* rootIds = skia_rs_sksl_root_types(&rootCount);
-    for (size_t i = 0; i < rootCount; ++i) {
+    size_t n = 0;
+    const uint8_t* rootIds = skia_rs_sksl_root_types(&n);
+    for (size_t i = 0; i < n; ++i) {
         rootModule->fSymbols->addWithoutOwnershipOrDie(builtin_type_by_id(types, rootIds[i]));
     }
-
-    size_t privCount = 0;
-    const uint8_t* privIds = skia_rs_sksl_private_types(&privCount);
-    for (size_t i = 0; i < privCount; ++i) {
+    const uint8_t* privIds = skia_rs_sksl_private_types(&n);
+    for (size_t i = 0; i < n; ++i) {
         rootModule->fSymbols->addWithoutOwnershipOrDie(builtin_type_by_id(types, privIds[i]));
     }
-
-    rootModule->fSymbols->addOrDie(Variable::Make(/*pos=*/Position(),
-                                                  /*modifiersPosition=*/Position(),
-                                                  Layout{},
-                                                  ModifierFlag::kNone,
-                                                  types.fSkCaps.get(),
-                                                  "sk_Caps",
-                                                  /*mangledName=*/"",
-                                                  /*builtin=*/false,
+    rootModule->fSymbols->addOrDie(Variable::Make(Position(), Position(), Layout{},
+                                                  ModifierFlag::kNone, types.fSkCaps.get(),
+                                                  "sk_Caps", "", /*builtin=*/false,
                                                   Variable::Storage::kGlobal));
     fRootModule = std::move(rootModule);
 }
 
 }  // namespace SkSL
-
-// ============================================================================
-// skstd::to_string(float|double) (replaces SkSLString.cpp)
-// ============================================================================
 
 namespace skstd {
 
@@ -1529,3 +758,727 @@ std::string to_string(double value) {
 }
 
 }  // namespace skstd
+
+// ============================================================================
+// 7. Unified GPU Codegen IR Lowerer (GLSL, PipelineStage, Metal, SPIR-V, WGSL)
+// ============================================================================
+
+namespace skia_rs_sksl {
+
+namespace {
+
+class UnifiedCodegenLowerer {
+public:
+    UnifiedCodegenLowerer(const SkSL::Program& program,
+                          const SkSL::ShaderCaps* caps,
+                          uint32_t modeFlags,
+                          void* rustProg)
+            : fProgram(program)
+            , fContext(*program.fContext)
+            , fTypes(program.fContext->fTypes)
+            , fCaps(caps)
+            , fMode(modeFlags)
+            , fRustProg(rustProg) {}
+
+    void lowerAll(const SkSL::Analysis::SpecializationInfo* specInfo) {
+        if (fMode & kLowerSpirv) {
+            this->lowerBuiltins();
+        }
+        for (const SkSL::ProgramElement* e : fProgram.fSharedElements) {
+            this->lowerElement(*e, /*isShared=*/true);
+        }
+        for (const std::unique_ptr<SkSL::ProgramElement>& e : fProgram.fOwnedElements) {
+            this->lowerElement(*e, /*isShared=*/false);
+        }
+        if ((fMode & kLowerStage) && fProgram.usage()) {
+            for (const auto& [var, counts] : fProgram.usage()->fVariableCounts) {
+                if (counts.fVarExists) {
+                    std::string_view n = var->name();
+                    skia_rs_sksl_cg_add_usage_var_name(fRustProg, sv_ptr(n), n.size());
+                }
+            }
+        }
+        if (specInfo) {
+            this->lowerSpecializations(*specInfo);
+        }
+    }
+
+private:
+    uint8_t classifyBuiltinType(const SkSL::Type& t) const {
+        if (t.matches(*fTypes.fFloat)) return 1;
+        if (t.matches(*fTypes.fHalf)) return 2;
+        if (t.matches(*fTypes.fInt)) return 3;
+        if (t.matches(*fTypes.fShort)) return 4;
+        if (t.matches(*fTypes.fUInt)) return 5;
+        if (t.matches(*fTypes.fUShort)) return 6;
+        if (t.matches(*fTypes.fBool)) return 7;
+        if (t.matches(*fTypes.fFloatLiteral)) return 8;
+        if (t.matches(*fTypes.fIntLiteral)) return 9;
+        if (t.matches(*fTypes.fSamplerExternalOES)) return 10;
+        if (t.matches(*fTypes.fSampler2DRect)) return 11;
+        if (t.matches(*fTypes.fHalf4)) return 12;
+        if (t.matches(*fTypes.fFloat2)) return 13;
+        if (t.matches(*fTypes.fAtomicUInt)) return 14;
+        if (t.matches(*fTypes.fWriteOnlyTexture2D)) return 15;
+        if (t.matches(*fTypes.fReadOnlyTexture2D)) return 16;
+        return 0;
+    }
+
+    uint32_t findBuiltinVar(const char* name) {
+        if (!fProgram.fSymbols) return kInvalidId;
+        if (const SkSL::Symbol* sym = fProgram.fSymbols->find(name)) {
+            if (sym->is<SkSL::Variable>()) return this->lowerVar(&sym->as<SkSL::Variable>());
+        }
+        return kInvalidId;
+    }
+
+    void lowerBuiltins() {
+        CgBuiltinIds b{};
+        b.void_ty = this->lowerType(fTypes.fVoid.get());
+        b.bool_ty = this->lowerType(fTypes.fBool.get());
+        b.bool2_ty = this->lowerType(fTypes.fBool2.get());
+        b.bool3_ty = this->lowerType(fTypes.fBool3.get());
+        b.bool4_ty = this->lowerType(fTypes.fBool4.get());
+        b.int_ty = this->lowerType(fTypes.fInt.get());
+        b.int2_ty = this->lowerType(fTypes.fInt2.get());
+        b.int3_ty = this->lowerType(fTypes.fInt3.get());
+        b.int4_ty = this->lowerType(fTypes.fInt4.get());
+        b.short_ty = this->lowerType(fTypes.fShort.get());
+        b.short2_ty = this->lowerType(fTypes.fShort2.get());
+        b.short3_ty = this->lowerType(fTypes.fShort3.get());
+        b.short4_ty = this->lowerType(fTypes.fShort4.get());
+        b.uint_ty = this->lowerType(fTypes.fUInt.get());
+        b.uint2_ty = this->lowerType(fTypes.fUInt2.get());
+        b.uint3_ty = this->lowerType(fTypes.fUInt3.get());
+        b.uint4_ty = this->lowerType(fTypes.fUInt4.get());
+        b.ushort_ty = this->lowerType(fTypes.fUShort.get());
+        b.ushort2_ty = this->lowerType(fTypes.fUShort2.get());
+        b.ushort3_ty = this->lowerType(fTypes.fUShort3.get());
+        b.ushort4_ty = this->lowerType(fTypes.fUShort4.get());
+        b.float_ty = this->lowerType(fTypes.fFloat.get());
+        b.float2_ty = this->lowerType(fTypes.fFloat2.get());
+        b.float3_ty = this->lowerType(fTypes.fFloat3.get());
+        b.float4_ty = this->lowerType(fTypes.fFloat4.get());
+        b.half_ty = this->lowerType(fTypes.fHalf.get());
+        b.half2_ty = this->lowerType(fTypes.fHalf2.get());
+        b.half3_ty = this->lowerType(fTypes.fHalf3.get());
+        b.half4_ty = this->lowerType(fTypes.fHalf4.get());
+        b.sampler_ty = this->lowerType(fTypes.fSampler.get());
+        b.atomic_uint_ty = this->lowerType(fTypes.fAtomicUInt.get());
+        b.frag_color_var = this->findBuiltinVar("sk_FragColor");
+        b.frag_coord_var = this->findBuiltinVar("sk_FragCoord");
+        b.clockwise_var = this->findBuiltinVar("sk_Clockwise");
+        b.secondary_frag_color_var = this->findBuiltinVar("sk_SecondaryFragColor");
+        b.clockwise_decl = kInvalidId;
+        if (fCaps && fCaps->fMustDeclareFragmentFrontFacing && fProgram.fSymbols) {
+            if (const SkSL::Symbol* cw = fProgram.fSymbols->findBuiltinSymbol("sk_Clockwise")) {
+                if (cw->is<SkSL::Variable>()) {
+                    if (const SkSL::VarDeclaration* vd = cw->as<SkSL::Variable>().varDeclaration()) {
+                        b.clockwise_decl = this->lowerStmt(*vd);
+                    }
+                }
+            }
+        }
+        skia_rs_sksl_cg_set_builtins(fRustProg, &b);
+    }
+
+    uint32_t lowerType(const SkSL::Type* type) {
+        if (const uint32_t* existing = fTypeMap.find(type)) {
+            return *existing;
+        }
+        const SkSL::Type& res = type->resolve();
+        uint32_t resolvedId = (&res != type) ? this->lowerType(&res) : kInvalidId;
+        const SkSL::Type& resScalar = res.scalarTypeForLiteral();
+        uint32_t resolvedScalarId = (&resScalar != type) ? this->lowerType(&resScalar) : kInvalidId;
+        const SkSL::Type& comp = type->componentType();
+        uint32_t compId = (&comp != type) ? this->lowerType(&comp) : kInvalidId;
+        uint32_t texTypeId = type->isSampler() ? this->lowerType(&type->textureType()) : kInvalidId;
+        uint32_t colTypeId = (fMode & kLowerWgsl) && type->isMatrix()
+                                     ? this->lowerType(&type->columnType(fContext))
+                                     : kInvalidId;
+
+        std::vector<CgFieldDesc> fieldDescs;
+        if (type->isStruct()) {
+            const SkSpan<const SkSL::Field> fields = type->fields();
+            fieldDescs.reserve(fields.size());
+            for (const SkSL::Field& f : fields) {
+                uint32_t fTypeId = this->lowerType(f.fType);
+                fieldDescs.push_back(CgFieldDesc{
+                    sv_ptr(f.fName), f.fName.size(), pack_pos(f.fPosition),
+                    pack_layout(f.fLayout), f.fModifierFlags.value(), fTypeId,
+                });
+            }
+        }
+
+        const bool isTex = type->typeKind() == SkSL::Type::TypeKind::kTexture;
+        const bool isTexOrSampler = type->isSampler() || isTex;
+        std::string_view name = type->name();
+        std::string displayName = type->displayName();
+        const char* abbrev = (fMode & kLowerWgsl) ? type->abbreviatedName() : nullptr;
+
+        CgTypeDesc desc{};
+        desc.name_ptr = sv_ptr(name);
+        desc.name_len = name.size();
+        desc.display_name_ptr = sv_ptr(displayName);
+        desc.display_name_len = displayName.size();
+        desc.abbreviated_name_ptr = reinterpret_cast<const uint8_t*>(abbrev);
+        desc.abbreviated_name_len = abbrev ? std::strlen(abbrev) : 0;
+        desc.slot_count = (fMode & (kLowerMetal | kLowerWgsl)) ? type->slotCount() : 0;
+        desc.pos = pack_pos(type->fPosition);
+        desc.resolved_type = resolvedId;
+        desc.resolved_scalar_type = resolvedScalarId;
+        desc.component_type = compId;
+        desc.texture_type = texTypeId;
+        desc.column_type = colTypeId;
+        desc.columns = (type->isScalar() || type->isVector() || type->isMatrix() || type->isArray())
+                               ? type->columns() : 1;
+        desc.rows = (type->isScalar() || type->isVector() || type->isMatrix()) ? type->rows() : 1;
+        desc.bit_width = (fMode & kLowerSpirv) ? type->bitWidth() : 0;
+        desc.dimensions = isTexOrSampler ? static_cast<int32_t>(type->dimensions())
+                                         : static_cast<int32_t>(SpvDimMax);
+        desc.type_kind = static_cast<int8_t>(type->typeKind());
+        desc.number_kind = static_cast<int8_t>(type->numberKind());
+        desc.texture_access = (fMode & kLowerSpirv)
+                                      ? (isTexOrSampler ? static_cast<int8_t>(type->textureAccess()) : 0)
+                                      : (isTex ? static_cast<int8_t>(type->textureAccess())
+                                               : static_cast<int8_t>(SkSL::Type::TextureAccess::kSample));
+        desc.builtin_tag = (fMode & (kLowerGlsl | kLowerMetal | kLowerWgsl))
+                                   ? this->classifyBuiltinType(*type) : 0;
+        desc.is_effect_child = type->isEffectChild();
+        desc.is_opaque = type->isOpaque();
+        desc.high_precision = type->highPrecision();
+        desc.is_interface_block = type->isInterfaceBlock();
+        desc.is_depth = isTexOrSampler && type->isDepth();
+        desc.is_arrayed_texture = isTexOrSampler && type->isArrayedTexture();
+        desc.is_multisampled = isTexOrSampler && type->isMultisampled();
+
+        uint32_t id = skia_rs_sksl_cg_add_type(fRustProg, &desc, fieldDescs.data(), fieldDescs.size());
+        fTypeMap.set(type, id);
+        return id;
+    }
+
+    uint32_t lowerVar(const SkSL::Variable* var) {
+        if (const uint32_t* existing = fVarMap.find(var)) {
+            return *existing;
+        }
+        uint32_t typeId = this->lowerType(&var->type());
+        uint32_t ibTypeId = kInvalidId;
+        if ((fMode & kLowerWgsl) && var->interfaceBlock()) {
+            ibTypeId = this->lowerType(&var->interfaceBlock()->var()->type().componentType());
+        }
+        std::string_view name = var->name();
+        std::string mangled = (fMode & kLowerSpirv) ? std::string() : std::string(var->mangledName());
+        CgVarDesc desc{};
+        desc.name_ptr = sv_ptr(name);
+        desc.name_len = name.size();
+        desc.mangled_name_ptr = sv_ptr(mangled);
+        desc.mangled_name_len = mangled.size();
+        desc.pos = pack_pos(var->fPosition);
+        desc.var_decl_pos = var->varDeclaration() ? pack_pos(var->varDeclaration()->position())
+                                                  : pack_pos(var->fPosition);
+        desc.layout = pack_layout(var->layout());
+        desc.type_id = typeId;
+        desc.interface_block_type = ibTypeId;
+        desc.modifier_flags = var->modifierFlags().value();
+        desc.write_count = -1;
+        if ((fMode & kLowerWgsl) && fProgram.fUsage) {
+            const auto* counts = fProgram.fUsage->fVariableCounts.find(var);
+            desc.write_count = counts ? counts->fWrite : 0;
+        }
+        desc.storage = static_cast<int8_t>(var->storage());
+        desc.is_builtin = var->isBuiltin();
+
+        uint32_t id = skia_rs_sksl_cg_add_var(fRustProg, &desc);
+        fVarMap.set(var, id);
+        if ((fMode & kLowerWgsl) && var->modifierFlags().isConst()) {
+            if (const SkSL::Expression* init = var->initialValue()) {
+                skia_rs_sksl_cg_set_var_init(fRustProg, id, this->lowerExpr(*init));
+            }
+        }
+        return id;
+    }
+
+    uint32_t lowerFuncDecl(const SkSL::FunctionDeclaration* decl) {
+        if (const uint32_t* existing = fFuncMap.find(decl)) {
+            return *existing;
+        }
+        uint32_t retTypeId = this->lowerType(&decl->returnType());
+        std::vector<uint32_t> paramIds;
+        paramIds.reserve(decl->parameters().size());
+        for (const SkSL::Variable* p : decl->parameters()) {
+            paramIds.push_back(this->lowerVar(p));
+        }
+        const SkSL::Variable* coordsParam = decl->getMainCoordsParameter();
+        const SkSL::Variable* inColorParam =
+                (fMode & (kLowerGlsl | kLowerStage)) ? decl->getMainInputColorParameter() : nullptr;
+        const SkSL::Variable* dstColorParam =
+                (fMode & (kLowerGlsl | kLowerStage)) ? decl->getMainDestColorParameter() : nullptr;
+
+        std::string_view name = decl->name();
+        std::string mangled = decl->mangledName();
+        std::string description = (fMode & kLowerSpirv) ? decl->description() : std::string();
+        CgFuncDeclDesc desc{};
+        desc.name_ptr = sv_ptr(name);
+        desc.name_len = name.size();
+        desc.mangled_name_ptr = sv_ptr(mangled);
+        desc.mangled_name_len = mangled.size();
+        desc.description_ptr = sv_ptr(description);
+        desc.description_len = description.size();
+        desc.pos = pack_pos(decl->fPosition);
+        desc.return_type = retTypeId;
+        desc.modifier_flags = decl->modifierFlags().value();
+        desc.main_coords_param = coordsParam ? this->lowerVar(coordsParam) : kInvalidId;
+        desc.main_input_color_param = inColorParam ? this->lowerVar(inColorParam) : kInvalidId;
+        desc.main_dest_color_param = dstColorParam ? this->lowerVar(dstColorParam) : kInvalidId;
+        desc.module_type = static_cast<int8_t>(decl->moduleType());
+        desc.intrinsic_kind = static_cast<int8_t>(decl->intrinsicKind());
+        desc.is_main = decl->isMain();
+        desc.has_definition = (decl->definition() != nullptr);
+
+        uint32_t id = skia_rs_sksl_cg_add_func(fRustProg, &desc, paramIds.data(), paramIds.size());
+        fFuncMap.set(decl, id);
+        return id;
+    }
+
+    uint32_t lowerExpr(const SkSL::Expression& expr) {
+        if ((fMode & kLowerSpirv) && expr.is<SkSL::Setting>()) {
+            return this->lowerExpr(*expr.as<SkSL::Setting>().toLiteral(*fCaps));
+        }
+        CgExprDesc desc{};
+        desc.expr_type = this->lowerType(&expr.type());
+        desc.pos = pack_pos(expr.position());
+        if (fMode & kLowerSpirv) {
+            desc.is_compile_time_constant = SkSL::Analysis::IsCompileTimeConstant(expr);
+            desc.has_constant_value = (SkSL::ConstantFolder::GetConstantValueOrNull(expr) != nullptr);
+            SKSL_INT ci = 0;
+            if (SkSL::ConstantFolder::GetConstantInt(expr, &ci)) {
+                desc.has_const_int = true;
+                desc.int_val = ci;
+            }
+        }
+
+        std::vector<uint32_t> children;
+        std::vector<int8_t> swizzleComps;
+        const SkSL::FunctionCall* callStablePtr = nullptr;
+
+        auto lowerArgs = [&](const auto& span) {
+            children.reserve(span.size());
+            for (const auto& arg : span) {
+                children.push_back(this->lowerExpr(*arg));
+            }
+        };
+
+        switch (expr.kind()) {
+            case SkSL::Expression::Kind::kBinary: {
+                const auto& b = expr.as<SkSL::BinaryExpression>();
+                desc.kind = CgExprKind_Binary;
+                desc.op = static_cast<uint8_t>(b.getOperator().kind());
+                desc.a = this->lowerExpr(*b.left());
+                desc.b = this->lowerExpr(*b.right());
+                if ((fMode & kLowerGlsl) && fCaps && !fCaps->fCanUseFragCoord &&
+                    SkSL::ProgramConfig::IsVertex(fProgram.fConfig->fKind) &&
+                    b.getOperator().isAssignment()) {
+                    desc.flag = SkSL::Analysis::ContainsRTAdjust(*b.right());
+                }
+                break;
+            }
+            case SkSL::Expression::Kind::kChildCall: {
+                const auto& c = expr.as<SkSL::ChildCall>();
+                desc.kind = CgExprKind_ChildCall;
+                desc.aux_type_or_func = this->lowerVar(&c.child());
+                lowerArgs(c.arguments());
+                break;
+            }
+            case SkSL::Expression::Kind::kConstructorArray:
+            case SkSL::Expression::Kind::kConstructorStruct:
+            case SkSL::Expression::Kind::kConstructorCompound: {
+                const auto& c = expr.asAnyConstructor();
+                desc.kind = expr.kind() == SkSL::Expression::Kind::kConstructorArray
+                                    ? CgExprKind_ConstructorArray
+                                    : (expr.kind() == SkSL::Expression::Kind::kConstructorStruct
+                                               ? CgExprKind_ConstructorStruct
+                                               : CgExprKind_ConstructorCompound);
+                desc.aux_type_or_func = this->lowerType(&c.type());
+                auto span = c.argumentSpan();
+                lowerArgs(span);
+                if ((fMode & kLowerGlsl) && expr.is<SkSL::ConstructorCompound>() &&
+                    c.type().isMatrix() && span.size() == 1 &&
+                    span.front()->type().isVector() && span.front()->type().columns() == 4) {
+                    desc.flag = SkSL::Analysis::IsTrivialExpression(*span.front());
+                }
+                break;
+            }
+            case SkSL::Expression::Kind::kConstructorArrayCast:
+            case SkSL::Expression::Kind::kConstructorDiagonalMatrix:
+            case SkSL::Expression::Kind::kConstructorSplat:
+            case SkSL::Expression::Kind::kConstructorMatrixResize:
+            case SkSL::Expression::Kind::kConstructorScalarCast:
+            case SkSL::Expression::Kind::kConstructorCompoundCast: {
+                const auto& c = expr.asAnyConstructor();
+                switch (expr.kind()) {
+                    case SkSL::Expression::Kind::kConstructorArrayCast: desc.kind = CgExprKind_ConstructorArrayCast; break;
+                    case SkSL::Expression::Kind::kConstructorDiagonalMatrix: desc.kind = CgExprKind_ConstructorDiagonalMatrix; break;
+                    case SkSL::Expression::Kind::kConstructorSplat: desc.kind = CgExprKind_ConstructorSplat; break;
+                    case SkSL::Expression::Kind::kConstructorMatrixResize: desc.kind = CgExprKind_ConstructorMatrixResize; break;
+                    case SkSL::Expression::Kind::kConstructorScalarCast: desc.kind = CgExprKind_ConstructorScalarCast; break;
+                    default: desc.kind = CgExprKind_ConstructorCompoundCast; break;
+                }
+                desc.aux_type_or_func = this->lowerType(&c.type());
+                desc.a = this->lowerExpr(*c.argumentSpan().front());
+                break;
+            }
+            case SkSL::Expression::Kind::kEmpty:
+                desc.kind = CgExprKind_Empty;
+                break;
+            case SkSL::Expression::Kind::kFieldAccess: {
+                const auto& f = expr.as<SkSL::FieldAccess>();
+                desc.kind = CgExprKind_FieldAccess;
+                desc.a = this->lowerExpr(*f.base());
+                desc.b = static_cast<uint32_t>(f.fieldIndex());
+                desc.owner_kind = static_cast<int8_t>(f.ownerKind());
+                break;
+            }
+            case SkSL::Expression::Kind::kFunctionCall: {
+                const auto& c = expr.as<SkSL::FunctionCall>();
+                desc.kind = CgExprKind_FunctionCall;
+                desc.aux_type_or_func = this->lowerFuncDecl(&c.function());
+                if ((fMode & (kLowerMetal | kLowerWgsl)) &&
+                    c.function().intrinsicKind() == SkSL::k_subgroupBroadcast_IntrinsicKind &&
+                    c.arguments().size() >= 2) {
+                    SKSL_INT id = 0;
+                    if (SkSL::ConstantFolder::GetConstantInt(*c.arguments()[1], &id)) {
+                        desc.has_const_int = true;
+                        desc.int_val = id;
+                    }
+                }
+                lowerArgs(c.arguments());
+                callStablePtr = c.stablePointer();
+                break;
+            }
+            case SkSL::Expression::Kind::kIndex: {
+                const auto& idx = expr.as<SkSL::IndexExpression>();
+                desc.kind = CgExprKind_Index;
+                desc.a = this->lowerExpr(*idx.base());
+                desc.b = this->lowerExpr(*idx.index());
+                break;
+            }
+            case SkSL::Expression::Kind::kLiteral: {
+                const auto& l = expr.as<SkSL::Literal>();
+                desc.double_val = l.value();
+                if (l.type().isBoolean()) {
+                    desc.kind = CgExprKind_LiteralBool;
+                    desc.int_val = l.boolValue() ? 1 : 0;
+                } else if (l.type().isInteger()) {
+                    desc.kind = CgExprKind_LiteralInt;
+                    desc.int_val = l.intValue();
+                } else {
+                    desc.kind = CgExprKind_LiteralFloat;
+                    desc.float_val = l.floatValue();
+                }
+                break;
+            }
+            case SkSL::Expression::Kind::kPrefix: {
+                const auto& p = expr.as<SkSL::PrefixExpression>();
+                desc.kind = CgExprKind_Prefix;
+                desc.op = static_cast<uint8_t>(p.getOperator().kind());
+                desc.a = this->lowerExpr(*p.operand());
+                break;
+            }
+            case SkSL::Expression::Kind::kPostfix: {
+                const auto& p = expr.as<SkSL::PostfixExpression>();
+                desc.kind = CgExprKind_Postfix;
+                desc.op = static_cast<uint8_t>(p.getOperator().kind());
+                desc.a = this->lowerExpr(*p.operand());
+                break;
+            }
+            case SkSL::Expression::Kind::kSetting: {
+                std::string_view name = expr.as<SkSL::Setting>().name();
+                desc.kind = CgExprKind_Setting;
+                desc.text_ptr = sv_ptr(name);
+                desc.text_len = name.size();
+                break;
+            }
+            case SkSL::Expression::Kind::kSwizzle: {
+                const auto& sw = expr.as<SkSL::Swizzle>();
+                desc.kind = CgExprKind_Swizzle;
+                desc.a = this->lowerExpr(*sw.base());
+                swizzleComps.assign(sw.components().begin(), sw.components().end());
+                break;
+            }
+            case SkSL::Expression::Kind::kTernary: {
+                const auto& t = expr.as<SkSL::TernaryExpression>();
+                desc.kind = CgExprKind_Ternary;
+                desc.a = this->lowerExpr(*t.test());
+                desc.b = this->lowerExpr(*t.ifTrue());
+                desc.c = this->lowerExpr(*t.ifFalse());
+                break;
+            }
+            case SkSL::Expression::Kind::kVariableReference: {
+                const auto& ref = expr.as<SkSL::VariableReference>();
+                desc.kind = CgExprKind_VariableReference;
+                desc.aux_type_or_func = this->lowerVar(ref.variable());
+                desc.ref_kind = static_cast<int8_t>(ref.refKind());
+                if (fMode & kLowerSpirv) {
+                    const SkSL::Expression* cv = SkSL::ConstantFolder::GetConstantValueOrNull(ref);
+                    desc.b = (cv && cv != &expr) ? this->lowerExpr(*cv) : kInvalidId;
+                } else {
+                    desc.b = kInvalidId;
+                }
+                break;
+            }
+            default:
+                SkDEBUGFAILF("unsupported expression: %s", expr.description().c_str());
+                desc.kind = CgExprKind_Empty;
+                break;
+        }
+
+        uint32_t id = skia_rs_sksl_cg_add_expr(fRustProg, &desc, children.data(), children.size(),
+                                               swizzleComps.data(), swizzleComps.size());
+        if (callStablePtr) {
+            fCallMap.set(callStablePtr, id);
+        }
+        return id;
+    }
+
+    uint32_t lowerStmt(const SkSL::Statement& s) {
+        CgStmtDesc desc{};
+        desc.is_empty = s.isEmpty();
+        desc.pos = pack_pos(s.position());
+        std::vector<uint32_t> children;
+        std::vector<CgSwitchCaseDesc> cases;
+
+        switch (s.kind()) {
+            case SkSL::Statement::Kind::kBlock: {
+                const auto& b = s.as<SkSL::Block>();
+                desc.kind = CgStmtKind_Block;
+                desc.flag = b.isScope();
+                children.reserve(b.children().size());
+                for (const auto& child : b.children()) {
+                    children.push_back(this->lowerStmt(*child));
+                }
+                break;
+            }
+            case SkSL::Statement::Kind::kBreak: desc.kind = CgStmtKind_Break; break;
+            case SkSL::Statement::Kind::kContinue: desc.kind = CgStmtKind_Continue; break;
+            case SkSL::Statement::Kind::kDiscard: desc.kind = CgStmtKind_Discard; break;
+            case SkSL::Statement::Kind::kNop: desc.kind = CgStmtKind_Nop; break;
+            case SkSL::Statement::Kind::kDo: {
+                const auto& d = s.as<SkSL::DoStatement>();
+                desc.kind = CgStmtKind_Do;
+                desc.a = this->lowerStmt(*d.statement());
+                desc.b = this->lowerExpr(*d.test());
+                break;
+            }
+            case SkSL::Statement::Kind::kExpression: {
+                const auto& e = s.as<SkSL::ExpressionStatement>();
+                desc.kind = CgStmtKind_Expression;
+                desc.a = this->lowerExpr(*e.expression());
+                desc.flag = ((fMode & (kLowerGlsl | kLowerMetal)) && fProgram.fConfig->fSettings.fOptimize)
+                                    ? SkSL::Analysis::HasSideEffects(*e.expression())
+                                    : true;
+                break;
+            }
+            case SkSL::Statement::Kind::kFor: {
+                const auto& f = s.as<SkSL::ForStatement>();
+                desc.kind = CgStmtKind_For;
+                desc.a = f.initializer() ? this->lowerStmt(*f.initializer()) : kInvalidId;
+                desc.b = f.test() ? this->lowerExpr(*f.test()) : kInvalidId;
+                desc.c = f.next() ? this->lowerExpr(*f.next()) : kInvalidId;
+                desc.d = this->lowerStmt(*f.statement());
+                if (const SkSL::LoopUnrollInfo* ui = f.unrollInfo()) {
+                    desc.has_unroll_info = true;
+                    desc.unroll_count = ui->fCount;
+                }
+                break;
+            }
+            case SkSL::Statement::Kind::kIf: {
+                const auto& i = s.as<SkSL::IfStatement>();
+                desc.kind = CgStmtKind_If;
+                desc.a = this->lowerExpr(*i.test());
+                desc.b = this->lowerStmt(*i.ifTrue());
+                desc.c = i.ifFalse() ? this->lowerStmt(*i.ifFalse()) : kInvalidId;
+                break;
+            }
+            case SkSL::Statement::Kind::kReturn: {
+                const auto& r = s.as<SkSL::ReturnStatement>();
+                desc.kind = CgStmtKind_Return;
+                desc.a = r.expression() ? this->lowerExpr(*r.expression()) : kInvalidId;
+                break;
+            }
+            case SkSL::Statement::Kind::kSwitch: {
+                const auto& sw = s.as<SkSL::SwitchStatement>();
+                desc.kind = CgStmtKind_Switch;
+                desc.a = this->lowerExpr(*sw.value());
+                cases.reserve(sw.cases().size());
+                for (const auto& stmt : sw.cases()) {
+                    const auto& c = stmt->as<SkSL::SwitchCase>();
+                    cases.push_back(CgSwitchCaseDesc{
+                        c.isDefault() ? 0 : c.value(),
+                        this->lowerStmt(*c.statement()),
+                        c.isDefault(),
+                    });
+                }
+                break;
+            }
+            case SkSL::Statement::Kind::kVarDeclaration: {
+                const auto& vd = s.as<SkSL::VarDeclaration>();
+                desc.kind = CgStmtKind_VarDeclaration;
+                desc.opaque_decl_ptr = reinterpret_cast<size_t>(&vd);
+                desc.a = this->lowerVar(vd.var());
+                desc.b = this->lowerType(&vd.baseType());
+                desc.array_size = vd.arraySize();
+                desc.c = vd.value() ? this->lowerExpr(*vd.value()) : kInvalidId;
+                break;
+            }
+            default:
+                SkDEBUGFAILF("unsupported statement: %s", s.description().c_str());
+                desc.kind = CgStmtKind_Nop;
+                break;
+        }
+        return skia_rs_sksl_cg_add_stmt(
+                fRustProg, &desc, children.data(), children.size(), cases.data(), cases.size());
+    }
+
+    void lowerElement(const SkSL::ProgramElement& e, bool isShared) {
+        CgElementDesc desc{};
+        desc.pos = pack_pos(e.position());
+        switch (e.kind()) {
+            case SkSL::ProgramElement::Kind::kExtension: {
+                std::string_view name = e.as<SkSL::Extension>().name();
+                desc.kind = CgElementKind_Extension;
+                desc.name_ptr = sv_ptr(name);
+                desc.name_len = name.size();
+                break;
+            }
+            case SkSL::ProgramElement::Kind::kFunction: {
+                const auto& fn = e.as<SkSL::FunctionDefinition>();
+                desc.kind = CgElementKind_Function;
+                desc.a = this->lowerFuncDecl(&fn.declaration());
+                desc.b = this->lowerStmt(*fn.body());
+                break;
+            }
+            case SkSL::ProgramElement::Kind::kFunctionPrototype: {
+                if (fMode & kLowerSpirv) {
+                    desc.kind = CgElementKind_Other;
+                } else {
+                    desc.kind = CgElementKind_FunctionPrototype;
+                    desc.a = this->lowerFuncDecl(&e.as<SkSL::FunctionPrototype>().declaration());
+                }
+                break;
+            }
+            case SkSL::ProgramElement::Kind::kGlobalVar: {
+                desc.kind = CgElementKind_GlobalVar;
+                desc.a = this->lowerStmt(e.as<SkSL::GlobalVarDeclaration>().varDeclaration());
+                break;
+            }
+            case SkSL::ProgramElement::Kind::kInterfaceBlock: {
+                const auto& intf = e.as<SkSL::InterfaceBlock>();
+                std::string_view typeName = intf.typeName();
+                std::string_view instName = intf.instanceName();
+                desc.kind = CgElementKind_InterfaceBlock;
+                desc.name_ptr = sv_ptr(typeName);
+                desc.name_len = typeName.size();
+                desc.instance_ptr = sv_ptr(instName);
+                desc.instance_len = instName.size();
+                desc.a = this->lowerVar(intf.var());
+                desc.b = this->lowerType(&intf.var()->type().componentType());
+                desc.array_size = intf.arraySize();
+                break;
+            }
+            case SkSL::ProgramElement::Kind::kModifiers: {
+                const auto& m = e.as<SkSL::ModifiersDeclaration>();
+                desc.kind = CgElementKind_Modifiers;
+                desc.layout = pack_layout(m.layout());
+                desc.modifier_flags = m.modifierFlags().value();
+                break;
+            }
+            case SkSL::ProgramElement::Kind::kStructDefinition: {
+                if (fMode & kLowerSpirv) {
+                    desc.kind = CgElementKind_Other;
+                } else {
+                    desc.kind = CgElementKind_StructDefinition;
+                    desc.a = this->lowerType(&e.as<SkSL::StructDefinition>().type());
+                }
+                break;
+            }
+            default:
+                if (fMode & kLowerSpirv) {
+                    desc.kind = CgElementKind_Other;
+                } else {
+                    SkDEBUGFAILF("unsupported program element: %s\n", e.description().c_str());
+                    return;
+                }
+                break;
+        }
+        skia_rs_sksl_cg_add_element(fRustProg, &desc, isShared);
+    }
+
+    void lowerSpecializations(const SkSL::Analysis::SpecializationInfo& specInfo) {
+        specInfo.fSpecializationMap.foreach(
+                [&](const SkSL::FunctionDeclaration* declPtr,
+                    const SkSL::Analysis::Specializations& specs) {
+                    uint32_t funcId = this->lowerFuncDecl(declPtr);
+                    skia_rs_sksl_cg_register_spec_func(fRustProg, funcId);
+                    for (int specIdx = 0; specIdx < specs.size(); ++specIdx) {
+                        std::vector<std::string> descs;
+                        std::vector<uint32_t> paramVars, targetVars, exprIds;
+                        SkSL::Analysis::GetParameterMappingsForFunction(
+                                *declPtr, specInfo, specIdx,
+                                [&](int, const SkSL::Variable* param, const SkSL::Expression* expr) {
+                                    paramVars.push_back(this->lowerVar(param));
+                                    uint32_t targetVar =
+                                            expr->is<SkSL::VariableReference>()
+                                                    ? this->lowerVar(
+                                                              expr->as<SkSL::VariableReference>().variable())
+                                                    : kInvalidId;
+                                    targetVars.push_back(targetVar);
+                                    exprIds.push_back((fMode & kLowerSpirv) ? this->lowerExpr(*expr)
+                                                                            : kInvalidId);
+                                    descs.push_back(expr->description());
+                                });
+                        std::vector<CgSpecMappingDesc> mappings;
+                        mappings.reserve(paramVars.size());
+                        for (size_t i = 0; i < paramVars.size(); ++i) {
+                            mappings.push_back(CgSpecMappingDesc{
+                                sv_ptr(descs[i]), descs[i].size(), paramVars[i], targetVars[i], exprIds[i],
+                            });
+                        }
+                        skia_rs_sksl_cg_add_spec_entry(fRustProg, funcId, mappings.data(), mappings.size());
+                    }
+                });
+
+        specInfo.fSpecializedCallMap.foreach(
+                [&](const SkSL::Analysis::SpecializedCallKey& callKey,
+                    SkSL::Analysis::SpecializationIndex targetSpecIdx) {
+                    if (const uint32_t* exprId = fCallMap.find(callKey.fStablePointer)) {
+                        skia_rs_sksl_cg_add_call_spec(
+                                fRustProg, *exprId, callKey.fParentSpecializationIndex, targetSpecIdx);
+                    }
+                });
+    }
+
+    const SkSL::Program& fProgram;
+    const SkSL::Context& fContext;
+    const SkSL::BuiltinTypes& fTypes;
+    const SkSL::ShaderCaps* fCaps;
+    uint32_t fMode;
+    void* fRustProg;
+    skia_private::THashMap<const SkSL::Type*, uint32_t> fTypeMap;
+    skia_private::THashMap<const SkSL::Variable*, uint32_t> fVarMap;
+    skia_private::THashMap<const SkSL::FunctionDeclaration*, uint32_t> fFuncMap;
+    skia_private::THashMap<const SkSL::FunctionCall*, uint32_t> fCallMap;
+};
+
+}  // namespace
+
+void* LowerProgramForCodegen(const SkSL::Program& program,
+                             const SkSL::ShaderCaps* caps,
+                             const SkSL::Analysis::SpecializationInfo* specInfo,
+                             uint32_t modeFlags) {
+    void* rustProg = skia_rs_sksl_cg_program_new();
+    UnifiedCodegenLowerer lowerer(program, caps, modeFlags, rustProg);
+    lowerer.lowerAll(specInfo);
+    return rustProg;
+}
+
+}  // namespace skia_rs_sksl

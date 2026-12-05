@@ -905,3 +905,805 @@ pub unsafe extern "C" fn skia_rs_sksl_get_graphite_module_data(
 
 // Compile-time sanity check that `BuiltinTypeId` is a 1-byte `#[repr(u8)]` enum for FFI slices.
 const _: () = assert!(core::mem::size_of::<BuiltinTypeId>() == 1);
+
+// ---------------------------------------------------------------------------
+// 13. Unified GPU Codegen IR (shared by GLSL, PipelineStage, Metal, SPIR-V, WGSL)
+// ---------------------------------------------------------------------------
+
+pub(crate) const CG_INVALID_ID: u32 = u32::MAX;
+
+#[inline]
+pub(crate) unsafe fn cg_slice<'a, T>(ptr: *const T, len: usize) -> &'a [T] {
+    if ptr.is_null() || len == 0 {
+        &[]
+    } else {
+        slice::from_raw_parts(ptr, len)
+    }
+}
+
+#[inline]
+pub(crate) unsafe fn cg_str<'a>(ptr: *const u8, len: usize) -> &'a str {
+    if ptr.is_null() || len == 0 {
+        ""
+    } else {
+        std::str::from_utf8_unchecked(slice::from_raw_parts(ptr, len))
+    }
+}
+
+#[inline]
+pub(crate) unsafe fn cg_opt_string(ptr: *const u8, len: usize) -> Option<String> {
+    if ptr.is_null() {
+        None
+    } else if len == 0 {
+        Some(String::new())
+    } else {
+        Some(std::str::from_utf8_unchecked(slice::from_raw_parts(ptr, len)).to_owned())
+    }
+}
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default)]
+pub struct CgPosition {
+    pub start_offset: i32,
+    pub end_offset: i32,
+}
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default)]
+pub struct CgLayout {
+    pub flags: i32,
+    pub location: i32,
+    pub offset: i32,
+    pub binding: i32,
+    pub texture: i32,
+    pub sampler: i32,
+    pub index: i32,
+    pub set: i32,
+    pub builtin: i32,
+    pub input_attachment_index: i32,
+    pub local_size_x: i32,
+    pub local_size_y: i32,
+    pub local_size_z: i32,
+}
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct CgFieldDesc {
+    pub name_ptr: *const u8,
+    pub name_len: usize,
+    pub pos: CgPosition,
+    pub layout: CgLayout,
+    pub modifier_flags: i32,
+    pub type_id: u32,
+}
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct CgTypeDesc {
+    pub name_ptr: *const u8,
+    pub name_len: usize,
+    pub display_name_ptr: *const u8,
+    pub display_name_len: usize,
+    pub abbreviated_name_ptr: *const u8,
+    pub abbreviated_name_len: usize,
+    pub slot_count: usize,
+    pub pos: CgPosition,
+    pub resolved_type: u32,
+    pub resolved_scalar_type: u32,
+    pub component_type: u32,
+    pub texture_type: u32,
+    pub column_type: u32,
+    pub columns: i32,
+    pub rows: i32,
+    pub bit_width: i32,
+    pub dimensions: i32,
+    pub type_kind: i8,
+    pub number_kind: i8,
+    pub texture_access: i8,
+    pub builtin_tag: u8,
+    pub is_effect_child: bool,
+    pub is_opaque: bool,
+    pub high_precision: bool,
+    pub is_interface_block: bool,
+    pub is_depth: bool,
+    pub is_arrayed_texture: bool,
+    pub is_multisampled: bool,
+}
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct CgVarDesc {
+    pub name_ptr: *const u8,
+    pub name_len: usize,
+    pub mangled_name_ptr: *const u8,
+    pub mangled_name_len: usize,
+    pub pos: CgPosition,
+    pub var_decl_pos: CgPosition,
+    pub layout: CgLayout,
+    pub type_id: u32,
+    pub interface_block_type: u32,
+    pub modifier_flags: i32,
+    pub write_count: i32,
+    pub storage: i8,
+    pub is_builtin: bool,
+}
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct CgFuncDeclDesc {
+    pub name_ptr: *const u8,
+    pub name_len: usize,
+    pub mangled_name_ptr: *const u8,
+    pub mangled_name_len: usize,
+    pub description_ptr: *const u8,
+    pub description_len: usize,
+    pub pos: CgPosition,
+    pub return_type: u32,
+    pub modifier_flags: i32,
+    pub main_coords_param: u32,
+    pub main_input_color_param: u32,
+    pub main_dest_color_param: u32,
+    pub module_type: i8,
+    pub intrinsic_kind: i8,
+    pub is_main: bool,
+    pub has_definition: bool,
+}
+
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CgExprKind {
+    Binary = 0,
+    ChildCall = 1,
+    ConstructorArray = 2,
+    ConstructorStruct = 3,
+    ConstructorArrayCast = 4,
+    ConstructorCompound = 5,
+    ConstructorDiagonalMatrix = 6,
+    ConstructorSplat = 7,
+    ConstructorMatrixResize = 8,
+    ConstructorScalarCast = 9,
+    ConstructorCompoundCast = 10,
+    Empty = 11,
+    FieldAccess = 12,
+    FunctionCall = 13,
+    Index = 14,
+    LiteralBool = 15,
+    LiteralInt = 16,
+    LiteralFloat = 17,
+    Postfix = 18,
+    Prefix = 19,
+    Setting = 20,
+    Swizzle = 21,
+    Ternary = 22,
+    VariableReference = 23,
+}
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct CgExprDesc {
+    pub text_ptr: *const u8,
+    pub text_len: usize,
+    pub double_val: f64,
+    pub int_val: i64,
+    pub float_val: f32,
+    pub expr_type: u32,
+    pub aux_type_or_func: u32,
+    pub a: u32,
+    pub b: u32,
+    pub c: u32,
+    pub pos: CgPosition,
+    pub kind: u8,
+    pub op: u8,
+    pub owner_kind: i8,
+    pub ref_kind: i8,
+    pub flag: bool,
+    pub is_compile_time_constant: bool,
+    pub has_constant_value: bool,
+    pub has_const_int: bool,
+}
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct CgSwitchCaseDesc {
+    pub value: i64,
+    pub stmt: u32,
+    pub is_default: bool,
+}
+
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CgStmtKind {
+    Block = 0,
+    Break = 1,
+    Continue = 2,
+    Discard = 3,
+    Do = 4,
+    Expression = 5,
+    For = 6,
+    If = 7,
+    Nop = 8,
+    Return = 9,
+    Switch = 10,
+    VarDeclaration = 11,
+}
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct CgStmtDesc {
+    pub opaque_decl_ptr: usize,
+    pub pos: CgPosition,
+    pub a: u32,
+    pub b: u32,
+    pub c: u32,
+    pub d: u32,
+    pub array_size: i32,
+    pub unroll_count: i32,
+    pub kind: u8,
+    pub is_empty: bool,
+    pub flag: bool,
+    pub has_unroll_info: bool,
+}
+
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CgElementKind {
+    Extension = 0,
+    Function = 1,
+    FunctionPrototype = 2,
+    GlobalVar = 3,
+    InterfaceBlock = 4,
+    Modifiers = 5,
+    StructDefinition = 6,
+    Other = 7,
+}
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct CgElementDesc {
+    pub name_ptr: *const u8,
+    pub name_len: usize,
+    pub instance_ptr: *const u8,
+    pub instance_len: usize,
+    pub pos: CgPosition,
+    pub layout: CgLayout,
+    pub a: u32,
+    pub b: u32,
+    pub modifier_flags: i32,
+    pub array_size: i32,
+    pub kind: u8,
+}
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct CgSpecMappingDesc {
+    pub desc_ptr: *const u8,
+    pub desc_len: usize,
+    pub param_var: u32,
+    pub target_var: u32,
+    pub expr_id: u32,
+}
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default)]
+pub struct CgBuiltinIds {
+    pub void_ty: u32,
+    pub bool_ty: u32,
+    pub bool2_ty: u32,
+    pub bool3_ty: u32,
+    pub bool4_ty: u32,
+    pub int_ty: u32,
+    pub int2_ty: u32,
+    pub int3_ty: u32,
+    pub int4_ty: u32,
+    pub short_ty: u32,
+    pub short2_ty: u32,
+    pub short3_ty: u32,
+    pub short4_ty: u32,
+    pub uint_ty: u32,
+    pub uint2_ty: u32,
+    pub uint3_ty: u32,
+    pub uint4_ty: u32,
+    pub ushort_ty: u32,
+    pub ushort2_ty: u32,
+    pub ushort3_ty: u32,
+    pub ushort4_ty: u32,
+    pub float_ty: u32,
+    pub float2_ty: u32,
+    pub float3_ty: u32,
+    pub float4_ty: u32,
+    pub half_ty: u32,
+    pub half2_ty: u32,
+    pub half3_ty: u32,
+    pub half4_ty: u32,
+    pub sampler_ty: u32,
+    pub atomic_uint_ty: u32,
+    pub frag_color_var: u32,
+    pub frag_coord_var: u32,
+    pub clockwise_var: u32,
+    pub secondary_frag_color_var: u32,
+    pub clockwise_decl: u32,
+}
+
+pub(crate) struct CodegenField {
+    pub name: String,
+    pub pos: CgPosition,
+    pub layout: CgLayout,
+    pub modifier_flags: i32,
+    pub type_id: u32,
+}
+
+pub(crate) struct CodegenType {
+    pub name: String,
+    pub display_name: String,
+    pub abbreviated_name: String,
+    pub slot_count: usize,
+    pub pos: CgPosition,
+    pub resolved_type: u32,
+    pub resolved_scalar_type: u32,
+    pub component_type: u32,
+    pub texture_type: u32,
+    pub column_type: u32,
+    pub columns: i32,
+    pub rows: i32,
+    pub bit_width: i32,
+    pub dimensions: i32,
+    pub type_kind: i8,
+    pub number_kind: i8,
+    pub texture_access: i8,
+    pub builtin_tag: u8,
+    pub is_effect_child: bool,
+    pub is_opaque: bool,
+    pub high_precision: bool,
+    pub is_interface_block: bool,
+    pub is_depth: bool,
+    pub is_arrayed_texture: bool,
+    pub is_multisampled: bool,
+    pub fields: Vec<CodegenField>,
+}
+
+pub(crate) struct CodegenVar {
+    pub name: String,
+    pub mangled_name: String,
+    pub pos: CgPosition,
+    pub var_decl_pos: CgPosition,
+    pub layout: CgLayout,
+    pub type_id: u32,
+    pub interface_block_type: u32,
+    pub modifier_flags: i32,
+    pub write_count: i32,
+    pub storage: i8,
+    pub is_builtin: bool,
+    pub initial_value: Option<u32>,
+}
+
+pub(crate) struct CodegenFuncDecl {
+    pub name: String,
+    pub mangled_name: String,
+    pub description: String,
+    pub pos: CgPosition,
+    pub return_type: u32,
+    pub params: Vec<u32>,
+    pub modifier_flags: i32,
+    pub main_coords_param: u32,
+    pub main_input_color_param: u32,
+    pub main_dest_color_param: u32,
+    pub module_type: i8,
+    pub intrinsic_kind: i8,
+    pub is_main: bool,
+    pub has_definition: bool,
+}
+
+pub(crate) struct CodegenExpr {
+    pub text: String,
+    pub double_val: f64,
+    pub int_val: i64,
+    pub float_val: f32,
+    pub expr_type: u32,
+    pub aux_type_or_func: u32,
+    pub a: u32,
+    pub b: u32,
+    pub c: u32,
+    pub pos: CgPosition,
+    pub kind: u8,
+    pub op: u8,
+    pub owner_kind: i8,
+    pub ref_kind: i8,
+    pub flag: bool,
+    pub is_compile_time_constant: bool,
+    pub has_constant_value: bool,
+    pub has_const_int: bool,
+    pub children: Vec<u32>,
+    pub swizzle: Vec<i8>,
+}
+
+pub(crate) struct CodegenStmt {
+    pub opaque_decl_ptr: usize,
+    pub pos: CgPosition,
+    pub a: u32,
+    pub b: u32,
+    pub c: u32,
+    pub d: u32,
+    pub array_size: i32,
+    pub unroll_count: i32,
+    pub kind: u8,
+    pub is_empty: bool,
+    pub flag: bool,
+    pub has_unroll_info: bool,
+    pub children: Vec<u32>,
+    pub cases: Vec<CgSwitchCaseDesc>,
+}
+
+pub(crate) struct CodegenElement {
+    pub name: String,
+    pub instance_name: String,
+    pub pos: CgPosition,
+    pub layout: CgLayout,
+    pub a: u32,
+    pub b: u32,
+    pub modifier_flags: i32,
+    pub array_size: i32,
+    pub kind: u8,
+    pub is_shared: bool,
+}
+
+pub(crate) struct CodegenSpecMapping {
+    pub param_var: u32,
+    pub target_var: u32,
+    pub expr_id: u32,
+    pub desc: String,
+}
+
+#[derive(Default)]
+pub(crate) struct CodegenProgram {
+    pub types: Vec<CodegenType>,
+    pub vars: Vec<CodegenVar>,
+    pub funcs: Vec<CodegenFuncDecl>,
+    pub exprs: Vec<CodegenExpr>,
+    pub stmts: Vec<CodegenStmt>,
+    pub elements: Vec<CodegenElement>,
+    pub usage_var_names: Vec<String>,
+    pub spec_funcs: Vec<(u32, Vec<Vec<CodegenSpecMapping>>)>,
+    pub spec_calls: Vec<(u32, i32, i32)>,
+    pub builtins: CgBuiltinIds,
+}
+
+#[no_mangle]
+pub extern "C" fn skia_rs_sksl_cg_program_new() -> *mut c_void {
+    let mut p = CodegenProgram::default();
+    p.builtins.frag_color_var = CG_INVALID_ID;
+    p.builtins.frag_coord_var = CG_INVALID_ID;
+    p.builtins.clockwise_var = CG_INVALID_ID;
+    p.builtins.secondary_frag_color_var = CG_INVALID_ID;
+    p.builtins.clockwise_decl = CG_INVALID_ID;
+    Box::into_raw(Box::new(p)) as *mut c_void
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn skia_rs_sksl_cg_program_free(prog: *mut c_void) {
+    if !prog.is_null() {
+        drop(Box::from_raw(prog as *mut CodegenProgram));
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn skia_rs_sksl_cg_add_type(
+    prog: *mut c_void,
+    desc: *const CgTypeDesc,
+    fields: *const CgFieldDesc,
+    field_count: usize,
+) -> u32 {
+    if prog.is_null() || desc.is_null() {
+        return CG_INVALID_ID;
+    }
+    let p = &mut *(prog as *mut CodegenProgram);
+    let d = &*desc;
+    let field_vec = cg_slice(fields, field_count)
+        .iter()
+        .map(|f| CodegenField {
+            name: cg_str(f.name_ptr, f.name_len).to_owned(),
+            pos: f.pos,
+            layout: f.layout,
+            modifier_flags: f.modifier_flags,
+            type_id: f.type_id,
+        })
+        .collect();
+    let id = p.types.len() as u32;
+    p.types.push(CodegenType {
+        name: cg_str(d.name_ptr, d.name_len).to_owned(),
+        display_name: cg_str(d.display_name_ptr, d.display_name_len).to_owned(),
+        abbreviated_name: cg_str(d.abbreviated_name_ptr, d.abbreviated_name_len).to_owned(),
+        slot_count: d.slot_count,
+        pos: d.pos,
+        resolved_type: if d.resolved_type == CG_INVALID_ID {
+            id
+        } else {
+            d.resolved_type
+        },
+        resolved_scalar_type: if d.resolved_scalar_type == CG_INVALID_ID {
+            id
+        } else {
+            d.resolved_scalar_type
+        },
+        component_type: if d.component_type == CG_INVALID_ID {
+            id
+        } else {
+            d.component_type
+        },
+        texture_type: d.texture_type,
+        column_type: d.column_type,
+        columns: d.columns,
+        rows: d.rows,
+        bit_width: d.bit_width,
+        dimensions: d.dimensions,
+        type_kind: d.type_kind,
+        number_kind: d.number_kind,
+        texture_access: d.texture_access,
+        builtin_tag: d.builtin_tag,
+        is_effect_child: d.is_effect_child,
+        is_opaque: d.is_opaque,
+        high_precision: d.high_precision,
+        is_interface_block: d.is_interface_block,
+        is_depth: d.is_depth,
+        is_arrayed_texture: d.is_arrayed_texture,
+        is_multisampled: d.is_multisampled,
+        fields: field_vec,
+    });
+    id
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn skia_rs_sksl_cg_add_var(
+    prog: *mut c_void,
+    desc: *const CgVarDesc,
+) -> u32 {
+    if prog.is_null() || desc.is_null() {
+        return CG_INVALID_ID;
+    }
+    let p = &mut *(prog as *mut CodegenProgram);
+    let d = &*desc;
+    let id = p.vars.len() as u32;
+    p.vars.push(CodegenVar {
+        name: cg_str(d.name_ptr, d.name_len).to_owned(),
+        mangled_name: cg_str(d.mangled_name_ptr, d.mangled_name_len).to_owned(),
+        pos: d.pos,
+        var_decl_pos: d.var_decl_pos,
+        layout: d.layout,
+        type_id: d.type_id,
+        interface_block_type: d.interface_block_type,
+        modifier_flags: d.modifier_flags,
+        write_count: d.write_count,
+        storage: d.storage,
+        is_builtin: d.is_builtin,
+        initial_value: None,
+    });
+    id
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn skia_rs_sksl_cg_set_var_init(
+    prog: *mut c_void,
+    var_id: u32,
+    init_expr: u32,
+) {
+    if prog.is_null() {
+        return;
+    }
+    let p = &mut *(prog as *mut CodegenProgram);
+    if let Some(v) = p.vars.get_mut(var_id as usize) {
+        v.initial_value = if init_expr == CG_INVALID_ID {
+            None
+        } else {
+            Some(init_expr)
+        };
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn skia_rs_sksl_cg_add_func(
+    prog: *mut c_void,
+    desc: *const CgFuncDeclDesc,
+    params: *const u32,
+    param_count: usize,
+) -> u32 {
+    if prog.is_null() || desc.is_null() {
+        return CG_INVALID_ID;
+    }
+    let p = &mut *(prog as *mut CodegenProgram);
+    let d = &*desc;
+    let id = p.funcs.len() as u32;
+    p.funcs.push(CodegenFuncDecl {
+        name: cg_str(d.name_ptr, d.name_len).to_owned(),
+        mangled_name: cg_str(d.mangled_name_ptr, d.mangled_name_len).to_owned(),
+        description: cg_str(d.description_ptr, d.description_len).to_owned(),
+        pos: d.pos,
+        return_type: d.return_type,
+        params: cg_slice(params, param_count).to_vec(),
+        modifier_flags: d.modifier_flags,
+        main_coords_param: d.main_coords_param,
+        main_input_color_param: d.main_input_color_param,
+        main_dest_color_param: d.main_dest_color_param,
+        module_type: d.module_type,
+        intrinsic_kind: d.intrinsic_kind,
+        is_main: d.is_main,
+        has_definition: d.has_definition,
+    });
+    id
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn skia_rs_sksl_cg_add_expr(
+    prog: *mut c_void,
+    desc: *const CgExprDesc,
+    children: *const u32,
+    child_count: usize,
+    swizzle: *const i8,
+    swizzle_count: usize,
+) -> u32 {
+    if prog.is_null() || desc.is_null() {
+        return CG_INVALID_ID;
+    }
+    let p = &mut *(prog as *mut CodegenProgram);
+    let d = &*desc;
+    let id = p.exprs.len() as u32;
+    p.exprs.push(CodegenExpr {
+        text: cg_str(d.text_ptr, d.text_len).to_owned(),
+        double_val: d.double_val,
+        int_val: d.int_val,
+        float_val: d.float_val,
+        expr_type: d.expr_type,
+        aux_type_or_func: d.aux_type_or_func,
+        a: d.a,
+        b: d.b,
+        c: d.c,
+        pos: d.pos,
+        kind: d.kind,
+        op: d.op,
+        owner_kind: d.owner_kind,
+        ref_kind: d.ref_kind,
+        flag: d.flag,
+        is_compile_time_constant: d.is_compile_time_constant,
+        has_constant_value: d.has_constant_value,
+        has_const_int: d.has_const_int,
+        children: cg_slice(children, child_count).to_vec(),
+        swizzle: cg_slice(swizzle, swizzle_count).to_vec(),
+    });
+    id
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn skia_rs_sksl_cg_add_stmt(
+    prog: *mut c_void,
+    desc: *const CgStmtDesc,
+    children: *const u32,
+    child_count: usize,
+    cases: *const CgSwitchCaseDesc,
+    case_count: usize,
+) -> u32 {
+    if prog.is_null() || desc.is_null() {
+        return CG_INVALID_ID;
+    }
+    let p = &mut *(prog as *mut CodegenProgram);
+    let d = &*desc;
+    let id = p.stmts.len() as u32;
+    p.stmts.push(CodegenStmt {
+        opaque_decl_ptr: d.opaque_decl_ptr,
+        pos: d.pos,
+        a: d.a,
+        b: d.b,
+        c: d.c,
+        d: d.d,
+        array_size: d.array_size,
+        unroll_count: d.unroll_count,
+        kind: d.kind,
+        is_empty: d.is_empty,
+        flag: d.flag,
+        has_unroll_info: d.has_unroll_info,
+        children: cg_slice(children, child_count).to_vec(),
+        cases: cg_slice(cases, case_count).to_vec(),
+    });
+    id
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn skia_rs_sksl_cg_add_element(
+    prog: *mut c_void,
+    desc: *const CgElementDesc,
+    is_shared: bool,
+) -> u32 {
+    if prog.is_null() || desc.is_null() {
+        return CG_INVALID_ID;
+    }
+    let p = &mut *(prog as *mut CodegenProgram);
+    let d = &*desc;
+    let id = p.elements.len() as u32;
+    p.elements.push(CodegenElement {
+        name: cg_str(d.name_ptr, d.name_len).to_owned(),
+        instance_name: cg_str(d.instance_ptr, d.instance_len).to_owned(),
+        pos: d.pos,
+        layout: d.layout,
+        a: d.a,
+        b: d.b,
+        modifier_flags: d.modifier_flags,
+        array_size: d.array_size,
+        kind: d.kind,
+        is_shared,
+    });
+    id
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn skia_rs_sksl_cg_add_usage_var_name(
+    prog: *mut c_void,
+    ptr: *const u8,
+    len: usize,
+) {
+    if !prog.is_null() {
+        (*(prog as *mut CodegenProgram))
+            .usage_var_names
+            .push(cg_str(ptr, len).to_owned());
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn skia_rs_sksl_cg_register_spec_func(prog: *mut c_void, func_id: u32) {
+    if prog.is_null() {
+        return;
+    }
+    let p = &mut *(prog as *mut CodegenProgram);
+    if !p.spec_funcs.iter().any(|(id, _)| *id == func_id) {
+        p.spec_funcs.push((func_id, Vec::new()));
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn skia_rs_sksl_cg_add_spec_entry(
+    prog: *mut c_void,
+    func_id: u32,
+    mappings: *const CgSpecMappingDesc,
+    count: usize,
+) {
+    if prog.is_null() {
+        return;
+    }
+    let p = &mut *(prog as *mut CodegenProgram);
+    let vec: Vec<CodegenSpecMapping> = cg_slice(mappings, count)
+        .iter()
+        .map(|m| CodegenSpecMapping {
+            param_var: m.param_var,
+            target_var: m.target_var,
+            expr_id: m.expr_id,
+            desc: cg_str(m.desc_ptr, m.desc_len).to_owned(),
+        })
+        .collect();
+    if let Some((_, list)) = p.spec_funcs.iter_mut().find(|(id, _)| *id == func_id) {
+        list.push(vec);
+    } else {
+        p.spec_funcs.push((func_id, vec![vec]));
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn skia_rs_sksl_cg_add_call_spec(
+    prog: *mut c_void,
+    call_expr_id: u32,
+    parent_spec_index: i32,
+    target_spec_index: i32,
+) {
+    if !prog.is_null() {
+        (*(prog as *mut CodegenProgram)).spec_calls.push((
+            call_expr_id,
+            parent_spec_index,
+            target_spec_index,
+        ));
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn skia_rs_sksl_cg_set_builtins(
+    prog: *mut c_void,
+    builtins: *const CgBuiltinIds,
+) {
+    if !prog.is_null() && !builtins.is_null() {
+        (*(prog as *mut CodegenProgram)).builtins = *builtins;
+    }
+}

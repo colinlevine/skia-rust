@@ -171,6 +171,24 @@ pub fn compute_fallback_shader_params(
     }
 }
 
+/// Serializes a tiling pattern dictionary matching `SkPDFUtils::PopulateTilingPatternDict`.
+pub fn serialize_tiling_pattern_dict(
+    bbox: Rect,
+    tile_x: bool,
+    tile_y: bool,
+    resources_raw: Vec<u8>,
+    matrix9: &[f32; 9],
+) -> Vec<u8> {
+    skia_rs_pdf_core::pdf_obj::make_tiling_pattern_dict(
+        [bbox.left, bbox.top, bbox.right, bbox.bottom],
+        tile_x,
+        tile_y,
+        resources_raw,
+        matrix9,
+    )
+    .to_bytes()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

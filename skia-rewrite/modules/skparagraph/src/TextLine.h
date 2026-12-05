@@ -121,7 +121,7 @@ public:
     // For testing internal structures
     void scanStyles(StyleType style, const RunStyleVisitor& visitor);
 
-    void setMaxRunMetrics(const InternalLineMetrics& metrics) { fMaxRunMetrics = metrics; }
+    void setMaxRunMetrics(const InternalLineMetrics& metrics);
     InternalLineMetrics getMaxRunMetrics() const { return fMaxRunMetrics; }
 
     bool isFirstLine() const;
@@ -144,10 +144,10 @@ public:
 
     SkRect extendHeight(const ClipContext& context) const;
 
-    void shiftVertically(SkScalar shift) { fOffset.fY += shift; }
+    void shiftVertically(SkScalar shift);
 
-    void setAscentStyle(LineMetricStyle style) { fAscentStyle = style; }
-    void setDescentStyle(LineMetricStyle style) { fDescentStyle = style; }
+    void setAscentStyle(LineMetricStyle style);
+    void setDescentStyle(LineMetricStyle style);
 
     bool endsWithHardLineBreak() const;
 
@@ -191,8 +191,6 @@ private:
                           TextRange textRange,
                           const TextStyle& style,
                           const ClipContext& context) const;
-
-    void shiftCluster(const Cluster* cluster, SkScalar shift, SkScalar prevShift);
 
     ParagraphImpl* fOwner;
     BlockRange fBlockRange;

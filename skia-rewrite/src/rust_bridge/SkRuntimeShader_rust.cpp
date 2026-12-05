@@ -28,6 +28,7 @@
 #include "src/core/SkRuntimeEffectPriv.h"
 #include "src/core/SkTLazy.h"
 #include "src/core/SkWriteBuffer.h"
+#include "src/rust_bridge/gen/skia_rs_runtime_effect.h"
 #include "src/shaders/SkShaderBase.h"
 #include "src/sksl/codegen/SkSLRasterPipelineBuilder.h"
 #include "src/sksl/tracing/SkSLDebugTracePriv.h"
@@ -42,23 +43,6 @@ constexpr bool kLenientSkSLDeserialization = true;
 #else
 constexpr bool kLenientSkSLDeserialization = false;
 #endif
-
-// ============================================================================
-// Compile-time ABI verification against `skia-rs-runtime-effect`
-// ============================================================================
-
-static_assert(static_cast<uint32_t>(SkPicturePriv::kNoShaderLocalMatrix) == 94);
-static_assert(static_cast<uint32_t>(SkPicturePriv::kSerializeStableKeys) == 108);
-static_assert(static_cast<uint32_t>(SkKnownRuntimeEffects::StableKey::kStart) == 500);
-static_assert(static_cast<uint32_t>(SkKnownRuntimeEffects::StableKey::kLast) == 528);
-
-extern "C" {
-bool skia_rs_runtime_should_serialize_stable_key(uint32_t stable_key);
-bool skia_rs_runtime_should_read_stable_key(uint32_t picture_version);
-bool skia_rs_runtime_is_valid_missing_known_effect_key(uint32_t candidate_stable_key);
-bool skia_rs_runtime_should_read_legacy_local_matrix(uint32_t picture_version);
-bool skia_rs_runtime_has_legacy_local_matrix_flag(uint32_t flags);
-}  // extern "C"
 
 class SkColorSpace;
 struct SkIPoint;

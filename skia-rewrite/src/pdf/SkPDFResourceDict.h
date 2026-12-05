@@ -11,7 +11,7 @@
 #include <memory>
 #include <vector>
 
-class SkPDFDict;
+class SkPDFObject;
 class SkWStream;
 struct SkPDFIndirectReference;
 
@@ -24,14 +24,7 @@ enum class SkPDFResourceType {
     // currently used by Skia: ColorSpace, Shading, Properties
 };
 
-
-/** Create a PDF resource dictionary.
- *  The full set of ProcSet entries is automatically created for backwards
- *  compatibility, as recommended by the PDF spec.
- *
- *  Any arguments can be nullptr.
- */
-std::unique_ptr<SkPDFDict> SkPDFMakeResourceDict(
+std::unique_ptr<SkPDFObject> SkPDFMakeResourceDict(
         const std::vector<SkPDFIndirectReference>& graphicStateResources,
         const std::vector<SkPDFIndirectReference>& shaderResources,
         const std::vector<SkPDFIndirectReference>& xObjectResources,

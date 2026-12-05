@@ -12,25 +12,45 @@
 extern "C" {
 #endif
 
-#ifndef SKIA_RS_FWD_AnimatedTextProps_DEFINED
-#define SKIA_RS_FWD_AnimatedTextProps_DEFINED
-typedef struct AnimatedTextProps AnimatedTextProps;
+#ifndef SKIA_RS_FWD_FfiAnimatedTextProps_DEFINED
+#define SKIA_RS_FWD_FfiAnimatedTextProps_DEFINED
+typedef struct FfiAnimatedTextProps FfiAnimatedTextProps;
 #endif
-#ifndef SKIA_RS_FWD_DomainSpan_DEFINED
-#define SKIA_RS_FWD_DomainSpan_DEFINED
-typedef struct DomainSpan DomainSpan;
+#ifndef SKIA_RS_FWD_FfiDomainSpan_DEFINED
+#define SKIA_RS_FWD_FfiDomainSpan_DEFINED
+typedef struct FfiDomainSpan FfiDomainSpan;
+#endif
+#ifndef SKIA_RS_FWD_FfiFragmentMeta_DEFINED
+#define SKIA_RS_FWD_FfiFragmentMeta_DEFINED
+typedef struct FfiFragmentMeta FfiFragmentMeta;
+#endif
+#ifndef SKIA_RS_FWD_FfiGradientColorStop_DEFINED
+#define SKIA_RS_FWD_FfiGradientColorStop_DEFINED
+typedef struct FfiGradientColorStop FfiGradientColorStop;
+#endif
+#ifndef SKIA_RS_FWD_FfiPuckerOutCmd_DEFINED
+#define SKIA_RS_FWD_FfiPuckerOutCmd_DEFINED
+typedef struct FfiPuckerOutCmd FfiPuckerOutCmd;
+#endif
+#ifndef SKIA_RS_FWD_FfiPuckerPathVerb_DEFINED
+#define SKIA_RS_FWD_FfiPuckerPathVerb_DEFINED
+typedef struct FfiPuckerPathVerb FfiPuckerPathVerb;
+#endif
+#ifndef SKIA_RS_FWD_FfiRangeSelectorParams_DEFINED
+#define SKIA_RS_FWD_FfiRangeSelectorParams_DEFINED
+typedef struct FfiRangeSelectorParams FfiRangeSelectorParams;
+#endif
+#ifndef SKIA_RS_FWD_FfiResolvedTextProps_DEFINED
+#define SKIA_RS_FWD_FfiResolvedTextProps_DEFINED
+typedef struct FfiResolvedTextProps FfiResolvedTextProps;
+#endif
+#ifndef SKIA_RS_FWD_FfiTextModulator_DEFINED
+#define SKIA_RS_FWD_FfiTextModulator_DEFINED
+typedef struct FfiTextModulator FfiTextModulator;
 #endif
 #ifndef SKIA_RS_FWD_FinalizeVerticalResult_DEFINED
 #define SKIA_RS_FWD_FinalizeVerticalResult_DEFINED
 typedef struct FinalizeVerticalResult FinalizeVerticalResult;
-#endif
-#ifndef SKIA_RS_FWD_FragmentMeta_DEFINED
-#define SKIA_RS_FWD_FragmentMeta_DEFINED
-typedef struct FragmentMeta FragmentMeta;
-#endif
-#ifndef SKIA_RS_FWD_GradientColorStop_DEFINED
-#define SKIA_RS_FWD_GradientColorStop_DEFINED
-typedef struct GradientColorStop GradientColorStop;
 #endif
 #ifndef SKIA_RS_FWD_IntersectingBreakState_DEFINED
 #define SKIA_RS_FWD_IntersectingBreakState_DEFINED
@@ -44,21 +64,9 @@ typedef struct ParsedFontStyle ParsedFontStyle;
 #define SKIA_RS_FWD_PrecompTimeMapping_DEFINED
 typedef struct PrecompTimeMapping PrecompTimeMapping;
 #endif
-#ifndef SKIA_RS_FWD_PuckerOutCmd_DEFINED
-#define SKIA_RS_FWD_PuckerOutCmd_DEFINED
-typedef struct PuckerOutCmd PuckerOutCmd;
-#endif
-#ifndef SKIA_RS_FWD_PuckerPathVerb_DEFINED
-#define SKIA_RS_FWD_PuckerPathVerb_DEFINED
-typedef struct PuckerPathVerb PuckerPathVerb;
-#endif
 #ifndef SKIA_RS_FWD_RadialGradientGeom_DEFINED
 #define SKIA_RS_FWD_RadialGradientGeom_DEFINED
 typedef struct RadialGradientGeom RadialGradientGeom;
-#endif
-#ifndef SKIA_RS_FWD_RangeSelectorParams_DEFINED
-#define SKIA_RS_FWD_RangeSelectorParams_DEFINED
-typedef struct RangeSelectorParams RangeSelectorParams;
 #endif
 #ifndef SKIA_RS_FWD_RepeaterRenderStep_DEFINED
 #define SKIA_RS_FWD_RepeaterRenderStep_DEFINED
@@ -67,10 +75,6 @@ typedef struct RepeaterRenderStep RepeaterRenderStep;
 #ifndef SKIA_RS_FWD_RepeaterSyncedParams_DEFINED
 #define SKIA_RS_FWD_RepeaterSyncedParams_DEFINED
 typedef struct RepeaterSyncedParams RepeaterSyncedParams;
-#endif
-#ifndef SKIA_RS_FWD_ResolvedTextProps_DEFINED
-#define SKIA_RS_FWD_ResolvedTextProps_DEFINED
-typedef struct ResolvedTextProps ResolvedTextProps;
 #endif
 #ifndef SKIA_RS_FWD_ShapeDispatchInfo_DEFINED
 #define SKIA_RS_FWD_ShapeDispatchInfo_DEFINED
@@ -91,7 +95,118 @@ typedef struct TrimParams TrimParams;
 
 #ifndef SKIA_RS_TYPE_DomainMapsCb_DEFINED
 #define SKIA_RS_TYPE_DomainMapsCb_DEFINED
-typedef void (*DomainMapsCb)(void*, const DomainSpan*, size_t, const DomainSpan*, size_t, const DomainSpan*, size_t);
+typedef void (*DomainMapsCb)(void*, const FfiDomainSpan*, size_t, const FfiDomainSpan*, size_t, const FfiDomainSpan*, size_t);
+#endif
+
+#ifndef SKIA_RS_TYPE_FfiAnimatedTextProps_DEFINED
+#define SKIA_RS_TYPE_FfiAnimatedTextProps_DEFINED
+struct FfiAnimatedTextProps {
+    float position[3];
+    float scale[3];
+    float rotation[3];
+    uint32_t fill_color;
+    uint32_t stroke_color;
+    float blur[2];
+    float line_spacing[2];
+    float opacity;
+    float fill_opacity;
+    float stroke_opacity;
+    float tracking;
+    float stroke_width;
+    bool has_fill_color;
+    bool has_stroke_color;
+    bool has_fill_opacity;
+    bool has_stroke_opacity;
+    bool has_opacity;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_FfiDomainSpan_DEFINED
+#define SKIA_RS_TYPE_FfiDomainSpan_DEFINED
+struct FfiDomainSpan {
+    size_t offset;
+    size_t count;
+    float advance;
+    float ascent;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_FfiFragmentMeta_DEFINED
+#define SKIA_RS_TYPE_FfiFragmentMeta_DEFINED
+struct FfiFragmentMeta {
+    float advance;
+    float ascent;
+    uint32_t line_index;
+    bool is_whitespace;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_FfiGradientColorStop_DEFINED
+#define SKIA_RS_TYPE_FfiGradientColorStop_DEFINED
+struct FfiGradientColorStop {
+    float position;
+    float r;
+    float g;
+    float b;
+    float a;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_FfiPuckerOutCmd_DEFINED
+#define SKIA_RS_TYPE_FfiPuckerOutCmd_DEFINED
+struct FfiPuckerOutCmd {
+    uint8_t cmd;
+    float p0[2];
+    float p1[2];
+    float p2[2];
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_FfiPuckerPathVerb_DEFINED
+#define SKIA_RS_TYPE_FfiPuckerPathVerb_DEFINED
+struct FfiPuckerPathVerb {
+    uint8_t verb;
+    float pts[8];
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_FfiRangeSelectorParams_DEFINED
+#define SKIA_RS_TYPE_FfiRangeSelectorParams_DEFINED
+struct FfiRangeSelectorParams {
+    uint8_t units;
+    uint8_t shape;
+    float start;
+    float end;
+    float offset;
+    float amount;
+    float ease_lo;
+    float ease_hi;
+    float smoothness;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_FfiResolvedTextProps_DEFINED
+#define SKIA_RS_TYPE_FfiResolvedTextProps_DEFINED
+struct FfiResolvedTextProps {
+    float position[3];
+    float scale[3];
+    float rotation[3];
+    float opacity;
+    float tracking;
+    float stroke_width;
+    uint32_t fill_color;
+    uint32_t stroke_color;
+    float blur[2];
+    float line_spacing[2];
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_FfiTextModulator_DEFINED
+#define SKIA_RS_TYPE_FfiTextModulator_DEFINED
+struct FfiTextModulator {
+    FfiResolvedTextProps props;
+    float coverage;
+};
 #endif
 
 #ifndef SKIA_RS_TYPE_FinalizeVerticalResult_DEFINED
@@ -105,7 +220,7 @@ struct FinalizeVerticalResult {
 
 #ifndef SKIA_RS_TYPE_GradientStopsCb_DEFINED
 #define SKIA_RS_TYPE_GradientStopsCb_DEFINED
-typedef void (*GradientStopsCb)(void*, const GradientColorStop*, size_t);
+typedef void (*GradientStopsCb)(void*, const FfiGradientColorStop*, size_t);
 #endif
 
 #ifndef SKIA_RS_TYPE_IntersectingBreakState_DEFINED
@@ -133,7 +248,7 @@ struct ParsedFontStyle {
 
 #ifndef SKIA_RS_TYPE_PolystarPtsCb_DEFINED
 #define SKIA_RS_TYPE_PolystarPtsCb_DEFINED
-typedef void (*PolystarPtsCb)(void*, float (*const)[2], size_t);
+typedef void (*PolystarPtsCb)(void*, const float*, size_t);
 #endif
 
 #ifndef SKIA_RS_TYPE_PrecompTimeMapping_DEFINED
@@ -147,7 +262,7 @@ struct PrecompTimeMapping {
 
 #ifndef SKIA_RS_TYPE_PuckerOutCb_DEFINED
 #define SKIA_RS_TYPE_PuckerOutCb_DEFINED
-typedef void (*PuckerOutCb)(void*, const PuckerOutCmd*, size_t);
+typedef void (*PuckerOutCb)(void*, const FfiPuckerOutCmd*, size_t);
 #endif
 
 #ifndef SKIA_RS_TYPE_RadialGradientGeom_DEFINED
@@ -247,7 +362,7 @@ bool skia_rs_skottie_layers_polystar_type(size_t sy, uint8_t* out_type);
 void skia_rs_skottie_layers_generate_polystar(uint8_t star_type, float point_count, float pos_x, float pos_y, float rotation, float inner_radius, float outer_radius, PolystarPtsCb cb, void* ctx);
 float skia_rs_skottie_layers_pucker_bloat_amount(float ae_amount);
 bool skia_rs_skottie_layers_pucker_bloat_is_noop(float amount);
-void skia_rs_skottie_layers_pucker_bloat_transform(float amount, float center_x, float center_y, const PuckerPathVerb* verbs, size_t verb_count, PuckerOutCb cb, void* ctx);
+void skia_rs_skottie_layers_pucker_bloat_transform(float amount, float center_x, float center_y, const FfiPuckerPathVerb* verbs, size_t verb_count, PuckerOutCb cb, void* ctx);
 uint8_t skia_rs_skottie_layers_repeater_mode(int32_t m);
 RepeaterSyncedParams skia_rs_skottie_layers_sync_repeater(float count, float offset, float ax, float ay, float px, float py, float sx, float sy, float rotation, float start_opacity, float end_opacity);
 void skia_rs_skottie_layers_repeater_instance_matrix(float offset, float ax, float ay, float px, float py, float sx, float sy, float rotation, size_t index, float* out_mat);
@@ -262,14 +377,14 @@ void skia_rs_skottie_layers_glyph_comp_bounds(float comp_w, float comp_h, float*
 size_t skia_rs_skottie_layers_parse_range_enum(int32_t idx, size_t arr_len, bool* out_warn);
 void skia_rs_skottie_layers_range_unit_defaults(uint8_t units, float* out_start, float* out_end, float* out_offset);
 void skia_rs_skottie_layers_resolve_range(uint8_t units, float start, float end, float offset, size_t domain_size, float* out_r0, float* out_r1);
-void skia_rs_skottie_layers_shuffle_domain_spans(DomainSpan* spans, size_t count);
-void skia_rs_skottie_layers_modulate_range_coverage(const RangeSelectorParams* params, const DomainSpan* domain_map, size_t domain_map_len, bool has_domain_map, float* coverages, size_t coverage_len);
-void skia_rs_skottie_layers_modulate_text_props(const ResolvedTextProps* props, const AnimatedTextProps* anim, float amount, ResolvedTextProps* out_props);
+void skia_rs_skottie_layers_shuffle_domain_spans(FfiDomainSpan* spans, size_t count);
+void skia_rs_skottie_layers_modulate_range_coverage(const FfiRangeSelectorParams* params, const FfiDomainSpan* domain_map, size_t domain_map_len, bool has_domain_map, FfiTextModulator* buf, size_t buf_len);
+void skia_rs_skottie_layers_modulate_text_props(FfiTextModulator* buf, size_t buf_len, const FfiAnimatedTextProps* anim);
 uint8_t skia_rs_skottie_layers_anchor_point_grouping(int32_t g);
 float skia_rs_skottie_layers_text_adapter_align_factor(uint8_t h_align);
 uint32_t skia_rs_skottie_layers_shaper_flags(bool has_animators, bool has_path_info, size_t max_lines, bool has_decorator, bool requires_anchor_point);
 float skia_rs_skottie_layers_clamp_ae_text_size(float size);
-void skia_rs_skottie_layers_build_domain_maps(const FragmentMeta* frags, size_t frag_count, DomainMapsCb cb, void* ctx);
+void skia_rs_skottie_layers_build_domain_maps(const FfiFragmentMeta* frags, size_t frag_count, DomainMapsCb cb, void* ctx);
 void skia_rs_skottie_layers_fragment_anchor_point(uint8_t grouping, float rec_ox, float rec_oy, float rec_advance, float rec_ascent, float span_ox, float span_oy, float span_advance, float span_ascent, const float* box_ltrb, float ga_x, float ga_y, float* out_xy);
 float skia_rs_skottie_layers_path_query_distance(float raw_distance, uint8_t h_align, float f_margin, float l_margin, bool is_closed, float path_len);
 void skia_rs_skottie_layers_path_pos_tan_matrix(float distance, float path_len, float pos_x, float pos_y, float tan_x, float tan_y, bool perpendicular, float* out_m44);
@@ -277,7 +392,7 @@ void skia_rs_skottie_layers_compose_fragment_m44(const float* base_m44, float rx
 uint32_t skia_rs_skottie_layers_scale_color_alpha(uint32_t color, float opacity);
 void skia_rs_skottie_layers_text_blur_to_sigma(float bx, float by, float* out_xy);
 void skia_rs_skottie_layers_path_text_params(float px, float py, float pz, const float* box_ltrb, uint8_t h_align, float path_len, float* out_distance, float* out_post_trans);
-void skia_rs_skottie_layers_linewide_props(bool requires_line_adjustments, float (*line_spacings)[2], const float* trackings, size_t total_len, size_t offset, size_t count, float* out_spacing, float* out_tracking);
+void skia_rs_skottie_layers_linewide_props(bool requires_line_adjustments, const FfiTextModulator* buf, size_t total_len, size_t offset, size_t count, float* out_spacing, float* out_tracking);
 bool skia_rs_skottie_layers_is_shaper_whitespace(uint8_t b);
 float skia_rs_skottie_layers_shaper_h_align_factor(uint8_t h_align);
 float skia_rs_skottie_layers_shaper_tracking_em(float text_tracking);

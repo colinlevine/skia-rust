@@ -1,7 +1,7 @@
 //! Keyframe binary search, easing weight calculation, and scalar/vec2/vector/color
 //! interpolation (`modules/skottie/src/animator/*KeyframeAnimator.cpp`).
 
-use crate::cubic_bezier::{CubicMapRaw, CONSTANT_MAPPING, CUBIC_INDEX_OFFSET};
+use crate::cubic_bezier::{classify_mapping, CubicMapRaw, CONSTANT_MAPPING, CUBIC_INDEX_OFFSET};
 use crate::{pin_f32, radians_to_degrees, scalar_nearly_equal};
 
 /// Exact C-ABI match for `skottie::internal::Keyframe`.
@@ -345,6 +345,177 @@ pub fn color_value_to_rgba4f(vec: &[f32]) -> [f32; 4] {
     ]
 }
 
+/// Rust-owned keyframe track replacing C++ `KeyframeAnimator`'s `fKFs`/`fCMs`/`fCurrentSegment`
+/// and `VectorKeyframeAnimator`'s flat `fStorage`.
+#[derive(Debug, Clone)]
+pub struct KeyframeTrack {
+    kfs: Vec<KeyframeRec>,
+    cms: Vec<CubicMapRaw>,
+    cached_seg: Option<usize>,
+    is_scalar: bool,
+    constant_value: bool,
+    prev_c0: [f32; 2],
+    prev_c1: [f32; 2],
+    vec_len: usize,
+    vec_storage: Vec<f32>,
+}
+
+impl KeyframeTrack {
+    pub fn new(is_scalar: bool, vec_len: usize, kf_cap: usize) -> Self {
+        Self {
+            kfs: Vec::with_capacity(kf_cap),
+            cms: Vec::new(),
+            cached_seg: None,
+            is_scalar,
+            constant_value: true,
+            prev_c0: [0.0, 0.0],
+            prev_c1: [0.0, 0.0],
+            vec_len,
+            vec_storage: Vec::new(),
+        }
+    }
+
+    pub fn push_keyframe(
+        &mut self,
+        t: f32,
+        val_bits: u32,
+        is_hold: bool,
+        has_handles: bool,
+        c0: [f32; 2],
+        c1: [f32; 2],
+    ) -> bool {
+        if let Some(prev) = self.kfs.last_mut() {
+            if t < prev.t {
+                return false;
+            }
+            if keyframe_value_equals(val_bits, prev.val_bits, self.is_scalar) {
+                prev.mapping = CONSTANT_MAPPING;
+            }
+        }
+        let dec = classify_mapping(
+            is_hold,
+            has_handles,
+            c0,
+            c1,
+            self.prev_c0,
+            self.prev_c1,
+            self.cms.len(),
+        );
+        if dec.append_cubic {
+            self.cms.push(dec.cubic_map);
+            self.prev_c0 = c0;
+            self.prev_c1 = c1;
+        }
+        self.kfs.push(KeyframeRec {
+            t,
+            val_bits,
+            mapping: dec.mapping,
+        });
+        let first_bits = self.kfs[0].val_bits;
+        self.constant_value =
+            self.constant_value && keyframe_value_equals(val_bits, first_bits, self.is_scalar);
+        true
+    }
+
+    pub fn push_vector_keyframe(
+        &mut self,
+        t: f32,
+        data: &[f32],
+        is_hold: bool,
+        has_handles: bool,
+        c0: [f32; 2],
+        c1: [f32; 2],
+    ) -> bool {
+        if data.len() != self.vec_len {
+            return false;
+        }
+        let offset = if self.vec_storage.len() >= self.vec_len && self.vec_len > 0 {
+            let prev_start = self.vec_storage.len() - self.vec_len;
+            let same = self.vec_storage[prev_start..]
+                .iter()
+                .zip(data.iter())
+                .all(|(a, b)| a.to_bits() == b.to_bits());
+            if same {
+                prev_start
+            } else {
+                let off = self.vec_storage.len();
+                self.vec_storage.extend_from_slice(data);
+                off
+            }
+        } else if self.vec_len == 0 {
+            0
+        } else {
+            let off = self.vec_storage.len();
+            self.vec_storage.extend_from_slice(data);
+            off
+        };
+        self.push_keyframe(t, offset as u32, is_hold, has_handles, c0, c1)
+    }
+
+    pub fn finish(&mut self) -> bool {
+        if self.kfs.is_empty() {
+            return false;
+        }
+        self.cms.shrink_to_fit();
+        if self.constant_value {
+            self.kfs.truncate(1);
+        }
+        self.kfs.shrink_to_fit();
+        self.vec_storage.shrink_to_fit();
+        true
+    }
+
+    #[inline]
+    pub fn is_constant(&self) -> bool {
+        self.kfs.len() == 1
+    }
+
+    #[inline]
+    pub fn vec_len(&self) -> usize {
+        self.vec_len
+    }
+
+    #[inline]
+    pub fn seek_lerp(&mut self, t: f32) -> LerpInfo {
+        if self.kfs.is_empty() {
+            return LerpInfo {
+                weight: 0.0,
+                v0_bits: 0,
+                v1_bits: 0,
+            };
+        }
+        let (info, next) = get_lerp_info(&self.kfs, &self.cms, self.cached_seg, t);
+        self.cached_seg = next;
+        info
+    }
+
+    #[inline]
+    pub fn seek_scalar(&mut self, t: f32, target: &mut f32) -> bool {
+        let li = self.seek_lerp(t);
+        lerp_scalar(f32::from_bits(li.v0_bits), f32::from_bits(li.v1_bits), li.weight, target)
+    }
+
+    #[inline]
+    pub fn seek_vector(&mut self, t: f32, dst: &mut [f32]) -> bool {
+        if self.vec_len == 0 || dst.len() != self.vec_len {
+            return false;
+        }
+        let li = self.seek_lerp(t);
+        let i0 = li.v0_bits as usize;
+        let i1 = li.v1_bits as usize;
+        if i0 + self.vec_len > self.vec_storage.len() || i1 + self.vec_len > self.vec_storage.len() {
+            return false;
+        }
+        lerp_vector(
+            &self.vec_storage[i0..i0 + self.vec_len],
+            &self.vec_storage[i1..i1 + self.vec_len],
+            li.weight,
+            i0 == i1,
+            dst,
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -467,5 +638,26 @@ mod tests {
 
         // Rotation from tangent
         assert!((vec2_tangent_to_degrees([0.0, 1.0]) - 90.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn test_keyframe_track_scalar_and_vector() {
+        let mut tr = KeyframeTrack::new(true, 0, 3);
+        assert!(tr.push_keyframe(1.0, 1.0f32.to_bits(), false, false, [0.0; 2], [0.0; 2]));
+        assert!(tr.push_keyframe(2.0, 2.0f32.to_bits(), false, false, [0.0; 2], [0.0; 2]));
+        assert!(tr.push_keyframe(3.0, 4.0f32.to_bits(), false, false, [0.0; 2], [0.0; 2]));
+        assert!(tr.finish());
+        assert!(!tr.is_constant());
+        let mut v = 0.0f32;
+        assert!(tr.seek_scalar(2.5, &mut v));
+        assert!((v - 3.0).abs() < 1e-5);
+
+        let mut vtr = KeyframeTrack::new(false, 2, 2);
+        assert!(vtr.push_vector_keyframe(0.0, &[10.0, 20.0], false, false, [0.0; 2], [0.0; 2]));
+        assert!(vtr.push_vector_keyframe(1.0, &[30.0, 60.0], false, false, [0.0; 2], [0.0; 2]));
+        assert!(vtr.finish());
+        let mut dst = [0.0f32; 2];
+        assert!(vtr.seek_vector(0.5, &mut dst));
+        assert_eq!(dst, [20.0, 40.0]);
     }
 }

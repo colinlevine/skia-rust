@@ -766,6 +766,55 @@ pub fn compute_linewide_props(
     (total_spacing, total_tracking)
 }
 
+/// C-compatible mirror of `TextAnimator::AnimatedPropsModulator`.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TextModulator {
+    pub props: ResolvedTextProps,
+    pub coverage: f32,
+}
+
+/// Zero-copy `RangeSelector::modulateCoverage` operating directly on `TextModulator` slice.
+pub fn modulate_range_coverage_buf(
+    params: &RangeSelectorParams,
+    domain_map: Option<&[DomainSpan]>,
+    buf: &mut [TextModulator],
+) {
+    let mut cov: Vec<f32> = buf.iter().map(|m| m.coverage).collect();
+    modulate_range_coverage(params, domain_map, &mut cov);
+    for (m, c) in buf.iter_mut().zip(cov) {
+        m.coverage = c;
+    }
+}
+
+/// Zero-copy `TextAnimator::modulateProps` batch operating directly on `TextModulator` slice.
+pub fn modulate_text_props_buf(buf: &mut [TextModulator], anim: &AnimatedTextProps) {
+    for m in buf.iter_mut() {
+        m.props = modulate_text_props(&m.props, anim, m.coverage);
+    }
+}
+
+/// Zero-copy line-wide spacing & tracking sums directly from `TextModulator` slice.
+pub fn compute_linewide_props_buf(
+    requires_line_adjustments: bool,
+    buf: &[TextModulator],
+    offset: usize,
+    count: usize,
+) -> ([f32; 2], f32) {
+    let mut total_spacing = [0.0_f32, 0.0_f32];
+    let mut total_tracking = 0.0_f32;
+    if requires_line_adjustments && count > 0 && offset + count <= buf.len() {
+        for m in &buf[offset..(offset + count)] {
+            total_spacing[0] += m.props.line_spacing[0];
+            total_spacing[1] += m.props.line_spacing[1];
+            total_tracking += m.props.tracking;
+        }
+        total_tracking -=
+            0.5_f32 * (buf[offset].props.tracking + buf[offset + count - 1].props.tracking);
+    }
+    (total_spacing, total_tracking)
+}
+
 // ============================================================================
 // TextShaper.cpp
 // ============================================================================

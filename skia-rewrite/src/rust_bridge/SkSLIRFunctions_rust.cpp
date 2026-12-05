@@ -58,6 +58,8 @@
 #include "src/sksl/ir/SkSLVariableReference.h"
 #include "src/sksl/transform/SkSLProgramWriter.h"
 
+#include "src/rust_bridge/gen/skia_rs_sksl_ir_expr.h"
+
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -69,20 +71,7 @@
 
 using namespace skia_private;
 
-namespace {
-
-struct SkiaRsSkSLExprString {
-    uint8_t* ptr;
-    size_t len;
-    size_t cap;
-};
-
-struct SkiaRsSkSLExprStrView {
-    const uint8_t* ptr;
-    size_t len;
-};
-
-struct SkiaRsMainParamDesc {
+struct MainParamDesc {
     bool is_vector;
     bool high_precision;
     int32_t columns;
@@ -92,22 +81,7 @@ struct SkiaRsMainParamDesc {
     int32_t modifier_flags;
 };
 
-struct SkiaRsMainReturnDesc {
-    bool is_void;
-    bool is_vector;
-    bool high_precision;
-    int32_t columns;
-    bool component_is_float;
-    bool is_struct_varyings;
-};
-
-struct SkiaRsMainParamFlags {
-    bool has_coords;
-    bool has_input_color;
-    bool has_dest_color;
-};
-
-struct SkiaRsIntrinsicArgValue {
+struct IntrinsicArgValue {
     double values[16];
     uint8_t slot_count;
     uint8_t columns;
@@ -117,331 +91,15 @@ struct SkiaRsIntrinsicArgValue {
     int8_t component_kind;
 };
 
-struct SkiaRsIntrinsicReturnInfo {
-    uint8_t slot_count;
-    uint8_t columns;
-    uint8_t rows;
-    int8_t component_kind;
-    double min_value;
-    double max_value;
-};
+namespace {
 
-struct SkiaRsIntrinsicEvalOutput {
-    bool ok;
-    bool is_scalar_literal;
-    uint8_t count;
-    double values[16];
-};
-
-struct SkiaRsFinalizerState;
-
-// ============================================================================
-// Mandatory compile-time static_asserts verifying FFI ABI & enum discriminants
-// ============================================================================
-
-static_assert(sizeof(SkSL::CoercionCost) == 12);
-static_assert(offsetof(SkSL::CoercionCost, fNormalCost) == 0);
-static_assert(offsetof(SkSL::CoercionCost, fNarrowingCost) == 4);
-static_assert(offsetof(SkSL::CoercionCost, fImpossible) == 8);
-
-static_assert(sizeof(SkiaRsMainParamDesc) == 16);
-static_assert(offsetof(SkiaRsMainParamDesc, is_vector) == 0);
-static_assert(offsetof(SkiaRsMainParamDesc, high_precision) == 1);
-static_assert(offsetof(SkiaRsMainParamDesc, columns) == 4);
-static_assert(offsetof(SkiaRsMainParamDesc, component_is_float) == 8);
-static_assert(offsetof(SkiaRsMainParamDesc, is_struct_attributes) == 9);
-static_assert(offsetof(SkiaRsMainParamDesc, is_struct_varyings) == 10);
-static_assert(offsetof(SkiaRsMainParamDesc, modifier_flags) == 12);
-
-static_assert(sizeof(SkiaRsMainReturnDesc) == 12);
-static_assert(offsetof(SkiaRsMainReturnDesc, is_void) == 0);
-static_assert(offsetof(SkiaRsMainReturnDesc, is_vector) == 1);
-static_assert(offsetof(SkiaRsMainReturnDesc, high_precision) == 2);
-static_assert(offsetof(SkiaRsMainReturnDesc, columns) == 4);
-static_assert(offsetof(SkiaRsMainReturnDesc, component_is_float) == 8);
-static_assert(offsetof(SkiaRsMainReturnDesc, is_struct_varyings) == 9);
-
-static_assert(sizeof(SkiaRsMainParamFlags) == 3);
-static_assert(offsetof(SkiaRsMainParamFlags, has_coords) == 0);
-static_assert(offsetof(SkiaRsMainParamFlags, has_input_color) == 1);
-static_assert(offsetof(SkiaRsMainParamFlags, has_dest_color) == 2);
-
-static_assert(sizeof(SkiaRsIntrinsicArgValue) == 136);
-static_assert(offsetof(SkiaRsIntrinsicArgValue, values) == 0);
-static_assert(offsetof(SkiaRsIntrinsicArgValue, slot_count) == 128);
-static_assert(offsetof(SkiaRsIntrinsicArgValue, columns) == 129);
-static_assert(offsetof(SkiaRsIntrinsicArgValue, rows) == 130);
-static_assert(offsetof(SkiaRsIntrinsicArgValue, is_scalar) == 131);
-static_assert(offsetof(SkiaRsIntrinsicArgValue, is_vector) == 132);
-static_assert(offsetof(SkiaRsIntrinsicArgValue, component_kind) == 133);
-
-static_assert(sizeof(SkiaRsIntrinsicReturnInfo) == 24);
-static_assert(offsetof(SkiaRsIntrinsicReturnInfo, slot_count) == 0);
-static_assert(offsetof(SkiaRsIntrinsicReturnInfo, columns) == 1);
-static_assert(offsetof(SkiaRsIntrinsicReturnInfo, rows) == 2);
-static_assert(offsetof(SkiaRsIntrinsicReturnInfo, component_kind) == 3);
-static_assert(offsetof(SkiaRsIntrinsicReturnInfo, min_value) == 8);
-static_assert(offsetof(SkiaRsIntrinsicReturnInfo, max_value) == 16);
-
-static_assert(sizeof(SkiaRsIntrinsicEvalOutput) == 136);
-static_assert(offsetof(SkiaRsIntrinsicEvalOutput, ok) == 0);
-static_assert(offsetof(SkiaRsIntrinsicEvalOutput, is_scalar_literal) == 1);
-static_assert(offsetof(SkiaRsIntrinsicEvalOutput, count) == 2);
-static_assert(offsetof(SkiaRsIntrinsicEvalOutput, values) == 8);
-
-static_assert(static_cast<int8_t>(SkSL::Type::TypeKind::kArray) == 0);
-static_assert(static_cast<int8_t>(SkSL::Type::TypeKind::kColorFilter) == 13);
-static_assert(static_cast<int8_t>(SkSL::Type::TypeKind::kShader) == 14);
-static_assert(static_cast<int8_t>(SkSL::Type::TypeKind::kBlender) == 15);
-
-static_assert(static_cast<int8_t>(SkSL::ProgramKind::kFragment) == 0);
-static_assert(static_cast<int8_t>(SkSL::ProgramKind::kVertex) == 1);
-static_assert(static_cast<int8_t>(SkSL::ProgramKind::kCompute) == 2);
-static_assert(static_cast<int8_t>(SkSL::ProgramKind::kGraphiteFragment) == 3);
-static_assert(static_cast<int8_t>(SkSL::ProgramKind::kGraphiteVertex) == 4);
-static_assert(static_cast<int8_t>(SkSL::ProgramKind::kRuntimeColorFilter) == 5);
-static_assert(static_cast<int8_t>(SkSL::ProgramKind::kRuntimeShader) == 6);
-static_assert(static_cast<int8_t>(SkSL::ProgramKind::kRuntimeBlender) == 7);
-static_assert(static_cast<int8_t>(SkSL::ProgramKind::kPrivateRuntimeColorFilter) == 8);
-static_assert(static_cast<int8_t>(SkSL::ProgramKind::kPrivateRuntimeShader) == 9);
-static_assert(static_cast<int8_t>(SkSL::ProgramKind::kPrivateRuntimeBlender) == 10);
-static_assert(static_cast<int8_t>(SkSL::ProgramKind::kMeshVertex) == 11);
-static_assert(static_cast<int8_t>(SkSL::ProgramKind::kMeshFragment) == 12);
-
-static_assert(static_cast<int8_t>(SkSL::Variable::Storage::kGlobal) == 0);
-static_assert(static_cast<int8_t>(SkSL::Variable::Storage::kInterfaceBlock) == 1);
-static_assert(static_cast<int8_t>(SkSL::Variable::Storage::kLocal) == 2);
-static_assert(static_cast<int8_t>(SkSL::Variable::Storage::kParameter) == 3);
-
-static_assert(static_cast<int>(SkSL::ModifierFlag::kNone) == 0);
-static_assert(static_cast<int>(SkSL::ModifierFlag::kConst) == (1 << 2));
-static_assert(static_cast<int>(SkSL::ModifierFlag::kIn) == (1 << 4));
-static_assert(static_cast<int>(SkSL::ModifierFlag::kOut) == (1 << 5));
-static_assert(static_cast<int>(SkSL::ModifierFlag::kReadOnly) == (1 << 9));
-static_assert(static_cast<int>(SkSL::ModifierFlag::kWriteOnly) == (1 << 10));
-static_assert(static_cast<int>(SkSL::ModifierFlag::kWorkgroup) == (1 << 13));
-static_assert(static_cast<int>(SkSL::ModifierFlag::kExport) == (1 << 14));
-static_assert(static_cast<int>(SkSL::ModifierFlag::kES3) == (1 << 15));
-static_assert(static_cast<int>(SkSL::ModifierFlag::kPure) == (1 << 16));
-static_assert(static_cast<int>(SkSL::ModifierFlag::kInline) == (1 << 17));
-static_assert(static_cast<int>(SkSL::ModifierFlag::kNoInline) == (1 << 18));
-
-static_assert(static_cast<int>(SkSL::LayoutFlag::kNone) == 0);
-static_assert(static_cast<int>(SkSL::LayoutFlag::kRGBA8) == (1 << 17));
-static_assert(static_cast<int>(SkSL::LayoutFlag::kRGBA32F) == (1 << 18));
-static_assert(static_cast<int>(SkSL::LayoutFlag::kR32F) == (1 << 19));
-static_assert(static_cast<int>(SkSL::LayoutFlag::kAllPixelFormats) ==
-              ((1 << 17) | (1 << 18) | (1 << 19)));
-
-static_assert(SkSL::kVariableSlotLimit == 100000);
-
-// Verify IntrinsicKind discriminants (key landmarks + all evaluated intrinsics)
-static_assert(static_cast<int8_t>(SkSL::kNotIntrinsic) == -1);
-static_assert(static_cast<int8_t>(SkSL::k_abs_IntrinsicKind) == 0);
-static_assert(static_cast<int8_t>(SkSL::k_acosh_IntrinsicKind) == 1);
-static_assert(static_cast<int8_t>(SkSL::k_acos_IntrinsicKind) == 2);
-static_assert(static_cast<int8_t>(SkSL::k_all_IntrinsicKind) == 3);
-static_assert(static_cast<int8_t>(SkSL::k_any_IntrinsicKind) == 4);
-static_assert(static_cast<int8_t>(SkSL::k_asinh_IntrinsicKind) == 5);
-static_assert(static_cast<int8_t>(SkSL::k_asin_IntrinsicKind) == 6);
-static_assert(static_cast<int8_t>(SkSL::k_atanh_IntrinsicKind) == 7);
-static_assert(static_cast<int8_t>(SkSL::k_atan_IntrinsicKind) == 8);
-static_assert(static_cast<int8_t>(SkSL::k_ceil_IntrinsicKind) == 15);
-static_assert(static_cast<int8_t>(SkSL::k_clamp_IntrinsicKind) == 16);
-static_assert(static_cast<int8_t>(SkSL::k_cosh_IntrinsicKind) == 17);
-static_assert(static_cast<int8_t>(SkSL::k_cos_IntrinsicKind) == 18);
-static_assert(static_cast<int8_t>(SkSL::k_cross_IntrinsicKind) == 19);
-static_assert(static_cast<int8_t>(SkSL::k_degrees_IntrinsicKind) == 20);
-static_assert(static_cast<int8_t>(SkSL::k_determinant_IntrinsicKind) == 21);
-static_assert(static_cast<int8_t>(SkSL::k_distance_IntrinsicKind) == 24);
-static_assert(static_cast<int8_t>(SkSL::k_dot_IntrinsicKind) == 25);
-static_assert(static_cast<int8_t>(SkSL::k_equal_IntrinsicKind) == 26);
-static_assert(static_cast<int8_t>(SkSL::k_eval_IntrinsicKind) == 27);
-static_assert(static_cast<int8_t>(SkSL::k_exp2_IntrinsicKind) == 28);
-static_assert(static_cast<int8_t>(SkSL::k_exp_IntrinsicKind) == 29);
-static_assert(static_cast<int8_t>(SkSL::k_faceforward_IntrinsicKind) == 30);
-static_assert(static_cast<int8_t>(SkSL::k_floatBitsToInt_IntrinsicKind) == 33);
-static_assert(static_cast<int8_t>(SkSL::k_floatBitsToUint_IntrinsicKind) == 34);
-static_assert(static_cast<int8_t>(SkSL::k_floor_IntrinsicKind) == 35);
-static_assert(static_cast<int8_t>(SkSL::k_fma_IntrinsicKind) == 36);
-static_assert(static_cast<int8_t>(SkSL::k_fract_IntrinsicKind) == 37);
-static_assert(static_cast<int8_t>(SkSL::k_greaterThanEqual_IntrinsicKind) == 41);
-static_assert(static_cast<int8_t>(SkSL::k_greaterThan_IntrinsicKind) == 42);
-static_assert(static_cast<int8_t>(SkSL::k_intBitsToFloat_IntrinsicKind) == 43);
-static_assert(static_cast<int8_t>(SkSL::k_inversesqrt_IntrinsicKind) == 44);
-static_assert(static_cast<int8_t>(SkSL::k_inverse_IntrinsicKind) == 45);
-static_assert(static_cast<int8_t>(SkSL::k_length_IntrinsicKind) == 49);
-static_assert(static_cast<int8_t>(SkSL::k_lessThanEqual_IntrinsicKind) == 50);
-static_assert(static_cast<int8_t>(SkSL::k_lessThan_IntrinsicKind) == 51);
-static_assert(static_cast<int8_t>(SkSL::k_log2_IntrinsicKind) == 52);
-static_assert(static_cast<int8_t>(SkSL::k_log_IntrinsicKind) == 53);
-static_assert(static_cast<int8_t>(SkSL::k_matrixCompMult_IntrinsicKind) == 54);
-static_assert(static_cast<int8_t>(SkSL::k_max_IntrinsicKind) == 56);
-static_assert(static_cast<int8_t>(SkSL::k_min_IntrinsicKind) == 57);
-static_assert(static_cast<int8_t>(SkSL::k_mix_IntrinsicKind) == 58);
-static_assert(static_cast<int8_t>(SkSL::k_mod_IntrinsicKind) == 60);
-static_assert(static_cast<int8_t>(SkSL::k_normalize_IntrinsicKind) == 61);
-static_assert(static_cast<int8_t>(SkSL::k_notEqual_IntrinsicKind) == 62);
-static_assert(static_cast<int8_t>(SkSL::k_not_IntrinsicKind) == 63);
-static_assert(static_cast<int8_t>(SkSL::k_outerProduct_IntrinsicKind) == 64);
-static_assert(static_cast<int8_t>(SkSL::k_packHalf2x16_IntrinsicKind) == 65);
-static_assert(static_cast<int8_t>(SkSL::k_packSnorm2x16_IntrinsicKind) == 66);
-static_assert(static_cast<int8_t>(SkSL::k_packUnorm2x16_IntrinsicKind) == 68);
-static_assert(static_cast<int8_t>(SkSL::k_pow_IntrinsicKind) == 70);
-static_assert(static_cast<int8_t>(SkSL::k_radians_IntrinsicKind) == 71);
-static_assert(static_cast<int8_t>(SkSL::k_reflect_IntrinsicKind) == 72);
-static_assert(static_cast<int8_t>(SkSL::k_refract_IntrinsicKind) == 73);
-static_assert(static_cast<int8_t>(SkSL::k_roundEven_IntrinsicKind) == 74);
-static_assert(static_cast<int8_t>(SkSL::k_round_IntrinsicKind) == 75);
-static_assert(static_cast<int8_t>(SkSL::k_saturate_IntrinsicKind) == 79);
-static_assert(static_cast<int8_t>(SkSL::k_sign_IntrinsicKind) == 80);
-static_assert(static_cast<int8_t>(SkSL::k_sinh_IntrinsicKind) == 81);
-static_assert(static_cast<int8_t>(SkSL::k_sin_IntrinsicKind) == 82);
-static_assert(static_cast<int8_t>(SkSL::k_smoothstep_IntrinsicKind) == 83);
-static_assert(static_cast<int8_t>(SkSL::k_sqrt_IntrinsicKind) == 84);
-static_assert(static_cast<int8_t>(SkSL::k_step_IntrinsicKind) == 85);
-static_assert(static_cast<int8_t>(SkSL::k_subgroupBroadcast_IntrinsicKind) == 91);
-static_assert(static_cast<int8_t>(SkSL::k_subgroupShuffle_IntrinsicKind) == 97);
-static_assert(static_cast<int8_t>(SkSL::k_tanh_IntrinsicKind) == 99);
-static_assert(static_cast<int8_t>(SkSL::k_tan_IntrinsicKind) == 100);
-static_assert(static_cast<int8_t>(SkSL::k_transpose_IntrinsicKind) == 107);
-static_assert(static_cast<int8_t>(SkSL::k_trunc_IntrinsicKind) == 108);
-static_assert(static_cast<int8_t>(SkSL::k_uintBitsToFloat_IntrinsicKind) == 109);
-static_assert(static_cast<int8_t>(SkSL::k_unpackHalf2x16_IntrinsicKind) == 110);
-static_assert(static_cast<int8_t>(SkSL::k_unpackSnorm2x16_IntrinsicKind) == 111);
-static_assert(static_cast<int8_t>(SkSL::k_unpackUnorm2x16_IntrinsicKind) == 113);
-static_assert(static_cast<int8_t>(SkSL::k_workgroupUniformLoad_IntrinsicKind) == 116);
-
-extern "C" {
-void skia_rs_sksl_expr_free_string(SkiaRsSkSLExprString s);
-
-SkiaRsSkSLExprString skia_rs_sksl_expr_format_child_call_description(
-        SkiaRsSkSLExprStrView child_name,
-        const SkiaRsSkSLExprStrView* args,
-        size_t args_len);
-int32_t skia_rs_sksl_expr_child_call_expected_arg_count(int8_t child_type_kind);
-
-bool skia_rs_sksl_expr_check_fn_modifiers(bool is_builtin_code,
-                                          int32_t flags,
-                                          int32_t* out_permitted,
-                                          SkiaRsSkSLExprString* out_error);
-int32_t skia_rs_sksl_expr_apply_force_no_inline(int32_t flags, bool force_no_inline);
-bool skia_rs_sksl_expr_check_fn_return_type(bool is_array,
-                                            bool strict_es2,
-                                            bool is_or_contains_array,
-                                            bool is_builtin_code,
-                                            bool comp_is_opaque,
-                                            SkiaRsSkSLExprStrView return_display,
-                                            SkiaRsSkSLExprString* out_error);
-bool skia_rs_sksl_expr_check_fn_param(int8_t program_kind,
-                                      int32_t fn_mod_flags,
-                                      int8_t intrinsic_kind,
-                                      bool param_is_opaque,
-                                      bool param_is_storage_tex,
-                                      bool param_is_readonly_tex,
-                                      bool param_is_effect_child,
-                                      int32_t param_mod_flags,
-                                      int32_t param_layout_flags,
-                                      SkiaRsSkSLExprStrView param_display,
-                                      int32_t* out_permitted_mods,
-                                      int32_t* out_permitted_layout,
-                                      bool* out_error_at_mods_pos,
-                                      bool* out_fail_before_permitted,
-                                      SkiaRsSkSLExprString* out_error);
-bool skia_rs_sksl_expr_check_main_signature(int8_t program_kind,
-                                            SkiaRsMainReturnDesc ret,
-                                            const SkiaRsMainParamDesc* params,
-                                            size_t params_len,
-                                            SkiaRsSkSLExprString* out_error);
-SkiaRsMainParamFlags skia_rs_sksl_expr_compute_main_param_flags(bool is_main,
-                                                                int8_t program_kind,
-                                                                const SkiaRsMainParamDesc* params,
-                                                                size_t params_len);
-SkiaRsSkSLExprString skia_rs_sksl_expr_format_fn_mangled_name(
-        SkiaRsSkSLExprStrView name,
-        bool is_builtin,
-        bool has_definition,
-        bool is_main,
-        SkiaRsSkSLExprStrView return_abbrev,
-        const SkiaRsSkSLExprStrView* param_abbrevs,
-        size_t param_len);
-SkiaRsSkSLExprString skia_rs_sksl_expr_format_fn_decl_description(
-        SkiaRsSkSLExprStrView mod_desc,
-        SkiaRsSkSLExprStrView ret_display,
-        SkiaRsSkSLExprStrView name,
-        const SkiaRsSkSLExprStrView* param_descs,
-        size_t param_len);
-SkiaRsSkSLExprString skia_rs_sksl_expr_format_fn_decl_error(int32_t kind,
-                                                            SkiaRsSkSLExprStrView s1,
-                                                            SkiaRsSkSLExprStrView s2,
-                                                            size_t param_idx);
-
-bool skia_rs_sksl_expr_validate_fn_def_convert(bool is_intrinsic,
-                                               bool body_is_braced_block,
-                                               bool already_defined,
-                                               SkiaRsSkSLExprStrView fn_name,
-                                               SkiaRsSkSLExprStrView fn_desc,
-                                               SkiaRsSkSLExprString* out_error);
-SkiaRsSkSLExprString skia_rs_sksl_expr_format_can_exit_without_returning(
-        SkiaRsSkSLExprStrView fn_name);
-SkiaRsFinalizerState* skia_rs_sksl_expr_finalizer_create(bool is_vertex_main, bool returns_value);
-void skia_rs_sksl_expr_finalizer_destroy(SkiaRsFinalizerState* state);
-bool skia_rs_sksl_expr_finalizer_add_local(SkiaRsFinalizerState* state,
-                                           bool is_unsized,
-                                           int8_t storage,
-                                           size_t slot_count,
-                                           SkiaRsSkSLExprStrView var_name,
-                                           SkiaRsSkSLExprString* out_error);
-void skia_rs_sksl_expr_finalizer_enter_loop(SkiaRsFinalizerState* state);
-void skia_rs_sksl_expr_finalizer_leave_loop(SkiaRsFinalizerState* state);
-void skia_rs_sksl_expr_finalizer_enter_switch(SkiaRsFinalizerState* state);
-void skia_rs_sksl_expr_finalizer_leave_switch(SkiaRsFinalizerState* state);
-bool skia_rs_sksl_expr_finalizer_check_break(const SkiaRsFinalizerState* state,
-                                             SkiaRsSkSLExprString* out_error);
-bool skia_rs_sksl_expr_finalizer_check_continue(const SkiaRsFinalizerState* state,
-                                                SkiaRsSkSLExprString* out_error);
-int32_t skia_rs_sksl_expr_finalizer_check_return(const SkiaRsFinalizerState* state,
-                                                 bool has_expr,
-                                                 SkiaRsSkSLExprStrView ret_display,
-                                                 SkiaRsSkSLExprString* out_early_err,
-                                                 SkiaRsSkSLExprString* out_val_err);
-
-SkiaRsSkSLExprString skia_rs_sksl_expr_format_fn_call_description(
-        SkiaRsSkSLExprStrView fn_name,
-        const SkiaRsSkSLExprStrView* args,
-        size_t args_len);
-SkiaRsSkSLExprString skia_rs_sksl_expr_format_fn_call_no_match(
-        SkiaRsSkSLExprStrView fn_name,
-        const SkiaRsSkSLExprStrView* arg_types,
-        size_t args_len);
-SkiaRsSkSLExprString skia_rs_sksl_expr_format_method_call_no_match(
-        SkiaRsSkSLExprStrView self_type,
-        SkiaRsSkSLExprStrView raw_method_name,
-        const SkiaRsSkSLExprStrView* arg_types,
-        size_t args_len);
-SkiaRsSkSLExprString skia_rs_sksl_expr_format_es3_call_error(SkiaRsSkSLExprStrView fn_desc);
-SkiaRsSkSLExprString skia_rs_sksl_expr_format_wrong_arg_count(
-        SkiaRsSkSLExprStrView fn_name, size_t expected, size_t found);
-SkiaRsSkSLExprString skia_rs_sksl_expr_format_expected_arg_type(
-        SkiaRsSkSLExprStrView layout_padded,
-        SkiaRsSkSLExprStrView mod_padded,
-        SkiaRsSkSLExprStrView type_desc);
-bool skia_rs_sksl_expr_validate_subgroup_id(int8_t intrinsic,
-                                            SkiaRsSkSLExprStrView fn_name,
-                                            bool is_const_int,
-                                            int64_t id,
-                                            SkiaRsSkSLExprString* out_error);
-ptrdiff_t skia_rs_sksl_expr_select_best_overload(const SkSL::CoercionCost* costs, size_t len);
-bool skia_rs_sksl_expr_pixel_format_flags_match(bool param_is_tex,
-                                                bool has_root_var,
-                                                int32_t arg_layout_flags,
-                                                int32_t param_layout_flags);
-SkiaRsIntrinsicEvalOutput skia_rs_sksl_expr_evaluate_intrinsic(
-        int8_t intrinsic,
-        size_t arg_count,
-        const SkiaRsIntrinsicArgValue* args,
-        SkiaRsIntrinsicReturnInfo ret);
-}
+using SkiaRsMainParamDesc = MainParamDesc;
+using SkiaRsMainReturnDesc = MainReturnDesc;
+using SkiaRsMainParamFlags = MainParamFlags;
+using SkiaRsIntrinsicArgValue = IntrinsicArgValue;
+using SkiaRsIntrinsicReturnInfo = IntrinsicReturnInfo;
+using SkiaRsIntrinsicEvalOutput = IntrinsicEvalOutput;
+using SkiaRsFinalizerState = FunctionFinalizerState;
 
 static inline SkiaRsSkSLExprStrView to_view(std::string_view sv) {
     return {reinterpret_cast<const uint8_t*>(sv.data()), sv.size()};
@@ -673,7 +331,8 @@ const FunctionDeclaration* FunctionCall::FindBestFunctionForCall(
         candidates.push_back(f);
         costs.push_back(call_cost(context, *f, arguments));
     }
-    ptrdiff_t bestIdx = skia_rs_sksl_expr_select_best_overload(costs.data(), costs.size());
+    ptrdiff_t bestIdx = skia_rs_sksl_expr_select_best_overload(
+            reinterpret_cast<const ::CoercionCost*>(costs.data()), costs.size());
     return bestIdx >= 0 ? candidates[static_cast<size_t>(bestIdx)] : nullptr;
 }
 

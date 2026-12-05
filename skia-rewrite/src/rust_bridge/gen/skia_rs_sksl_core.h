@@ -12,6 +12,54 @@
 extern "C" {
 #endif
 
+#ifndef SKIA_RS_FWD_CgBuiltinIds_DEFINED
+#define SKIA_RS_FWD_CgBuiltinIds_DEFINED
+typedef struct CgBuiltinIds CgBuiltinIds;
+#endif
+#ifndef SKIA_RS_FWD_CgElementDesc_DEFINED
+#define SKIA_RS_FWD_CgElementDesc_DEFINED
+typedef struct CgElementDesc CgElementDesc;
+#endif
+#ifndef SKIA_RS_FWD_CgExprDesc_DEFINED
+#define SKIA_RS_FWD_CgExprDesc_DEFINED
+typedef struct CgExprDesc CgExprDesc;
+#endif
+#ifndef SKIA_RS_FWD_CgFieldDesc_DEFINED
+#define SKIA_RS_FWD_CgFieldDesc_DEFINED
+typedef struct CgFieldDesc CgFieldDesc;
+#endif
+#ifndef SKIA_RS_FWD_CgFuncDeclDesc_DEFINED
+#define SKIA_RS_FWD_CgFuncDeclDesc_DEFINED
+typedef struct CgFuncDeclDesc CgFuncDeclDesc;
+#endif
+#ifndef SKIA_RS_FWD_CgLayout_DEFINED
+#define SKIA_RS_FWD_CgLayout_DEFINED
+typedef struct CgLayout CgLayout;
+#endif
+#ifndef SKIA_RS_FWD_CgPosition_DEFINED
+#define SKIA_RS_FWD_CgPosition_DEFINED
+typedef struct CgPosition CgPosition;
+#endif
+#ifndef SKIA_RS_FWD_CgSpecMappingDesc_DEFINED
+#define SKIA_RS_FWD_CgSpecMappingDesc_DEFINED
+typedef struct CgSpecMappingDesc CgSpecMappingDesc;
+#endif
+#ifndef SKIA_RS_FWD_CgStmtDesc_DEFINED
+#define SKIA_RS_FWD_CgStmtDesc_DEFINED
+typedef struct CgStmtDesc CgStmtDesc;
+#endif
+#ifndef SKIA_RS_FWD_CgSwitchCaseDesc_DEFINED
+#define SKIA_RS_FWD_CgSwitchCaseDesc_DEFINED
+typedef struct CgSwitchCaseDesc CgSwitchCaseDesc;
+#endif
+#ifndef SKIA_RS_FWD_CgTypeDesc_DEFINED
+#define SKIA_RS_FWD_CgTypeDesc_DEFINED
+typedef struct CgTypeDesc CgTypeDesc;
+#endif
+#ifndef SKIA_RS_FWD_CgVarDesc_DEFINED
+#define SKIA_RS_FWD_CgVarDesc_DEFINED
+typedef struct CgVarDesc CgVarDesc;
+#endif
 #ifndef SKIA_RS_FWD_FfiBinaryTypeChoice_DEFINED
 #define SKIA_RS_FWD_FfiBinaryTypeChoice_DEFINED
 typedef struct FfiBinaryTypeChoice FfiBinaryTypeChoice;
@@ -41,6 +89,71 @@ typedef struct FfiOperandTypeInfo FfiOperandTypeInfo;
 typedef struct FfiShaderCapsInit FfiShaderCapsInit;
 #endif
 
+#ifndef SKIA_RS_TYPE_CgElementKind_DEFINED
+#define SKIA_RS_TYPE_CgElementKind_DEFINED
+typedef uint8_t CgElementKind;
+enum {
+    CgElementKind_Extension = 0,
+    CgElementKind_Function = 1,
+    CgElementKind_FunctionPrototype = 2,
+    CgElementKind_GlobalVar = 3,
+    CgElementKind_InterfaceBlock = 4,
+    CgElementKind_Modifiers = 5,
+    CgElementKind_StructDefinition = 6,
+    CgElementKind_Other = 7,
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_CgExprKind_DEFINED
+#define SKIA_RS_TYPE_CgExprKind_DEFINED
+typedef uint8_t CgExprKind;
+enum {
+    CgExprKind_Binary = 0,
+    CgExprKind_ChildCall = 1,
+    CgExprKind_ConstructorArray = 2,
+    CgExprKind_ConstructorStruct = 3,
+    CgExprKind_ConstructorArrayCast = 4,
+    CgExprKind_ConstructorCompound = 5,
+    CgExprKind_ConstructorDiagonalMatrix = 6,
+    CgExprKind_ConstructorSplat = 7,
+    CgExprKind_ConstructorMatrixResize = 8,
+    CgExprKind_ConstructorScalarCast = 9,
+    CgExprKind_ConstructorCompoundCast = 10,
+    CgExprKind_Empty = 11,
+    CgExprKind_FieldAccess = 12,
+    CgExprKind_FunctionCall = 13,
+    CgExprKind_Index = 14,
+    CgExprKind_LiteralBool = 15,
+    CgExprKind_LiteralInt = 16,
+    CgExprKind_LiteralFloat = 17,
+    CgExprKind_Postfix = 18,
+    CgExprKind_Prefix = 19,
+    CgExprKind_Setting = 20,
+    CgExprKind_Swizzle = 21,
+    CgExprKind_Ternary = 22,
+    CgExprKind_VariableReference = 23,
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_CgStmtKind_DEFINED
+#define SKIA_RS_TYPE_CgStmtKind_DEFINED
+typedef uint8_t CgStmtKind;
+enum {
+    CgStmtKind_Block = 0,
+    CgStmtKind_Break = 1,
+    CgStmtKind_Continue = 2,
+    CgStmtKind_Discard = 3,
+    CgStmtKind_Do = 4,
+    CgStmtKind_Expression = 5,
+    CgStmtKind_For = 6,
+    CgStmtKind_If = 7,
+    CgStmtKind_Nop = 8,
+    CgStmtKind_Return = 9,
+    CgStmtKind_Switch = 10,
+    CgStmtKind_VarDeclaration = 11,
+};
+#endif
+
 #ifndef SKIA_RS_TYPE_FfiBuiltinRecipeTag_DEFINED
 #define SKIA_RS_TYPE_FfiBuiltinRecipeTag_DEFINED
 typedef uint8_t FfiBuiltinRecipeTag;
@@ -55,6 +168,242 @@ enum {
     FfiBuiltinRecipeTag_Sampler = 7,
     FfiBuiltinRecipeTag_Generic = 8,
     FfiBuiltinRecipeTag_Atomic = 9,
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_CgBuiltinIds_DEFINED
+#define SKIA_RS_TYPE_CgBuiltinIds_DEFINED
+struct CgBuiltinIds {
+    uint32_t void_ty;
+    uint32_t bool_ty;
+    uint32_t bool2_ty;
+    uint32_t bool3_ty;
+    uint32_t bool4_ty;
+    uint32_t int_ty;
+    uint32_t int2_ty;
+    uint32_t int3_ty;
+    uint32_t int4_ty;
+    uint32_t short_ty;
+    uint32_t short2_ty;
+    uint32_t short3_ty;
+    uint32_t short4_ty;
+    uint32_t uint_ty;
+    uint32_t uint2_ty;
+    uint32_t uint3_ty;
+    uint32_t uint4_ty;
+    uint32_t ushort_ty;
+    uint32_t ushort2_ty;
+    uint32_t ushort3_ty;
+    uint32_t ushort4_ty;
+    uint32_t float_ty;
+    uint32_t float2_ty;
+    uint32_t float3_ty;
+    uint32_t float4_ty;
+    uint32_t half_ty;
+    uint32_t half2_ty;
+    uint32_t half3_ty;
+    uint32_t half4_ty;
+    uint32_t sampler_ty;
+    uint32_t atomic_uint_ty;
+    uint32_t frag_color_var;
+    uint32_t frag_coord_var;
+    uint32_t clockwise_var;
+    uint32_t secondary_frag_color_var;
+    uint32_t clockwise_decl;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_CgLayout_DEFINED
+#define SKIA_RS_TYPE_CgLayout_DEFINED
+struct CgLayout {
+    int32_t flags;
+    int32_t location;
+    int32_t offset;
+    int32_t binding;
+    int32_t texture;
+    int32_t sampler;
+    int32_t index;
+    int32_t set;
+    int32_t builtin;
+    int32_t input_attachment_index;
+    int32_t local_size_x;
+    int32_t local_size_y;
+    int32_t local_size_z;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_CgPosition_DEFINED
+#define SKIA_RS_TYPE_CgPosition_DEFINED
+struct CgPosition {
+    int32_t start_offset;
+    int32_t end_offset;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_CgElementDesc_DEFINED
+#define SKIA_RS_TYPE_CgElementDesc_DEFINED
+struct CgElementDesc {
+    const uint8_t* name_ptr;
+    size_t name_len;
+    const uint8_t* instance_ptr;
+    size_t instance_len;
+    CgPosition pos;
+    CgLayout layout;
+    uint32_t a;
+    uint32_t b;
+    int32_t modifier_flags;
+    int32_t array_size;
+    uint8_t kind;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_CgExprDesc_DEFINED
+#define SKIA_RS_TYPE_CgExprDesc_DEFINED
+struct CgExprDesc {
+    const uint8_t* text_ptr;
+    size_t text_len;
+    double double_val;
+    int64_t int_val;
+    float float_val;
+    uint32_t expr_type;
+    uint32_t aux_type_or_func;
+    uint32_t a;
+    uint32_t b;
+    uint32_t c;
+    CgPosition pos;
+    uint8_t kind;
+    uint8_t op;
+    int8_t owner_kind;
+    int8_t ref_kind;
+    bool flag;
+    bool is_compile_time_constant;
+    bool has_constant_value;
+    bool has_const_int;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_CgFieldDesc_DEFINED
+#define SKIA_RS_TYPE_CgFieldDesc_DEFINED
+struct CgFieldDesc {
+    const uint8_t* name_ptr;
+    size_t name_len;
+    CgPosition pos;
+    CgLayout layout;
+    int32_t modifier_flags;
+    uint32_t type_id;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_CgFuncDeclDesc_DEFINED
+#define SKIA_RS_TYPE_CgFuncDeclDesc_DEFINED
+struct CgFuncDeclDesc {
+    const uint8_t* name_ptr;
+    size_t name_len;
+    const uint8_t* mangled_name_ptr;
+    size_t mangled_name_len;
+    const uint8_t* description_ptr;
+    size_t description_len;
+    CgPosition pos;
+    uint32_t return_type;
+    int32_t modifier_flags;
+    uint32_t main_coords_param;
+    uint32_t main_input_color_param;
+    uint32_t main_dest_color_param;
+    int8_t module_type;
+    int8_t intrinsic_kind;
+    bool is_main;
+    bool has_definition;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_CgSpecMappingDesc_DEFINED
+#define SKIA_RS_TYPE_CgSpecMappingDesc_DEFINED
+struct CgSpecMappingDesc {
+    const uint8_t* desc_ptr;
+    size_t desc_len;
+    uint32_t param_var;
+    uint32_t target_var;
+    uint32_t expr_id;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_CgStmtDesc_DEFINED
+#define SKIA_RS_TYPE_CgStmtDesc_DEFINED
+struct CgStmtDesc {
+    size_t opaque_decl_ptr;
+    CgPosition pos;
+    uint32_t a;
+    uint32_t b;
+    uint32_t c;
+    uint32_t d;
+    int32_t array_size;
+    int32_t unroll_count;
+    uint8_t kind;
+    bool is_empty;
+    bool flag;
+    bool has_unroll_info;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_CgSwitchCaseDesc_DEFINED
+#define SKIA_RS_TYPE_CgSwitchCaseDesc_DEFINED
+struct CgSwitchCaseDesc {
+    int64_t value;
+    uint32_t stmt;
+    bool is_default;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_CgTypeDesc_DEFINED
+#define SKIA_RS_TYPE_CgTypeDesc_DEFINED
+struct CgTypeDesc {
+    const uint8_t* name_ptr;
+    size_t name_len;
+    const uint8_t* display_name_ptr;
+    size_t display_name_len;
+    const uint8_t* abbreviated_name_ptr;
+    size_t abbreviated_name_len;
+    size_t slot_count;
+    CgPosition pos;
+    uint32_t resolved_type;
+    uint32_t resolved_scalar_type;
+    uint32_t component_type;
+    uint32_t texture_type;
+    uint32_t column_type;
+    int32_t columns;
+    int32_t rows;
+    int32_t bit_width;
+    int32_t dimensions;
+    int8_t type_kind;
+    int8_t number_kind;
+    int8_t texture_access;
+    uint8_t builtin_tag;
+    bool is_effect_child;
+    bool is_opaque;
+    bool high_precision;
+    bool is_interface_block;
+    bool is_depth;
+    bool is_arrayed_texture;
+    bool is_multisampled;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_CgVarDesc_DEFINED
+#define SKIA_RS_TYPE_CgVarDesc_DEFINED
+struct CgVarDesc {
+    const uint8_t* name_ptr;
+    size_t name_len;
+    const uint8_t* mangled_name_ptr;
+    size_t mangled_name_len;
+    CgPosition pos;
+    CgPosition var_decl_pos;
+    CgLayout layout;
+    uint32_t type_id;
+    uint32_t interface_block_type;
+    int32_t modifier_flags;
+    int32_t write_count;
+    int8_t storage;
+    bool is_builtin;
 };
 #endif
 
@@ -198,6 +547,20 @@ uint8_t skia_rs_sksl_module_classify_element(int32_t element_kind);
 int32_t skia_rs_sksl_module_static_index(int8_t module_type);
 int32_t skia_rs_sksl_set_graphite_module_data(const uint8_t* frag, size_t frag_len, const uint8_t* vert, size_t vert_len);
 bool skia_rs_sksl_get_graphite_module_data(int8_t module_type, void (*cb)(void*, const uint8_t*, size_t), void* ctx);
+void* skia_rs_sksl_cg_program_new(void);
+void skia_rs_sksl_cg_program_free(void* prog);
+uint32_t skia_rs_sksl_cg_add_type(void* prog, const CgTypeDesc* desc, const CgFieldDesc* fields, size_t field_count);
+uint32_t skia_rs_sksl_cg_add_var(void* prog, const CgVarDesc* desc);
+void skia_rs_sksl_cg_set_var_init(void* prog, uint32_t var_id, uint32_t init_expr);
+uint32_t skia_rs_sksl_cg_add_func(void* prog, const CgFuncDeclDesc* desc, const uint32_t* params, size_t param_count);
+uint32_t skia_rs_sksl_cg_add_expr(void* prog, const CgExprDesc* desc, const uint32_t* children, size_t child_count, const int8_t* swizzle, size_t swizzle_count);
+uint32_t skia_rs_sksl_cg_add_stmt(void* prog, const CgStmtDesc* desc, const uint32_t* children, size_t child_count, const CgSwitchCaseDesc* cases, size_t case_count);
+uint32_t skia_rs_sksl_cg_add_element(void* prog, const CgElementDesc* desc, bool is_shared);
+void skia_rs_sksl_cg_add_usage_var_name(void* prog, const uint8_t* ptr, size_t len);
+void skia_rs_sksl_cg_register_spec_func(void* prog, uint32_t func_id);
+void skia_rs_sksl_cg_add_spec_entry(void* prog, uint32_t func_id, const CgSpecMappingDesc* mappings, size_t count);
+void skia_rs_sksl_cg_add_call_spec(void* prog, uint32_t call_expr_id, int32_t parent_spec_index, int32_t target_spec_index);
+void skia_rs_sksl_cg_set_builtins(void* prog, const CgBuiltinIds* builtins);
 
 #ifdef __cplusplus
 }  // extern "C"

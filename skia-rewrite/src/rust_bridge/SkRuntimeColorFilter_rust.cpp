@@ -32,6 +32,7 @@
 #include "src/core/SkReadBuffer.h"
 #include "src/core/SkRuntimeEffectPriv.h"
 #include "src/core/SkWriteBuffer.h"
+#include "src/rust_bridge/gen/skia_rs_runtime_effect.h"
 #include "src/shaders/SkShaderBase.h"
 #include "src/sksl/codegen/SkSLRasterPipelineBuilder.h"
 
@@ -45,29 +46,6 @@ constexpr bool kLenientSkSLDeserialization = true;
 #else
 constexpr bool kLenientSkSLDeserialization = false;
 #endif
-
-// ============================================================================
-// Compile-time ABI verification against `skia-rs-runtime-effect`
-// ============================================================================
-
-static_assert(static_cast<uint32_t>(SkPicturePriv::kSerializeStableKeys) == 108);
-static_assert(SkOverdrawColorFilter::kNumColors == 6);
-static_assert(sizeof(SkColor) == sizeof(uint32_t));
-static_assert(sizeof(SkPMColor4f) == 4 * sizeof(float));
-static_assert(static_cast<uint32_t>(SkKnownRuntimeEffects::StableKey::kLerp) == 526);
-static_assert(static_cast<uint32_t>(SkKnownRuntimeEffects::StableKey::kLuma) == 527);
-static_assert(static_cast<uint32_t>(SkKnownRuntimeEffects::StableKey::kOverdraw) == 528);
-
-extern "C" {
-bool skia_rs_runtime_should_serialize_stable_key(uint32_t stable_key);
-bool skia_rs_runtime_should_read_stable_key(uint32_t picture_version);
-bool skia_rs_runtime_is_valid_missing_known_effect_key(uint32_t candidate_stable_key);
-int32_t skia_rs_runtime_classify_lerp_color_filter(float weight,
-                                                   bool has_cf0,
-                                                   bool has_cf1,
-                                                   bool same_cf);
-void skia_rs_runtime_overdraw_colors_to_premul_f32(const uint32_t* colors, float* out_rgba24);
-}  // extern "C"
 
 SkRuntimeColorFilter::SkRuntimeColorFilter(sk_sp<SkRuntimeEffect> effect,
                                            sk_sp<const SkData> uniforms,

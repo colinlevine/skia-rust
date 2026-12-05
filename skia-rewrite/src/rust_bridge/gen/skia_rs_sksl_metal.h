@@ -12,149 +12,13 @@
 extern "C" {
 #endif
 
-#ifndef SKIA_RS_FWD_FfiMetalElementDesc_DEFINED
-#define SKIA_RS_FWD_FfiMetalElementDesc_DEFINED
-typedef struct FfiMetalElementDesc FfiMetalElementDesc;
-#endif
-#ifndef SKIA_RS_FWD_FfiMetalExprDesc_DEFINED
-#define SKIA_RS_FWD_FfiMetalExprDesc_DEFINED
-typedef struct FfiMetalExprDesc FfiMetalExprDesc;
-#endif
-#ifndef SKIA_RS_FWD_FfiMetalFieldDesc_DEFINED
-#define SKIA_RS_FWD_FfiMetalFieldDesc_DEFINED
-typedef struct FfiMetalFieldDesc FfiMetalFieldDesc;
-#endif
-#ifndef SKIA_RS_FWD_FfiMetalFuncDeclDesc_DEFINED
-#define SKIA_RS_FWD_FfiMetalFuncDeclDesc_DEFINED
-typedef struct FfiMetalFuncDeclDesc FfiMetalFuncDeclDesc;
+#ifndef SKIA_RS_FWD_FfiMetalSettings_DEFINED
+#define SKIA_RS_FWD_FfiMetalSettings_DEFINED
+typedef struct FfiMetalSettings FfiMetalSettings;
 #endif
 #ifndef SKIA_RS_FWD_FfiMetalShaderCaps_DEFINED
 #define SKIA_RS_FWD_FfiMetalShaderCaps_DEFINED
 typedef struct FfiMetalShaderCaps FfiMetalShaderCaps;
-#endif
-#ifndef SKIA_RS_FWD_FfiMetalStmtDesc_DEFINED
-#define SKIA_RS_FWD_FfiMetalStmtDesc_DEFINED
-typedef struct FfiMetalStmtDesc FfiMetalStmtDesc;
-#endif
-#ifndef SKIA_RS_FWD_FfiMetalSwitchCaseDesc_DEFINED
-#define SKIA_RS_FWD_FfiMetalSwitchCaseDesc_DEFINED
-typedef struct FfiMetalSwitchCaseDesc FfiMetalSwitchCaseDesc;
-#endif
-#ifndef SKIA_RS_FWD_FfiMetalTypeDesc_DEFINED
-#define SKIA_RS_FWD_FfiMetalTypeDesc_DEFINED
-typedef struct FfiMetalTypeDesc FfiMetalTypeDesc;
-#endif
-#ifndef SKIA_RS_FWD_FfiMetalVarDesc_DEFINED
-#define SKIA_RS_FWD_FfiMetalVarDesc_DEFINED
-typedef struct FfiMetalVarDesc FfiMetalVarDesc;
-#endif
-#ifndef SKIA_RS_FWD_MetalSettings_DEFINED
-#define SKIA_RS_FWD_MetalSettings_DEFINED
-typedef struct MetalSettings MetalSettings;
-#endif
-#ifndef SKIA_RS_FWD_Position_DEFINED
-#define SKIA_RS_FWD_Position_DEFINED
-typedef struct Position Position;
-#endif
-
-#ifndef SKIA_RS_TYPE_FfiMetalElementKind_DEFINED
-#define SKIA_RS_TYPE_FfiMetalElementKind_DEFINED
-typedef uint8_t FfiMetalElementKind;
-enum {
-    FfiMetalElementKind_Extension = 0,
-    FfiMetalElementKind_Function = 1,
-    FfiMetalElementKind_FunctionPrototype = 2,
-    FfiMetalElementKind_GlobalVar = 3,
-    FfiMetalElementKind_InterfaceBlock = 4,
-    FfiMetalElementKind_Modifiers = 5,
-    FfiMetalElementKind_StructDefinition = 6,
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_FfiMetalExprKind_DEFINED
-#define SKIA_RS_TYPE_FfiMetalExprKind_DEFINED
-typedef uint8_t FfiMetalExprKind;
-enum {
-    FfiMetalExprKind_Binary = 0,
-    FfiMetalExprKind_ConstructorArray = 1,
-    FfiMetalExprKind_ConstructorStruct = 2,
-    FfiMetalExprKind_ConstructorArrayCast = 3,
-    FfiMetalExprKind_ConstructorCompound = 4,
-    FfiMetalExprKind_ConstructorDiagonalMatrix = 5,
-    FfiMetalExprKind_ConstructorSplat = 6,
-    FfiMetalExprKind_ConstructorMatrixResize = 7,
-    FfiMetalExprKind_ConstructorScalarCast = 8,
-    FfiMetalExprKind_ConstructorCompoundCast = 9,
-    FfiMetalExprKind_Empty = 10,
-    FfiMetalExprKind_FieldAccess = 11,
-    FfiMetalExprKind_FunctionCall = 12,
-    FfiMetalExprKind_Index = 13,
-    FfiMetalExprKind_LiteralBool = 14,
-    FfiMetalExprKind_LiteralInt = 15,
-    FfiMetalExprKind_LiteralFloat = 16,
-    FfiMetalExprKind_Postfix = 17,
-    FfiMetalExprKind_Prefix = 18,
-    FfiMetalExprKind_Setting = 19,
-    FfiMetalExprKind_Swizzle = 20,
-    FfiMetalExprKind_Ternary = 21,
-    FfiMetalExprKind_VariableReference = 22,
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_FfiMetalStmtKind_DEFINED
-#define SKIA_RS_TYPE_FfiMetalStmtKind_DEFINED
-typedef uint8_t FfiMetalStmtKind;
-enum {
-    FfiMetalStmtKind_Block = 0,
-    FfiMetalStmtKind_Break = 1,
-    FfiMetalStmtKind_Continue = 2,
-    FfiMetalStmtKind_Discard = 3,
-    FfiMetalStmtKind_Do = 4,
-    FfiMetalStmtKind_Expression = 5,
-    FfiMetalStmtKind_For = 6,
-    FfiMetalStmtKind_If = 7,
-    FfiMetalStmtKind_Nop = 8,
-    FfiMetalStmtKind_Return = 9,
-    FfiMetalStmtKind_Switch = 10,
-    FfiMetalStmtKind_VarDeclaration = 11,
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_Layout_DEFINED
-#define SKIA_RS_TYPE_Layout_DEFINED
-typedef uint8_t Layout;
-enum {
-    Layout_Invalid = 0,
-    Layout_Std140 = 1,
-    Layout_Std140F16 = 2,
-    Layout_Std430 = 3,
-    Layout_Std430F16 = 4,
-    Layout_Metal = 5,
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_Position_DEFINED
-#define SKIA_RS_TYPE_Position_DEFINED
-struct Position {
-    int32_t start_offset;
-    int32_t end_offset;
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_FfiMetalElementDesc_DEFINED
-#define SKIA_RS_TYPE_FfiMetalElementDesc_DEFINED
-struct FfiMetalElementDesc {
-    const uint8_t* name_ptr;
-    size_t name_len;
-    const uint8_t* instance_ptr;
-    size_t instance_len;
-    Position pos;
-    uint32_t a;
-    uint32_t b;
-    int32_t array_size;
-    uint8_t kind;
-    uint8_t _pad[3];
-};
 #endif
 
 #ifndef SKIA_RS_TYPE_FfiMetalErrorCallback_DEFINED
@@ -162,53 +26,19 @@ struct FfiMetalElementDesc {
 typedef void (*FfiMetalErrorCallback)(void* ctx, int32_t start_offset, int32_t end_offset, const uint8_t* msg_ptr, size_t msg_len);
 #endif
 
-#ifndef SKIA_RS_TYPE_FfiMetalExprDesc_DEFINED
-#define SKIA_RS_TYPE_FfiMetalExprDesc_DEFINED
-struct FfiMetalExprDesc {
-    const uint8_t* text_ptr;
-    size_t text_len;
-    int64_t int_val;
-    float float_val;
-    uint32_t expr_type;
-    uint32_t aux_type_or_func;
-    uint32_t a;
-    uint32_t b;
-    uint32_t c;
-    Position pos;
-    uint8_t kind;
-    uint8_t op;
-    int8_t owner_kind;
-    bool has_const_int;
-    uint8_t _pad[4];
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_FfiMetalFieldDesc_DEFINED
-#define SKIA_RS_TYPE_FfiMetalFieldDesc_DEFINED
-struct FfiMetalFieldDesc {
-    const uint8_t* name_ptr;
-    size_t name_len;
-    Position pos;
-    Layout layout;
-    int32_t modifier_flags;
-    uint32_t type_id;
-    uint32_t _pad;
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_FfiMetalFuncDeclDesc_DEFINED
-#define SKIA_RS_TYPE_FfiMetalFuncDeclDesc_DEFINED
-struct FfiMetalFuncDeclDesc {
-    const uint8_t* name_ptr;
-    size_t name_len;
-    const uint8_t* mangled_name_ptr;
-    size_t mangled_name_len;
-    uint32_t return_type;
-    int32_t modifier_flags;
-    uint32_t main_coords_param;
-    int8_t intrinsic_kind;
-    bool is_main;
-    uint8_t _pad[2];
+#ifndef SKIA_RS_TYPE_FfiMetalSettings_DEFINED
+#define SKIA_RS_TYPE_FfiMetalSettings_DEFINED
+struct FfiMetalSettings {
+    int32_t default_uniform_binding;
+    int32_t default_uniform_set;
+    int8_t kind;
+    bool sharpen_textures;
+    bool optimize;
+    bool frag_color_is_in_out;
+    uint8_t rt_flip_uniform;
+    bool use_last_frag_color;
+    bool output_secondary_color;
+    uint8_t pretty_print;
 };
 #endif
 
@@ -228,23 +58,6 @@ struct FfiMetalShaderCaps {
     bool builtin_determinant_support;
     bool rewrite_matrix_vector_multiply;
     bool perlin_noise_rounding_fix;
-    uint8_t _pad[5];
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_FfiMetalStmtDesc_DEFINED
-#define SKIA_RS_TYPE_FfiMetalStmtDesc_DEFINED
-struct FfiMetalStmtDesc {
-    uint32_t a;
-    uint32_t b;
-    uint32_t c;
-    uint32_t d;
-    int32_t array_size;
-    Position pos;
-    uint8_t kind;
-    bool is_empty;
-    bool flag;
-    uint8_t _pad;
 };
 #endif
 
@@ -253,66 +66,7 @@ struct FfiMetalStmtDesc {
 typedef void (*FfiMetalStringCallback)(void* ctx, const uint8_t* ptr, size_t len);
 #endif
 
-#ifndef SKIA_RS_TYPE_FfiMetalSwitchCaseDesc_DEFINED
-#define SKIA_RS_TYPE_FfiMetalSwitchCaseDesc_DEFINED
-struct FfiMetalSwitchCaseDesc {
-    int64_t value;
-    uint32_t stmt;
-    bool is_default;
-    uint8_t _pad[3];
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_FfiMetalTypeDesc_DEFINED
-#define SKIA_RS_TYPE_FfiMetalTypeDesc_DEFINED
-struct FfiMetalTypeDesc {
-    const uint8_t* name_ptr;
-    size_t name_len;
-    const uint8_t* display_name_ptr;
-    size_t display_name_len;
-    size_t slot_count;
-    Position pos;
-    uint32_t resolved_type;
-    uint32_t component_type;
-    uint32_t texture_type;
-    int32_t columns;
-    int32_t rows;
-    int32_t dimensions;
-    int8_t type_kind;
-    int8_t number_kind;
-    int8_t texture_access;
-    uint8_t builtin_tag;
-    bool high_precision;
-    uint8_t _pad[3];
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_FfiMetalVarDesc_DEFINED
-#define SKIA_RS_TYPE_FfiMetalVarDesc_DEFINED
-struct FfiMetalVarDesc {
-    const uint8_t* name_ptr;
-    size_t name_len;
-    const uint8_t* mangled_name_ptr;
-    size_t mangled_name_len;
-    Position pos;
-    Layout layout;
-    uint32_t type_id;
-    int32_t modifier_flags;
-    int8_t storage;
-    bool is_builtin;
-    uint8_t _pad[2];
-};
-#endif
-
-void* skia_rs_sksl_metal_program_new(void);
-void skia_rs_sksl_metal_program_free(void* prog);
-uint32_t skia_rs_sksl_metal_add_type(void* prog, const FfiMetalTypeDesc* desc, const FfiMetalFieldDesc* fields, size_t field_count);
-uint32_t skia_rs_sksl_metal_add_var(void* prog, const FfiMetalVarDesc* desc);
-uint32_t skia_rs_sksl_metal_add_func(void* prog, const FfiMetalFuncDeclDesc* desc, const uint32_t* params, size_t param_count);
-uint32_t skia_rs_sksl_metal_add_expr(void* prog, const FfiMetalExprDesc* desc, const uint32_t* children, size_t child_count, const int8_t* swizzle, size_t swizzle_count);
-uint32_t skia_rs_sksl_metal_add_stmt(void* prog, const FfiMetalStmtDesc* desc, const uint32_t* children, size_t child_count, const FfiMetalSwitchCaseDesc* cases, size_t case_count);
-uint32_t skia_rs_sksl_metal_add_element(void* prog, const FfiMetalElementDesc* desc, bool is_shared);
-bool skia_rs_sksl_metal_generate(const void* prog, const FfiMetalShaderCaps* caps, const MetalSettings* settings, void* ctx, FfiMetalStringCallback on_output, FfiMetalErrorCallback on_error);
+bool skia_rs_sksl_metal_generate(const void* prog, const FfiMetalShaderCaps* caps, const FfiMetalSettings* settings, void* ctx, FfiMetalStringCallback on_output, FfiMetalErrorCallback on_error);
 
 #ifdef __cplusplus
 }  // extern "C"

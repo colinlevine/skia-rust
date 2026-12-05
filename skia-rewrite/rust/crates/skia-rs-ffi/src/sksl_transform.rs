@@ -16,7 +16,7 @@ use skia_rs_sksl_transform::trace_player::{
     PlayerSlot, PlayerStepMode, SlotMeta, StackFrameHeader, TracePlayer, VariableData,
 };
 use skia_rs_sksl_transform::transform::{
-    add_const_to_var_modifiers, analyze_builtin_variables, can_eliminate_dead_local_variable,
+    add_const_to_var_modifiers, analyze_builtin_variables,
     classify_unnecessary_braces, collect_used_builtin_structs, compute_unreachable_statements,
     contains_builtin_struct, filter_non_empty_indices, find_builtin_functions_wave,
     find_short_name_for_symbol, function_minify_prefix, function_name_can_be_minified_safely,
@@ -251,15 +251,6 @@ pub unsafe extern "C" fn skia_rs_sksl_transform_should_eliminate_dead_global_var
 // ============================================================================
 // 4. EliminateDeadLocalVariables
 // ============================================================================
-
-#[no_mangle]
-pub unsafe extern "C" fn skia_rs_sksl_transform_can_eliminate_dead_local_variable(
-    var_exists: bool,
-    read_count: i32,
-    storage: i8,
-) -> bool {
-    can_eliminate_dead_local_variable(var_exists, read_count, storage)
-}
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_sksl_transform_has_any_dead_local_variable(

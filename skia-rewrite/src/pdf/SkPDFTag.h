@@ -11,18 +11,13 @@
 #include "include/core/SkSpan.h"
 #include "include/core/SkString.h"
 #include "include/docs/SkPDFDocument.h"
-#include "include/private/SkTArray.h"
-#include "src/core/SkArenaAlloc.h"
-#include "src/core/SkTHash.h"
-#include "src/partition_alloc/raw_ptr.h"
 #include "src/pdf/SkPDFTypes.h"
 
 #include <cstddef>
-#include <variant>
 
 class SkPDFDocument;
-struct SkPDFStructElem;
 struct SkPoint;
+struct SkiaRsPdfStructTree;
 
 class SkPDFStructTree {
 public:
@@ -34,82 +29,43 @@ public:
     ~SkPDFStructTree();
 
     class Mark {
-        raw_ptr<SkPDFStructElem> fStructElem;
-        size_t fMarkIndex;
+        SkiaRsPdfStructTree* fTree = nullptr;
+        size_t fElemIdx = 0;
+        size_t fMarkIndex = 0;
     public:
-        Mark(SkPDFStructElem* structElem, size_t markIndex)
-            : fStructElem(structElem), fMarkIndex(markIndex) {}
-        Mark() : Mark(nullptr, 0) {}
+        Mark(SkiaRsPdfStructTree* tree, size_t elemIdx, size_t markIndex)
+            : fTree(tree), fElemIdx(elemIdx), fMarkIndex(markIndex) {}
+        Mark() = default;
         Mark(const Mark&) = default;
         Mark& operator=(const Mark&) = default;
         Mark(Mark&&) = default;
         Mark& operator=(Mark&&) = default;
 
-        explicit operator bool() const { return fStructElem; }
-        int mcid() const; // mcid < 0 means no active mark, if bool(this) always >= 0
-        int elemId() const; // 0 elemId means no active structure element
-        SkString structType() const; // only call when bool(this)
-        void accumulate(SkPoint); // only call when bool(this)
+        explicit operator bool() const { return fTree != nullptr; }
+        int mcid() const;
+        int elemId() const;
+        SkString structType() const;
+        void accumulate(SkPoint);
     };
 
-    // Create a new marked-content identifier (MCID) to be used with a marked-content sequence
-    // parented by the structure element (StructElem) with the given element identifier (elemId).
-    // The StructTreeRoot::ParentTree[?::StructParents][mcid] will refer to the structure element.
-    // The structure element will add this MCID as its next child (in StructElem::K).
-    // Returns a false Mark if if elemId does not refer to a StructElem.
-    //
-    // If a true Mark is returned and structParentsKey is false, the Mark will be added to a new
-    // StructParents and structParentsKey will be updated to reference the StructParents entry.
     SkPDFStructTree::Mark createMarkForElemId(int elemId, unsigned pageIndex,
                                               SkPDFParentTreeKey& structParentsKey);
 
     static constexpr SkPDFIndirectReference kPageContentStreamRef = SkPDFIndirectReference{-2};
     void setContentStreamRefForStructParentsKey(SkPDFParentTreeKey structParentsKey,
                                                 SkPDFIndirectReference contentStreamRef);
-    SkPDFIndirectReference getContentStreamRefForStructParentsKey(
-            SkPDFParentTreeKey structParentsKey) const;
 
-    // Create a key to use with /StructParent in a content item (usually an annotation) which refers
-    // to the structure element (StructElem) with the given element identifier (elemId).
-    // The StructTreeRoot ParentTree will map from this key to the structure element.
-    // The structure element will add the content item as its next child (as StructElem::K::OBJR).
-    // Returns -1 if elemId does not refer to a StructElem.
     SkPDFParentTreeKey createStructParentKeyForElemId(int elemId, unsigned pageIndex,
                                                       SkPDFIndirectReference contentItemRef);
-    SkPDFIndirectReference getContentItemRefForStructParentKey(
-            SkPDFParentTreeKey structParentKey) const;
 
     void addStructElemTitle(int elemId, SkSpan<const char>);
-    SkPDFIndirectReference emitStructTreeRoot(SkPDFDocument* doc) const;
-    SkPDFIndirectReference makeOutline(SkPDFDocument* doc) const;
-    SkString getRootLanguage();
 
-    // An entry in an ordered map from an element identifier to an indirect reference to its
-    // corresponding structure element.
-    struct IDTreeEntry {
-        int elemId;
-        SkPDFIndirectReference structElemRef;
-    };
+    SkiaRsPdfStructTree* rustTree() const { return fRustTree; }
+
 private:
-    void move(SkPDF::StructureElementNode& node, SkPDFStructElem* structElem, bool wantTitle);
+    void move(SkPDF::StructureElementNode& node, bool hasParent, size_t parentIdx, bool wantTitle);
 
-    SkArenaAlloc fArena;
-    skia_private::THashMap<int, SkPDFStructElem*> fStructElemForElemId;
-    raw_ptr<SkPDFStructElem> fRoot;
-    SkPDF::Metadata::Outline fOutline = SkPDF::Metadata::Outline::None;
-
-    struct Item {
-        raw_ptr<SkPDFStructElem> fStructElem;
-        SkPDFIndirectReference fContentItemRef;
-    };
-    struct Stream {
-        skia_private::TArray<SkPDFStructElem*> fChildren; // indexed by mcid
-        // the non-page content stream reference, kPageContentStreamRef, or empty
-        SkPDFIndirectReference fContentStreamRef;
-    };
-    using ParentTreeEntry = std::variant<Item, Stream>;
-    // indexed by ?::StructParent or ?::StructParents
-    skia_private::TArray<ParentTreeEntry> fParentTree;
+    SkiaRsPdfStructTree* fRustTree = nullptr;
 };
 
 #endif

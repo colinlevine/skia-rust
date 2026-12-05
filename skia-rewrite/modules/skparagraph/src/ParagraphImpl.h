@@ -33,6 +33,7 @@
 #include <vector>
 
 class SkCanvas;
+struct SkiaRsParagraphState;
 
 namespace skia {
 namespace textlayout {
@@ -235,11 +236,8 @@ public:
 
     BlockRange findAllBlocks(TextRange textRange);
 
-    void resetShifts() {
-        for (auto& run : fRuns) {
-            run.resetJustificationShifts();
-        }
-    }
+    void resetShifts();
+    void syncRustShapedState();
 
     bool codeUnitHasProperty(size_t index, SkUnicode::CodeUnitFlags property) const {
         return (fCodeUnitProperties[index] & property) == property;
@@ -314,6 +312,7 @@ private:
     bool fHasWhitespacesInside;
     bool fHasDefaultIgnorables;
     TextIndex fTrailingSpaces;
+    SkiaRsParagraphState* fRustState;
 };
 }  // namespace textlayout
 }  // namespace skia

@@ -32,10 +32,6 @@ typedef struct ConstantFoldResult ConstantFoldResult;
 #define SKIA_RS_FWD_FfiForLoopPositions_DEFINED
 typedef struct FfiForLoopPositions FfiForLoopPositions;
 #endif
-#ifndef SKIA_RS_FWD_FfiLayout_DEFINED
-#define SKIA_RS_FWD_FfiLayout_DEFINED
-typedef struct FfiLayout FfiLayout;
-#endif
 #ifndef SKIA_RS_FWD_FfiModifiers_DEFINED
 #define SKIA_RS_FWD_FfiModifiers_DEFINED
 typedef struct FfiModifiers FfiModifiers;
@@ -240,15 +236,6 @@ bool skia_rs_sksl_parser_inliner_should_visit_binary_rhs(uint8_t op);
 uint64_t skia_rs_sksl_parser_inliner_resolve_stmt_remap(uint64_t start, const uint64_t* keys, const uint64_t* values, size_t len);
 int32_t skia_rs_sksl_parser_inliner_classify_expr_visit(int32_t kind);
 void skia_rs_sksl_parser_parse_declarations(const uint8_t* src_ptr, size_t src_len, int8_t program_kind, const FfiParserHostVTable* vtable, void* ctx, bool* out_fatal);
-bool skia_rs_sksl_parser_is_whitespace_token(int32_t kind);
-int32_t skia_rs_sksl_parser_parse_modifier_token(int32_t kind);
-bool skia_rs_sksl_parser_lookup_layout_qualifier(const uint8_t* name_ptr, size_t name_len, int32_t* out_flag, bool* out_takes_int);
-void skia_rs_sksl_parser_apply_layout_int(FfiLayout* layout, int32_t flag, int32_t value);
-bool skia_rs_sksl_parser_parse_int(const uint8_t* ptr, size_t len, int64_t* out);
-bool skia_rs_sksl_parser_parse_float(const uint8_t* ptr, size_t len, float* out);
-FfiPosition skia_rs_sksl_parser_range_of_at_least_one_char(int32_t start, int32_t end);
-bool skia_rs_sksl_parser_assignment_op_for_token(int32_t kind, uint8_t* out_op);
-bool skia_rs_sksl_parser_unary_op_for_token(int32_t kind, uint8_t* out_op);
 
 #ifdef __cplusplus
 }  // extern "C"

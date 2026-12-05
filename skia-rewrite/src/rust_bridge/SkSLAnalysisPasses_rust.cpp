@@ -68,6 +68,9 @@
 #include "src/sksl/ir/SkSLVariableReference.h"
 #include "src/utils/SkBitSet.h"
 
+#include "src/rust_bridge/gen/skia_rs_sksl_analysis.h"
+
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
@@ -78,26 +81,14 @@
 #include <utility>
 #include <vector>
 
-namespace {
-
-#if defined(SK_BUILD_FOR_FUZZER)
-static constexpr int32_t kLoopTerminationLimit = 257;
-#else
-static constexpr int32_t kLoopTerminationLimit = 100000;
-#endif
-
-// ============================================================================
-// Shared #[repr(C)] FFI structs (verified by compile-time static_asserts)
-// ============================================================================
-
-struct SkiaRsTypeKey {
+struct TypeKey {
     uintptr_t resolved_id;
     int32_t array_columns;
     bool is_array;
     uint8_t pad[3];
 };
 
-struct SkiaRsStmtNode {
+struct StmtNode {
     int32_t kind;
     bool is_scope;
     bool is_default;
@@ -106,9 +97,8 @@ struct SkiaRsStmtNode {
     uint32_t child_count;
 };
 
-struct SkiaRsLoopUnrollInput {
+struct LoopUnrollInput {
     int32_t loop_termination_limit;
-
     bool has_init;
     bool init_is_var_decl;
     bool init_base_type_is_number;
@@ -119,7 +109,6 @@ struct SkiaRsLoopUnrollInput {
     uint8_t pad0;
     int32_t init_array_size;
     double init_const_value;
-
     bool has_test;
     bool test_is_binary;
     bool test_left_is_loop_index;
@@ -127,64 +116,18 @@ struct SkiaRsLoopUnrollInput {
     bool test_right_const_ok;
     uint8_t pad1[3];
     double test_right_const_value;
-
     bool has_next;
     bool next_target_is_loop_index;
     uint8_t next_op;
     bool next_right_const_ok;
     int32_t next_kind;
     double next_right_const_value;
-
     bool body_writes_to_index;
     bool index_component_is_float;
     uint8_t pad2[6];
 };
 
-struct SkiaRsLoopUnrollResult {
-    bool ok;
-    uint8_t rewrite_neq_op;
-    uint8_t pad0[2];
-    int32_t error_pos;
-    int32_t error_code;
-    int32_t count;
-    double start;
-    double delta;
-};
-
-struct SkiaRsCallGraphFunc {
-    const uint8_t* desc_ptr;
-    size_t desc_len;
-    uint32_t first_callee;
-    uint32_t callee_count;
-};
-
-struct SkiaRsFinalizationEvent {
-    int32_t event_kind;
-    uint32_t pos_index;
-    const uint8_t* str1_ptr;
-    size_t str1_len;
-    const uint8_t* str2_ptr;
-    size_t str2_len;
-    size_t slot_count;
-    int32_t i0;
-    int32_t i1;
-    int32_t i2;
-    bool flag0;
-    bool flag1;
-    uint8_t pad[2];
-};
-
-struct SkiaRsSymTableEvent {
-    int32_t event_kind;
-    uint32_t pos_index;
-    uintptr_t var_id;
-    uint32_t first_sym;
-    uint32_t sym_count;
-    const uint8_t* name_ptr;
-    size_t name_len;
-};
-
-struct SkiaRsUsageEvent {
+struct UsageEvent {
     uintptr_t id;
     int32_t kind;
     int8_t ref_kind;
@@ -192,7 +135,7 @@ struct SkiaRsUsageEvent {
     uint8_t pad[2];
 };
 
-struct SkiaRsVarUsageDelta {
+struct VarUsageDelta {
     uintptr_t var_id;
     int32_t var_exists_delta;
     int32_t read_delta;
@@ -200,36 +143,36 @@ struct SkiaRsVarUsageDelta {
     int32_t pad;
 };
 
-struct SkiaRsSymbolCountDelta {
+struct SymbolCountDelta {
     uintptr_t symbol_id;
     int32_t count_delta;
     int32_t pad;
 };
 
-struct SkiaRsVarCountEntry {
+struct VarCountEntry {
     uintptr_t var_id;
     SkSL::ProgramUsage::VariableCounts counts;
     int32_t pad;
 };
 
-struct SkiaRsSymbolCountEntry {
+struct SymbolCountEntry {
     uintptr_t symbol_id;
     int32_t count;
     int32_t pad;
 };
 
-struct SkiaRsSpecializedExpr {
+struct SpecializedExpr {
     uintptr_t expr_ptr;
-    SkiaRsTypeKey type_key;
-    SkiaRsTypeKey base_type_key;
+    TypeKey type_key;
+    TypeKey base_type_key;
     uintptr_t var_id;
     int32_t field_index;
     bool is_field_access;
     uint8_t pad[3];
 };
 
-struct SkiaRsSpecCallArg {
-    SkiaRsSpecializedExpr expr;
+struct SpecCallArg {
+    SpecializedExpr expr;
     uintptr_t param_var_id;
     int8_t arg_base_storage;
     bool is_eligible_arg;
@@ -237,7 +180,7 @@ struct SkiaRsSpecCallArg {
     uint8_t pad[5];
 };
 
-struct SkiaRsSpecCallSite {
+struct SpecCallSite {
     uintptr_t call_stable_ptr;
     uint32_t callee_func_idx;
     uint32_t first_arg;
@@ -245,7 +188,7 @@ struct SkiaRsSpecCallSite {
     uint32_t pad;
 };
 
-struct SkiaRsSpecFunction {
+struct SpecFunction {
     uintptr_t decl_ptr;
     uint32_t first_call;
     uint32_t call_count;
@@ -254,7 +197,7 @@ struct SkiaRsSpecFunction {
     uint8_t pad[6];
 };
 
-struct SkiaRsSpecMapEntry {
+struct SpecMapEntry {
     uintptr_t func_decl_ptr;
     uintptr_t param_var_id;
     uintptr_t expr_ptr;
@@ -262,160 +205,38 @@ struct SkiaRsSpecMapEntry {
     int32_t pad;
 };
 
-struct SkiaRsSpecCallMapEntry {
+struct SpecCallMapEntry {
     uintptr_t call_stable_ptr;
     int32_t parent_spec_index;
     int32_t target_spec_index;
 };
 
-using SkiaRsIndexedErrorCb =
-    void (*)(void* ctx, uint32_t index, const uint8_t* msg_ptr, size_t msg_len);
-using SkiaRsUsageDeltasCb = void (*)(void* ctx,
-                                     const SkiaRsVarUsageDelta* vars, size_t var_count,
-                                     const SkiaRsSymbolCountDelta* calls, size_t call_count,
-                                     const SkiaRsSymbolCountDelta* structs, size_t struct_count);
-using SkiaRsSpecializationCb = void (*)(void* ctx,
-                                        const uintptr_t* map_func_decls,
-                                        const uint32_t* map_func_spec_counts,
-                                        size_t map_func_count,
-                                        const SkiaRsSpecMapEntry* map_entries,
-                                        size_t map_entry_count,
-                                        const SkiaRsSpecCallMapEntry* call_map_entries,
-                                        size_t call_map_entry_count);
-using SkiaRsParamMappingCb =
-    void (*)(void* ctx, int32_t param_index, uintptr_t param_var_id, uintptr_t expr_ptr);
+namespace {
 
-// ============================================================================
-// Mandatory compile-time static_asserts verifying ABI & enum layouts
-// ============================================================================
+#if defined(SK_BUILD_FOR_FUZZER)
+static constexpr int32_t kLoopTerminationLimit = 257;
+#else
+static constexpr int32_t kLoopTerminationLimit = 100000;
+#endif
 
-static_assert(sizeof(SkSL::Analysis::LoopControlFlowInfo) == 3);
-static_assert(offsetof(SkSL::Analysis::LoopControlFlowInfo, fHasContinue) == 0);
-static_assert(offsetof(SkSL::Analysis::LoopControlFlowInfo, fHasBreak) == 1);
-static_assert(offsetof(SkSL::Analysis::LoopControlFlowInfo, fHasReturn) == 2);
-
-static_assert(sizeof(SkSL::ProgramUsage::VariableCounts) == 12);
-static_assert(offsetof(SkSL::ProgramUsage::VariableCounts, fVarExists) == 0);
-static_assert(offsetof(SkSL::ProgramUsage::VariableCounts, fRead) == 4);
-static_assert(offsetof(SkSL::ProgramUsage::VariableCounts, fWrite) == 8);
-
-static_assert(SkSL::Analysis::kUnspecialized == -1);
-static_assert(sizeof(SkSL::Analysis::SpecializationIndex) == sizeof(int32_t));
-
-static_assert(sizeof(SkiaRsStmtNode) == 16);
-static_assert(offsetof(SkiaRsStmtNode, kind) == 0);
-static_assert(offsetof(SkiaRsStmtNode, is_scope) == 4);
-static_assert(offsetof(SkiaRsStmtNode, is_default) == 5);
-static_assert(offsetof(SkiaRsStmtNode, first_child) == 8);
-static_assert(offsetof(SkiaRsStmtNode, child_count) == 12);
-
-static_assert(sizeof(SkiaRsLoopUnrollResult) == 32);
-static_assert(offsetof(SkiaRsLoopUnrollResult, ok) == 0);
-static_assert(offsetof(SkiaRsLoopUnrollResult, rewrite_neq_op) == 1);
-static_assert(offsetof(SkiaRsLoopUnrollResult, error_pos) == 4);
-static_assert(offsetof(SkiaRsLoopUnrollResult, error_code) == 8);
-static_assert(offsetof(SkiaRsLoopUnrollResult, count) == 12);
-static_assert(offsetof(SkiaRsLoopUnrollResult, start) == 16);
-static_assert(offsetof(SkiaRsLoopUnrollResult, delta) == 24);
-
-static_assert(offsetof(SkiaRsLoopUnrollInput, loop_termination_limit) == 0);
-static_assert(offsetof(SkiaRsLoopUnrollInput, init_array_size) == 12);
-static_assert(offsetof(SkiaRsLoopUnrollInput, init_const_value) == 16);
-static_assert(offsetof(SkiaRsLoopUnrollInput, test_right_const_value) == 32);
-static_assert(offsetof(SkiaRsLoopUnrollInput, next_kind) == 44);
-static_assert(offsetof(SkiaRsLoopUnrollInput, next_right_const_value) == 48);
-static_assert(offsetof(SkiaRsLoopUnrollInput, body_writes_to_index) == 56);
-static_assert(sizeof(SkiaRsLoopUnrollInput) == 64);
-
-static_assert(sizeof(SkiaRsUsageEvent) == sizeof(uintptr_t) + 8);
-static_assert(sizeof(SkiaRsVarUsageDelta) == sizeof(uintptr_t) + 16);
-static_assert(sizeof(SkiaRsSymbolCountDelta) == sizeof(uintptr_t) + 8);
-static_assert(sizeof(SkiaRsVarCountEntry) == sizeof(uintptr_t) + 16);
-static_assert(sizeof(SkiaRsSymbolCountEntry) == sizeof(uintptr_t) + 8);
-static_assert(sizeof(SkiaRsSpecCallMapEntry) == sizeof(uintptr_t) + 8);
-static_assert(sizeof(SkiaRsSpecMapEntry) == 3 * sizeof(uintptr_t) + 8);
-
-extern "C" {
-
-bool skia_rs_sksl_analysis_can_exit_without_returning_value(
-    bool return_type_is_void,
-    const SkiaRsStmtNode* nodes, size_t node_count,
-    const uint32_t* child_indices, size_t child_count, uint32_t root);
-
-SkSL::Analysis::LoopControlFlowInfo skia_rs_sksl_analysis_get_loop_control_flow_info(
-    const SkiaRsStmtNode* nodes, size_t node_count,
-    const uint32_t* child_indices, size_t child_count, uint32_t root);
-
-bool skia_rs_sksl_analysis_switch_case_contains_exit(
-    const SkiaRsStmtNode* nodes, size_t node_count,
-    const uint32_t* child_indices, size_t child_count, uint32_t root,
-    bool conditional_exits);
-
-int32_t skia_rs_sksl_analysis_get_return_complexity(
-    const SkiaRsStmtNode* nodes, size_t node_count,
-    const uint32_t* child_indices, size_t child_count, uint32_t root);
-
-SkiaRsLoopUnrollResult skia_rs_sksl_analysis_get_loop_unroll_info(
-    const SkiaRsLoopUnrollInput* input);
-
-const uint8_t* skia_rs_sksl_analysis_loop_unroll_error_message(
-    int32_t error_code, size_t* out_len);
-
-void skia_rs_sksl_analysis_check_program_structure(
-    const SkiaRsCallGraphFunc* funcs, size_t func_count,
-    const uint32_t* callees, size_t callee_count,
-    const uint32_t* owned_roots, size_t root_count,
-    SkiaRsIndexedErrorCb err_cb, void* ctx);
-
-void skia_rs_sksl_analysis_do_finalization_checks(
-    int8_t program_kind,
-    const SkiaRsFinalizationEvent* events, size_t event_count,
-    SkiaRsIndexedErrorCb err_cb, void* ctx);
-
-void skia_rs_sksl_analysis_check_symbol_table_correctness(
-    const uintptr_t* root_syms, size_t root_sym_count,
-    const SkiaRsSymTableEvent* events, size_t event_count,
-    const uintptr_t* scope_syms, size_t scope_sym_count,
-    SkiaRsIndexedErrorCb err_cb, void* ctx);
-
-void skia_rs_sksl_analysis_compute_usage_deltas(
-    const SkiaRsUsageEvent* events, size_t event_count, int32_t delta,
-    SkiaRsUsageDeltasCb cb, void* ctx);
-
-bool skia_rs_sksl_analysis_program_usage_is_dead(
-    int32_t modifier_flags, bool component_type_is_opaque,
-    bool has_initial_value, SkSL::ProgramUsage::VariableCounts counts);
-
-bool skia_rs_sksl_analysis_program_usage_equals(
-    const SkiaRsVarCountEntry* a_vars, size_t a_var_count,
-    const SkiaRsSymbolCountEntry* a_calls, size_t a_call_count,
-    const SkiaRsSymbolCountEntry* a_structs, size_t a_struct_count,
-    const SkiaRsVarCountEntry* b_vars, size_t b_var_count,
-    const SkiaRsSymbolCountEntry* b_calls, size_t b_call_count,
-    const SkiaRsSymbolCountEntry* b_structs, size_t b_struct_count);
-
-bool skia_rs_sksl_analysis_find_functions_to_specialize(
-    const SkiaRsSpecFunction* functions, size_t func_count,
-    const SkiaRsSpecCallSite* call_sites, size_t call_site_count,
-    const SkiaRsSpecCallArg* call_args, size_t call_arg_count,
-    SkiaRsSpecializationCb out_cb, void* ctx);
-
-int32_t skia_rs_sksl_analysis_find_specialization_index_for_call(
-    const SkiaRsSpecCallMapEntry* entries, size_t count,
-    uintptr_t call_stable_ptr, int32_t parent_spec_index);
-
-void skia_rs_sksl_analysis_find_specialized_parameters_for_function(
-    const uintptr_t* func_param_ids, size_t func_param_count,
-    const uintptr_t* first_spec_param_ids, size_t first_spec_param_count,
-    bool* out_bits);
-
-void skia_rs_sksl_analysis_get_parameter_mappings_for_function(
-    int32_t spec_index,
-    const uintptr_t* func_param_ids, size_t func_param_count,
-    const uintptr_t* binding_params, const uintptr_t* binding_exprs, size_t binding_count,
-    SkiaRsParamMappingCb cb, void* ctx);
-
-}  // extern "C"
+using SkiaRsTypeKey = TypeKey;
+using SkiaRsStmtNode = StmtNode;
+using SkiaRsLoopUnrollInput = LoopUnrollInput;
+using SkiaRsLoopUnrollResult = LoopUnrollResult;
+using SkiaRsCallGraphFunc = FfiCallGraphFunc;
+using SkiaRsFinalizationEvent = FfiFinalizationEvent;
+using SkiaRsSymTableEvent = FfiSymTableEvent;
+using SkiaRsUsageEvent = UsageEvent;
+using SkiaRsVarUsageDelta = VarUsageDelta;
+using SkiaRsSymbolCountDelta = SymbolCountDelta;
+using SkiaRsVarCountEntry = VarCountEntry;
+using SkiaRsSymbolCountEntry = SymbolCountEntry;
+using SkiaRsSpecializedExpr = SpecializedExpr;
+using SkiaRsSpecCallArg = SpecCallArg;
+using SkiaRsSpecCallSite = SpecCallSite;
+using SkiaRsSpecFunction = SpecFunction;
+using SkiaRsSpecMapEntry = SpecMapEntry;
+using SkiaRsSpecCallMapEntry = SpecCallMapEntry;
 
 // ============================================================================
 // Helpers: StmtArena & TypeKey
@@ -692,10 +513,11 @@ bool Analysis::CanExitWithoutReturningValue(const FunctionDeclaration& funcDecl,
 Analysis::LoopControlFlowInfo Analysis::GetLoopControlFlowInfo(const Statement& stmt) {
     StmtArena arena;
     uint32_t root = arena.serialize(stmt);
-    return skia_rs_sksl_analysis_get_loop_control_flow_info(
-        arena.nodes.data(), arena.nodes.size(),
-        arena.children.data(), arena.children.size(),
-        root);
+    return std::bit_cast<Analysis::LoopControlFlowInfo>(
+        skia_rs_sksl_analysis_get_loop_control_flow_info(
+            arena.nodes.data(), arena.nodes.size(),
+            arena.children.data(), arena.children.size(),
+            root));
 }
 
 bool Analysis::SwitchCaseContainsUnconditionalExit(const Statement& stmt) {
@@ -1229,7 +1051,7 @@ bool ProgramUsage::isDead(const Variable& v) const {
         static_cast<int32_t>(v.modifierFlags().value()),
         v.type().componentType().isOpaque(),
         v.initialValue() != nullptr,
-        counts);
+        std::bit_cast<::VariableCounts>(counts));
 }
 
 int ProgramUsage::get(const FunctionDeclaration& f) const {

@@ -86,6 +86,19 @@ pub struct FillGraphicState {
     pub blend_mode: u8,
 }
 
+impl PartialEq for FillGraphicState {
+    fn eq(&self, other: &Self) -> bool {
+        self.bits_eq(other)
+    }
+}
+impl Eq for FillGraphicState {}
+impl std::hash::Hash for FillGraphicState {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.alpha.to_bits().hash(state);
+        self.blend_mode.hash(state);
+    }
+}
+
 impl FillGraphicState {
     pub fn from_paint(alpha: f32, blend_mode: i32) -> Self {
         Self {
@@ -113,6 +126,99 @@ pub struct StrokeGraphicState {
     pub stroke_cap: u8,
     pub stroke_join: u8,
     pub blend_mode: u8,
+}
+
+impl PartialEq for StrokeGraphicState {
+    fn eq(&self, other: &Self) -> bool {
+        self.bits_eq(other)
+    }
+}
+impl Eq for StrokeGraphicState {}
+impl std::hash::Hash for StrokeGraphicState {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.stroke_width.to_bits().hash(state);
+        self.stroke_miter.to_bits().hash(state);
+        self.alpha.to_bits().hash(state);
+        self.stroke_cap.hash(state);
+        self.stroke_join.hash(state);
+        self.blend_mode.hash(state);
+    }
+}
+
+/// Serializes a Fill `ExtGState` dictionary matching `SkPDFGraphicState::GetGraphicStateForPaint`.
+pub fn serialize_fill_gs_dict(alpha: f32, blend_mode_name: &'static str) -> Vec<u8> {
+    use skia_rs_pdf_core::pdf_obj::PdfDict;
+    let mut dict = PdfDict::with_capacity(2);
+    dict.insert_color_component_f("ca", alpha);
+    dict.insert_name("BM", blend_mode_name);
+    dict.to_bytes()
+}
+
+/// Serializes a Stroke `ExtGState` dictionary matching `SkPDFGraphicState::GetGraphicStateForPaint`.
+pub fn serialize_stroke_gs_dict(
+    alpha: f32,
+    line_cap: i32,
+    line_join: i32,
+    line_width: f32,
+    miter_limit: f32,
+    stroke_adjust: bool,
+    blend_mode_name: &'static str,
+) -> Vec<u8> {
+    use skia_rs_pdf_core::pdf_obj::PdfDict;
+    let mut dict = PdfDict::with_capacity(8);
+    dict.insert_color_component_f("CA", alpha);
+    dict.insert_color_component_f("ca", alpha);
+    dict.insert_int("LC", line_cap);
+    dict.insert_int("LJ", line_join);
+    dict.insert_scalar("LW", line_width);
+    dict.insert_scalar("ML", miter_limit);
+    dict.insert_bool("SA", stroke_adjust);
+    dict.insert_name("BM", blend_mode_name);
+    dict.to_bytes()
+}
+
+/// Serializes the Type 4 invert function dictionary (without `/Filter` or `/Length`).
+pub fn serialize_invert_function_dict() -> Vec<u8> {
+    use skia_rs_pdf_core::pdf_obj::{PdfArray, PdfDict};
+    let mut dict = PdfDict::with_capacity(3);
+    dict.insert_int("FunctionType", 4);
+    let mut domain = PdfArray::with_capacity(2);
+    domain.push_int(0);
+    domain.push_int(1);
+    dict.insert_array("Domain", domain);
+    let mut range = PdfArray::with_capacity(2);
+    range.push_int(0);
+    range.push_int(1);
+    dict.insert_array("Range", range);
+    dict.to_bytes()
+}
+
+/// Serializes an SMask `ExtGState` dictionary matching `SkPDFGraphicState::GetSMaskGraphicState`.
+pub fn serialize_smask_gs_dict(
+    smask_ref: i32,
+    invert_fn_ref: Option<i32>,
+    smask_mode: i32,
+) -> Vec<u8> {
+    use skia_rs_pdf_core::pdf_obj::PdfDict;
+    let mut smask_dict = PdfDict::with_type("Mask");
+    if let Some(m) = SMaskMode::from_i32(smask_mode) {
+        smask_dict.insert_name("S", m.pdf_name());
+    }
+    smask_dict.insert_ref("G", smask_ref);
+    if let Some(tr_ref) = invert_fn_ref {
+        smask_dict.insert_ref("TR", tr_ref);
+    }
+    let mut result = PdfDict::with_type("ExtGState");
+    result.insert_dict("SMask", smask_dict);
+    result.to_bytes()
+}
+
+/// Serializes the no-SMask `ExtGState` dictionary (`<</Type /ExtGState\n/SMask /None>>`).
+pub fn serialize_no_smask_gs_dict() -> Vec<u8> {
+    use skia_rs_pdf_core::pdf_obj::PdfDict;
+    let mut dict = PdfDict::with_type("ExtGState");
+    dict.insert_name("SMask", "None");
+    dict.to_bytes()
 }
 
 impl StrokeGraphicState {

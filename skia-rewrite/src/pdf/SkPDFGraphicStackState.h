@@ -3,7 +3,6 @@
 #ifndef SkPDFGraphicStackState_DEFINED
 #define SkPDFGraphicStackState_DEFINED
 
-#include <array>
 #include "include/core/SkColor.h"
 #include "include/core/SkMatrix.h"
 #include "include/core/SkScalar.h"
@@ -15,32 +14,29 @@
 
 class SkDynamicMemoryWStream;
 struct SkIRect;
+struct SkiaRsPdfDevStack;
 
-// It is important to not confuse SkPDFGraphicStackState with SkPDFGraphicState, the
-// later being our representation of an object in the PDF file.
+// Rust-owned PDF graphic stack state facade.
 struct SkPDFGraphicStackState {
     struct Entry {
         SkMatrix fMatrix = SkMatrix::I();
         uint32_t fClipStackGenID = SkClipStack::kWideOpenGenID;
         SkColor4f fColor = {SK_FloatNaN, SK_FloatNaN, SK_FloatNaN, SK_FloatNaN};
-        SkScalar fTextScaleX = 1;  // Zero means we don't care what the value is.
+        SkScalar fTextScaleX = 1;
         int fShaderIndex = -1;
         int fGraphicStateIndex = -1;
     };
-    // Must use stack for matrix, and for clip, plus one for no matrix or clip.
-    inline static constexpr int kMaxStackDepth = 2;
-    std::array<Entry, kMaxStackDepth + 1> fEntries;
-    int fStackDepth = 0;
-    raw_ptr<SkDynamicMemoryWStream> fContentStream;
+    raw_ptr<SkDynamicMemoryWStream> fContentStream = nullptr;
+    SkiaRsPdfDevStack* fRust = nullptr;
 
-    SkPDFGraphicStackState(SkDynamicMemoryWStream* s = nullptr) : fContentStream(s) {}
-    void updateClip(const SkClipStack* clipStack, const SkIRect& bounds);
-    void updateMatrix(const SkMatrix& matrix);
-    void updateDrawingState(const Entry& state);
-    void push();
-    void pop();
+    SkPDFGraphicStackState();
+    ~SkPDFGraphicStackState();
+    SkPDFGraphicStackState(const SkPDFGraphicStackState&) = delete;
+    SkPDFGraphicStackState& operator=(const SkPDFGraphicStackState&) = delete;
+
+    void reset(SkDynamicMemoryWStream* s = nullptr);
+    void update(const SkClipStack* clipStack, const SkIRect& bounds, const Entry& state);
     void drainStack();
-    Entry* currentEntry() { return &fEntries[fStackDepth]; }
 };
 
 #endif  // SkPDFGraphicStackState_DEFINED

@@ -1,236 +1,311 @@
 //! C++/Rust FFI exports for Phase 3 Module P3.9 (`skia-rs-sksl-metal`).
 //!
-//! Thin `extern "C"` wrappers delegating all Metal Shading Language (`MSL`) code
-//! generation to `#![forbid(unsafe_code)]` crate `skia_rs_sksl_metal`.
+//! Thin `extern "C"` wrapper converting the unified `CodegenProgram` IR into
+//! `skia_rs_sksl_metal::types::ProgramIr` and delegating MSL code generation
+//! to `#![forbid(unsafe_code)]` crate `skia_rs_sksl_metal`.
 
 use std::ffi::c_void;
-use std::slice;
 
+use crate::sksl_core::{cg_opt_string, CgLayout, CgPosition, CodegenProgram, CG_INVALID_ID};
 use skia_rs_sksl_metal::metal::generate_metal;
 use skia_rs_sksl_metal::types::{
     BuiltinTypeTag, ExprIr, ExprNode, FieldAccessOwnerKind, FieldIr, FuncDeclIr, IntrinsicKind,
     Layout, LiteralValue, MetalSettings, MetalShaderCaps, NumberKind, OperatorKind, Position,
     ProgramElementIr, ProgramIr, SpvDim, StmtIr, StmtNode, SwitchCaseIr, SwizzleComponent,
-    TextureAccess, TypeIr, TypeKind, VarIr, VariableStorage, INVALID_ID,
+    TextureAccess, TypeIr, TypeKind, VarIr, VariableStorage,
 };
 
-// ============================================================================
-// Raw pointer helpers
-// ============================================================================
-
 #[inline]
-unsafe fn slice_from_raw<'a, T>(ptr: *const T, len: usize) -> &'a [T] {
-    if ptr.is_null() || len == 0 {
-        &[]
-    } else {
-        slice::from_raw_parts(ptr, len)
+fn cvt_layout(l: CgLayout) -> Layout {
+    Layout {
+        flags: l.flags,
+        location: l.location,
+        offset: l.offset,
+        binding: l.binding,
+        texture: l.texture,
+        sampler: l.sampler,
+        index: l.index,
+        set: l.set,
+        builtin: l.builtin,
+        input_attachment_index: l.input_attachment_index,
+        local_size_x: l.local_size_x,
+        local_size_y: l.local_size_y,
+        local_size_z: l.local_size_z,
     }
 }
 
 #[inline]
-unsafe fn str_from_raw<'a>(ptr: *const u8, len: usize) -> &'a str {
-    if ptr.is_null() || len == 0 {
-        ""
-    } else {
-        std::str::from_utf8_unchecked(slice::from_raw_parts(ptr, len))
+fn cvt_pos(p: CgPosition) -> Position {
+    Position {
+        start_offset: p.start_offset,
+        end_offset: p.end_offset,
     }
 }
 
 #[inline]
-unsafe fn opt_string_from_raw(ptr: *const u8, len: usize) -> Option<String> {
-    if ptr.is_null() {
-        None
-    } else if len == 0 {
-        Some(String::new())
-    } else {
-        Some(std::str::from_utf8_unchecked(slice::from_raw_parts(ptr, len)).to_owned())
+fn opt_id(v: u32) -> Option<u32> {
+    if v == CG_INVALID_ID { None } else { Some(v) }
+}
+
+fn to_metal_ir(cg: &CodegenProgram) -> ProgramIr {
+    let mut ir = ProgramIr::new();
+    for t in &cg.types {
+        let fields = t
+            .fields
+            .iter()
+            .map(|f| FieldIr {
+                pos: cvt_pos(f.pos),
+                layout: cvt_layout(f.layout),
+                modifier_flags: f.modifier_flags,
+                name: f.name.clone(),
+                type_id: f.type_id,
+            })
+            .collect();
+        let builtin_tag = match t.builtin_tag {
+            0..=9 => BuiltinTypeTag::from_u8(t.builtin_tag),
+            12 => BuiltinTypeTag::Half4,
+            14 => BuiltinTypeTag::AtomicUInt,
+            _ => BuiltinTypeTag::None,
+        };
+        ir.add_type(TypeIr {
+            name: t.name.clone(),
+            display_name: t.display_name.clone(),
+            pos: cvt_pos(t.pos),
+            type_kind: TypeKind::from_i8(t.type_kind),
+            number_kind: NumberKind::from_i8(t.number_kind),
+            texture_access: TextureAccess::from_i8(t.texture_access),
+            resolved_type: t.resolved_scalar_type,
+            component_type: t.component_type,
+            texture_type: t.texture_type,
+            columns: t.columns,
+            rows: t.rows,
+            slot_count: t.slot_count,
+            dimensions: SpvDim::from_i32(t.dimensions),
+            builtin_tag,
+            high_precision: t.high_precision,
+            fields,
+        });
     }
+    for v in &cg.vars {
+        ir.add_var(VarIr {
+            name: v.name.clone(),
+            mangled_name: v.mangled_name.clone(),
+            pos: cvt_pos(v.pos),
+            type_id: v.type_id,
+            layout: cvt_layout(v.layout),
+            modifier_flags: v.modifier_flags,
+            storage: VariableStorage::from_i8(v.storage),
+            is_builtin: v.is_builtin,
+        });
+    }
+    for f in &cg.funcs {
+        ir.add_func(FuncDeclIr {
+            name: f.name.clone(),
+            mangled_name: f.mangled_name.clone(),
+            return_type: f.return_type,
+            modifier_flags: f.modifier_flags,
+            intrinsic_kind: IntrinsicKind::from_i8(f.intrinsic_kind),
+            is_main: f.is_main,
+            params: f.params.clone(),
+            main_coords_param: opt_id(f.main_coords_param),
+        });
+    }
+    for e in &cg.exprs {
+        let kind = match e.kind {
+            0 => ExprIr::Binary {
+                op: OperatorKind::from_u8(e.op),
+                left: e.a,
+                right: e.b,
+            },
+            2 => ExprIr::ConstructorArray {
+                type_id: e.aux_type_or_func,
+                args: e.children.clone(),
+            },
+            3 => ExprIr::ConstructorStruct {
+                type_id: e.aux_type_or_func,
+                args: e.children.clone(),
+            },
+            4 => ExprIr::ConstructorArrayCast {
+                type_id: e.aux_type_or_func,
+                arg: e.a,
+            },
+            5 => ExprIr::ConstructorCompound {
+                type_id: e.aux_type_or_func,
+                args: e.children.clone(),
+            },
+            6 => ExprIr::ConstructorDiagonalMatrix {
+                type_id: e.aux_type_or_func,
+                arg: e.a,
+            },
+            7 => ExprIr::ConstructorSplat {
+                type_id: e.aux_type_or_func,
+                arg: e.a,
+            },
+            8 => ExprIr::ConstructorMatrixResize {
+                type_id: e.aux_type_or_func,
+                arg: e.a,
+            },
+            9 => ExprIr::ConstructorScalarCast {
+                type_id: e.aux_type_or_func,
+                arg: e.a,
+            },
+            10 => ExprIr::ConstructorCompoundCast {
+                type_id: e.aux_type_or_func,
+                arg: e.a,
+            },
+            11 => ExprIr::Empty,
+            12 => ExprIr::FieldAccess {
+                base: e.a,
+                field_index: e.b as usize,
+                owner_kind: FieldAccessOwnerKind::from_i8(e.owner_kind),
+            },
+            13 => ExprIr::FunctionCall {
+                func: e.aux_type_or_func,
+                args: e.children.clone(),
+                const_int_arg: if e.has_const_int { Some(e.int_val) } else { None },
+            },
+            14 => ExprIr::Index {
+                base: e.a,
+                index: e.b,
+            },
+            15 => ExprIr::Literal {
+                value: LiteralValue::Bool(e.int_val != 0),
+            },
+            16 => ExprIr::Literal {
+                value: LiteralValue::Int(e.int_val),
+            },
+            17 => ExprIr::Literal {
+                value: LiteralValue::Float(e.float_val),
+            },
+            18 => ExprIr::Postfix {
+                op: OperatorKind::from_u8(e.op),
+                operand: e.a,
+            },
+            19 => ExprIr::Prefix {
+                op: OperatorKind::from_u8(e.op),
+                operand: e.a,
+            },
+            20 => ExprIr::Setting {
+                name: e.text.clone(),
+            },
+            21 => ExprIr::Swizzle {
+                base: e.a,
+                components: e.swizzle.iter().map(|&c| SwizzleComponent::from_i8(c)).collect(),
+            },
+            22 => ExprIr::Ternary {
+                test: e.a,
+                if_true: e.b,
+                if_false: e.c,
+            },
+            23 => ExprIr::VariableReference {
+                var: e.aux_type_or_func,
+            },
+            _ => ExprIr::Empty,
+        };
+        ir.add_expr(ExprNode {
+            expr_type: e.expr_type,
+            pos: cvt_pos(e.pos),
+            kind,
+        });
+    }
+    for s in &cg.stmts {
+        let kind = match s.kind {
+            0 => StmtIr::Block {
+                is_scope: s.flag,
+                children: s.children.clone(),
+            },
+            1 => StmtIr::Break,
+            2 => StmtIr::Continue,
+            3 => StmtIr::Discard,
+            4 => StmtIr::Do {
+                stmt: s.a,
+                test: s.b,
+            },
+            5 => StmtIr::Expression {
+                expr: s.a,
+                has_side_effects: s.flag,
+            },
+            6 => StmtIr::For {
+                init: opt_id(s.a),
+                test: opt_id(s.b),
+                next: opt_id(s.c),
+                body: s.d,
+            },
+            7 => StmtIr::If {
+                test: s.a,
+                if_true: s.b,
+                if_false: opt_id(s.c),
+            },
+            8 => StmtIr::Nop,
+            9 => StmtIr::Return { expr: opt_id(s.a) },
+            10 => StmtIr::Switch {
+                value: s.a,
+                cases: s
+                    .cases
+                    .iter()
+                    .map(|c| SwitchCaseIr {
+                        is_default: c.is_default,
+                        value: c.value,
+                        stmt: c.stmt,
+                    })
+                    .collect(),
+            },
+            _ => StmtIr::VarDeclaration {
+                var: s.a,
+                base_type: s.b,
+                array_size: s.array_size,
+                value: opt_id(s.c),
+            },
+        };
+        ir.add_stmt(StmtNode {
+            is_empty: s.is_empty,
+            pos: cvt_pos(s.pos),
+            kind,
+        });
+    }
+    for el in &cg.elements {
+        let elem = match el.kind {
+            0 => ProgramElementIr::Extension {
+                name: el.name.clone(),
+            },
+            1 => ProgramElementIr::Function {
+                decl: el.a,
+                body: el.b,
+            },
+            2 => ProgramElementIr::FunctionPrototype { decl: el.a },
+            3 => ProgramElementIr::GlobalVar {
+                decl: el.a,
+                pos: cvt_pos(el.pos),
+            },
+            4 => ProgramElementIr::InterfaceBlock {
+                var: el.a,
+                type_name: el.name.clone(),
+                struct_type: el.b,
+                instance_name: el.instance_name.clone(),
+                array_size: el.array_size,
+            },
+            5 => ProgramElementIr::Modifiers,
+            6 => ProgramElementIr::StructDefinition { type_id: el.a },
+            _ => continue,
+        };
+        ir.add_element(elem, el.is_shared);
+    }
+    ir
 }
-
-// ============================================================================
-// #[repr(C)] FFI Descriptor Structs
-// ============================================================================
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
-pub struct FfiMetalFieldDesc {
-    pub name_ptr: *const u8,
-    pub name_len: usize,
-    pub pos: Position,
-    pub layout: Layout,
-    pub modifier_flags: i32,
-    pub type_id: u32,
-    pub _pad: u32,
-}
-
-#[repr(C)]
-#[derive(Debug, Clone, Copy)]
-pub struct FfiMetalTypeDesc {
-    pub name_ptr: *const u8,
-    pub name_len: usize,
-    pub display_name_ptr: *const u8,
-    pub display_name_len: usize,
-    pub slot_count: usize,
-    pub pos: Position,
-    pub resolved_type: u32,
-    pub component_type: u32,
-    pub texture_type: u32,
-    pub columns: i32,
-    pub rows: i32,
-    pub dimensions: i32,
-    pub type_kind: i8,
-    pub number_kind: i8,
-    pub texture_access: i8,
-    pub builtin_tag: u8,
-    pub high_precision: bool,
-    pub _pad: [u8; 3],
-}
-
-#[repr(C)]
-#[derive(Debug, Clone, Copy)]
-pub struct FfiMetalVarDesc {
-    pub name_ptr: *const u8,
-    pub name_len: usize,
-    pub mangled_name_ptr: *const u8,
-    pub mangled_name_len: usize,
-    pub pos: Position,
-    pub layout: Layout,
-    pub type_id: u32,
-    pub modifier_flags: i32,
-    pub storage: i8,
-    pub is_builtin: bool,
-    pub _pad: [u8; 2],
-}
-
-#[repr(C)]
-#[derive(Debug, Clone, Copy)]
-pub struct FfiMetalFuncDeclDesc {
-    pub name_ptr: *const u8,
-    pub name_len: usize,
-    pub mangled_name_ptr: *const u8,
-    pub mangled_name_len: usize,
-    pub return_type: u32,
-    pub modifier_flags: i32,
-    pub main_coords_param: u32,
-    pub intrinsic_kind: i8,
-    pub is_main: bool,
-    pub _pad: [u8; 2],
-}
-
-#[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FfiMetalExprKind {
-    Binary = 0,
-    ConstructorArray = 1,
-    ConstructorStruct = 2,
-    ConstructorArrayCast = 3,
-    ConstructorCompound = 4,
-    ConstructorDiagonalMatrix = 5,
-    ConstructorSplat = 6,
-    ConstructorMatrixResize = 7,
-    ConstructorScalarCast = 8,
-    ConstructorCompoundCast = 9,
-    Empty = 10,
-    FieldAccess = 11,
-    FunctionCall = 12,
-    Index = 13,
-    LiteralBool = 14,
-    LiteralInt = 15,
-    LiteralFloat = 16,
-    Postfix = 17,
-    Prefix = 18,
-    Setting = 19,
-    Swizzle = 20,
-    Ternary = 21,
-    VariableReference = 22,
-}
-
-#[repr(C)]
-#[derive(Debug, Clone, Copy)]
-pub struct FfiMetalExprDesc {
-    pub text_ptr: *const u8,
-    pub text_len: usize,
-    pub int_val: i64,
-    pub float_val: f32,
-    pub expr_type: u32,
-    pub aux_type_or_func: u32,
-    pub a: u32,
-    pub b: u32,
-    pub c: u32,
-    pub pos: Position,
-    pub kind: u8,
-    pub op: u8,
-    pub owner_kind: i8,
-    pub has_const_int: bool,
-    pub _pad: [u8; 4],
-}
-
-#[repr(C)]
-#[derive(Debug, Clone, Copy)]
-pub struct FfiMetalSwitchCaseDesc {
-    pub value: i64,
-    pub stmt: u32,
-    pub is_default: bool,
-    pub _pad: [u8; 3],
-}
-
-#[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FfiMetalStmtKind {
-    Block = 0,
-    Break = 1,
-    Continue = 2,
-    Discard = 3,
-    Do = 4,
-    Expression = 5,
-    For = 6,
-    If = 7,
-    Nop = 8,
-    Return = 9,
-    Switch = 10,
-    VarDeclaration = 11,
-}
-
-#[repr(C)]
-#[derive(Debug, Clone, Copy)]
-pub struct FfiMetalStmtDesc {
-    pub a: u32,
-    pub b: u32,
-    pub c: u32,
-    pub d: u32,
-    pub array_size: i32,
-    pub pos: Position,
-    pub kind: u8,
-    pub is_empty: bool,
-    pub flag: bool,
-    pub _pad: u8,
-}
-
-#[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FfiMetalElementKind {
-    Extension = 0,
-    Function = 1,
-    FunctionPrototype = 2,
-    GlobalVar = 3,
-    InterfaceBlock = 4,
-    Modifiers = 5,
-    StructDefinition = 6,
-}
-
-#[repr(C)]
-#[derive(Debug, Clone, Copy)]
-pub struct FfiMetalElementDesc {
-    pub name_ptr: *const u8,
-    pub name_len: usize,
-    pub instance_ptr: *const u8,
-    pub instance_len: usize,
-    pub pos: Position,
-    pub a: u32,
-    pub b: u32,
-    pub array_size: i32,
-    pub kind: u8,
-    pub _pad: [u8; 3],
+pub struct FfiMetalSettings {
+    pub default_uniform_binding: i32,
+    pub default_uniform_set: i32,
+    pub kind: i8,
+    pub sharpen_textures: bool,
+    pub optimize: bool,
+    pub frag_color_is_in_out: bool,
+    pub rt_flip_uniform: u8,
+    pub use_last_frag_color: bool,
+    pub output_secondary_color: bool,
+    pub pretty_print: u8,
 }
 
 #[repr(C)]
@@ -249,7 +324,6 @@ pub struct FfiMetalShaderCaps {
     pub builtin_determinant_support: bool,
     pub rewrite_matrix_vector_multiply: bool,
     pub perlin_noise_rounding_fix: bool,
-    pub _pad: [u8; 5],
 }
 
 pub type FfiMetalStringCallback =
@@ -265,377 +339,11 @@ pub type FfiMetalErrorCallback = Option<
     ),
 >;
 
-// Compile-time ABI size verification (matching static_asserts in SkSLMetalCodeGenerator_rust.cpp)
-#[cfg(target_pointer_width = "64")]
-const _: () = {
-    use std::mem::size_of;
-    assert!(size_of::<Layout>() == 52);
-    assert!(size_of::<Position>() == 8);
-    assert!(size_of::<MetalSettings>() == 16);
-    assert!(size_of::<FfiMetalFieldDesc>() == 88);
-    assert!(size_of::<FfiMetalTypeDesc>() == 80);
-    assert!(size_of::<FfiMetalVarDesc>() == 104);
-    assert!(size_of::<FfiMetalFuncDeclDesc>() == 48);
-    assert!(size_of::<FfiMetalExprDesc>() == 64);
-    assert!(size_of::<FfiMetalSwitchCaseDesc>() == 16);
-    assert!(size_of::<FfiMetalStmtDesc>() == 32);
-    assert!(size_of::<FfiMetalElementDesc>() == 56);
-    assert!(size_of::<FfiMetalShaderCaps>() == 32);
-};
-
-// ============================================================================
-// Exported `extern "C"` Functions
-// ============================================================================
-
-#[no_mangle]
-pub extern "C" fn skia_rs_sksl_metal_program_new() -> *mut c_void {
-    Box::into_raw(Box::new(ProgramIr::new())).cast::<c_void>()
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn skia_rs_sksl_metal_program_free(prog: *mut c_void) {
-    if !prog.is_null() {
-        drop(Box::from_raw(prog.cast::<ProgramIr>()));
-    }
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn skia_rs_sksl_metal_add_type(
-    prog: *mut c_void,
-    desc: *const FfiMetalTypeDesc,
-    fields: *const FfiMetalFieldDesc,
-    field_count: usize,
-) -> u32 {
-    if prog.is_null() || desc.is_null() {
-        return INVALID_ID;
-    }
-    let ir = &mut *prog.cast::<ProgramIr>();
-    let d = &*desc;
-    let next_id = ir.types.len() as u32;
-    let resolved_type = if d.resolved_type == INVALID_ID {
-        next_id
-    } else {
-        d.resolved_type
-    };
-    let component_type = if d.component_type == INVALID_ID {
-        next_id
-    } else {
-        d.component_type
-    };
-    let field_slice = slice_from_raw(fields, field_count);
-    let mut rust_fields = Vec::with_capacity(field_slice.len());
-    for f in field_slice {
-        rust_fields.push(FieldIr {
-            pos: f.pos,
-            layout: f.layout,
-            modifier_flags: f.modifier_flags,
-            name: str_from_raw(f.name_ptr, f.name_len).to_owned(),
-            type_id: f.type_id,
-        });
-    }
-    ir.add_type(TypeIr {
-        name: str_from_raw(d.name_ptr, d.name_len).to_owned(),
-        display_name: str_from_raw(d.display_name_ptr, d.display_name_len).to_owned(),
-        pos: d.pos,
-        type_kind: TypeKind::from_i8(d.type_kind),
-        number_kind: NumberKind::from_i8(d.number_kind),
-        texture_access: TextureAccess::from_i8(d.texture_access),
-        resolved_type,
-        component_type,
-        texture_type: d.texture_type,
-        columns: d.columns,
-        rows: d.rows,
-        slot_count: d.slot_count,
-        dimensions: SpvDim::from_i32(d.dimensions),
-        builtin_tag: BuiltinTypeTag::from_u8(d.builtin_tag),
-        high_precision: d.high_precision,
-        fields: rust_fields,
-    })
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn skia_rs_sksl_metal_add_var(
-    prog: *mut c_void,
-    desc: *const FfiMetalVarDesc,
-) -> u32 {
-    if prog.is_null() || desc.is_null() {
-        return INVALID_ID;
-    }
-    let ir = &mut *prog.cast::<ProgramIr>();
-    let d = &*desc;
-    ir.add_var(VarIr {
-        name: str_from_raw(d.name_ptr, d.name_len).to_owned(),
-        mangled_name: str_from_raw(d.mangled_name_ptr, d.mangled_name_len).to_owned(),
-        pos: d.pos,
-        type_id: d.type_id,
-        layout: d.layout,
-        modifier_flags: d.modifier_flags,
-        storage: VariableStorage::from_i8(d.storage),
-        is_builtin: d.is_builtin,
-    })
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn skia_rs_sksl_metal_add_func(
-    prog: *mut c_void,
-    desc: *const FfiMetalFuncDeclDesc,
-    params: *const u32,
-    param_count: usize,
-) -> u32 {
-    if prog.is_null() || desc.is_null() {
-        return INVALID_ID;
-    }
-    let ir = &mut *prog.cast::<ProgramIr>();
-    let d = &*desc;
-    let opt_var = |v: u32| if v == INVALID_ID { None } else { Some(v) };
-    ir.add_func(FuncDeclIr {
-        name: str_from_raw(d.name_ptr, d.name_len).to_owned(),
-        mangled_name: str_from_raw(d.mangled_name_ptr, d.mangled_name_len).to_owned(),
-        return_type: d.return_type,
-        modifier_flags: d.modifier_flags,
-        intrinsic_kind: IntrinsicKind::from_i8(d.intrinsic_kind),
-        is_main: d.is_main,
-        params: slice_from_raw(params, param_count).to_vec(),
-        main_coords_param: opt_var(d.main_coords_param),
-    })
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn skia_rs_sksl_metal_add_expr(
-    prog: *mut c_void,
-    desc: *const FfiMetalExprDesc,
-    children: *const u32,
-    child_count: usize,
-    swizzle: *const i8,
-    swizzle_count: usize,
-) -> u32 {
-    if prog.is_null() || desc.is_null() {
-        return INVALID_ID;
-    }
-    let ir = &mut *prog.cast::<ProgramIr>();
-    let d = &*desc;
-    let args = slice_from_raw(children, child_count).to_vec();
-    let kind = match d.kind {
-        0 => ExprIr::Binary {
-            op: OperatorKind::from_u8(d.op),
-            left: d.a,
-            right: d.b,
-        },
-        1 => ExprIr::ConstructorArray {
-            type_id: d.aux_type_or_func,
-            args,
-        },
-        2 => ExprIr::ConstructorStruct {
-            type_id: d.aux_type_or_func,
-            args,
-        },
-        3 => ExprIr::ConstructorArrayCast {
-            type_id: d.aux_type_or_func,
-            arg: d.a,
-        },
-        4 => ExprIr::ConstructorCompound {
-            type_id: d.aux_type_or_func,
-            args,
-        },
-        5 => ExprIr::ConstructorDiagonalMatrix {
-            type_id: d.aux_type_or_func,
-            arg: d.a,
-        },
-        6 => ExprIr::ConstructorSplat {
-            type_id: d.aux_type_or_func,
-            arg: d.a,
-        },
-        7 => ExprIr::ConstructorMatrixResize {
-            type_id: d.aux_type_or_func,
-            arg: d.a,
-        },
-        8 => ExprIr::ConstructorScalarCast {
-            type_id: d.aux_type_or_func,
-            arg: d.a,
-        },
-        9 => ExprIr::ConstructorCompoundCast {
-            type_id: d.aux_type_or_func,
-            arg: d.a,
-        },
-        10 => ExprIr::Empty,
-        11 => ExprIr::FieldAccess {
-            base: d.a,
-            field_index: d.b as usize,
-            owner_kind: FieldAccessOwnerKind::from_i8(d.owner_kind),
-        },
-        12 => ExprIr::FunctionCall {
-            func: d.aux_type_or_func,
-            args,
-            const_int_arg: if d.has_const_int {
-                Some(d.int_val)
-            } else {
-                None
-            },
-        },
-        13 => ExprIr::Index {
-            base: d.a,
-            index: d.b,
-        },
-        14 => ExprIr::Literal {
-            value: LiteralValue::Bool(d.int_val != 0),
-        },
-        15 => ExprIr::Literal {
-            value: LiteralValue::Int(d.int_val),
-        },
-        16 => ExprIr::Literal {
-            value: LiteralValue::Float(d.float_val),
-        },
-        17 => ExprIr::Postfix {
-            op: OperatorKind::from_u8(d.op),
-            operand: d.a,
-        },
-        18 => ExprIr::Prefix {
-            op: OperatorKind::from_u8(d.op),
-            operand: d.a,
-        },
-        19 => ExprIr::Setting {
-            name: str_from_raw(d.text_ptr, d.text_len).to_owned(),
-        },
-        20 => {
-            let comps = slice_from_raw(swizzle, swizzle_count)
-                .iter()
-                .map(|&c| SwizzleComponent::from_i8(c))
-                .collect();
-            ExprIr::Swizzle {
-                base: d.a,
-                components: comps,
-            }
-        }
-        21 => ExprIr::Ternary {
-            test: d.a,
-            if_true: d.b,
-            if_false: d.c,
-        },
-        _ => ExprIr::VariableReference {
-            var: d.aux_type_or_func,
-        },
-    };
-    ir.add_expr(ExprNode {
-        expr_type: d.expr_type,
-        pos: d.pos,
-        kind,
-    })
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn skia_rs_sksl_metal_add_stmt(
-    prog: *mut c_void,
-    desc: *const FfiMetalStmtDesc,
-    children: *const u32,
-    child_count: usize,
-    cases: *const FfiMetalSwitchCaseDesc,
-    case_count: usize,
-) -> u32 {
-    if prog.is_null() || desc.is_null() {
-        return INVALID_ID;
-    }
-    let ir = &mut *prog.cast::<ProgramIr>();
-    let d = &*desc;
-    let opt = |v: u32| if v == INVALID_ID { None } else { Some(v) };
-    let kind = match d.kind {
-        0 => StmtIr::Block {
-            is_scope: d.flag,
-            children: slice_from_raw(children, child_count).to_vec(),
-        },
-        1 => StmtIr::Break,
-        2 => StmtIr::Continue,
-        3 => StmtIr::Discard,
-        4 => StmtIr::Do {
-            stmt: d.a,
-            test: d.b,
-        },
-        5 => StmtIr::Expression {
-            expr: d.a,
-            has_side_effects: d.flag,
-        },
-        6 => StmtIr::For {
-            init: opt(d.a),
-            test: opt(d.b),
-            next: opt(d.c),
-            body: d.d,
-        },
-        7 => StmtIr::If {
-            test: d.a,
-            if_true: d.b,
-            if_false: opt(d.c),
-        },
-        8 => StmtIr::Nop,
-        9 => StmtIr::Return { expr: opt(d.a) },
-        10 => {
-            let case_list = slice_from_raw(cases, case_count)
-                .iter()
-                .map(|c| SwitchCaseIr {
-                    is_default: c.is_default,
-                    value: c.value,
-                    stmt: c.stmt,
-                })
-                .collect();
-            StmtIr::Switch {
-                value: d.a,
-                cases: case_list,
-            }
-        }
-        _ => StmtIr::VarDeclaration {
-            var: d.a,
-            base_type: d.b,
-            array_size: d.array_size,
-            value: opt(d.c),
-        },
-    };
-    ir.add_stmt(StmtNode {
-        is_empty: d.is_empty,
-        pos: d.pos,
-        kind,
-    })
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn skia_rs_sksl_metal_add_element(
-    prog: *mut c_void,
-    desc: *const FfiMetalElementDesc,
-    is_shared: bool,
-) -> u32 {
-    if prog.is_null() || desc.is_null() {
-        return INVALID_ID;
-    }
-    let ir = &mut *prog.cast::<ProgramIr>();
-    let d = &*desc;
-    let elem = match d.kind {
-        0 => ProgramElementIr::Extension {
-            name: str_from_raw(d.name_ptr, d.name_len).to_owned(),
-        },
-        1 => ProgramElementIr::Function {
-            decl: d.a,
-            body: d.b,
-        },
-        2 => ProgramElementIr::FunctionPrototype { decl: d.a },
-        3 => ProgramElementIr::GlobalVar {
-            decl: d.a,
-            pos: d.pos,
-        },
-        4 => ProgramElementIr::InterfaceBlock {
-            var: d.a,
-            type_name: str_from_raw(d.name_ptr, d.name_len).to_owned(),
-            struct_type: d.b,
-            instance_name: str_from_raw(d.instance_ptr, d.instance_len).to_owned(),
-            array_size: d.array_size,
-        },
-        5 => ProgramElementIr::Modifiers,
-        _ => ProgramElementIr::StructDefinition { type_id: d.a },
-    };
-    ir.add_element(elem, is_shared)
-}
-
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_sksl_metal_generate(
     prog: *const c_void,
     caps: *const FfiMetalShaderCaps,
-    settings: *const MetalSettings,
+    settings: *const FfiMetalSettings,
     ctx: *mut c_void,
     on_output: FfiMetalStringCallback,
     on_error: FfiMetalErrorCallback,
@@ -643,16 +351,14 @@ pub unsafe extern "C" fn skia_rs_sksl_metal_generate(
     if prog.is_null() || caps.is_null() || settings.is_null() {
         return false;
     }
-    let ir = &*prog.cast::<ProgramIr>();
+    let ir = to_metal_ir(&*(prog as *const CodegenProgram));
     let c = &*caps;
+    let s = &*settings;
     let rust_caps = MetalShaderCaps {
         subgroup_support: c.subgroup_support,
         vector_clamp_min_max_support: c.vector_clamp_min_max_support,
         dual_source_blending_support: c.dual_source_blending_support,
-        fb_fetch_color_name: opt_string_from_raw(
-            c.fb_fetch_color_name_ptr,
-            c.fb_fetch_color_name_len,
-        ),
+        fb_fetch_color_name: cg_opt_string(c.fb_fetch_color_name_ptr, c.fb_fetch_color_name_len),
         must_do_op_between_floor_and_abs: c.must_do_op_between_floor_and_abs,
         must_guard_division_even_after_explicit_zero_check: c
             .must_guard_division_even_after_explicit_zero_check,
@@ -663,17 +369,23 @@ pub unsafe extern "C" fn skia_rs_sksl_metal_generate(
         rewrite_matrix_vector_multiply: c.rewrite_matrix_vector_multiply,
         perlin_noise_rounding_fix: c.perlin_noise_rounding_fix,
     };
+    let rust_settings = MetalSettings {
+        default_uniform_binding: s.default_uniform_binding,
+        default_uniform_set: s.default_uniform_set,
+        kind: s.kind,
+        sharpen_textures: s.sharpen_textures,
+        optimize: s.optimize,
+        frag_color_is_in_out: s.frag_color_is_in_out,
+        rt_flip_uniform: s.rt_flip_uniform,
+        use_last_frag_color: s.use_last_frag_color,
+        output_secondary_color: s.output_secondary_color,
+        pretty_print: s.pretty_print,
+    };
 
-    let output = generate_metal(ir, &rust_caps, *settings);
+    let output = generate_metal(&ir, &rust_caps, rust_settings);
     if let Some(err_cb) = on_error {
         for (pos, msg) in &output.errors {
-            err_cb(
-                ctx,
-                pos.start_offset,
-                pos.end_offset,
-                msg.as_ptr(),
-                msg.len(),
-            );
+            err_cb(ctx, pos.start_offset, pos.end_offset, msg.as_ptr(), msg.len());
         }
     }
     if let Some(out_cb) = on_output {

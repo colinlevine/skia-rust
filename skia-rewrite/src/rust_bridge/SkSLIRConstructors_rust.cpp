@@ -36,6 +36,8 @@
 #include "src/sksl/ir/SkSLLiteral.h"
 #include "src/sksl/ir/SkSLType.h"
 
+#include "src/rust_bridge/gen/skia_rs_sksl_ir_expr.h"
+
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
@@ -50,136 +52,7 @@
 
 namespace {
 
-struct SkiaRsSkSLExprString {
-    uint8_t* ptr;
-    size_t len;
-    size_t cap;
-};
-
-struct SkiaRsSkSLExprStrView {
-    const uint8_t* ptr;
-    size_t len;
-};
-
-struct SkiaRsMatrixSlotLookup {
-    int32_t source;
-    int32_t arg_slot;
-};
-
-// ============================================================================
-// Mandatory compile-time static_asserts verifying FFI ABI & enum discriminants
-// ============================================================================
-
-static_assert(sizeof(SkiaRsSkSLExprString) == 3 * sizeof(size_t));
-static_assert(offsetof(SkiaRsSkSLExprString, ptr) == 0);
-static_assert(offsetof(SkiaRsSkSLExprString, len) == sizeof(void*));
-static_assert(offsetof(SkiaRsSkSLExprString, cap) == 2 * sizeof(size_t));
-
-static_assert(sizeof(SkiaRsSkSLExprStrView) == 2 * sizeof(size_t));
-static_assert(offsetof(SkiaRsSkSLExprStrView, ptr) == 0);
-static_assert(offsetof(SkiaRsSkSLExprStrView, len) == sizeof(void*));
-
-static_assert(sizeof(SkiaRsMatrixSlotLookup) == 8);
-static_assert(offsetof(SkiaRsMatrixSlotLookup, source) == 0);
-static_assert(offsetof(SkiaRsMatrixSlotLookup, arg_slot) == 4);
-
-static_assert(static_cast<int32_t>(SkSL::Expression::ComparisonResult::kUnknown) == -1);
-static_assert(static_cast<int32_t>(SkSL::Expression::ComparisonResult::kNotEqual) == 0);
-static_assert(static_cast<int32_t>(SkSL::Expression::ComparisonResult::kEqual) == 1);
-
-static_assert(static_cast<int32_t>(SkSL::ExpressionKind::kConstructorArray) == 27);
-static_assert(static_cast<int32_t>(SkSL::ExpressionKind::kConstructorArrayCast) == 28);
-static_assert(static_cast<int32_t>(SkSL::ExpressionKind::kConstructorCompound) == 29);
-static_assert(static_cast<int32_t>(SkSL::ExpressionKind::kConstructorCompoundCast) == 30);
-static_assert(static_cast<int32_t>(SkSL::ExpressionKind::kConstructorDiagonalMatrix) == 31);
-static_assert(static_cast<int32_t>(SkSL::ExpressionKind::kConstructorMatrixResize) == 32);
-static_assert(static_cast<int32_t>(SkSL::ExpressionKind::kConstructorScalarCast) == 33);
-static_assert(static_cast<int32_t>(SkSL::ExpressionKind::kConstructorSplat) == 34);
-static_assert(static_cast<int32_t>(SkSL::ExpressionKind::kConstructorStruct) == 35);
-
-extern "C" {
-void skia_rs_sksl_expr_free_string(SkiaRsSkSLExprString s);
-
-int32_t skia_rs_sksl_expr_dispatch_ctor_convert(size_t args_len,
-                                                bool arg0_matches_type,
-                                                bool type_component_opaque,
-                                                bool type_is_scalar,
-                                                bool type_is_vector,
-                                                bool type_is_matrix,
-                                                bool type_is_array,
-                                                int32_t type_columns,
-                                                bool type_is_struct,
-                                                size_t type_field_count);
-SkiaRsSkSLExprString skia_rs_sksl_expr_format_cannot_construct(SkiaRsSkSLExprStrView type_display);
-
-int32_t skia_rs_sksl_expr_plan_compound_single_arg(bool type_is_vector,
-                                                   bool type_is_matrix,
-                                                   int32_t type_columns,
-                                                   size_t type_slot_count,
-                                                   bool arg_is_scalar,
-                                                   bool arg_is_vector,
-                                                   bool arg_is_matrix,
-                                                   int32_t arg_columns,
-                                                   size_t arg_slot_count,
-                                                   bool arg_comp_matches_type_comp);
-SkiaRsSkSLExprString skia_rs_sksl_expr_format_vector_slice_error(
-        SkiaRsSkSLExprStrView arg_display,
-        SkiaRsSkSLExprStrView type_display,
-        size_t type_slot_count);
-SkiaRsSkSLExprString skia_rs_sksl_expr_format_invalid_ctor_param(
-        SkiaRsSkSLExprStrView arg_display,
-        SkiaRsSkSLExprStrView type_display);
-SkiaRsSkSLExprString skia_rs_sksl_expr_format_compound_scalar_count_error(
-        SkiaRsSkSLExprStrView type_display,
-        int32_t expected,
-        int32_t actual);
-
-bool skia_rs_sksl_expr_resolve_ctor_slot(const int32_t* arg_slots,
-                                         size_t args_len,
-                                         int32_t n,
-                                         size_t* out_arg_idx,
-                                         int32_t* out_local_slot);
-int32_t skia_rs_sksl_expr_compare_constant_slots(const bool* lhs_has,
-                                                 const double* lhs_val,
-                                                 const bool* rhs_has,
-                                                 const double* rhs_val,
-                                                 size_t len);
-SkiaRsSkSLExprString skia_rs_sksl_expr_format_ctor_description(
-        SkiaRsSkSLExprStrView type_desc,
-        const SkiaRsSkSLExprStrView* arg_descs,
-        size_t args_len);
-
-int32_t skia_rs_sksl_expr_validate_ctor_array_convert(bool strict_es2,
-                                                      bool type_contains_atomic,
-                                                      int32_t type_columns,
-                                                      SkiaRsSkSLExprStrView type_display,
-                                                      size_t args_len,
-                                                      bool arg0_is_array,
-                                                      bool arg0_can_coerce_narrowing,
-                                                      SkiaRsSkSLExprString* out_error);
-bool skia_rs_sksl_expr_compound_is_safe_to_eliminate(bool type_is_scalar,
-                                                     bool type_is_vector,
-                                                     bool arg_matches_type);
-SkiaRsMatrixSlotLookup skia_rs_sksl_expr_lookup_diagonal_matrix_slot(
-        int32_t n, int32_t rows, int32_t cols);
-SkiaRsMatrixSlotLookup skia_rs_sksl_expr_lookup_matrix_resize_slot(
-        int32_t n, int32_t dest_rows, int32_t dest_cols, int32_t arg_rows, int32_t arg_cols);
-bool skia_rs_sksl_expr_matrix_resize_is_noop(
-        int32_t dest_rows, int32_t dest_cols, int32_t arg_rows, int32_t arg_cols);
-bool skia_rs_sksl_expr_validate_scalar_cast_convert(SkiaRsSkSLExprStrView type_display,
-                                                    size_t args_len,
-                                                    bool arg0_is_scalar,
-                                                    bool arg0_is_vector,
-                                                    bool arg0_is_matrix,
-                                                    bool arg0_comp_matches_type,
-                                                    SkiaRsSkSLExprStrView arg0_display,
-                                                    SkiaRsSkSLExprString* out_error);
-bool skia_rs_sksl_expr_validate_ctor_struct_convert(SkiaRsSkSLExprStrView type_display,
-                                                    size_t field_count,
-                                                    size_t args_len,
-                                                    bool type_contains_atomic,
-                                                    SkiaRsSkSLExprString* out_error);
-}
+using SkiaRsMatrixSlotLookup = MatrixSlotLookup;
 
 static inline SkiaRsSkSLExprStrView to_view(std::string_view sv) {
     return {reinterpret_cast<const uint8_t*>(sv.data()), sv.size()};

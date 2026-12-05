@@ -340,7 +340,7 @@ template("gcc_like_toolchain") {
         _emcc_flags = "-sSIDE_MODULE=1"
       }
 
-      command = "$link -shared {{ldflags}} $_start_group @$rspfile {{frameworks}} {{solibs}} $_end_group {{libs}} $rpath $_emcc_flags -o {{output}}"
+      command = "$link -shared {{ldflags}} $_start_group @$rspfile {{frameworks}} {{solibs}} {{libs}} $_end_group $rpath $_emcc_flags -o {{output}}"
       outputs = [ "{{root_out_dir}}/$soname" ]
       output_prefix = "lib"
       if (current_os == "mac" || current_os == "ios" || current_os == "tvos") {
@@ -373,7 +373,7 @@ template("gcc_like_toolchain") {
         _start_group = ""
         _end_group = ""
       }
-      command = "$link {{ldflags}} $_start_group @$rspfile {{frameworks}} {{solibs}} $_end_group {{libs}} -o $exe_name"
+      command = "$link {{ldflags}} $_start_group @$rspfile {{frameworks}} {{solibs}} {{libs}} $_end_group -o $exe_name"
 
       outputs = [ "$exe_name" ]
       description = "link {{output}}"

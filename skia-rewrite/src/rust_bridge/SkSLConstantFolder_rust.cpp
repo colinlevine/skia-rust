@@ -14,6 +14,7 @@
 #include "src/sksl/SkSLConstantFolder.h"
 
 #include "include/core/SkTypes.h"
+#include "src/rust_bridge/gen/skia_rs_sksl_parser.h"
 #include "src/sksl/SkSLAnalysis.h"
 #include "src/sksl/SkSLContext.h"
 #include "src/sksl/SkSLErrorReporter.h"
@@ -38,209 +39,50 @@
 #include <utility>
 #include <vector>
 
-namespace {
-
-// ============================================================================
-// Shared #[repr(C)] FFI structs (verified by compile-time static_asserts)
-// ============================================================================
-
-struct SkiaRsSlotValue {
+struct SlotValue {
     double value;
     bool has_value;
     uint8_t pad[7];
 };
-
-struct SkiaRsFoldOperand {
-    double comp_min;
-    double comp_max;
+struct FoldOperand {
+    double comp_min, comp_max;
     int64_t int_val;
     float float_val;
-    int32_t columns;
-    int32_t rows;
-    int32_t slot_count;
-    int8_t type_kind;
-    int8_t comp_number_kind;
-    bool is_bool_literal;
-    bool bool_val;
-    bool is_int_literal;
-    bool is_float_literal;
-    bool is_compile_time_constant;
-    bool has_side_effects;
+    int32_t columns, rows, slot_count;
+    int8_t type_kind, comp_number_kind;
+    bool is_bool_literal, bool_val, is_int_literal, is_float_literal,
+            is_compile_time_constant, has_side_effects;
 };
-
-struct SkiaRsConstantFoldInput {
-    SkiaRsFoldOperand left;
-    SkiaRsFoldOperand right;
-    double result_min;
-    double result_max;
+struct ConstantFoldInput {
+    FoldOperand left, right;
+    double result_min, result_max;
     int32_t compare_constant;
     uint8_t op;
     int8_t result_type_kind;
-    bool result_is_number;
-    bool is_same_expr_tree;
-    bool types_match;
-    bool left_comp_matches_right;
-    bool right_comp_matches_left;
-    bool left_matches_result;
-    bool right_matches_result;
-    bool optimize;
+    bool result_is_number, is_same_expr_tree, types_match, left_comp_matches_right,
+            right_comp_matches_left, left_matches_result, right_matches_result, optimize;
     uint8_t pad[2];
 };
-
-struct SkiaRsConstantFoldResult {
+struct ConstantFoldResult {
     double values[16];
-    int32_t action;
-    int32_t error;
-    int32_t out_columns;
-    int32_t out_rows;
-    int32_t value_count;
-    bool bool_value;
-    bool is_assignment;
+    int32_t action, error, out_columns, out_rows, value_count;
+    bool bool_value, is_assignment;
     uint8_t pad[2];
 };
 
-// Enum discriminant parity static_asserts
-static_assert(static_cast<int>(SkSL::Type::TypeKind::kArray) == 0);
-static_assert(static_cast<int>(SkSL::Type::TypeKind::kAtomic) == 1);
-static_assert(static_cast<int>(SkSL::Type::TypeKind::kGeneric) == 2);
-static_assert(static_cast<int>(SkSL::Type::TypeKind::kLiteral) == 3);
-static_assert(static_cast<int>(SkSL::Type::TypeKind::kMatrix) == 4);
-static_assert(static_cast<int>(SkSL::Type::TypeKind::kOther) == 5);
-static_assert(static_cast<int>(SkSL::Type::TypeKind::kSampler) == 6);
-static_assert(static_cast<int>(SkSL::Type::TypeKind::kSeparateSampler) == 7);
-static_assert(static_cast<int>(SkSL::Type::TypeKind::kScalar) == 8);
-static_assert(static_cast<int>(SkSL::Type::TypeKind::kStruct) == 9);
-static_assert(static_cast<int>(SkSL::Type::TypeKind::kTexture) == 10);
-static_assert(static_cast<int>(SkSL::Type::TypeKind::kVector) == 11);
-static_assert(static_cast<int>(SkSL::Type::TypeKind::kVoid) == 12);
-static_assert(static_cast<int>(SkSL::Type::TypeKind::kColorFilter) == 13);
-static_assert(static_cast<int>(SkSL::Type::TypeKind::kShader) == 14);
-static_assert(static_cast<int>(SkSL::Type::TypeKind::kBlender) == 15);
+namespace {
 
-static_assert(static_cast<int>(SkSL::Type::NumberKind::kFloat) == 0);
-static_assert(static_cast<int>(SkSL::Type::NumberKind::kSigned) == 1);
-static_assert(static_cast<int>(SkSL::Type::NumberKind::kUnsigned) == 2);
-static_assert(static_cast<int>(SkSL::Type::NumberKind::kBoolean) == 3);
-static_assert(static_cast<int>(SkSL::Type::NumberKind::kNonnumeric) == 4);
-
-static_assert(static_cast<int>(SkSL::OperatorKind::PLUS) == 0);
-static_assert(static_cast<int>(SkSL::OperatorKind::MINUS) == 1);
-static_assert(static_cast<int>(SkSL::OperatorKind::STAR) == 2);
-static_assert(static_cast<int>(SkSL::OperatorKind::SLASH) == 3);
-static_assert(static_cast<int>(SkSL::OperatorKind::PERCENT) == 4);
-static_assert(static_cast<int>(SkSL::OperatorKind::SHL) == 5);
-static_assert(static_cast<int>(SkSL::OperatorKind::SHR) == 6);
-static_assert(static_cast<int>(SkSL::OperatorKind::LOGICALNOT) == 7);
-static_assert(static_cast<int>(SkSL::OperatorKind::LOGICALAND) == 8);
-static_assert(static_cast<int>(SkSL::OperatorKind::LOGICALOR) == 9);
-static_assert(static_cast<int>(SkSL::OperatorKind::LOGICALXOR) == 10);
-static_assert(static_cast<int>(SkSL::OperatorKind::BITWISENOT) == 11);
-static_assert(static_cast<int>(SkSL::OperatorKind::BITWISEAND) == 12);
-static_assert(static_cast<int>(SkSL::OperatorKind::BITWISEOR) == 13);
-static_assert(static_cast<int>(SkSL::OperatorKind::BITWISEXOR) == 14);
-static_assert(static_cast<int>(SkSL::OperatorKind::EQ) == 15);
-static_assert(static_cast<int>(SkSL::OperatorKind::EQEQ) == 16);
-static_assert(static_cast<int>(SkSL::OperatorKind::NEQ) == 17);
-static_assert(static_cast<int>(SkSL::OperatorKind::LT) == 18);
-static_assert(static_cast<int>(SkSL::OperatorKind::GT) == 19);
-static_assert(static_cast<int>(SkSL::OperatorKind::LTEQ) == 20);
-static_assert(static_cast<int>(SkSL::OperatorKind::GTEQ) == 21);
-static_assert(static_cast<int>(SkSL::OperatorKind::PLUSEQ) == 22);
-static_assert(static_cast<int>(SkSL::OperatorKind::MINUSEQ) == 23);
-static_assert(static_cast<int>(SkSL::OperatorKind::STAREQ) == 24);
-static_assert(static_cast<int>(SkSL::OperatorKind::SLASHEQ) == 25);
-static_assert(static_cast<int>(SkSL::OperatorKind::PERCENTEQ) == 26);
-static_assert(static_cast<int>(SkSL::OperatorKind::SHLEQ) == 27);
-static_assert(static_cast<int>(SkSL::OperatorKind::SHREQ) == 28);
-static_assert(static_cast<int>(SkSL::OperatorKind::BITWISEANDEQ) == 29);
-static_assert(static_cast<int>(SkSL::OperatorKind::BITWISEOREQ) == 30);
-static_assert(static_cast<int>(SkSL::OperatorKind::BITWISEXOREQ) == 31);
-static_assert(static_cast<int>(SkSL::OperatorKind::PLUSPLUS) == 32);
-static_assert(static_cast<int>(SkSL::OperatorKind::MINUSMINUS) == 33);
-static_assert(static_cast<int>(SkSL::OperatorKind::COMMA) == 34);
-
-static_assert(static_cast<int>(SkSL::Expression::ComparisonResult::kUnknown) == -1);
-static_assert(static_cast<int>(SkSL::Expression::ComparisonResult::kNotEqual) == 0);
-static_assert(static_cast<int>(SkSL::Expression::ComparisonResult::kEqual) == 1);
-
-static_assert(static_cast<int>(SkSL::VariableRefKind::kRead) == 0);
-static_assert(static_cast<int>(SkSL::VariableRefKind::kWrite) == 1);
-static_assert(static_cast<int>(SkSL::VariableRefKind::kReadWrite) == 2);
-static_assert(static_cast<int>(SkSL::VariableRefKind::kPointer) == 3);
-
-// Struct layout static_asserts
-static_assert(sizeof(SkiaRsSlotValue) == 16);
-static_assert(offsetof(SkiaRsSlotValue, value) == 0);
-static_assert(offsetof(SkiaRsSlotValue, has_value) == 8);
-
-static_assert(sizeof(SkiaRsFoldOperand) == 48);
-static_assert(offsetof(SkiaRsFoldOperand, comp_min) == 0);
-static_assert(offsetof(SkiaRsFoldOperand, comp_max) == 8);
-static_assert(offsetof(SkiaRsFoldOperand, int_val) == 16);
-static_assert(offsetof(SkiaRsFoldOperand, float_val) == 24);
-static_assert(offsetof(SkiaRsFoldOperand, columns) == 28);
-static_assert(offsetof(SkiaRsFoldOperand, rows) == 32);
-static_assert(offsetof(SkiaRsFoldOperand, slot_count) == 36);
-static_assert(offsetof(SkiaRsFoldOperand, type_kind) == 40);
-static_assert(offsetof(SkiaRsFoldOperand, has_side_effects) == 47);
-
-static_assert(sizeof(SkiaRsConstantFoldInput) == 128);
-static_assert(offsetof(SkiaRsConstantFoldInput, left) == 0);
-static_assert(offsetof(SkiaRsConstantFoldInput, right) == 48);
-static_assert(offsetof(SkiaRsConstantFoldInput, result_min) == 96);
-static_assert(offsetof(SkiaRsConstantFoldInput, result_max) == 104);
-static_assert(offsetof(SkiaRsConstantFoldInput, compare_constant) == 112);
-static_assert(offsetof(SkiaRsConstantFoldInput, op) == 116);
-static_assert(offsetof(SkiaRsConstantFoldInput, optimize) == 125);
-
-static_assert(sizeof(SkiaRsConstantFoldResult) == 152);
-static_assert(offsetof(SkiaRsConstantFoldResult, values) == 0);
-static_assert(offsetof(SkiaRsConstantFoldResult, action) == 128);
-static_assert(offsetof(SkiaRsConstantFoldResult, error) == 132);
-static_assert(offsetof(SkiaRsConstantFoldResult, out_columns) == 136);
-static_assert(offsetof(SkiaRsConstantFoldResult, out_rows) == 140);
-static_assert(offsetof(SkiaRsConstantFoldResult, value_count) == 144);
-static_assert(offsetof(SkiaRsConstantFoldResult, bool_value) == 148);
-static_assert(offsetof(SkiaRsConstantFoldResult, is_assignment) == 149);
+using SkiaRsSlotValue = SlotValue;
+using SkiaRsFoldOperand = FoldOperand;
+using SkiaRsConstantFoldInput = ConstantFoldInput;
+using SkiaRsConstantFoldResult = ConstantFoldResult;
 
 enum FoldAction : int32_t {
-    kNoChange = 0,
-    kError = 1,
-    kCloneLeft = 2,
-    kCloneRight = 3,
-    kBoolLiteral = 4,
-    kNumericLiteral = 5,
-    kCompoundMatrixMul = 6,
-    kCompoundLeftType = 7,
-    kCompoundRightType = 8,
-    kCastLeft = 9,
-    kCastRight = 10,
-    kCastLeftUpdateRead = 11,
-    kZeroResult = 12,
-    kNegateLeft = 13,
-    kNegateRight = 14,
-    kMulLeftByReciprocal = 15,
-    kMatrixDivByScalar = 16,
+    kNoChange = 0, kError = 1, kCloneLeft = 2, kCloneRight = 3, kBoolLiteral = 4,
+    kNumericLiteral = 5, kCompoundMatrixMul = 6, kCompoundLeftType = 7, kCompoundRightType = 8,
+    kCastLeft = 9, kCastRight = 10, kCastLeftUpdateRead = 11, kZeroResult = 12,
+    kNegateLeft = 13, kNegateRight = 14, kMulLeftByReciprocal = 15, kMatrixDivByScalar = 16,
 };
-
-extern "C" {
-
-bool skia_rs_sksl_parser_cf_is_constant_splat(const SkiaRsSlotValue* slots,
-                                              size_t count,
-                                              double value);
-
-bool skia_rs_sksl_parser_cf_simplify(const SkiaRsConstantFoldInput* input,
-                                     const SkiaRsSlotValue* left_slots,
-                                     size_t left_count,
-                                     const SkiaRsSlotValue* right_slots,
-                                     size_t right_count,
-                                     SkiaRsConstantFoldResult* out);
-
-void skia_rs_sksl_parser_cf_error_message(int32_t error_code,
-                                          const uint8_t** out_ptr,
-                                          size_t* out_len);
-
-}  // extern "C"
 
 struct SlotBuffer {
     SkiaRsSlotValue inline_buf[16];

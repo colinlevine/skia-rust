@@ -99,6 +99,31 @@ pub fn build_resource_subdicts(
     result
 }
 
+/// Serializes a complete PDF resource dictionary directly to bytes, matching
+/// `SkPDFMakeResourceDict` byte-for-byte.
+pub fn make_resource_dict_bytes(
+    graphic_states: &[i32],
+    shaders: &[i32],
+    xobjects: &[i32],
+    fonts: &[i32],
+) -> Vec<u8> {
+    use crate::pdf_obj::{PdfArray, PdfDict, PdfVal};
+    let mut dict = PdfDict::new();
+    let mut proc_sets = PdfArray::with_capacity(PROC_SETS.len());
+    for proc_name in PROC_SETS {
+        proc_sets.push_name_escaped(proc_name.as_bytes());
+    }
+    dict.insert_array("ProcSet", proc_sets);
+    for sub in build_resource_subdicts(graphic_states, shaders, xobjects, fonts) {
+        let mut sub_dict = PdfDict::with_capacity(sub.entries.len());
+        for (name, ref_num) in sub.entries {
+            sub_dict.insert_escaped_key(name.as_bytes(), PdfVal::Ref(ref_num));
+        }
+        dict.insert_dict(sub.dict_key, sub_dict);
+    }
+    dict.to_bytes()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

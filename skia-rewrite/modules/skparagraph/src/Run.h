@@ -184,6 +184,7 @@ private:
     friend class InternalLineMetrics;
     friend class ParagraphCache;
     friend class OneLineShaper;
+    friend class TextWrapper;
 
     ParagraphImpl* fOwner;
     TextRange fTextRange;
@@ -320,6 +321,31 @@ public:
             size_t end,
             SkSpan<const char> text,
             SkScalar width);
+
+    Cluster(RunIndex runIndex,
+            TextRange textRange,
+            size_t start,
+            size_t end,
+            SkScalar width,
+            SkScalar halfLetterSpacing,
+            bool isWhiteSpaceBreak,
+            bool isIntraWordBreak,
+            bool isHardBreak,
+            bool isIdeographic,
+            bool isSoftHyphen,
+            bool isZeroWidthDefaultIgnorable)
+            : fRunIndex(runIndex)
+            , fTextRange(textRange)
+            , fStart(start)
+            , fEnd(end)
+            , fWidth(width)
+            , fHalfLetterSpacing(halfLetterSpacing)
+            , fIsWhiteSpaceBreak(isWhiteSpaceBreak)
+            , fIsIntraWordBreak(isIntraWordBreak)
+            , fIsHardBreak(isHardBreak)
+            , fIsIdeographic(isIdeographic)
+            , fIsSoftHyphen(isSoftHyphen)
+            , fIsZeroWidthDefaultIgnorable(isZeroWidthDefaultIgnorable) {}
 
     Cluster(const Cluster&) = default;
     ~Cluster() = default;

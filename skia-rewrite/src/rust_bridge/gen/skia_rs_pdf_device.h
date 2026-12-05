@@ -12,10 +12,6 @@
 extern "C" {
 #endif
 
-#ifndef SKIA_RS_FWD_ClipRectElement_DEFINED
-#define SKIA_RS_FWD_ClipRectElement_DEFINED
-typedef struct ClipRectElement ClipRectElement;
-#endif
 #ifndef SKIA_RS_FWD_CompositePlan_DEFINED
 #define SKIA_RS_FWD_CompositePlan_DEFINED
 typedef struct CompositePlan CompositePlan;
@@ -44,21 +40,25 @@ typedef struct Rect Rect;
 #define SKIA_RS_FWD_SkiaRsPdfDevBytes_DEFINED
 typedef struct SkiaRsPdfDevBytes SkiaRsPdfDevBytes;
 #endif
+#ifndef SKIA_RS_FWD_SkiaRsPdfDevClipRectElement_DEFINED
+#define SKIA_RS_FWD_SkiaRsPdfDevClipRectElement_DEFINED
+typedef struct SkiaRsPdfDevClipRectElement SkiaRsPdfDevClipRectElement;
+#endif
 #ifndef SKIA_RS_FWD_SkiaRsPdfDevGlyphPositioner_DEFINED
 #define SKIA_RS_FWD_SkiaRsPdfDevGlyphPositioner_DEFINED
 typedef struct SkiaRsPdfDevGlyphPositioner SkiaRsPdfDevGlyphPositioner;
 #endif
-#ifndef SKIA_RS_FWD_SkiaRsPdfDevGraphicStateSpec_DEFINED
-#define SKIA_RS_FWD_SkiaRsPdfDevGraphicStateSpec_DEFINED
-typedef struct SkiaRsPdfDevGraphicStateSpec SkiaRsPdfDevGraphicStateSpec;
+#ifndef SKIA_RS_FWD_SkiaRsPdfDevStack_DEFINED
+#define SKIA_RS_FWD_SkiaRsPdfDevStack_DEFINED
+typedef struct SkiaRsPdfDevStack SkiaRsPdfDevStack;
 #endif
-#ifndef SKIA_RS_FWD_SkiaRsPdfDevStackState_DEFINED
-#define SKIA_RS_FWD_SkiaRsPdfDevStackState_DEFINED
-typedef struct SkiaRsPdfDevStackState SkiaRsPdfDevStackState;
+#ifndef SKIA_RS_FWD_SkiaRsPdfDocState_DEFINED
+#define SKIA_RS_FWD_SkiaRsPdfDocState_DEFINED
+typedef struct SkiaRsPdfDocState SkiaRsPdfDocState;
 #endif
-#ifndef SKIA_RS_FWD_StackEntry_DEFINED
-#define SKIA_RS_FWD_StackEntry_DEFINED
-typedef struct StackEntry StackEntry;
+#ifndef SKIA_RS_FWD_SkiaRsPdfStructTree_DEFINED
+#define SKIA_RS_FWD_SkiaRsPdfStructTree_DEFINED
+typedef struct SkiaRsPdfStructTree SkiaRsPdfStructTree;
 #endif
 
 #ifndef SKIA_RS_TYPE_CompositeStep_DEFINED
@@ -140,34 +140,37 @@ struct SkiaRsPdfDevBytes {
 };
 #endif
 
-#ifndef SKIA_RS_TYPE_SkiaRsPdfDevChunkCb_DEFINED
-#define SKIA_RS_TYPE_SkiaRsPdfDevChunkCb_DEFINED
-typedef void (*SkiaRsPdfDevChunkCb)(void* ctx, const uint8_t* data, size_t len);
-#endif
-
-#ifndef SKIA_RS_TYPE_SkiaRsPdfDevEmitInternalCb_DEFINED
-#define SKIA_RS_TYPE_SkiaRsPdfDevEmitInternalCb_DEFINED
-typedef void (*SkiaRsPdfDevEmitInternalCb)(void* ctx, int32_t ref_num, int32_t parent_ref, int32_t descendant_count, const int32_t* kids_refs, size_t kids_count);
-#endif
-
-#ifndef SKIA_RS_TYPE_SkiaRsPdfDevEmitLeafCb_DEFINED
-#define SKIA_RS_TYPE_SkiaRsPdfDevEmitLeafCb_DEFINED
-typedef void (*SkiaRsPdfDevEmitLeafCb)(void* ctx, size_t leaf_index, int32_t ref_num, int32_t parent_ref);
-#endif
-
-#ifndef SKIA_RS_TYPE_SkiaRsPdfDevGraphicStateSpec_DEFINED
-#define SKIA_RS_TYPE_SkiaRsPdfDevGraphicStateSpec_DEFINED
-struct SkiaRsPdfDevGraphicStateSpec {
-    bool is_fill;
-    float alpha;
-    int32_t line_cap;
-    int32_t line_join;
-    float line_width;
-    float miter_limit;
-    bool stroke_adjust;
-    uint8_t blend_mode;
-    const char* blend_mode_name_ptr;
+#ifndef SKIA_RS_TYPE_SkiaRsPdfDevClipRectElement_DEFINED
+#define SKIA_RS_TYPE_SkiaRsPdfDevClipRectElement_DEFINED
+struct SkiaRsPdfDevClipRectElement {
+    int32_t elem_type;
+    float left;
+    float top;
+    float right;
+    float bottom;
+    bool is_replace_op;
+    bool is_intersect_op;
 };
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsPdfDevEmitPrebuiltStreamCb_DEFINED
+#define SKIA_RS_TYPE_SkiaRsPdfDevEmitPrebuiltStreamCb_DEFINED
+typedef void (*SkiaRsPdfDevEmitPrebuiltStreamCb)(void* ctx, int32_t ref_num, const uint8_t* dict_ptr, size_t dict_len, const uint8_t* data_ptr, size_t data_len);
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsPdfDevEmitRawCb_DEFINED
+#define SKIA_RS_TYPE_SkiaRsPdfDevEmitRawCb_DEFINED
+typedef void (*SkiaRsPdfDevEmitRawCb)(void* ctx, int32_t ref_num, const uint8_t* data, size_t len);
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsPdfDevEmitRawNewCb_DEFINED
+#define SKIA_RS_TYPE_SkiaRsPdfDevEmitRawNewCb_DEFINED
+typedef int32_t (*SkiaRsPdfDevEmitRawNewCb)(void* ctx, const uint8_t* data, size_t len);
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsPdfDevEmitStreamCb_DEFINED
+#define SKIA_RS_TYPE_SkiaRsPdfDevEmitStreamCb_DEFINED
+typedef int32_t (*SkiaRsPdfDevEmitStreamCb)(void* ctx, const uint8_t* dict_ptr, size_t dict_len, const uint8_t* data_ptr, size_t data_len, bool compress);
 #endif
 
 #ifndef SKIA_RS_TYPE_SkiaRsPdfDevReserveRefCb_DEFINED
@@ -175,93 +178,76 @@ struct SkiaRsPdfDevGraphicStateSpec {
 typedef int32_t (*SkiaRsPdfDevReserveRefCb)(void* ctx);
 #endif
 
-#ifndef SKIA_RS_TYPE_StackEntry_DEFINED
-#define SKIA_RS_TYPE_StackEntry_DEFINED
-struct StackEntry {
-    float matrix[9];
-    uint32_t clip_stack_gen_id;
-    float color[4];
-    float text_scale_x;
-    int32_t shader_index;
-    int32_t graphic_state_index;
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_SkiaRsPdfDevStackState_DEFINED
-#define SKIA_RS_TYPE_SkiaRsPdfDevStackState_DEFINED
-struct SkiaRsPdfDevStackState {
-    StackEntry entries[3];
-    int32_t stack_depth;
-};
+#ifndef SKIA_RS_TYPE_SkiaRsPdfDevStructParentKeyCb_DEFINED
+#define SKIA_RS_TYPE_SkiaRsPdfDevStructParentKeyCb_DEFINED
+typedef int32_t (*SkiaRsPdfDevStructParentKeyCb)(void* ctx, int32_t elem_id, int32_t content_item_ref);
 #endif
 
 void skia_rs_pdf_dev_bytes_free(SkiaRsPdfDevBytes bytes);
-SkiaRsPdfDevGraphicStateSpec skia_rs_pdf_dev_graphic_state_spec(int32_t style, float alpha, float stroke_width, float stroke_miter, uint8_t stroke_cap, uint8_t stroke_join, int32_t blend_mode);
-const char* skia_rs_pdf_dev_smask_mode_name(int32_t mode);
-const uint8_t* skia_rs_pdf_dev_ps_invert_function(size_t* out_len);
-SkiaRsPdfDevBytes skia_rs_pdf_dev_stack_push(SkiaRsPdfDevStackState* state);
-SkiaRsPdfDevBytes skia_rs_pdf_dev_stack_pop(SkiaRsPdfDevStackState* state);
-SkiaRsPdfDevBytes skia_rs_pdf_dev_stack_drain(SkiaRsPdfDevStackState* state);
-SkiaRsPdfDevBytes skia_rs_pdf_dev_stack_update_clip_begin(SkiaRsPdfDevStackState* state, uint32_t clip_stack_gen_id, bool* out_needs_emit);
-SkiaRsPdfDevBytes skia_rs_pdf_dev_stack_update_matrix(SkiaRsPdfDevStackState* state, const float* matrix9);
-SkiaRsPdfDevBytes skia_rs_pdf_dev_stack_update_drawing_state(SkiaRsPdfDevStackState* state, const StackEntry* entry);
-bool skia_rs_pdf_dev_is_simple_rect_clip(const ClipRectElement* elems, size_t count, Rect bounds, Rect* out_rect);
+SkiaRsPdfDocState* skia_rs_pdf_doc_state_new(void);
+void skia_rs_pdf_doc_state_free(SkiaRsPdfDocState* doc);
+void skia_rs_pdf_doc_mark_start_of_document(SkiaRsPdfDocState* doc, size_t bytes);
+void skia_rs_pdf_doc_mark_start_of_object(SkiaRsPdfDocState* doc, int32_t r, size_t bytes);
+void skia_rs_pdf_doc_next_font_subset_tag(SkiaRsPdfDocState* doc, uint8_t* out_tag7);
+void skia_rs_pdf_doc_push_page_ref(SkiaRsPdfDocState* doc, int32_t page_ref);
+int32_t skia_rs_pdf_doc_get_page_ref(const SkiaRsPdfDocState* doc, size_t i);
+size_t skia_rs_pdf_doc_current_page_index(const SkiaRsPdfDocState* doc);
+size_t skia_rs_pdf_doc_page_count(const SkiaRsPdfDocState* doc);
+bool skia_rs_pdf_doc_has_pages(const SkiaRsPdfDocState* doc);
+void skia_rs_pdf_doc_add_named_dest(SkiaRsPdfDocState* doc, const uint8_t* name, size_t len, float x, float y, int32_t page_ref);
+void skia_rs_pdf_doc_add_page_link(SkiaRsPdfDocState* doc, int32_t kind, const uint8_t* data, size_t len, float l, float t, float r, float b, int32_t elem_id);
+int32_t skia_rs_pdf_doc_get_graphic_state(SkiaRsPdfDocState* doc, int32_t style, float alpha, float stroke_w, float stroke_miter, uint8_t cap, uint8_t join, int32_t blend, SkiaRsPdfDevEmitRawNewCb emit_new, void* ctx);
+int32_t skia_rs_pdf_doc_get_smask_gs(SkiaRsPdfDocState* doc, int32_t smask_ref, bool invert, int32_t mode, SkiaRsPdfDevEmitRawNewCb emit_new, SkiaRsPdfDevEmitStreamCb emit_stream, void* ctx);
+int32_t skia_rs_pdf_doc_get_no_smask_gs(SkiaRsPdfDocState* doc, SkiaRsPdfDevEmitRawNewCb emit_new, void* ctx);
+int32_t skia_rs_pdf_doc_make_gradient_shader(SkiaRsPdfDocState* doc, int32_t grad_type, const float* colors_rgba4, const float* offsets, size_t color_count, const float* pts4, const float* radii2, int32_t tile_mode, bool premul, const float* canvas_mat9, const float* shader_mat9, const int32_t* bbox4, bool is_opaque, bool rasterize_alpha, SkiaRsPdfDevEmitRawNewCb emit_new, SkiaRsPdfDevEmitStreamCb emit_stream, void* ctx);
+void skia_rs_pdf_doc_end_page(SkiaRsPdfDocState* doc, float media_w, float media_h, const uint8_t* res_ptr, size_t res_len, const uint8_t* content_ptr, size_t content_len, int32_t struct_parents_key, SkiaRsPdfDevStructParentKeyCb spk_cb, SkiaRsPdfDevReserveRefCb reserve_cb, SkiaRsPdfDevEmitRawCb emit_raw_cb, SkiaRsPdfDevEmitStreamCb emit_stream_cb, void* ctx);
+int32_t skia_rs_pdf_doc_close_emit_catalog(SkiaRsPdfDocState* doc, SkiaRsPdfStructTree* struct_tree, bool is_pdfa, int32_t xmp_ref, bool has_title, const uint8_t* lang_ptr, size_t lang_len, SkiaRsPdfDevReserveRefCb reserve_cb, SkiaRsPdfDevEmitRawCb emit_raw_cb, SkiaRsPdfDevEmitStreamCb emit_stream_cb, void* ctx);
+SkiaRsPdfDevBytes skia_rs_pdf_doc_format_footer(const SkiaRsPdfDocState* doc, size_t cur_bytes, int32_t info_ref, int32_t catalog_ref, bool has_uuid, const uint8_t* uuid16);
+SkiaRsPdfDevStack* skia_rs_pdf_dev_stack_new(void);
+void skia_rs_pdf_dev_stack_free(SkiaRsPdfDevStack* s);
+void skia_rs_pdf_dev_stack_reset(SkiaRsPdfDevStack* s);
+SkiaRsPdfDevBytes skia_rs_pdf_dev_stack_drain(SkiaRsPdfDevStack* s);
+SkiaRsPdfDevBytes skia_rs_pdf_dev_stack_update_clip_begin(SkiaRsPdfDevStack* s, uint32_t gen_id, bool* out_needs_emit);
+SkiaRsPdfDevBytes skia_rs_pdf_dev_stack_update_matrix_and_state(SkiaRsPdfDevStack* s, const float* mat9, uint32_t gen_id, float r, float g, float b, float a, float text_scale_x, int32_t shader_idx, int32_t gs_idx);
+bool skia_rs_pdf_dev_is_simple_rect_clip(const SkiaRsPdfDevClipRectElement* elems, size_t count, Rect bounds, Rect* out_rect);
 SkiaRsPdfDevBytes skia_rs_pdf_dev_append_rect_clip(Rect rect);
-SkiaRsPdfDevBytes skia_rs_pdf_dev_append_clip_op_for_fill_type(uint32_t fill_type);
-bool skia_rs_pdf_dev_form_xobject_include_matrix(const float* inv_transform9);
-int32_t skia_rs_pdf_dev_bitmap_stream_format(int32_t compression_level);
-const char* skia_rs_pdf_dev_bitmap_filter_name(int32_t format);
-bool skia_rs_pdf_dev_bitmap_icc_mismatch(int32_t icc_channels, int32_t expected_channels);
-const char* skia_rs_pdf_dev_bitmap_classify_jpeg(int32_t jpeg_w, int32_t jpeg_h, int32_t expected_w, int32_t expected_h, int32_t encoded_color, bool is_top_left_origin, int32_t* out_channels);
-void skia_rs_pdf_dev_bitmap_extract_bgra_rgb(const uint32_t* pixels, size_t width, size_t height, SkiaRsPdfDevChunkCb chunk_cb, void* ctx);
-void skia_rs_pdf_dev_bitmap_extract_bgra_alpha(const uint32_t* pixels, size_t pixel_count, SkiaRsPdfDevChunkCb chunk_cb, void* ctx);
-void skia_rs_pdf_dev_bitmap_emit_zeros(size_t count, SkiaRsPdfDevChunkCb chunk_cb, void* ctx);
-void skia_rs_pdf_dev_gradient_unit_to_points_matrix(float p0x, float p0y, float p1x, float p1y, float* out_mat9);
-void skia_rs_pdf_dev_gradient_fix_up_radius(float p1x, float p1y, float* r1, float p2x, float p2y, float* r2);
-bool skia_rs_pdf_dev_gradient_split_perspective(const float* in_mat9, float* out_affine9, float* out_persp_inv9);
-bool skia_rs_pdf_dev_gradient_should_stitch(int32_t grad_type, int32_t tile_mode, bool has_perspective, bool premul_interp);
-SkiaRsPdfDevBytes skia_rs_pdf_dev_gradient_emit_ps(int32_t grad_type, float (*colors_rgba4)[4], const float* offsets, size_t color_count, const float* pts4, const float* radii2, int32_t tile_mode, bool premul_interp, const float* persp_inv9);
-size_t skia_rs_pdf_dev_gradient_normalize_stitch_stops(float (*in_colors_rgba4)[4], const float* in_offsets, size_t color_count, float (*out_colors_rgba4)[4], float* out_offsets);
-SkiaRsPdfDevBytes skia_rs_pdf_dev_gradient_pattern_fill_content(int32_t gs_index, int32_t pattern_index, float left, float top, float right, float bottom);
-bool skia_rs_pdf_dev_gradient_colors_have_alpha(float (*colors_rgba4)[4], size_t count);
-bool skia_rs_pdf_dev_gradient_premul_colors(float (*colors_rgba4)[4], size_t count);
-bool skia_rs_pdf_dev_shader_is_tiled(int32_t tile_mode);
-void skia_rs_pdf_dev_shader_adjust_color(bool is_alpha_only, const float* in_rgba4, float* out_rgba4);
-ImageShaderLayout skia_rs_pdf_dev_shader_image_layout(Rect device_bounds, int32_t img_w, int32_t img_h, int32_t tile_mode_x, int32_t tile_mode_y);
-FallbackShaderParams skia_rs_pdf_dev_shader_fallback_params(int32_t surface_bbox_w, int32_t surface_bbox_h, Rect shader_rect);
-SkiaRsPdfDevBytes skia_rs_pdf_dev_emit_struct_mark_begin(const uint8_t* struct_type, size_t struct_type_len, int32_t mcid);
+SkiaRsPdfDevBytes skia_rs_pdf_dev_append_clip_op_for_fill_type(uint32_t fill);
+SkiaRsPdfDevBytes skia_rs_pdf_dev_form_xobject_dict(const float* inv_mat9, const uint8_t* box_ptr, size_t box_len, const uint8_t* res_ptr, size_t res_len, int32_t struct_parents_key, const char* color_space);
+bool skia_rs_pdf_dev_bitmap_icc_mismatch(int32_t icc_ch, int32_t exp_ch);
+const char* skia_rs_pdf_dev_bitmap_classify_jpeg(int32_t jw, int32_t jh, int32_t ew, int32_t eh, int32_t enc_color, bool top_left, int32_t* out_ch);
+SkiaRsPdfDevBytes skia_rs_pdf_dev_bitmap_jpeg_dict(int32_t w, int32_t h, bool is_rgb, int32_t icc_ref, size_t len);
+size_t skia_rs_pdf_dev_bitmap_encode_deflated(int32_t color_kind, const uint8_t* pixels, int32_t w, int32_t h, bool is_opaque, int32_t comp_level, int32_t icc_ref, int32_t main_ref, SkiaRsPdfDevReserveRefCb reserve_cb, SkiaRsPdfDevEmitPrebuiltStreamCb emit_cb, void* ctx);
+void skia_rs_pdf_dev_shader_adjust_color(bool alpha_only, const float* in4, float* out4);
+ImageShaderLayout skia_rs_pdf_dev_shader_image_layout(Rect db, int32_t w, int32_t h, int32_t tmx, int32_t tmy);
+FallbackShaderParams skia_rs_pdf_dev_shader_fallback_params(int32_t w, int32_t h, Rect r);
+SkiaRsPdfDevBytes skia_rs_pdf_dev_tiling_pattern_dict(Rect bbox, bool tile_x, bool tile_y, const uint8_t* res_ptr, size_t res_len, const float* mat9);
+SkiaRsPdfDevBytes skia_rs_pdf_dev_emit_struct_mark_begin(const uint8_t* st, size_t len, int32_t mcid);
 SkiaRsPdfDevBytes skia_rs_pdf_dev_emit_artifact_mark_begin(int32_t elem_id, bool* out_emitted);
 SkiaRsPdfDevBytes skia_rs_pdf_dev_emit_mark_end(void);
-SkiaRsPdfDevGlyphPositioner* skia_rs_pdf_dev_glyph_positioner_new(float text_skew_x, float origin_x, float origin_y);
-SkiaRsPdfDevBytes skia_rs_pdf_dev_glyph_positioner_set_font(SkiaRsPdfDevGlyphPositioner* gp, bool multi_byte_glyphs, bool converted_to_type3, int32_t units_per_em);
-SkiaRsPdfDevBytes skia_rs_pdf_dev_glyph_positioner_write_glyph(SkiaRsPdfDevGlyphPositioner* gp, uint16_t glyph, float advance_width, float xy_x, float xy_y);
+SkiaRsPdfDevGlyphPositioner* skia_rs_pdf_dev_glyph_positioner_new(float skew_x, float ox, float oy);
+SkiaRsPdfDevBytes skia_rs_pdf_dev_glyph_positioner_set_font(SkiaRsPdfDevGlyphPositioner* gp, bool mb, bool t3, int32_t upem);
+SkiaRsPdfDevBytes skia_rs_pdf_dev_glyph_positioner_write_glyph(SkiaRsPdfDevGlyphPositioner* gp, uint16_t g, float adv, float x, float y);
 SkiaRsPdfDevBytes skia_rs_pdf_dev_glyph_positioner_flush(SkiaRsPdfDevGlyphPositioner* gp);
 void skia_rs_pdf_dev_glyph_positioner_free(SkiaRsPdfDevGlyphPositioner* gp);
-bool skia_rs_pdf_dev_needs_new_font(bool has_font, bool font_has_glyph, bool initial_is_other, bool glyph_is_empty, bool has_unmodified_path, bool font_is_other);
-bool skia_rs_pdf_dev_treat_as_regular_blend_mode(int32_t mode);
-bool skia_rs_pdf_dev_scoped_need_shape(int32_t mode);
-bool skia_rs_pdf_dev_scoped_need_source(int32_t mode);
-SkiaRsPdfDevBytes skia_rs_pdf_dev_emit_points(int32_t mode, float (*points_xy)[2], size_t count);
-SkiaRsPdfDevBytes skia_rs_pdf_dev_emit_actual_text_begin(const uint8_t* utf8, size_t len);
-SkiaRsPdfDevBytes skia_rs_pdf_dev_emit_font_select(int32_t resource_index, float text_size);
-SkiaRsPdfDevBytes skia_rs_pdf_dev_emit_draw_xobject(int32_t resource_index);
-float skia_rs_pdf_dev_path_tolerance(float matrix_scale);
+bool skia_rs_pdf_dev_needs_new_font(bool hf, bool fhg, bool init_o, bool empty, bool up, bool fo);
+bool skia_rs_pdf_dev_treat_as_regular_blend_mode(int32_t m);
+bool skia_rs_pdf_dev_scoped_need_shape(int32_t m);
+bool skia_rs_pdf_dev_scoped_need_source(int32_t m);
+float skia_rs_pdf_dev_path_tolerance(float s);
 bool skia_rs_pdf_dev_is_integral_rect(float l, float t, float r, float b);
 bool skia_rs_pdf_dev_rect_contains_point(float l, float t, float r, float b, float x, float y);
-CompositePlan skia_rs_pdf_dev_plan_finish_entry(int32_t mode, bool is_content_empty, bool has_shape);
+CompositePlan skia_rs_pdf_dev_plan_finish_entry(int32_t m, bool e, bool s);
+SkiaRsPdfDevBytes skia_rs_pdf_dev_emit_font_select(int32_t idx, float sz);
+SkiaRsPdfDevBytes skia_rs_pdf_dev_emit_draw_xobject(int32_t idx);
+SkiaRsPdfDevBytes skia_rs_pdf_dev_emit_points(int32_t mode, const float* xy, size_t count);
+SkiaRsPdfDevBytes skia_rs_pdf_dev_emit_actual_text_begin(const uint8_t* utf8, size_t len);
 const char* skia_rs_pdf_dev_elem_id_key(void);
 const uint8_t* skia_rs_pdf_dev_header(size_t* out_len);
 const uint8_t* skia_rs_pdf_dev_end_indirect_object(size_t* out_len);
-const uint8_t* skia_rs_pdf_dev_srgb_icm(size_t* out_len);
-bool skia_rs_pdf_dev_validate_utf8_cstr(const uint8_t* data, size_t len, size_t* out_valid_len);
 SkiaRsPdfDevBytes skia_rs_pdf_dev_format_begin_obj(int32_t ref_num);
-SkiaRsPdfDevBytes skia_rs_pdf_dev_format_xref(const int32_t* offsets, size_t count, size_t base_offset, size_t current_bytes_written, int32_t* out_xref_offset);
-SkiaRsPdfDevBytes skia_rs_pdf_dev_format_startxref_eof(int32_t xref_file_offset);
-void skia_rs_pdf_dev_next_font_subset_tag(uint32_t* counter, uint8_t* out_tag7);
-void skia_rs_pdf_dev_normalize_metadata(float* raster_dpi, int32_t* encoding_quality);
-PageGeometry skia_rs_pdf_dev_page_geometry(float width, float height, float raster_scale, float inv_raster_scale);
-SkiaRsPdfDevBytes skia_rs_pdf_dev_format_iso8601(int16_t time_zone_minutes, uint16_t year, uint8_t month, uint8_t day_of_week, uint8_t day, uint8_t hour, uint8_t minute, uint8_t second);
-int32_t skia_rs_pdf_dev_plan_page_tree(const int32_t* page_refs, size_t page_count, SkiaRsPdfDevReserveRefCb reserve_cb, SkiaRsPdfDevEmitLeafCb emit_leaf_cb, SkiaRsPdfDevEmitInternalCb emit_internal_cb, void* ctx);
+void skia_rs_pdf_dev_normalize_metadata(float* dpi, int32_t* q);
+PageGeometry skia_rs_pdf_dev_page_geometry(float w, float h, float rs, float irs);
+SkiaRsPdfDevBytes skia_rs_pdf_dev_format_iso8601(int16_t tz, uint16_t y, uint8_t mo, uint8_t dow, uint8_t d, uint8_t h, uint8_t mi, uint8_t s);
 
 #ifdef __cplusplus
 }  // extern "C"

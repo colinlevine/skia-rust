@@ -2,78 +2,25 @@
  * Safe Rust bridge for:
  *   modules/skunicode/src/SkUnicode.cpp
  *   modules/skunicode/src/SkUnicode_hardcoded.cpp
- * (Phase 5.6 skia-rs-unicode, GN target: skunicode_core).
- *
- * All UTF-8 <-> UTF-16 conversions, CodeUnitFlags query helpers, and hardcoded
- * Unicode character property tables live in safe Rust (`skia-rs-unicode`).
+ * (GN target: skunicode_core).
  */
 
 #include "include/core/SkString.h"
 #include "include/private/SkDebug.h"
 #include "modules/skunicode/include/SkUnicode.h"
 #include "modules/skunicode/src/SkUnicode_hardcoded.h"
+#include "src/rust_bridge/gen/skia_rs_unicode.h"
 
-#include <cstddef>
-#include <cstdint>
 #include <string>
-
-namespace {
-
-struct SkiaRsUnicodeBytes {
-    uint8_t* ptr;
-    size_t len;
-    size_t cap;
-};
-
-struct SkiaRsUnicodeU16s {
-    uint16_t* ptr;
-    size_t len;
-    size_t cap;
-};
-
-extern "C" {
-
-void skia_rs_unicode_free_bytes(SkiaRsUnicodeBytes buf);
-void skia_rs_unicode_free_u16s(SkiaRsUnicodeU16s buf);
-
-bool skia_rs_unicode_utf16_to_utf8(const uint16_t* src, size_t len, SkiaRsUnicodeBytes* out);
-bool skia_rs_unicode_utf8_to_utf16(const uint8_t* src, size_t len, SkiaRsUnicodeU16s* out);
-
-bool skia_rs_unicode_has_tabulation_flag(uint32_t flags);
-bool skia_rs_unicode_has_hard_line_break_flag(uint32_t flags);
-bool skia_rs_unicode_has_soft_line_break_flag(uint32_t flags);
-bool skia_rs_unicode_has_grapheme_start_flag(uint32_t flags);
-bool skia_rs_unicode_has_control_flag(uint32_t flags);
-bool skia_rs_unicode_has_part_of_white_space_break_flag(uint32_t flags);
-
-bool skia_rs_unicode_is_control(int32_t ch);
-bool skia_rs_unicode_is_whitespace(int32_t ch);
-bool skia_rs_unicode_is_space(int32_t ch);
-bool skia_rs_unicode_is_tabulation(int32_t ch);
-bool skia_rs_unicode_is_hard_break(int32_t ch);
-bool skia_rs_unicode_is_default_ignorable(int32_t ch);
-bool skia_rs_unicode_is_emoji(int32_t ch);
-bool skia_rs_unicode_is_emoji_component(int32_t ch);
-bool skia_rs_unicode_is_emoji_modifier(int32_t ch);
-bool skia_rs_unicode_is_emoji_modifier_base(int32_t ch);
-bool skia_rs_unicode_is_regional_indicator(int32_t ch);
-bool skia_rs_unicode_is_ideographic(int32_t ch);
-
-}  // extern "C"
-
-}  // namespace
-
-// ============================================================================
-// SkUnicode core (`SkUnicode.cpp`)
-// ============================================================================
 
 SkString SkUnicode::convertUtf16ToUtf8(const char16_t* utf16Char, int utf16Units) {
     if (utf16Units <= 0 || !utf16Char) {
         return SkString();
     }
     SkiaRsUnicodeBytes out{};
-    const uint16_t* utf16 = reinterpret_cast<const uint16_t*>(utf16Char);
-    if (!skia_rs_unicode_utf16_to_utf8(utf16, static_cast<size_t>(utf16Units), &out)) {
+    if (!skia_rs_unicode_utf16_to_utf8(
+                reinterpret_cast<const uint16_t*>(utf16Char), static_cast<size_t>(utf16Units),
+                &out)) {
         SkDEBUGF("Convert error: Invalid utf16 input");
         skia_rs_unicode_free_bytes(out);
         return SkString();
@@ -107,98 +54,27 @@ std::u16string SkUnicode::convertUtf8ToUtf16(const SkString& utf8) {
     return convertUtf8ToUtf16(utf8.c_str(), static_cast<int>(utf8.size()));
 }
 
-bool SkUnicode::hasTabulationFlag(SkUnicode::CodeUnitFlags flags) {
-    return skia_rs_unicode_has_tabulation_flag(static_cast<uint32_t>(flags));
-}
+bool SkUnicode::hasTabulationFlag(CodeUnitFlags f) { return skia_rs_unicode_has_tabulation_flag(f); }
+bool SkUnicode::hasHardLineBreakFlag(CodeUnitFlags f) { return skia_rs_unicode_has_hard_line_break_flag(f); }
+bool SkUnicode::hasSoftLineBreakFlag(CodeUnitFlags f) { return skia_rs_unicode_has_soft_line_break_flag(f); }
+bool SkUnicode::hasGraphemeStartFlag(CodeUnitFlags f) { return skia_rs_unicode_has_grapheme_start_flag(f); }
+bool SkUnicode::hasControlFlag(CodeUnitFlags f) { return skia_rs_unicode_has_control_flag(f); }
+bool SkUnicode::hasPartOfWhiteSpaceBreakFlag(CodeUnitFlags f) { return skia_rs_unicode_has_part_of_white_space_break_flag(f); }
 
-bool SkUnicode::hasHardLineBreakFlag(SkUnicode::CodeUnitFlags flags) {
-    return skia_rs_unicode_has_hard_line_break_flag(static_cast<uint32_t>(flags));
-}
-
-bool SkUnicode::hasSoftLineBreakFlag(SkUnicode::CodeUnitFlags flags) {
-    return skia_rs_unicode_has_soft_line_break_flag(static_cast<uint32_t>(flags));
-}
-
-bool SkUnicode::hasGraphemeStartFlag(SkUnicode::CodeUnitFlags flags) {
-    return skia_rs_unicode_has_grapheme_start_flag(static_cast<uint32_t>(flags));
-}
-
-bool SkUnicode::hasControlFlag(SkUnicode::CodeUnitFlags flags) {
-    return skia_rs_unicode_has_control_flag(static_cast<uint32_t>(flags));
-}
-
-bool SkUnicode::hasPartOfWhiteSpaceBreakFlag(SkUnicode::CodeUnitFlags flags) {
-    return skia_rs_unicode_has_part_of_white_space_break_flag(static_cast<uint32_t>(flags));
-}
-
-// ============================================================================
-// SkUnicodeHardCodedCharProperties (`SkUnicode_hardcoded.cpp`)
-// ============================================================================
-
-bool SkUnicodeHardCodedCharProperties::isControl(SkUnichar utf8) {
-    return IsControl(utf8);
-}
-
-bool SkUnicodeHardCodedCharProperties::IsControl(SkUnichar utf8) {
-    return skia_rs_unicode_is_control(utf8);
-}
-
-bool SkUnicodeHardCodedCharProperties::isWhitespace(SkUnichar unichar) {
-    return IsWhitespace(unichar);
-}
-
-bool SkUnicodeHardCodedCharProperties::IsWhitespace(SkUnichar unichar) {
-    return skia_rs_unicode_is_whitespace(unichar);
-}
-
-bool SkUnicodeHardCodedCharProperties::isSpace(SkUnichar unichar) {
-    return IsSpace(unichar);
-}
-
-bool SkUnicodeHardCodedCharProperties::IsSpace(SkUnichar unichar) {
-    return skia_rs_unicode_is_space(unichar);
-}
-
-bool SkUnicodeHardCodedCharProperties::isTabulation(SkUnichar utf8) {
-    return skia_rs_unicode_is_tabulation(utf8);
-}
-
-bool SkUnicodeHardCodedCharProperties::isHardBreak(SkUnichar utf8) {
-    return skia_rs_unicode_is_hard_break(utf8);
-}
-
-bool SkUnicodeHardCodedCharProperties::IsDefaultIgnorable(SkUnichar utf8) {
-    return skia_rs_unicode_is_default_ignorable(utf8);
-}
-
-bool SkUnicodeHardCodedCharProperties::isDefaultIgnorable(SkUnichar utf8) {
-    return IsDefaultIgnorable(utf8);
-}
-
-bool SkUnicodeHardCodedCharProperties::isEmoji(SkUnichar unichar) {
-    return skia_rs_unicode_is_emoji(unichar);
-}
-
-bool SkUnicodeHardCodedCharProperties::isEmojiComponent(SkUnichar unichar) {
-    return skia_rs_unicode_is_emoji_component(unichar);
-}
-
-bool SkUnicodeHardCodedCharProperties::isEmojiModifier(SkUnichar unichar) {
-    return skia_rs_unicode_is_emoji_modifier(unichar);
-}
-
-bool SkUnicodeHardCodedCharProperties::isEmojiModifierBase(SkUnichar unichar) {
-    return skia_rs_unicode_is_emoji_modifier_base(unichar);
-}
-
-bool SkUnicodeHardCodedCharProperties::isRegionalIndicator(SkUnichar unichar) {
-    return skia_rs_unicode_is_regional_indicator(unichar);
-}
-
-bool SkUnicodeHardCodedCharProperties::isIdeographic(SkUnichar unichar) {
-    return IsIdeographic(unichar);
-}
-
-bool SkUnicodeHardCodedCharProperties::IsIdeographic(SkUnichar unichar) {
-    return skia_rs_unicode_is_ideographic(unichar);
-}
+bool SkUnicodeHardCodedCharProperties::isControl(SkUnichar u) { return IsControl(u); }
+bool SkUnicodeHardCodedCharProperties::IsControl(SkUnichar u) { return skia_rs_unicode_is_control(u); }
+bool SkUnicodeHardCodedCharProperties::isWhitespace(SkUnichar u) { return IsWhitespace(u); }
+bool SkUnicodeHardCodedCharProperties::IsWhitespace(SkUnichar u) { return skia_rs_unicode_is_whitespace(u); }
+bool SkUnicodeHardCodedCharProperties::isSpace(SkUnichar u) { return IsSpace(u); }
+bool SkUnicodeHardCodedCharProperties::IsSpace(SkUnichar u) { return skia_rs_unicode_is_space(u); }
+bool SkUnicodeHardCodedCharProperties::isTabulation(SkUnichar u) { return skia_rs_unicode_is_tabulation(u); }
+bool SkUnicodeHardCodedCharProperties::isHardBreak(SkUnichar u) { return skia_rs_unicode_is_hard_break(u); }
+bool SkUnicodeHardCodedCharProperties::IsDefaultIgnorable(SkUnichar u) { return skia_rs_unicode_is_default_ignorable(u); }
+bool SkUnicodeHardCodedCharProperties::isDefaultIgnorable(SkUnichar u) { return IsDefaultIgnorable(u); }
+bool SkUnicodeHardCodedCharProperties::isEmoji(SkUnichar u) { return skia_rs_unicode_is_emoji(u); }
+bool SkUnicodeHardCodedCharProperties::isEmojiComponent(SkUnichar u) { return skia_rs_unicode_is_emoji_component(u); }
+bool SkUnicodeHardCodedCharProperties::isEmojiModifier(SkUnichar u) { return skia_rs_unicode_is_emoji_modifier(u); }
+bool SkUnicodeHardCodedCharProperties::isEmojiModifierBase(SkUnichar u) { return skia_rs_unicode_is_emoji_modifier_base(u); }
+bool SkUnicodeHardCodedCharProperties::isRegionalIndicator(SkUnichar u) { return skia_rs_unicode_is_regional_indicator(u); }
+bool SkUnicodeHardCodedCharProperties::isIdeographic(SkUnichar u) { return IsIdeographic(u); }
+bool SkUnicodeHardCodedCharProperties::IsIdeographic(SkUnichar u) { return skia_rs_unicode_is_ideographic(u); }

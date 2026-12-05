@@ -12,17 +12,13 @@
 extern "C" {
 #endif
 
+#ifndef SKIA_RS_FWD_SkiaRsParaClusterSync_DEFINED
+#define SKIA_RS_FWD_SkiaRsParaClusterSync_DEFINED
+typedef struct SkiaRsParaClusterSync SkiaRsParaClusterSync;
+#endif
 #ifndef SKIA_RS_FWD_SkiaRsParaLayoutBuildClustersResult_DEFINED
 #define SKIA_RS_FWD_SkiaRsParaLayoutBuildClustersResult_DEFINED
 typedef struct SkiaRsParaLayoutBuildClustersResult SkiaRsParaLayoutBuildClustersResult;
-#endif
-#ifndef SKIA_RS_FWD_SkiaRsParaLayoutBuildRunInput_DEFINED
-#define SKIA_RS_FWD_SkiaRsParaLayoutBuildRunInput_DEFINED
-typedef struct SkiaRsParaLayoutBuildRunInput SkiaRsParaLayoutBuildRunInput;
-#endif
-#ifndef SKIA_RS_FWD_SkiaRsParaLayoutBuiltCluster_DEFINED
-#define SKIA_RS_FWD_SkiaRsParaLayoutBuiltCluster_DEFINED
-typedef struct SkiaRsParaLayoutBuiltCluster SkiaRsParaLayoutBuiltCluster;
 #endif
 #ifndef SKIA_RS_FWD_SkiaRsParaLayoutClipContext_DEFINED
 #define SKIA_RS_FWD_SkiaRsParaLayoutClipContext_DEFINED
@@ -31,10 +27,6 @@ typedef struct SkiaRsParaLayoutClipContext SkiaRsParaLayoutClipContext;
 #ifndef SKIA_RS_FWD_SkiaRsParaLayoutClusterFlags_DEFINED
 #define SKIA_RS_FWD_SkiaRsParaLayoutClusterFlags_DEFINED
 typedef struct SkiaRsParaLayoutClusterFlags SkiaRsParaLayoutClusterFlags;
-#endif
-#ifndef SKIA_RS_FWD_SkiaRsParaLayoutClusterShiftOp_DEFINED
-#define SKIA_RS_FWD_SkiaRsParaLayoutClusterShiftOp_DEFINED
-typedef struct SkiaRsParaLayoutClusterShiftOp SkiaRsParaLayoutClusterShiftOp;
 #endif
 #ifndef SKIA_RS_FWD_SkiaRsParaLayoutCodeUnitScan_DEFINED
 #define SKIA_RS_FWD_SkiaRsParaLayoutCodeUnitScan_DEFINED
@@ -52,21 +44,17 @@ typedef struct SkiaRsParaLayoutDecorOp SkiaRsParaLayoutDecorOp;
 #define SKIA_RS_FWD_SkiaRsParaLayoutDecorPaint_DEFINED
 typedef struct SkiaRsParaLayoutDecorPaint SkiaRsParaLayoutDecorPaint;
 #endif
-#ifndef SKIA_RS_FWD_SkiaRsParaLayoutDecorPlanResult_DEFINED
-#define SKIA_RS_FWD_SkiaRsParaLayoutDecorPlanResult_DEFINED
-typedef struct SkiaRsParaLayoutDecorPlanResult SkiaRsParaLayoutDecorPlanResult;
+#ifndef SKIA_RS_FWD_SkiaRsParaLayoutDecorPlan_DEFINED
+#define SKIA_RS_FWD_SkiaRsParaLayoutDecorPlan_DEFINED
+typedef struct SkiaRsParaLayoutDecorPlan SkiaRsParaLayoutDecorPlan;
 #endif
 #ifndef SKIA_RS_FWD_SkiaRsParaLayoutEllipsisPlan_DEFINED
 #define SKIA_RS_FWD_SkiaRsParaLayoutEllipsisPlan_DEFINED
 typedef struct SkiaRsParaLayoutEllipsisPlan SkiaRsParaLayoutEllipsisPlan;
 #endif
-#ifndef SKIA_RS_FWD_SkiaRsParaLayoutEmptyLayout_DEFINED
-#define SKIA_RS_FWD_SkiaRsParaLayoutEmptyLayout_DEFINED
-typedef struct SkiaRsParaLayoutEmptyLayout SkiaRsParaLayoutEmptyLayout;
-#endif
-#ifndef SKIA_RS_FWD_SkiaRsParaLayoutFastPathLine_DEFINED
-#define SKIA_RS_FWD_SkiaRsParaLayoutFastPathLine_DEFINED
-typedef struct SkiaRsParaLayoutFastPathLine SkiaRsParaLayoutFastPathLine;
+#ifndef SKIA_RS_FWD_SkiaRsParaLayoutEmptyResult_DEFINED
+#define SKIA_RS_FWD_SkiaRsParaLayoutEmptyResult_DEFINED
+typedef struct SkiaRsParaLayoutEmptyResult SkiaRsParaLayoutEmptyResult;
 #endif
 #ifndef SKIA_RS_FWD_SkiaRsParaLayoutFormatPlan_DEFINED
 #define SKIA_RS_FWD_SkiaRsParaLayoutFormatPlan_DEFINED
@@ -80,17 +68,13 @@ typedef struct SkiaRsParaLayoutGapResult SkiaRsParaLayoutGapResult;
 #define SKIA_RS_FWD_SkiaRsParaLayoutGapSeg_DEFINED
 typedef struct SkiaRsParaLayoutGapSeg SkiaRsParaLayoutGapSeg;
 #endif
+#ifndef SKIA_RS_FWD_SkiaRsParaLayoutJustifyOp_DEFINED
+#define SKIA_RS_FWD_SkiaRsParaLayoutJustifyOp_DEFINED
+typedef struct SkiaRsParaLayoutJustifyOp SkiaRsParaLayoutJustifyOp;
+#endif
 #ifndef SKIA_RS_FWD_SkiaRsParaLayoutJustifyResult_DEFINED
 #define SKIA_RS_FWD_SkiaRsParaLayoutJustifyResult_DEFINED
 typedef struct SkiaRsParaLayoutJustifyResult SkiaRsParaLayoutJustifyResult;
-#endif
-#ifndef SKIA_RS_FWD_SkiaRsParaLayoutLimitingClusters_DEFINED
-#define SKIA_RS_FWD_SkiaRsParaLayoutLimitingClusters_DEFINED
-typedef struct SkiaRsParaLayoutLimitingClusters SkiaRsParaLayoutLimitingClusters;
-#endif
-#ifndef SKIA_RS_FWD_SkiaRsParaLayoutLineClusterView_DEFINED
-#define SKIA_RS_FWD_SkiaRsParaLayoutLineClusterView_DEFINED
-typedef struct SkiaRsParaLayoutLineClusterView SkiaRsParaLayoutLineClusterView;
 #endif
 #ifndef SKIA_RS_FWD_SkiaRsParaLayoutLineInitResult_DEFINED
 #define SKIA_RS_FWD_SkiaRsParaLayoutLineInitResult_DEFINED
@@ -103,10 +87,6 @@ typedef struct SkiaRsParaLayoutLineMetrics SkiaRsParaLayoutLineMetrics;
 #ifndef SKIA_RS_FWD_SkiaRsParaLayoutLineMetricsSummary_DEFINED
 #define SKIA_RS_FWD_SkiaRsParaLayoutLineMetricsSummary_DEFINED
 typedef struct SkiaRsParaLayoutLineMetricsSummary SkiaRsParaLayoutLineMetricsSummary;
-#endif
-#ifndef SKIA_RS_FWD_SkiaRsParaLayoutLineRunView_DEFINED
-#define SKIA_RS_FWD_SkiaRsParaLayoutLineRunView_DEFINED
-typedef struct SkiaRsParaLayoutLineRunView SkiaRsParaLayoutLineRunView;
 #endif
 #ifndef SKIA_RS_FWD_SkiaRsParaLayoutPainterDecorParams_DEFINED
 #define SKIA_RS_FWD_SkiaRsParaLayoutPainterDecorParams_DEFINED
@@ -140,25 +120,21 @@ typedef struct SkiaRsParaLayoutRange SkiaRsParaLayoutRange;
 #define SKIA_RS_FWD_SkiaRsParaLayoutRect_DEFINED
 typedef struct SkiaRsParaLayoutRect SkiaRsParaLayoutRect;
 #endif
-#ifndef SKIA_RS_FWD_SkiaRsParaLayoutRunCorrectMetrics_DEFINED
-#define SKIA_RS_FWD_SkiaRsParaLayoutRunCorrectMetrics_DEFINED
-typedef struct SkiaRsParaLayoutRunCorrectMetrics SkiaRsParaLayoutRunCorrectMetrics;
+#ifndef SKIA_RS_FWD_SkiaRsParaLayoutRunMetrics_DEFINED
+#define SKIA_RS_FWD_SkiaRsParaLayoutRunMetrics_DEFINED
+typedef struct SkiaRsParaLayoutRunMetrics SkiaRsParaLayoutRunMetrics;
+#endif
+#ifndef SKIA_RS_FWD_SkiaRsParaLayoutSingleRunFastPath_DEFINED
+#define SKIA_RS_FWD_SkiaRsParaLayoutSingleRunFastPath_DEFINED
+typedef struct SkiaRsParaLayoutSingleRunFastPath SkiaRsParaLayoutSingleRunFastPath;
 #endif
 #ifndef SKIA_RS_FWD_SkiaRsParaLayoutSpacingBlock_DEFINED
 #define SKIA_RS_FWD_SkiaRsParaLayoutSpacingBlock_DEFINED
 typedef struct SkiaRsParaLayoutSpacingBlock SkiaRsParaLayoutSpacingBlock;
 #endif
-#ifndef SKIA_RS_FWD_SkiaRsParaLayoutSpacingClusterMut_DEFINED
-#define SKIA_RS_FWD_SkiaRsParaLayoutSpacingClusterMut_DEFINED
-typedef struct SkiaRsParaLayoutSpacingClusterMut SkiaRsParaLayoutSpacingClusterMut;
-#endif
 #ifndef SKIA_RS_FWD_SkiaRsParaLayoutSpacingMode_DEFINED
 #define SKIA_RS_FWD_SkiaRsParaLayoutSpacingMode_DEFINED
 typedef struct SkiaRsParaLayoutSpacingMode SkiaRsParaLayoutSpacingMode;
-#endif
-#ifndef SKIA_RS_FWD_SkiaRsParaLayoutSpacingRunMut_DEFINED
-#define SKIA_RS_FWD_SkiaRsParaLayoutSpacingRunMut_DEFINED
-typedef struct SkiaRsParaLayoutSpacingRunMut SkiaRsParaLayoutSpacingRunMut;
 #endif
 #ifndef SKIA_RS_FWD_SkiaRsParaLayoutStateInvalidation_DEFINED
 #define SKIA_RS_FWD_SkiaRsParaLayoutStateInvalidation_DEFINED
@@ -176,10 +152,6 @@ typedef struct SkiaRsParaLayoutTextBox SkiaRsParaLayoutTextBox;
 #define SKIA_RS_FWD_SkiaRsParaLayoutTextBoxBuf_DEFINED
 typedef struct SkiaRsParaLayoutTextBoxBuf SkiaRsParaLayoutTextBoxBuf;
 #endif
-#ifndef SKIA_RS_FWD_SkiaRsParaLayoutTextLineView_DEFINED
-#define SKIA_RS_FWD_SkiaRsParaLayoutTextLineView_DEFINED
-typedef struct SkiaRsParaLayoutTextLineView SkiaRsParaLayoutTextLineView;
-#endif
 #ifndef SKIA_RS_FWD_SkiaRsParaLayoutUsizeBuf_DEFINED
 #define SKIA_RS_FWD_SkiaRsParaLayoutUsizeBuf_DEFINED
 typedef struct SkiaRsParaLayoutUsizeBuf SkiaRsParaLayoutUsizeBuf;
@@ -192,10 +164,6 @@ typedef struct SkiaRsParaLayoutWaveBuf SkiaRsParaLayoutWaveBuf;
 #define SKIA_RS_FWD_SkiaRsParaLayoutWaveQuad_DEFINED
 typedef struct SkiaRsParaLayoutWaveQuad SkiaRsParaLayoutWaveQuad;
 #endif
-#ifndef SKIA_RS_FWD_SkiaRsParaLayoutWrapClusterInput_DEFINED
-#define SKIA_RS_FWD_SkiaRsParaLayoutWrapClusterInput_DEFINED
-typedef struct SkiaRsParaLayoutWrapClusterInput SkiaRsParaLayoutWrapClusterInput;
-#endif
 #ifndef SKIA_RS_FWD_SkiaRsParaLayoutWrapConfig_DEFINED
 #define SKIA_RS_FWD_SkiaRsParaLayoutWrapConfig_DEFINED
 typedef struct SkiaRsParaLayoutWrapConfig SkiaRsParaLayoutWrapConfig;
@@ -204,29 +172,17 @@ typedef struct SkiaRsParaLayoutWrapConfig SkiaRsParaLayoutWrapConfig;
 #define SKIA_RS_FWD_SkiaRsParaLayoutWrapResult_DEFINED
 typedef struct SkiaRsParaLayoutWrapResult SkiaRsParaLayoutWrapResult;
 #endif
-#ifndef SKIA_RS_FWD_SkiaRsParaLayoutWrapRunInput_DEFINED
-#define SKIA_RS_FWD_SkiaRsParaLayoutWrapRunInput_DEFINED
-typedef struct SkiaRsParaLayoutWrapRunInput SkiaRsParaLayoutWrapRunInput;
-#endif
 #ifndef SKIA_RS_FWD_SkiaRsParaLayoutWrappedLine_DEFINED
 #define SKIA_RS_FWD_SkiaRsParaLayoutWrappedLine_DEFINED
 typedef struct SkiaRsParaLayoutWrappedLine SkiaRsParaLayoutWrappedLine;
 #endif
-
-#ifndef SKIA_RS_TYPE_SkiaRsParaLayoutBuildClustersResult_DEFINED
-#define SKIA_RS_TYPE_SkiaRsParaLayoutBuildClustersResult_DEFINED
-struct SkiaRsParaLayoutBuildClustersResult {
-    SkiaRsParaLayoutBuiltCluster* clusters_ptr;
-    size_t clusters_len;
-    size_t clusters_cap;
-    SkiaRsParaLayoutRange* run_ranges_ptr;
-    size_t run_ranges_len;
-    size_t run_ranges_cap;
-    size_t* c_from_cu_ptr;
-    size_t c_from_cu_len;
-    size_t c_from_cu_cap;
-    float max_intrinsic_width_delta;
-};
+#ifndef SKIA_RS_FWD_SkiaRsParaRunSync_DEFINED
+#define SKIA_RS_FWD_SkiaRsParaRunSync_DEFINED
+typedef struct SkiaRsParaRunSync SkiaRsParaRunSync;
+#endif
+#ifndef SKIA_RS_FWD_SkiaRsParagraphState_DEFINED
+#define SKIA_RS_FWD_SkiaRsParagraphState_DEFINED
+typedef struct SkiaRsParagraphState SkiaRsParagraphState;
 #endif
 
 #ifndef SKIA_RS_TYPE_SkiaRsParaLayoutRange_DEFINED
@@ -237,30 +193,9 @@ struct SkiaRsParaLayoutRange {
 };
 #endif
 
-#ifndef SKIA_RS_TYPE_SkiaRsParaLayoutBuildRunInput_DEFINED
-#define SKIA_RS_TYPE_SkiaRsParaLayoutBuildRunInput_DEFINED
-struct SkiaRsParaLayoutBuildRunInput {
-    size_t run_index;
-    bool is_placeholder;
-    bool left_to_right;
-    size_t size;
-    SkiaRsParaLayoutRange text_range;
-    size_t utf8_begin;
-    size_t utf8_end;
-    size_t cluster_start;
-    float advance_x;
-    const uint32_t* cluster_indexes_ptr;
-    size_t cluster_indexes_len;
-    const SkiaRsParaLayoutPoint* positions_ptr;
-    size_t positions_len;
-    const SkiaRsParaLayoutPoint* just_shifts_ptr;
-    size_t just_shifts_len;
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_SkiaRsParaLayoutBuiltCluster_DEFINED
-#define SKIA_RS_TYPE_SkiaRsParaLayoutBuiltCluster_DEFINED
-struct SkiaRsParaLayoutBuiltCluster {
+#ifndef SKIA_RS_TYPE_SkiaRsParaClusterSync_DEFINED
+#define SKIA_RS_TYPE_SkiaRsParaClusterSync_DEFINED
+struct SkiaRsParaClusterSync {
     size_t run_index;
     SkiaRsParaLayoutRange text_range;
     size_t start_pos;
@@ -273,6 +208,22 @@ struct SkiaRsParaLayoutBuiltCluster {
     bool is_ideographic;
     bool is_soft_hyphen;
     bool is_zero_width_default_ignorable;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsParaLayoutBuildClustersResult_DEFINED
+#define SKIA_RS_TYPE_SkiaRsParaLayoutBuildClustersResult_DEFINED
+struct SkiaRsParaLayoutBuildClustersResult {
+    SkiaRsParaClusterSync* clusters_ptr;
+    size_t clusters_len;
+    size_t clusters_cap;
+    SkiaRsParaLayoutRange* run_ranges_ptr;
+    size_t run_ranges_len;
+    size_t run_ranges_cap;
+    size_t* c_from_cu_ptr;
+    size_t c_from_cu_len;
+    size_t c_from_cu_cap;
+    float max_intrinsic_width_delta;
 };
 #endif
 
@@ -309,22 +260,6 @@ struct SkiaRsParaLayoutClusterFlags {
     bool is_ideographic;
     bool is_soft_hyphen;
 };
-#endif
-
-#ifndef SKIA_RS_TYPE_SkiaRsParaLayoutClusterShiftOp_DEFINED
-#define SKIA_RS_TYPE_SkiaRsParaLayoutClusterShiftOp_DEFINED
-struct SkiaRsParaLayoutClusterShiftOp {
-    size_t run_index;
-    size_t start_pos;
-    size_t end_pos_inclusive_end;
-    float shift;
-    float prev_shift;
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_SkiaRsParaLayoutClusterVisitCb_DEFINED
-#define SKIA_RS_TYPE_SkiaRsParaLayoutClusterVisitCb_DEFINED
-typedef bool (*SkiaRsParaLayoutClusterVisitCb)(void* ctx, size_t cluster_index, size_t seq_index, bool ghost);
 #endif
 
 #ifndef SKIA_RS_TYPE_SkiaRsParaLayoutCodeUnitScan_DEFINED
@@ -364,21 +299,21 @@ struct SkiaRsParaLayoutDecorPaint {
 #define SKIA_RS_TYPE_SkiaRsParaLayoutDecorOp_DEFINED
 struct SkiaRsParaLayoutDecorOp {
     uint8_t kind;
+    SkiaRsParaLayoutDecorPaint paint;
     float x;
     float y;
     float x1_or_width;
     float text_shift;
+    float halo;
     SkiaRsParaLayoutRect rect1;
     bool has_rect2;
     SkiaRsParaLayoutRect rect2;
-    float halo;
-    SkiaRsParaLayoutDecorPaint paint;
 };
 #endif
 
-#ifndef SKIA_RS_TYPE_SkiaRsParaLayoutDecorPlanResult_DEFINED
-#define SKIA_RS_TYPE_SkiaRsParaLayoutDecorPlanResult_DEFINED
-struct SkiaRsParaLayoutDecorPlanResult {
+#ifndef SKIA_RS_TYPE_SkiaRsParaLayoutDecorPlan_DEFINED
+#define SKIA_RS_TYPE_SkiaRsParaLayoutDecorPlan_DEFINED
+struct SkiaRsParaLayoutDecorPlan {
     float thickness;
     float last_position;
     SkiaRsParaLayoutDecorOp* ops_ptr;
@@ -390,68 +325,27 @@ struct SkiaRsParaLayoutDecorPlanResult {
 #ifndef SKIA_RS_TYPE_SkiaRsParaLayoutEllipsisPlan_DEFINED
 #define SKIA_RS_TYPE_SkiaRsParaLayoutEllipsisPlan_DEFINED
 struct SkiaRsParaLayoutEllipsisPlan {
-    bool hard_broken;
-    bool has_update_blocks_text_end;
-    size_t update_blocks_text_end;
     bool found;
-    size_t chosen_cluster_index;
     size_t shaped_cluster_index;
+    size_t ellipsis_cluster_start;
     float new_advance_x;
     size_t new_cluster_end;
     size_t new_ghost_cluster_end;
     size_t new_text_end;
     size_t new_text_including_newlines_end;
     size_t new_text_excluding_spaces_end;
-    size_t ellipsis_cluster_start;
     bool set_width_with_spaces_to_line_width;
 };
 #endif
 
-#ifndef SKIA_RS_TYPE_SkiaRsParaLayoutEmptyLayout_DEFINED
-#define SKIA_RS_TYPE_SkiaRsParaLayoutEmptyLayout_DEFINED
-struct SkiaRsParaLayoutEmptyLayout {
+#ifndef SKIA_RS_TYPE_SkiaRsParaLayoutEmptyResult_DEFINED
+#define SKIA_RS_TYPE_SkiaRsParaLayoutEmptyResult_DEFINED
+struct SkiaRsParaLayoutEmptyResult {
     float width;
     float height;
     float alphabetic_baseline;
     float ideographic_baseline;
     float longest_line;
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_SkiaRsParaLayoutLineMetrics_DEFINED
-#define SKIA_RS_TYPE_SkiaRsParaLayoutLineMetrics_DEFINED
-struct SkiaRsParaLayoutLineMetrics {
-    float ascent;
-    float descent;
-    float leading;
-    float raw_ascent;
-    float raw_descent;
-    float raw_leading;
-    bool force_strut;
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_SkiaRsParaLayoutPoint_DEFINED
-#define SKIA_RS_TYPE_SkiaRsParaLayoutPoint_DEFINED
-struct SkiaRsParaLayoutPoint {
-    float x;
-    float y;
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_SkiaRsParaLayoutFastPathLine_DEFINED
-#define SKIA_RS_TYPE_SkiaRsParaLayoutFastPathLine_DEFINED
-struct SkiaRsParaLayoutFastPathLine {
-    SkiaRsParaLayoutPoint advance;
-    SkiaRsParaLayoutRange text_excluding_spaces;
-    SkiaRsParaLayoutRange text_range;
-    SkiaRsParaLayoutRange cluster_range;
-    SkiaRsParaLayoutRange cluster_range_with_ghosts;
-    float width_with_spaces;
-    SkiaRsParaLayoutLineMetrics metrics;
-    float longest_line;
-    float max_intrinsic_width;
-    float min_intrinsic_width;
 };
 #endif
 
@@ -468,11 +362,11 @@ struct SkiaRsParaLayoutFormatPlan {
 struct SkiaRsParaLayoutGapResult {
     float initial_move_x;
     float y;
+    bool has_trailing_move;
+    float trailing_move_x;
     SkiaRsParaLayoutGapSeg* segs_ptr;
     size_t segs_len;
     size_t segs_cap;
-    bool has_trailing_move;
-    float trailing_move_x;
 };
 #endif
 
@@ -485,9 +379,15 @@ struct SkiaRsParaLayoutGapSeg {
 };
 #endif
 
-#ifndef SKIA_RS_TYPE_SkiaRsParaLayoutIsDefaultIgnorableCb_DEFINED
-#define SKIA_RS_TYPE_SkiaRsParaLayoutIsDefaultIgnorableCb_DEFINED
-typedef bool (*SkiaRsParaLayoutIsDefaultIgnorableCb)(void* ctx, int32_t unichar);
+#ifndef SKIA_RS_TYPE_SkiaRsParaLayoutJustifyOp_DEFINED
+#define SKIA_RS_TYPE_SkiaRsParaLayoutJustifyOp_DEFINED
+struct SkiaRsParaLayoutJustifyOp {
+    size_t run_index;
+    size_t start_pos;
+    size_t end_pos_inclusive_end;
+    float shift;
+    float prev_shift;
+};
 #endif
 
 #ifndef SKIA_RS_TYPE_SkiaRsParaLayoutJustifyResult_DEFINED
@@ -498,35 +398,22 @@ struct SkiaRsParaLayoutJustifyResult {
     float new_shift;
     float new_advance_x;
     float new_width_with_spaces;
-    SkiaRsParaLayoutClusterShiftOp* ops_ptr;
+    SkiaRsParaLayoutJustifyOp* ops_ptr;
     size_t ops_len;
     size_t ops_cap;
 };
 #endif
 
-#ifndef SKIA_RS_TYPE_SkiaRsParaLayoutLimitingClusters_DEFINED
-#define SKIA_RS_TYPE_SkiaRsParaLayoutLimitingClusters_DEFINED
-struct SkiaRsParaLayoutLimitingClusters {
-    bool found;
-    size_t start;
-    size_t end;
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_SkiaRsParaLayoutLineClusterView_DEFINED
-#define SKIA_RS_TYPE_SkiaRsParaLayoutLineClusterView_DEFINED
-struct SkiaRsParaLayoutLineClusterView {
-    size_t run_index;
-    SkiaRsParaLayoutRange text_range;
-    size_t start_pos;
-    size_t end_pos;
-    float width;
-    float half_letter_spacing;
-    bool is_whitespace_break;
-    bool is_hard_break;
-    bool is_ideographic;
-    bool is_soft_hyphen;
-    bool is_zero_width_default_ignorable;
+#ifndef SKIA_RS_TYPE_SkiaRsParaLayoutLineMetrics_DEFINED
+#define SKIA_RS_TYPE_SkiaRsParaLayoutLineMetrics_DEFINED
+struct SkiaRsParaLayoutLineMetrics {
+    float ascent;
+    float descent;
+    float leading;
+    float raw_ascent;
+    float raw_descent;
+    float raw_leading;
+    bool force_strut;
 };
 #endif
 
@@ -560,45 +447,9 @@ struct SkiaRsParaLayoutLineMetricsSummary {
 };
 #endif
 
-#ifndef SKIA_RS_TYPE_SkiaRsParaLayoutLineRunView_DEFINED
-#define SKIA_RS_TYPE_SkiaRsParaLayoutLineRunView_DEFINED
-struct SkiaRsParaLayoutLineRunView {
-    size_t index;
-    SkiaRsParaLayoutRange text_range;
-    SkiaRsParaLayoutRange cluster_range;
-    size_t cluster_start;
-    size_t size;
-    SkiaRsParaLayoutPoint advance;
-    SkiaRsParaLayoutPoint offset;
-    float ascent;
-    float descent;
-    float leading;
-    float correct_ascent;
-    float correct_descent;
-    float correct_leading;
-    float height_multiplier;
-    float baseline_shift;
-    uint8_t bidi_level;
-    bool is_ellipsis;
-    bool is_placeholder;
-    bool is_cursive_script;
-    const SkiaRsParaLayoutPoint* positions_ptr;
-    size_t positions_len;
-    const SkiaRsParaLayoutPoint* just_shifts_ptr;
-    size_t just_shifts_len;
-    const uint32_t* cluster_indexes_ptr;
-    size_t cluster_indexes_len;
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_SkiaRsParaLayoutLineSameFontCb_DEFINED
-#define SKIA_RS_TYPE_SkiaRsParaLayoutLineSameFontCb_DEFINED
-typedef bool (*SkiaRsParaLayoutLineSameFontCb)(void*, size_t, size_t, bool, size_t, bool);
-#endif
-
 #ifndef SKIA_RS_TYPE_SkiaRsParaLayoutMeasureUtf8Cb_DEFINED
 #define SKIA_RS_TYPE_SkiaRsParaLayoutMeasureUtf8Cb_DEFINED
-typedef float (*SkiaRsParaLayoutMeasureUtf8Cb)(void* ctx, size_t run_index, size_t start, size_t len);
+typedef float (*SkiaRsParaLayoutMeasureUtf8Cb)(void*, size_t, size_t, size_t);
 #endif
 
 #ifndef SKIA_RS_TYPE_SkiaRsParaLayoutPainterDecorParams_DEFINED
@@ -606,10 +457,10 @@ typedef float (*SkiaRsParaLayoutMeasureUtf8Cb)(void* ctx, size_t run_index, size
 struct SkiaRsParaLayoutPainterDecorParams {
     uint32_t color;
     float stroke_width;
+    bool is_stroke;
+    bool anti_alias;
     bool has_dash;
     float dash_intervals[4];
-    bool anti_alias;
-    bool is_stroke;
 };
 #endif
 
@@ -628,11 +479,10 @@ struct SkiaRsParaLayoutPlaceholderMetrics {
 #ifndef SKIA_RS_TYPE_SkiaRsParaLayoutPlaceholderPlan_DEFINED
 #define SKIA_RS_TYPE_SkiaRsParaLayoutPlaceholderPlan_DEFINED
 struct SkiaRsParaLayoutPlaceholderPlan {
-    bool call_end_run_if_needed;
     SkiaRsParaLayoutRange blocks_before;
     SkiaRsParaLayoutRange text_before;
-    size_t placeholder_start;
     bool emit_placeholder_glyph;
+    size_t placeholder_start;
 };
 #endif
 
@@ -640,8 +490,15 @@ struct SkiaRsParaLayoutPlaceholderPlan {
 #define SKIA_RS_TYPE_SkiaRsParaLayoutPlaceholderUpdate_DEFINED
 struct SkiaRsParaLayoutPlaceholderUpdate {
     size_t run_index;
-    float endline_delta_baselines;
     SkiaRsParaLayoutPlaceholderMetrics metrics;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsParaLayoutPoint_DEFINED
+#define SKIA_RS_TYPE_SkiaRsParaLayoutPoint_DEFINED
+struct SkiaRsParaLayoutPoint {
+    float x;
+    float y;
 };
 #endif
 
@@ -653,28 +510,29 @@ struct SkiaRsParaLayoutPosAffinity {
 };
 #endif
 
-#ifndef SKIA_RS_TYPE_SkiaRsParaLayoutRunCorrectMetrics_DEFINED
-#define SKIA_RS_TYPE_SkiaRsParaLayoutRunCorrectMetrics_DEFINED
-struct SkiaRsParaLayoutRunCorrectMetrics {
+#ifndef SKIA_RS_TYPE_SkiaRsParaLayoutRunMetrics_DEFINED
+#define SKIA_RS_TYPE_SkiaRsParaLayoutRunMetrics_DEFINED
+struct SkiaRsParaLayoutRunMetrics {
     float correct_ascent;
     float correct_descent;
     float correct_leading;
 };
 #endif
 
-#ifndef SKIA_RS_TYPE_SkiaRsParaLayoutSameFontCb_DEFINED
-#define SKIA_RS_TYPE_SkiaRsParaLayoutSameFontCb_DEFINED
-typedef bool (*SkiaRsParaLayoutSameFontCb)(void* ctx, size_t run_a, bool a_is_affix, size_t run_b, bool b_is_affix);
-#endif
-
-#ifndef SKIA_RS_TYPE_SkiaRsParaLayoutShapeEllipsisCb_DEFINED
-#define SKIA_RS_TYPE_SkiaRsParaLayoutShapeEllipsisCb_DEFINED
-typedef float (*SkiaRsParaLayoutShapeEllipsisCb)(void* ctx, size_t cluster_index);
-#endif
-
-#ifndef SKIA_RS_TYPE_SkiaRsParaLayoutSoftHyphenWidthCb_DEFINED
-#define SKIA_RS_TYPE_SkiaRsParaLayoutSoftHyphenWidthCb_DEFINED
-typedef float (*SkiaRsParaLayoutSoftHyphenWidthCb)(void* ctx, size_t cluster_index);
+#ifndef SKIA_RS_TYPE_SkiaRsParaLayoutSingleRunFastPath_DEFINED
+#define SKIA_RS_TYPE_SkiaRsParaLayoutSingleRunFastPath_DEFINED
+struct SkiaRsParaLayoutSingleRunFastPath {
+    SkiaRsParaLayoutPoint advance;
+    SkiaRsParaLayoutRange text_excluding_spaces;
+    SkiaRsParaLayoutRange text_range;
+    SkiaRsParaLayoutRange cluster_range;
+    SkiaRsParaLayoutRange cluster_range_with_ghosts;
+    float width_with_spaces;
+    SkiaRsParaLayoutLineMetrics metrics;
+    float longest_line;
+    float min_intrinsic_width;
+    float max_intrinsic_width;
+};
 #endif
 
 #ifndef SKIA_RS_TYPE_SkiaRsParaLayoutSpacingBlock_DEFINED
@@ -686,40 +544,11 @@ struct SkiaRsParaLayoutSpacingBlock {
 };
 #endif
 
-#ifndef SKIA_RS_TYPE_SkiaRsParaLayoutSpacingClusterMut_DEFINED
-#define SKIA_RS_TYPE_SkiaRsParaLayoutSpacingClusterMut_DEFINED
-struct SkiaRsParaLayoutSpacingClusterMut {
-    size_t run_index;
-    SkiaRsParaLayoutRange text_range;
-    size_t start_pos;
-    size_t end_pos;
-    float width;
-    float half_letter_spacing;
-    bool is_whitespace_break;
-    bool is_soft_break;
-    bool is_zero_width_default_ignorable;
-};
-#endif
-
 #ifndef SKIA_RS_TYPE_SkiaRsParaLayoutSpacingMode_DEFINED
 #define SKIA_RS_TYPE_SkiaRsParaLayoutSpacingMode_DEFINED
 struct SkiaRsParaLayoutSpacingMode {
     uint8_t mode;
     float letter_spacing;
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_SkiaRsParaLayoutSpacingRunMut_DEFINED
-#define SKIA_RS_TYPE_SkiaRsParaLayoutSpacingRunMut_DEFINED
-struct SkiaRsParaLayoutSpacingRunMut {
-    bool is_placeholder;
-    bool left_to_right;
-    bool is_cursive_script;
-    size_t size;
-    SkiaRsParaLayoutRange cluster_range;
-    float advance_x;
-    SkiaRsParaLayoutPoint* positions_ptr;
-    size_t positions_len;
 };
 #endif
 
@@ -742,16 +571,6 @@ struct SkiaRsParaLayoutStatePlan {
 };
 #endif
 
-#ifndef SKIA_RS_TYPE_SkiaRsParaLayoutStyleMatchCb_DEFINED
-#define SKIA_RS_TYPE_SkiaRsParaLayoutStyleMatchCb_DEFINED
-typedef bool (*SkiaRsParaLayoutStyleMatchCb)(void* ctx, size_t block_a, size_t block_b);
-#endif
-
-#ifndef SKIA_RS_TYPE_SkiaRsParaLayoutStyleSegmentCb_DEFINED
-#define SKIA_RS_TYPE_SkiaRsParaLayoutStyleSegmentCb_DEFINED
-typedef void (*SkiaRsParaLayoutStyleSegmentCb)(void* ctx, SkiaRsParaLayoutRange text_range, size_t block_index, SkiaRsParaLayoutClipContext clip_ctx);
-#endif
-
 #ifndef SKIA_RS_TYPE_SkiaRsParaLayoutTextBox_DEFINED
 #define SKIA_RS_TYPE_SkiaRsParaLayoutTextBox_DEFINED
 struct SkiaRsParaLayoutTextBox {
@@ -769,42 +588,6 @@ struct SkiaRsParaLayoutTextBoxBuf {
 };
 #endif
 
-#ifndef SKIA_RS_TYPE_SkiaRsParaLayoutTextLineView_DEFINED
-#define SKIA_RS_TYPE_SkiaRsParaLayoutTextLineView_DEFINED
-struct SkiaRsParaLayoutTextLineView {
-    SkiaRsParaLayoutRange block_range;
-    SkiaRsParaLayoutRange text_excluding_spaces;
-    SkiaRsParaLayoutRange text;
-    SkiaRsParaLayoutRange text_including_newlines;
-    SkiaRsParaLayoutRange cluster_range;
-    SkiaRsParaLayoutRange ghost_cluster_range;
-    const size_t* runs_in_visual_order_ptr;
-    size_t runs_in_visual_order_len;
-    SkiaRsParaLayoutPoint advance;
-    SkiaRsParaLayoutPoint offset;
-    float shift;
-    float width_with_spaces;
-    bool has_ellipsis;
-    SkiaRsParaLayoutLineRunView ellipsis_run;
-    bool has_hyphen;
-    SkiaRsParaLayoutLineRunView hyphen_run;
-    SkiaRsParaLayoutLineMetrics sizes;
-    SkiaRsParaLayoutLineMetrics max_run_metrics;
-    uint8_t ascent_style;
-    uint8_t descent_style;
-    bool is_first_line;
-    bool is_last_line;
-    uint8_t para_direction;
-    uint8_t para_align;
-    bool apply_rounding_hack;
-    bool strut_enabled;
-    float strut_font_size;
-    SkiaRsParaLayoutLineMetrics strut_metrics;
-    float max_width_with_trailing_spaces;
-    size_t total_clusters_len;
-};
-#endif
-
 #ifndef SKIA_RS_TYPE_SkiaRsParaLayoutUsizeBuf_DEFINED
 #define SKIA_RS_TYPE_SkiaRsParaLayoutUsizeBuf_DEFINED
 struct SkiaRsParaLayoutUsizeBuf {
@@ -812,11 +595,6 @@ struct SkiaRsParaLayoutUsizeBuf {
     size_t len;
     size_t cap;
 };
-#endif
-
-#ifndef SKIA_RS_TYPE_SkiaRsParaLayoutVisualRunCb_DEFINED
-#define SKIA_RS_TYPE_SkiaRsParaLayoutVisualRunCb_DEFINED
-typedef bool (*SkiaRsParaLayoutVisualRunCb)(void* ctx, size_t run_index, uint8_t affix_kind, float run_offset, SkiaRsParaLayoutRange text_range, float* out_width);
 #endif
 
 #ifndef SKIA_RS_TYPE_SkiaRsParaLayoutWaveBuf_DEFINED
@@ -835,23 +613,6 @@ struct SkiaRsParaLayoutWaveQuad {
     float dy1;
     float dx2;
     float dy2;
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_SkiaRsParaLayoutWrapClusterInput_DEFINED
-#define SKIA_RS_TYPE_SkiaRsParaLayoutWrapClusterInput_DEFINED
-struct SkiaRsParaLayoutWrapClusterInput {
-    size_t run_index;
-    SkiaRsParaLayoutRange text_range;
-    size_t start_pos;
-    size_t end_pos;
-    float width;
-    float trimmed_width_end;
-    bool is_whitespace_break;
-    bool is_intra_word_break;
-    bool is_hard_break;
-    bool is_soft_break;
-    bool is_soft_hyphen;
 };
 #endif
 
@@ -894,27 +655,6 @@ struct SkiaRsParaLayoutWrapResult {
 };
 #endif
 
-#ifndef SKIA_RS_TYPE_SkiaRsParaLayoutWrapRunInput_DEFINED
-#define SKIA_RS_TYPE_SkiaRsParaLayoutWrapRunInput_DEFINED
-struct SkiaRsParaLayoutWrapRunInput {
-    bool is_placeholder;
-    float ascent;
-    float descent;
-    float leading;
-    float correct_ascent;
-    float correct_descent;
-    float correct_leading;
-    float height_multiplier;
-    float font_size;
-    bool use_half_leading;
-    float baseline_shift;
-    uint8_t placeholder_alignment;
-    uint8_t placeholder_baseline;
-    float placeholder_height;
-    float placeholder_baseline_offset;
-};
-#endif
-
 #ifndef SKIA_RS_TYPE_SkiaRsParaLayoutWrappedLine_DEFINED
 #define SKIA_RS_TYPE_SkiaRsParaLayoutWrappedLine_DEFINED
 struct SkiaRsParaLayoutWrappedLine {
@@ -935,94 +675,144 @@ struct SkiaRsParaLayoutWrappedLine {
 };
 #endif
 
+#ifndef SKIA_RS_TYPE_SkiaRsParaRunSync_DEFINED
+#define SKIA_RS_TYPE_SkiaRsParaRunSync_DEFINED
+struct SkiaRsParaRunSync {
+    size_t index;
+    SkiaRsParaLayoutRange text_range;
+    SkiaRsParaLayoutRange cluster_range;
+    size_t utf8_begin;
+    size_t utf8_end;
+    size_t cluster_start;
+    size_t size;
+    SkiaRsParaLayoutPoint advance;
+    SkiaRsParaLayoutPoint offset;
+    float ascent;
+    float descent;
+    float leading;
+    float correct_ascent;
+    float correct_descent;
+    float correct_leading;
+    float height_multiplier;
+    float font_size;
+    bool use_half_leading;
+    float baseline_shift;
+    uint8_t bidi_level;
+    bool is_ellipsis;
+    bool is_placeholder;
+    bool is_cursive_script;
+    uint8_t placeholder_alignment;
+    uint8_t placeholder_baseline;
+    float placeholder_height;
+    float placeholder_baseline_offset;
+    const SkiaRsParaLayoutPoint* positions_ptr;
+    size_t positions_len;
+    const SkiaRsParaLayoutPoint* just_shifts_ptr;
+    size_t just_shifts_len;
+    const uint32_t* cluster_indexes_ptr;
+    size_t cluster_indexes_len;
+};
+#endif
+
 void skia_rs_para_layout_free_usize_buf(SkiaRsParaLayoutUsizeBuf buf);
-void skia_rs_para_layout_free_text_box_buf(SkiaRsParaLayoutTextBoxBuf buf);
-int32_t skia_rs_para_layout_compare_round(float a, float b, bool apply_rounding_hack);
-SkiaRsParaLayoutPainterDecorParams skia_rs_para_layout_painter_decor_params(uint32_t color, float stroke_width, bool has_dash, float on_length, float off_length);
+SkiaRsParaLayoutPainterDecorParams skia_rs_para_layout_painter_decor_params(uint32_t color, float stroke_width, bool has_dash, float dash_on, float dash_off);
 bool skia_rs_para_layout_painter_shadow_needs_blur(float blur_sigma);
-SkiaRsParaLayoutRect skia_rs_para_layout_painter_line_as_rect(float x, float y, float width, float stroke_width);
-float skia_rs_para_layout_decor_thickness(float font_size, SkiaRsParaLayoutDecorMetrics metrics, uint32_t dec_type, float thickness_multiplier);
-float skia_rs_para_layout_decor_position(uint32_t decoration, float ascent, SkiaRsParaLayoutDecorMetrics metrics, float thickness);
-SkiaRsParaLayoutDecorPaint skia_rs_para_layout_decor_paint(float font_size, uint32_t dec_style, uint32_t dec_color, uint32_t text_color, float thickness);
+SkiaRsParaLayoutDecorPlan skia_rs_para_layout_decor_plan(uint32_t decoration_type, uint32_t decoration_mode, uint32_t decoration_style, uint32_t decoration_color, uint32_t text_color, float thickness_multiplier, float font_size, SkiaRsParaLayoutDecorMetrics metrics, float run_correct_ascent, float run_ascent, float run_baseline_shift, SkiaRsParaLayoutRect clip, float text_shift);
+void skia_rs_para_layout_free_decor_plan(SkiaRsParaLayoutDecorPlan plan);
 SkiaRsParaLayoutWaveBuf skia_rs_para_layout_decor_waves(float clip_width, float thickness);
 void skia_rs_para_layout_free_wave_buf(SkiaRsParaLayoutWaveBuf buf);
 void skia_rs_para_layout_decor_gap_bounds(SkiaRsParaLayoutRect rect, float baseline, float* out_bounds);
 SkiaRsParaLayoutGapResult skia_rs_para_layout_decor_gaps(SkiaRsParaLayoutRect rect, float halo, const float* intersections_ptr, size_t intersections_len);
 void skia_rs_para_layout_free_gap_result(SkiaRsParaLayoutGapResult res);
-SkiaRsParaLayoutDecorPlanResult skia_rs_para_layout_decor_plan(uint32_t dec_type, uint32_t dec_mode, uint32_t dec_style, uint32_t dec_color, uint32_t text_color, float thickness_multiplier, float font_size, SkiaRsParaLayoutDecorMetrics metrics, float run_correct_ascent, float run_ascent, float run_baseline_shift, SkiaRsParaLayoutRect clip, float text_shift);
-void skia_rs_para_layout_free_decor_plan(SkiaRsParaLayoutDecorPlanResult res);
-bool skia_rs_para_layout_builder_push_needs_new_block(bool blocks_empty, size_t last_block_end, size_t utf8_len, bool same_as_last_style);
+bool skia_rs_para_layout_builder_push_needs_new_block(bool blocks_empty, size_t last_block_end, size_t utf8_len, bool style_equals_last);
 uint8_t skia_rs_para_layout_builder_end_run_action(bool blocks_empty, size_t last_block_start, size_t utf8_len);
 bool skia_rs_para_layout_builder_placeholder_needs_end_run(size_t utf8_len, bool last_one);
-SkiaRsParaLayoutPlaceholderPlan skia_rs_para_layout_builder_plan_placeholder(size_t utf8_len, size_t blocks_len, bool has_prev_placeholder, size_t prev_blocks_before_end, size_t prev_range_end, bool last_one);
+SkiaRsParaLayoutPlaceholderPlan skia_rs_para_layout_builder_plan_placeholder(size_t utf8_len, size_t styled_blocks_len, bool has_prev_placeholder, size_t prev_blocks_before_end, size_t prev_placeholder_range_end, bool last_one);
 bool skia_rs_para_layout_builder_finalize_needs_end_run(size_t utf8_len);
 bool skia_rs_para_layout_run_has_nonzero_offsets(const SkiaRsParaLayoutPoint* offsets_ptr, size_t len);
-SkiaRsParaLayoutRunCorrectMetrics skia_rs_para_layout_run_calc_metrics(float ascent, float descent, float leading, float height_multiplier, float font_size, bool use_half_leading);
+SkiaRsParaLayoutRunMetrics skia_rs_para_layout_run_calc_metrics(float ascent, float descent, float leading, float height_multiplier, float font_size, bool use_half_leading);
 void skia_rs_para_layout_run_copy_positions(const SkiaRsParaLayoutPoint* positions_ptr, size_t positions_len, const SkiaRsParaLayoutPoint* offsets_ptr, size_t offsets_len, const SkiaRsParaLayoutPoint* just_shifts_ptr, size_t just_shifts_len, size_t pos, size_t size, SkiaRsParaLayoutPoint* out_ptr);
 float skia_rs_para_layout_run_position_x(const SkiaRsParaLayoutPoint* positions_ptr, size_t positions_len, const SkiaRsParaLayoutPoint* just_shifts_ptr, size_t just_shifts_len, size_t pos);
 float skia_rs_para_layout_run_calc_width(const SkiaRsParaLayoutPoint* positions_ptr, size_t positions_len, const SkiaRsParaLayoutPoint* just_shifts_ptr, size_t just_shifts_len, size_t start, size_t end);
 bool skia_rs_para_layout_run_is_cursive(uint32_t script);
 bool skia_rs_para_layout_run_is_resolved(const uint16_t* glyphs_ptr, size_t len);
 float skia_rs_para_layout_run_add_letter_spaces(SkiaRsParaLayoutPoint* positions_ptr, size_t run_size, float space);
-float skia_rs_para_layout_run_add_letter_spaces_cluster(SkiaRsParaLayoutPoint* positions_ptr, size_t run_size, size_t start_pos, size_t end_pos, float space, float* out_half_ls);
-void skia_rs_para_layout_run_shift_cluster(SkiaRsParaLayoutPoint* positions_ptr, size_t run_size, size_t start_pos, size_t end_pos, float offset);
-SkiaRsParaLayoutLimitingClusters skia_rs_para_layout_run_find_limiting_clusters(SkiaRsParaLayoutRange text, SkiaRsParaLayoutRange run_text_range, SkiaRsParaLayoutRange run_cluster_range, bool left_to_right, const size_t* c_from_cu_ptr, size_t c_from_cu_len);
-SkiaRsParaLayoutPlaceholderMetrics skia_rs_para_layout_run_update_placeholder_metrics(uint8_t alignment, uint8_t baseline, float height, float baseline_offset, float cur_ascent, float cur_descent, float height_multiplier, float font_size, bool use_half_leading, float baseline_shift, SkiaRsParaLayoutLineMetrics* endline_metrics);
-SkiaRsParaLayoutClusterFlags skia_rs_para_layout_cluster_classify(const uint8_t* text_slice_ptr, size_t text_slice_len, SkiaRsParaLayoutRange text_range, const uint32_t* props_ptr, size_t props_len);
+float skia_rs_para_layout_run_add_letter_spaces_cluster(SkiaRsParaLayoutPoint* positions_ptr, size_t run_size, size_t cluster_start, size_t cluster_end, float space, float* out_half_letter_spacing);
+void skia_rs_para_layout_run_shift_cluster(SkiaRsParaLayoutPoint* positions_ptr, size_t run_size, size_t cluster_start, size_t cluster_end, float offset);
+SkiaRsParaLayoutPlaceholderMetrics skia_rs_para_layout_run_update_placeholder_metrics(uint8_t alignment, uint8_t baseline, float height, float baseline_offset, float run_ascent, float run_descent, float height_multiplier, float font_size, bool use_half_leading, float baseline_shift, const SkiaRsParaLayoutLineMetrics* endline_metrics);
+SkiaRsParaLayoutClusterFlags skia_rs_para_layout_cluster_classify(const uint8_t* text_ptr, size_t text_len, SkiaRsParaLayoutRange text_range, const uint32_t* props_ptr, size_t props_len);
 size_t skia_rs_para_layout_cluster_round_pos(float s, float width, size_t cluster_size);
 float skia_rs_para_layout_cluster_trimmed_width(float pos_x_pos, float pos_x_start, float cluster_width);
-float skia_rs_para_layout_cluster_size_to_char(size_t run_index, const uint8_t* text_ptr, size_t text_len, const uint32_t* props_ptr, size_t props_len, SkiaRsParaLayoutRange text_range, float cluster_width, size_t ch, SkiaRsParaLayoutMeasureUtf8Cb measure_cb, void* measure_ctx);
-float skia_rs_para_layout_cluster_size_from_char(size_t run_index, const uint8_t* text_ptr, size_t text_len, const uint32_t* props_ptr, size_t props_len, SkiaRsParaLayoutRange text_range, float cluster_width, size_t ch, SkiaRsParaLayoutMeasureUtf8Cb measure_cb, void* measure_ctx);
-bool skia_rs_para_layout_line_breaker_check(float max_width, bool apply_rounding_hack, float width);
-SkiaRsParaLayoutWrapResult skia_rs_para_layout_wrap_lines(const SkiaRsParaLayoutWrapRunInput* runs_ptr, size_t runs_len, const SkiaRsParaLayoutWrapClusterInput* clusters_ptr, size_t clusters_len, SkiaRsParaLayoutWrapConfig config, SkiaRsParaLayoutSoftHyphenWidthCb shy_cb, void* shy_ctx);
-void skia_rs_para_layout_free_wrap_result(SkiaRsParaLayoutWrapResult res);
-SkiaRsParaLayoutLineInitResult skia_rs_para_layout_line_init(size_t first_run_index, size_t cluster_base, const int32_t* logical_order_ptr, size_t logical_order_len, const SkiaRsParaLayoutLineRunView* runs_ptr, size_t runs_len, const SkiaRsParaLayoutLineClusterView* clusters_ptr, size_t clusters_len, SkiaRsParaLayoutRange cluster_range, SkiaRsParaLayoutRange ghost_cluster_range);
-void skia_rs_para_layout_free_line_init(SkiaRsParaLayoutLineInitResult res);
-SkiaRsParaLayoutFormatPlan skia_rs_para_layout_line_format_plan(uint8_t align, float max_width, float line_width, bool ends_with_hard_break, uint8_t para_direction);
-SkiaRsParaLayoutJustifyResult skia_rs_para_layout_line_justify(float max_width, float hyphen_advance_x, float line_advance_x, float line_width_with_spaces, uint8_t para_direction, const size_t* runs_visual_ptr, size_t runs_visual_len, size_t run_base, const SkiaRsParaLayoutLineRunView* runs_ptr, size_t runs_len, size_t cluster_base, const SkiaRsParaLayoutLineClusterView* clusters_ptr, size_t clusters_len, SkiaRsParaLayoutRange cluster_range, SkiaRsParaLayoutRange ghost_cluster_range);
-void skia_rs_para_layout_free_justify_result(SkiaRsParaLayoutJustifyResult res);
-SkiaRsParaLayoutEllipsisPlan skia_rs_para_layout_line_plan_ellipsis(float max_width, float initial_advance_x, SkiaRsParaLayoutRange cluster_range, SkiaRsParaLayoutRange ghost_cluster_range, SkiaRsParaLayoutRange text_range, SkiaRsParaLayoutRange text_including_newlines, SkiaRsParaLayoutRange text_excluding_spaces, const uint8_t* text_ptr, size_t text_len, size_t cluster_base, const SkiaRsParaLayoutLineClusterView* clusters_ptr, size_t clusters_len, bool ignore_ellipsize_truncated_lines, SkiaRsParaLayoutShapeEllipsisCb shape_cb, void* shape_ctx);
-bool skia_rs_para_layout_line_should_create_soft_hyphen(bool has_ellipsis, SkiaRsParaLayoutRange cluster_range, SkiaRsParaLayoutRange ghost_cluster_range, size_t text_including_newlines_end, size_t text_len, bool last_cluster_is_soft_hyphen, bool hyphen_str_empty);
-size_t skia_rs_para_layout_line_affix_block(const SkiaRsParaLayoutRange* block_ranges_ptr, size_t block_ranges_len, SkiaRsParaLayoutRange block_range, SkiaRsParaLayoutRange cluster_text_range, bool run_ltr);
-uint8_t skia_rs_para_layout_line_choose_affix_bidi_level(uint8_t run_bidi_level, bool single_run_in_run_dir, bool single_run_in_other_dir);
+float skia_rs_para_layout_cluster_size_to_char(size_t run_index, const uint8_t* text_ptr, size_t text_len, const uint32_t* props_ptr, size_t props_len, SkiaRsParaLayoutRange text_range, float width, size_t ch, SkiaRsParaLayoutMeasureUtf8Cb measure_cb, void* measure_ctx);
+float skia_rs_para_layout_cluster_size_from_char(size_t run_index, const uint8_t* text_ptr, size_t text_len, const uint32_t* props_ptr, size_t props_len, SkiaRsParaLayoutRange text_range, float width, size_t ch, SkiaRsParaLayoutMeasureUtf8Cb measure_cb, void* measure_ctx);
+SkiaRsParaLayoutRange skia_rs_para_layout_text_range_mul(SkiaRsParaLayoutRange a, SkiaRsParaLayoutRange b);
 float skia_rs_para_layout_line_corrected_baseline(float line_baseline, float baseline_shift);
 SkiaRsParaLayoutRect skia_rs_para_layout_line_extend_height(SkiaRsParaLayoutRect clip, float max_run_metrics_height, float line_height);
 bool skia_rs_para_layout_line_ends_with_hard_break(SkiaRsParaLayoutRange ghost_cluster_range, bool last_ghost_is_hard_break, bool has_ellipsis, size_t total_clusters_len);
-SkiaRsParaLayoutClipContext skia_rs_para_layout_line_fast_blob_ctx(const SkiaRsParaLayoutTextLineView* line_view, const SkiaRsParaLayoutLineRunView* run_view, SkiaRsParaLayoutLineClusterView start_cluster, SkiaRsParaLayoutLineClusterView end_cluster);
-SkiaRsParaLayoutClipContext skia_rs_para_layout_line_measure_run(const SkiaRsParaLayoutTextLineView* line_view, SkiaRsParaLayoutRange text_range, const SkiaRsParaLayoutLineRunView* run_view, bool is_affix_run, float run_offset_in_line, float text_offset_in_run_in_line, bool include_ghost_spaces, uint32_t adjustment, const uint8_t* text_ptr, size_t text_len, const uint32_t* props_ptr, size_t props_len, const SkiaRsParaLayoutLineClusterView* clusters_ptr, size_t clusters_len, const size_t* c_from_cu_ptr, size_t c_from_cu_len, SkiaRsParaLayoutMeasureUtf8Cb measure_cb, void* measure_ctx);
-void skia_rs_para_layout_line_iterate_clusters_order(const size_t* runs_visual_ptr, size_t runs_visual_len, size_t run_base, const SkiaRsParaLayoutLineRunView* runs_ptr, size_t runs_len, SkiaRsParaLayoutRange cluster_range, SkiaRsParaLayoutRange ghost_cluster_range, bool reversed, bool include_ghosts, SkiaRsParaLayoutClusterVisitCb visit_cb, void* visit_ctx);
-float skia_rs_para_layout_line_iterate_run_by_styles(const SkiaRsParaLayoutTextLineView* line_view, uint32_t adjustment, const SkiaRsParaLayoutLineRunView* run_view, bool is_affix_run, float run_offset, SkiaRsParaLayoutRange text_range, uint32_t style_type, const SkiaRsParaLayoutRange* block_ranges_ptr, size_t block_ranges_len, const uint8_t* text_ptr, size_t text_len, const uint32_t* props_ptr, size_t props_len, const SkiaRsParaLayoutLineClusterView* clusters_ptr, size_t clusters_len, const size_t* c_from_cu_ptr, size_t c_from_cu_len, SkiaRsParaLayoutMeasureUtf8Cb measure_cb, void* measure_ctx, SkiaRsParaLayoutStyleMatchCb match_cb, void* match_ctx, SkiaRsParaLayoutStyleSegmentCb seg_cb, void* seg_ctx);
-void skia_rs_para_layout_line_iterate_visual_runs(const SkiaRsParaLayoutTextLineView* line_view, const SkiaRsParaLayoutLineRunView* runs_ptr, size_t runs_len, bool including_ghost_spaces, const uint8_t* text_ptr, size_t text_len, const uint32_t* props_ptr, size_t props_len, const SkiaRsParaLayoutLineClusterView* clusters_ptr, size_t clusters_len, const size_t* c_from_cu_ptr, size_t c_from_cu_len, SkiaRsParaLayoutMeasureUtf8Cb measure_cb, void* measure_ctx, SkiaRsParaLayoutVisualRunCb visit_cb, void* visit_ctx);
-SkiaRsParaLayoutTextBoxBuf skia_rs_para_layout_line_get_rects_for_range(const SkiaRsParaLayoutTextLineView* line_view, SkiaRsParaLayoutRange text_range, uint8_t rect_height_style, uint8_t rect_width_style, const SkiaRsParaLayoutLineRunView* runs_ptr, size_t runs_len, const SkiaRsParaLayoutRange* block_ranges_ptr, size_t block_ranges_len, const uint8_t* text_ptr, size_t text_len, const uint32_t* props_ptr, size_t props_len, const SkiaRsParaLayoutLineClusterView* clusters_ptr, size_t clusters_len, const size_t* c_from_cu_ptr, size_t c_from_cu_len, SkiaRsParaLayoutMeasureUtf8Cb measure_cb, void* measure_ctx, SkiaRsParaLayoutSameFontCb same_font_cb, void* same_font_ctx);
-SkiaRsParaLayoutTextBoxBuf skia_rs_para_layout_lines_get_rects_for_range(const SkiaRsParaLayoutTextLineView* line_views_ptr, const SkiaRsParaLayoutRange* text_ranges_ptr, size_t line_count, uint8_t rect_height_style, uint8_t rect_width_style, const SkiaRsParaLayoutLineRunView* runs_ptr, size_t runs_len, const SkiaRsParaLayoutRange* block_ranges_ptr, size_t block_ranges_len, const uint8_t* text_ptr, size_t text_len, const uint32_t* props_ptr, size_t props_len, const SkiaRsParaLayoutLineClusterView* clusters_ptr, size_t clusters_len, const size_t* c_from_cu_ptr, size_t c_from_cu_len, SkiaRsParaLayoutMeasureUtf8Cb measure_cb, void* measure_ctx, SkiaRsParaLayoutLineSameFontCb same_font_cb, void* same_font_ctx);
-SkiaRsParaLayoutPosAffinity skia_rs_para_layout_line_get_glyph_pos(const SkiaRsParaLayoutTextLineView* line_view, float dx, const SkiaRsParaLayoutLineRunView* runs_ptr, size_t runs_len, const SkiaRsParaLayoutRange* block_ranges_ptr, size_t block_ranges_len, const uint8_t* text_ptr, size_t text_len, const uint32_t* props_ptr, size_t props_len, const SkiaRsParaLayoutLineClusterView* clusters_ptr, size_t clusters_len, const size_t* c_from_cu_ptr, size_t c_from_cu_len, const size_t* utf16_for_utf8_ptr, size_t utf16_for_utf8_len, SkiaRsParaLayoutMeasureUtf8Cb measure_cb, void* measure_ctx);
-SkiaRsParaLayoutTextBoxBuf skia_rs_para_layout_line_get_rects_for_placeholders(const SkiaRsParaLayoutTextLineView* line_view, const SkiaRsParaLayoutLineRunView* runs_ptr, size_t runs_len, const uint8_t* text_ptr, size_t text_len, const uint32_t* props_ptr, size_t props_len, const SkiaRsParaLayoutLineClusterView* clusters_ptr, size_t clusters_len, const size_t* c_from_cu_ptr, size_t c_from_cu_len, SkiaRsParaLayoutMeasureUtf8Cb measure_cb, void* measure_ctx);
-SkiaRsParaLayoutLineMetricsSummary skia_rs_para_layout_line_metrics_summary(const SkiaRsParaLayoutTextLineView* line_view, size_t line_number, bool hard_break, const size_t* utf16_for_utf8_ptr, size_t utf16_for_utf8_len);
-SkiaRsParaLayoutRange skia_rs_para_layout_text_range_mul(SkiaRsParaLayoutRange a, SkiaRsParaLayoutRange b);
+SkiaRsParaLayoutFormatPlan skia_rs_para_layout_line_format_plan(uint8_t align, float max_width, float line_width, bool ends_with_hard_break, uint8_t para_direction);
+bool skia_rs_para_layout_line_should_create_soft_hyphen(bool has_ellipsis, SkiaRsParaLayoutRange cluster_range, SkiaRsParaLayoutRange ghost_cluster_range, size_t text_including_newlines_end, size_t total_text_len, bool last_cluster_is_soft_hyphen, bool hyphen_str_empty);
+uint8_t skia_rs_para_layout_line_choose_affix_bidi_level(uint8_t run_bidi_level, bool single_in_run_dir, bool single_in_other_dir);
 SkiaRsParaLayoutStatePlan skia_rs_para_layout_plan_layout_state(float raw_width, bool apply_rounding_hack, uint32_t current_state, size_t lines_len, bool first_line_has_ellipsis, float longest_line, float old_width);
-SkiaRsParaLayoutEmptyLayout skia_rs_para_layout_empty_layout_result(float floor_width, SkiaRsParaLayoutLineMetrics empty_metrics, SkiaRsParaLayoutLineMetrics strut_metrics, bool strut_enabled, bool force_strut_height);
+SkiaRsParaLayoutEmptyResult skia_rs_para_layout_empty_layout_result(float floor_width, SkiaRsParaLayoutLineMetrics empty_metrics, SkiaRsParaLayoutLineMetrics strut_metrics, bool strut_enabled, bool force_strut_height);
 void skia_rs_para_layout_finalize_intrinsic_widths(float* min_intrinsic, float* max_intrinsic, bool apply_rounding_hack, size_t max_lines, bool unlimited_lines, bool ellipsized);
-SkiaRsParaLayoutCodeUnitScan skia_rs_para_layout_scan_code_unit_props(const uint32_t* props_ptr, size_t props_len, size_t text_len);
-SkiaRsParaLayoutBuildClustersResult skia_rs_para_layout_build_cluster_table(const uint8_t* text_ptr, size_t text_len, const SkiaRsParaLayoutBuildRunInput* runs_ptr, size_t runs_len, uint32_t* props_ptr, size_t props_len, SkiaRsParaLayoutIsDefaultIgnorableCb is_ignorable_cb, void* is_ignorable_ctx);
+bool skia_rs_para_layout_format_lines_should_clear(float max_width, uint8_t effective_align, uint8_t para_direction);
+SkiaRsParaLayoutLineMetrics skia_rs_para_layout_resolve_strut(float ascent, float descent, float leading, float font_size, float height, float strut_leading, bool height_override, bool half_leading, bool force_strut_height);
+SkiaRsParaLayoutLineMetrics skia_rs_para_layout_compute_empty_metrics(float ascent, float descent, float leading, bool empty_paragraph, float font_size, float height, bool height_override, bool half_leading, uint32_t text_height_behavior, bool strut_enabled, bool force_strut_height, SkiaRsParaLayoutLineMetrics strut_metrics);
+SkiaRsParaLayoutStateInvalidation skia_rs_para_layout_plan_set_state(uint32_t old_state, uint32_t new_state);
+SkiaRsParaLayoutRange skia_rs_para_layout_find_word_boundary(const size_t* words_ptr, size_t words_len, uint32_t offset);
+SkiaRsParagraphState* skia_rs_para_state_new(const SkiaRsParaLayoutRange* block_ranges_ptr, size_t block_ranges_len, uint8_t para_direction, uint8_t para_align, bool apply_rounding_hack, bool strut_enabled, float strut_font_size);
+void skia_rs_para_state_free(SkiaRsParagraphState* state);
+SkiaRsParaLayoutCodeUnitScan skia_rs_para_state_set_text_and_props(SkiaRsParagraphState* state, const uint8_t* text_ptr, size_t text_len, const uint32_t* props_ptr, size_t props_len);
+void skia_rs_para_state_set_utf16_mapping(SkiaRsParagraphState* state, const size_t* utf8_for_utf16_ptr, size_t utf8_for_utf16_len, const size_t* utf16_for_utf8_ptr, size_t utf16_for_utf8_len);
+void skia_rs_para_state_sync_shaped(SkiaRsParagraphState* state, const uint8_t* text_ptr, size_t text_len, const uint32_t* props_ptr, size_t props_len, const SkiaRsParaRunSync* runs_ptr, size_t runs_len, const SkiaRsParaClusterSync* clusters_ptr, size_t clusters_len, const size_t* c_from_cu_ptr, size_t c_from_cu_len);
+void skia_rs_para_state_clear_shaped(SkiaRsParagraphState* state);
+void skia_rs_para_state_clear_lines(SkiaRsParagraphState* state);
+void skia_rs_para_state_reset_shifts(SkiaRsParagraphState* state);
+void skia_rs_para_state_set_para_align(SkiaRsParagraphState* state, uint8_t align);
+void skia_rs_para_state_set_strut(SkiaRsParagraphState* state, SkiaRsParaLayoutLineMetrics strut_metrics);
+void skia_rs_para_state_set_max_width_with_trailing_spaces(SkiaRsParagraphState* state, float val);
+SkiaRsParaLayoutBuildClustersResult skia_rs_para_state_build_cluster_table(SkiaRsParagraphState* state, const SkiaRsParaRunSync* runs_ptr, size_t runs_len, uint32_t* code_unit_props_out, size_t code_unit_props_len, bool (*is_default_ignorable_cb)(void*, int32_t), void* cb_ctx);
 void skia_rs_para_layout_free_build_clusters(SkiaRsParaLayoutBuildClustersResult res);
 SkiaRsParaLayoutSpacingMode skia_rs_para_layout_classify_spacing(const SkiaRsParaLayoutSpacingBlock* blocks_ptr, size_t blocks_len, size_t text_len, size_t runs_len, bool has_whitespaces_inside, bool letter_spacing_by_css_spec, bool has_default_ignorables);
-void skia_rs_para_layout_apply_complex_spacing(SkiaRsParaLayoutSpacingRunMut* runs_ptr, size_t runs_len, SkiaRsParaLayoutSpacingClusterMut* clusters_ptr, size_t clusters_len, const SkiaRsParaLayoutSpacingBlock* blocks_ptr, size_t blocks_len, bool letter_spacing_by_css_spec);
-SkiaRsParaLayoutFastPathLine skia_rs_para_layout_single_run_fast_path(size_t text_len, size_t trailing_spaces_text_idx, float run_advance_x, float run_ascent, float run_descent, float run_leading, float run_correct_ascent, float run_correct_descent, float run_correct_leading, float run_baseline_shift, uint32_t text_height_behavior, bool strut_enabled, bool strut_force_height, SkiaRsParaLayoutLineMetrics strut_metrics, const float* cluster_widths_ptr, const bool* cluster_is_ws_ptr, size_t clusters_len);
-bool skia_rs_para_layout_format_lines_should_clear(float max_width, uint8_t effective_align, uint8_t para_direction);
-SkiaRsParaLayoutLineMetrics skia_rs_para_layout_resolve_strut(float font_ascent, float font_descent, float font_leading, float strut_font_size, float strut_height, float strut_leading_param, bool height_override, bool half_leading, bool force_strut_height);
-SkiaRsParaLayoutLineMetrics skia_rs_para_layout_compute_empty_metrics(float font_ascent, float font_descent, float font_leading, bool empty_paragraph, float style_font_size, float style_height, bool style_height_override, bool style_half_leading, uint32_t text_height_behavior, bool strut_enabled, bool force_strut_height, SkiaRsParaLayoutLineMetrics strut_metrics);
-SkiaRsParaLayoutRange skia_rs_para_layout_find_all_blocks(const SkiaRsParaLayoutRange* block_ranges_ptr, size_t block_ranges_len, SkiaRsParaLayoutRange text_range);
-SkiaRsParaLayoutUsizeBuf skia_rs_para_layout_count_surrounding_graphemes(const uint32_t* props_ptr, size_t props_len, size_t text_len, SkiaRsParaLayoutRange text_range);
-size_t skia_rs_para_layout_find_prev_grapheme(const uint32_t* props_ptr, size_t props_len, size_t utf8);
-size_t skia_rs_para_layout_find_next_grapheme(const uint32_t* props_ptr, size_t props_len, size_t text_len, size_t utf8);
-size_t skia_rs_para_layout_find_next_glyph_cluster(const uint32_t* props_ptr, size_t props_len, size_t text_len, size_t utf8);
-size_t skia_rs_para_layout_find_prev_glyph_cluster(const uint32_t* props_ptr, size_t props_len, size_t utf8);
-bool skia_rs_para_layout_map_utf16_range_for_rects(uint32_t start, uint32_t end, size_t text_len, const size_t* utf8_for_utf16_ptr, size_t utf8_for_utf16_len, const uint32_t* props_ptr, size_t props_len, SkiaRsParaLayoutRange* out_range);
-size_t skia_rs_para_layout_select_line_for_y(const SkiaRsParaLayoutPoint* line_y_and_h_ptr, size_t lines_len, float dy);
-SkiaRsParaLayoutRange skia_rs_para_layout_find_word_boundary(const size_t* words_ptr, size_t words_len, uint32_t offset);
-int32_t skia_rs_para_layout_find_line_number_at(const SkiaRsParaLayoutRange* ranges_ptr, size_t ranges_len, size_t text_len, size_t code_unit_index);
-size_t skia_rs_para_layout_find_font_run_at(const SkiaRsParaLayoutRange* ranges_ptr, size_t ranges_len, size_t code_unit_index);
-SkiaRsParaLayoutStateInvalidation skia_rs_para_layout_plan_set_state(uint32_t old_state, uint32_t new_state);
+void skia_rs_para_state_set_all_half_letter_spacing(SkiaRsParagraphState* state, float half_ls);
+void skia_rs_para_state_apply_complex_spacing(SkiaRsParagraphState* state, const SkiaRsParaLayoutSpacingBlock* blocks_ptr, size_t blocks_len, bool letter_spacing_by_css_spec, void (*run_writeback_cb)(void*, size_t, float, const SkiaRsParaLayoutPoint*, size_t), void (*cluster_writeback_cb)(void*, size_t, float, float), void* cb_ctx);
+SkiaRsParaLayoutWrapResult skia_rs_para_state_wrap_lines(SkiaRsParagraphState* state, SkiaRsParaLayoutWrapConfig config, float (*soft_hyphen_width_cb)(void*, size_t), void* cb_ctx);
+void skia_rs_para_layout_free_wrap_result(SkiaRsParaLayoutWrapResult res);
+SkiaRsParaLayoutSingleRunFastPath skia_rs_para_state_single_run_fast_path(const SkiaRsParagraphState* state, size_t trailing_spaces, uint32_t text_height_behavior, bool strut_enabled, bool strut_force_height, SkiaRsParaLayoutLineMetrics strut_metrics);
+SkiaRsParaLayoutLineInitResult skia_rs_para_state_add_line(SkiaRsParagraphState* state, SkiaRsParaLayoutPoint offset, SkiaRsParaLayoutPoint advance, SkiaRsParaLayoutRange block_range, SkiaRsParaLayoutRange text_excluding_spaces, SkiaRsParaLayoutRange text, SkiaRsParaLayoutRange text_including_newlines, SkiaRsParaLayoutRange cluster_range, SkiaRsParaLayoutRange ghost_cluster_range, float width_with_spaces, SkiaRsParaLayoutLineMetrics sizes, size_t first_run_index, size_t num_runs, const int32_t* logical_order_ptr, size_t logical_order_len);
+void skia_rs_para_layout_free_line_init(SkiaRsParaLayoutLineInitResult res);
+void skia_rs_para_state_line_set_shift(SkiaRsParagraphState* state, size_t line_idx, float shift);
+void skia_rs_para_state_line_set_max_run_metrics(SkiaRsParagraphState* state, size_t line_idx, SkiaRsParaLayoutLineMetrics metrics);
+void skia_rs_para_state_line_set_styles(SkiaRsParagraphState* state, size_t line_idx, uint8_t ascent_style, uint8_t descent_style);
+void skia_rs_para_state_line_shift_vertically(SkiaRsParagraphState* state, size_t line_idx, float dy);
+void skia_rs_para_state_line_set_block_range(SkiaRsParagraphState* state, size_t line_idx, SkiaRsParaLayoutRange block_range);
+void skia_rs_para_state_line_set_hyphen(SkiaRsParagraphState* state, size_t line_idx, const SkiaRsParaRunSync* hyphen);
+SkiaRsParaLayoutEllipsisPlan skia_rs_para_state_line_plan_ellipsis(const SkiaRsParagraphState* state, size_t line_idx, float max_width, bool ignore_ellipsize_truncated_lines, float (*shape_cb)(void*, size_t), void* cb_ctx);
+void skia_rs_para_state_line_apply_ellipsis(SkiaRsParagraphState* state, size_t line_idx, const SkiaRsParaRunSync* ellipsis, float advance_x, SkiaRsParaLayoutRange cluster_range, SkiaRsParaLayoutRange ghost_cluster_range, SkiaRsParaLayoutRange text, SkiaRsParaLayoutRange text_including_newlines, SkiaRsParaLayoutRange text_excluding_spaces, float width_with_spaces);
+SkiaRsParaLayoutJustifyResult skia_rs_para_state_line_justify(SkiaRsParagraphState* state, size_t line_idx, float max_width);
+void skia_rs_para_layout_free_justify_result(SkiaRsParaLayoutJustifyResult res);
+void skia_rs_para_layout_free_text_box_buf(SkiaRsParaLayoutTextBoxBuf buf);
+SkiaRsParaLayoutClipContext skia_rs_para_state_line_fast_blob_ctx(const SkiaRsParagraphState* state, size_t line_idx);
+SkiaRsParaLayoutLineMetricsSummary skia_rs_para_state_line_metrics_summary(const SkiaRsParagraphState* state, size_t line_idx, bool hard_break);
+void skia_rs_para_state_line_iterate_clusters_order(const SkiaRsParagraphState* state, size_t line_idx, bool reversed, bool include_ghosts, bool (*visitor_cb)(void*, size_t, size_t, bool), void* cb_ctx);
+SkiaRsParaLayoutClipContext skia_rs_para_state_line_measure_run(const SkiaRsParagraphState* state, size_t line_idx, SkiaRsParaLayoutRange text_range, size_t run_index, uint8_t affix_kind, float run_offset_in_line, float text_offset_in_run_in_line, bool include_ghost_spaces, uint32_t adjustment, SkiaRsParaLayoutMeasureUtf8Cb measure_cb, void* measure_ctx);
+float skia_rs_para_state_line_iterate_run_by_styles(const SkiaRsParagraphState* state, size_t line_idx, uint32_t adjustment, size_t run_index, uint8_t affix_kind, float run_offset, SkiaRsParaLayoutRange text_range, uint32_t style_type, SkiaRsParaLayoutMeasureUtf8Cb measure_cb, void* measure_ctx, bool (*styles_match_cb)(void*, size_t, size_t), void* match_ctx, void (*seg_cb)(void*, SkiaRsParaLayoutRange, size_t, SkiaRsParaLayoutClipContext), void* seg_ctx);
+void skia_rs_para_state_line_iterate_visual_runs(const SkiaRsParagraphState* state, size_t line_idx, bool including_ghost_spaces, SkiaRsParaLayoutMeasureUtf8Cb measure_cb, void* measure_ctx, bool (*visit_cb)(void*, size_t, uint8_t, float, SkiaRsParaLayoutRange, float*), void* visit_ctx);
+SkiaRsParaLayoutTextBoxBuf skia_rs_para_state_line_get_rects_for_range(const SkiaRsParagraphState* state, size_t line_idx, SkiaRsParaLayoutRange text_range, uint8_t rect_height_style, uint8_t rect_width_style, SkiaRsParaLayoutMeasureUtf8Cb measure_cb, void* measure_ctx, bool (*same_font_cb)(void*, size_t, bool, size_t, bool), void* same_font_ctx);
+SkiaRsParaLayoutTextBoxBuf skia_rs_para_state_get_rects_for_range(const SkiaRsParagraphState* state, uint32_t start, uint32_t end, uint8_t rect_height_style, uint8_t rect_width_style, SkiaRsParaLayoutMeasureUtf8Cb measure_cb, void* measure_ctx, bool (*same_font_cb)(void*, size_t, size_t, bool, size_t, bool), void* same_font_ctx);
+SkiaRsParaLayoutPosAffinity skia_rs_para_state_line_get_glyph_pos(const SkiaRsParagraphState* state, size_t line_idx, float dx, SkiaRsParaLayoutMeasureUtf8Cb measure_cb, void* measure_ctx);
+SkiaRsParaLayoutPosAffinity skia_rs_para_state_get_glyph_pos_at_coord(const SkiaRsParagraphState* state, float dx, float dy, SkiaRsParaLayoutMeasureUtf8Cb measure_cb, void* measure_ctx);
+SkiaRsParaLayoutTextBoxBuf skia_rs_para_state_line_get_rects_for_placeholders(const SkiaRsParagraphState* state, size_t line_idx, SkiaRsParaLayoutMeasureUtf8Cb measure_cb, void* measure_ctx);
+SkiaRsParaLayoutTextBoxBuf skia_rs_para_state_get_rects_for_placeholders(const SkiaRsParagraphState* state, SkiaRsParaLayoutMeasureUtf8Cb measure_cb, void* measure_ctx);
+SkiaRsParaLayoutRange skia_rs_para_state_find_all_blocks(const SkiaRsParagraphState* state, SkiaRsParaLayoutRange text_range);
+size_t skia_rs_para_state_affix_block(const SkiaRsParagraphState* state, SkiaRsParaLayoutRange block_range, SkiaRsParaLayoutRange cluster_text_range, bool ltr);
+int32_t skia_rs_para_state_find_line_number_at(const SkiaRsParagraphState* state, size_t code_unit_index);
+size_t skia_rs_para_state_find_font_run_at(const SkiaRsParagraphState* state, size_t code_unit_index);
+SkiaRsParaLayoutUsizeBuf skia_rs_para_state_count_surrounding_graphemes(const SkiaRsParagraphState* state, SkiaRsParaLayoutRange text_range);
+size_t skia_rs_para_state_find_prev_grapheme(const SkiaRsParagraphState* state, size_t utf8);
+size_t skia_rs_para_state_find_next_grapheme(const SkiaRsParagraphState* state, size_t utf8);
+size_t skia_rs_para_state_find_next_glyph_cluster(const SkiaRsParagraphState* state, size_t utf8);
+size_t skia_rs_para_state_find_prev_glyph_cluster(const SkiaRsParagraphState* state, size_t utf8);
 
 #ifdef __cplusplus
 }  // extern "C"

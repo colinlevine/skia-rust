@@ -19,6 +19,7 @@ pub mod clusterator;
 pub mod deflate;
 pub mod font;
 pub mod metadata;
+pub mod pdf_obj;
 pub mod resource_dict;
 pub mod tag;
 pub mod to_unicode;

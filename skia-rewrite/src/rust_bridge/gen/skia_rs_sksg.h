@@ -16,10 +16,6 @@ extern "C" {
 #define SKIA_RS_FWD_SkiaRsSksgClipRevalidateResult_DEFINED
 typedef struct SkiaRsSksgClipRevalidateResult SkiaRsSksgClipRevalidateResult;
 #endif
-#ifndef SKIA_RS_FWD_SkiaRsSksgColor4f_DEFINED
-#define SKIA_RS_FWD_SkiaRsSksgColor4f_DEFINED
-typedef struct SkiaRsSksgColor4f SkiaRsSksgColor4f;
-#endif
 #ifndef SKIA_RS_FWD_SkiaRsSksgColorStop_DEFINED
 #define SKIA_RS_FWD_SkiaRsSksgColorStop_DEFINED
 typedef struct SkiaRsSksgColorStop SkiaRsSksgColorStop;
@@ -35,14 +31,6 @@ typedef struct SkiaRsSksgInvalidateStep SkiaRsSksgInvalidateStep;
 #ifndef SKIA_RS_FWD_SkiaRsSksgIsolationPlan_DEFINED
 #define SKIA_RS_FWD_SkiaRsSksgIsolationPlan_DEFINED
 typedef struct SkiaRsSksgIsolationPlan SkiaRsSksgIsolationPlan;
-#endif
-#ifndef SKIA_RS_FWD_SkiaRsSksgMatrix3_DEFINED
-#define SKIA_RS_FWD_SkiaRsSksgMatrix3_DEFINED
-typedef struct SkiaRsSksgMatrix3 SkiaRsSksgMatrix3;
-#endif
-#ifndef SKIA_RS_FWD_SkiaRsSksgMatrix44_DEFINED
-#define SKIA_RS_FWD_SkiaRsSksgMatrix44_DEFINED
-typedef struct SkiaRsSksgMatrix44 SkiaRsSksgMatrix44;
 #endif
 #ifndef SKIA_RS_FWD_SkiaRsSksgOffsetPlan_DEFINED
 #define SKIA_RS_FWD_SkiaRsSksgOffsetPlan_DEFINED
@@ -87,21 +75,11 @@ struct SkiaRsSksgClipRevalidateResult {
 };
 #endif
 
-#ifndef SKIA_RS_TYPE_SkiaRsSksgColor4f_DEFINED
-#define SKIA_RS_TYPE_SkiaRsSksgColor4f_DEFINED
-struct SkiaRsSksgColor4f {
-    float r;
-    float g;
-    float b;
-    float a;
-};
-#endif
-
 #ifndef SKIA_RS_TYPE_SkiaRsSksgColorStop_DEFINED
 #define SKIA_RS_TYPE_SkiaRsSksgColorStop_DEFINED
 struct SkiaRsSksgColorStop {
     float position;
-    SkiaRsSksgColor4f color;
+    float color[4];
 };
 #endif
 
@@ -123,26 +101,12 @@ struct SkiaRsSksgInvalidateStep {
 };
 #endif
 
-#ifndef SKIA_RS_TYPE_SkiaRsSksgMatrix3_DEFINED
-#define SKIA_RS_TYPE_SkiaRsSksgMatrix3_DEFINED
-struct SkiaRsSksgMatrix3 {
-    float m[9];
-};
-#endif
-
 #ifndef SKIA_RS_TYPE_SkiaRsSksgIsolationPlan_DEFINED
 #define SKIA_RS_TYPE_SkiaRsSksgIsolationPlan_DEFINED
 struct SkiaRsSksgIsolationPlan {
     bool do_save_layer;
     bool capture_mask_shader;
-    SkiaRsSksgMatrix3 mask_local_matrix;
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_SkiaRsSksgMatrix44_DEFINED
-#define SKIA_RS_TYPE_SkiaRsSksgMatrix44_DEFINED
-struct SkiaRsSksgMatrix44 {
-    float m[16];
+    float mask_local_matrix[9];
 };
 #endif
 
@@ -160,9 +124,9 @@ struct SkiaRsSksgOffsetPlan {
 struct SkiaRsSksgPaintModulationPlan {
     uint8_t new_alpha;
     bool apply_shader;
-    SkiaRsSksgMatrix3 shader_local_matrix;
+    float shader_local_matrix[9];
     bool apply_mask_shader_blend;
-    SkiaRsSksgMatrix3 mask_local_matrix;
+    float mask_local_matrix[9];
 };
 #endif
 
@@ -192,7 +156,7 @@ struct SkiaRsSksgRevalidateFinish {
 };
 #endif
 
-bool skia_rs_sksg_inval_rect_update(SkiaRsSksgRect r, const SkiaRsSksgMatrix3* ctm, SkiaRsSksgRect* bounds, SkiaRsSksgRect* out_mapped);
+bool skia_rs_sksg_inval_rect_update(SkiaRsSksgRect r, const float* ctm9, SkiaRsSksgRect* bounds, SkiaRsSksgRect* out_mapped);
 uint32_t skia_rs_sksg_node_initial_flags(void);
 SkiaRsSksgRect skia_rs_sksg_node_initial_bounds(void);
 SkiaRsSksgInvalidateStep skia_rs_sksg_node_step_invalidate(uint32_t cur_flags, uint32_t inval_traits, bool damage_bubbling);
@@ -202,46 +166,36 @@ bool skia_rs_sksg_render_is_visible(uint8_t node_flags);
 bool skia_rs_sksg_render_set_visible(uint8_t node_flags, bool visible, uint8_t* out_flags);
 bool skia_rs_sksg_render_should_render(uint8_t node_flags, SkiaRsSksgRect bounds);
 bool skia_rs_sksg_render_should_hit_test(SkiaRsSksgRect bounds, SkiaRsSksgPoint p);
-bool skia_rs_sksg_ctx_requires_isolation(float opacity, bool has_color_filter, bool has_mask_shader, bool has_blender);
+bool skia_rs_sksg_ctx_requires_isolation(float opacity, bool has_cf, bool has_ms, bool has_bl);
 float skia_rs_sksg_ctx_modulate_opacity(float cur_opacity, float opacity);
-bool skia_rs_sksg_ctx_mask_relative_matrix(const SkiaRsSksgMatrix3* mask_ctm, const SkiaRsSksgMatrix3* ctm, SkiaRsSksgMatrix3* out_rel);
-SkiaRsSksgPaintModulationPlan skia_rs_sksg_ctx_plan_paint_modulation(uint8_t paint_alpha, float opacity, bool has_shader, const SkiaRsSksgMatrix3* shader_ctm, bool has_mask_shader, const SkiaRsSksgMatrix3* mask_ctm, const SkiaRsSksgMatrix3* ctm, bool is_layer_paint);
-SkiaRsSksgIsolationPlan skia_rs_sksg_ctx_plan_set_isolation(bool isolation, float opacity, bool has_color_filter, bool has_mask_shader, bool has_blender, const SkiaRsSksgMatrix3* mask_ctm, const SkiaRsSksgMatrix3* ctm);
-bool skia_rs_sksg_draw_should_skip(bool nothing_to_draw, bool is_stroke_style, float stroke_width);
+bool skia_rs_sksg_ctx_mask_relative_matrix(const float* mask_ctm9, const float* ctm9, float* out_rel9);
+SkiaRsSksgPaintModulationPlan skia_rs_sksg_ctx_plan_paint_modulation(uint8_t paint_alpha, float opacity, bool has_shader, const float* shader_ctm9, bool has_mask_shader, const float* mask_ctm9, const float* ctm9, bool is_layer_paint);
+SkiaRsSksgIsolationPlan skia_rs_sksg_ctx_plan_set_isolation(bool isolation, float opacity, bool has_cf, bool has_ms, bool has_bl, const float* mask_ctm9, const float* ctm9);
+bool skia_rs_sksg_draw_should_skip(bool nothing_to_draw, bool is_stroke, float stroke_width);
 SkiaRsSksgGroupRevalidateState skia_rs_sksg_group_state_init(void);
 void skia_rs_sksg_group_state_add_child(SkiaRsSksgGroupRevalidateState* state, SkiaRsSksgRect child_bounds);
 SkiaRsSksgClipRevalidateResult skia_rs_sksg_clip_revalidate(SkiaRsSksgRect clip_bounds, SkiaRsSksgRect child_bounds, bool force_clip, bool clip_contains_child);
-bool skia_rs_sksg_mask_is_inverted(uint32_t mode);
-bool skia_rs_sksg_mask_is_luma(uint32_t mode);
-bool skia_rs_sksg_mask_hit_test_passes(uint32_t mode, bool mask_node_hit);
+uint8_t skia_rs_sksg_mask_mode_flags(uint32_t mode);
+bool skia_rs_sksg_mask_hit_test_passes(uint32_t mode, bool mask_hit);
 SkiaRsSksgRect skia_rs_sksg_mask_revalidate_bounds(uint32_t mode, SkiaRsSksgRect mask_bounds, SkiaRsSksgRect child_bounds);
-uint32_t skia_rs_sksg_opacity_render_action(float opacity);
+uint32_t skia_rs_sksg_opacity_action(float opacity);
 bool skia_rs_sksg_opacity_is_active(float opacity);
-uint32_t skia_rs_sksg_gradient_cf_kind(size_t color_count, float weight);
-void skia_rs_sksg_gradient_cf_2color_matrix(uint32_t c0, uint32_t c1, float* out_matrix20);
-void skia_rs_sksg_gradient_cf_ncolor_tables(const uint32_t* colors, size_t count, uint8_t* out_r, uint8_t* out_g, uint8_t* out_b, float* out_lum_matrix20);
+uint32_t skia_rs_sksg_gradient_cf_eval(const uint32_t* colors, size_t count, float weight, float* out_matrix20, uint8_t* out_r, uint8_t* out_g, uint8_t* out_b);
 uint8_t skia_rs_sksg_paint_compute_alpha(uint8_t base_alpha, float opacity);
-size_t skia_rs_sksg_gradient_normalize_stops(const SkiaRsSksgColorStop* stops, size_t count, SkiaRsSksgColor4f* out_colors, float* out_positions);
+size_t skia_rs_sksg_gradient_normalize_stops(const SkiaRsSksgColorStop* stops, size_t count, float* out_colors_f32x4, float* out_positions);
 bool skia_rs_sksg_radial_use_simple(SkiaRsSksgPoint start_center, SkiaRsSksgPoint end_center, float start_radius);
 bool skia_rs_sksg_geometry_bounds_contains(SkiaRsSksgRect bounds, SkiaRsSksgPoint p);
 SkiaRsSksgRect skia_rs_sksg_path_revalidate_bounds(uint32_t fill_type, SkiaRsSksgRect tight_bounds);
 SkiaRsSksgRect skia_rs_sksg_plane_bounds(void);
 uint32_t skia_rs_sksg_merge_mode_to_path_op(uint32_t mode);
-size_t skia_rs_sksg_dash_normalized_len(size_t len);
 size_t skia_rs_sksg_dash_normalize_intervals(const float* intervals, size_t len, float* out);
 SkiaRsSksgOffsetPlan skia_rs_sksg_offset_plan(float offset, float min_scale);
 SkiaRsSksgPoint skia_rs_sksg_text_aligned_position(SkiaRsSksgPoint pos, float advance, uint32_t align);
 SkiaRsSksgRect skia_rs_sksg_text_revalidate_bounds(SkiaRsSksgPoint pos, SkiaRsSksgRect blob_bounds, uint32_t align);
 SkiaRsSksgRect skia_rs_sksg_image_bounds(bool has_image, int32_t left, int32_t top, int32_t right, int32_t bottom);
-bool skia_rs_sksg_transform_concat_is_44(bool a_is_44, bool b_is_44);
-void skia_rs_sksg_transform_concat_m33(const SkiaRsSksgMatrix3* a, const SkiaRsSksgMatrix3* b, SkiaRsSksgMatrix3* out);
-void skia_rs_sksg_transform_concat_m44(const SkiaRsSksgMatrix44* a, const SkiaRsSksgMatrix44* b, SkiaRsSksgMatrix44* out);
-void skia_rs_sksg_transform_invert_m33(const SkiaRsSksgMatrix3* m, SkiaRsSksgMatrix3* out);
-void skia_rs_sksg_transform_invert_m44(const SkiaRsSksgMatrix44* m, SkiaRsSksgMatrix44* out);
-void skia_rs_sksg_transform_m33_to_m44(const SkiaRsSksgMatrix3* m, SkiaRsSksgMatrix44* out);
-void skia_rs_sksg_transform_m44_to_m33(const SkiaRsSksgMatrix44* m, SkiaRsSksgMatrix3* out);
-SkiaRsSksgRect skia_rs_sksg_transform_effect_map_bounds(const SkiaRsSksgMatrix3* local, SkiaRsSksgRect child_bounds);
-SkiaRsSksgPoint skia_rs_sksg_transform_effect_map_hit_point(const SkiaRsSksgMatrix44* m44, SkiaRsSksgPoint p);
+void skia_rs_sksg_transform_op(uint32_t op, const float* a, const float* b, float* out);
+SkiaRsSksgRect skia_rs_sksg_transform_effect_map_bounds(const float* local9, SkiaRsSksgRect child_bounds);
+SkiaRsSksgPoint skia_rs_sksg_transform_effect_map_hit_point(const float* m44, SkiaRsSksgPoint p);
 
 #ifdef __cplusplus
 }  // extern "C"

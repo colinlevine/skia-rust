@@ -260,7 +260,6 @@ struct TraceInfo {
 int32_t skia_rs_sksl_transform_add_const_to_var_modifiers(int32_t flags, bool has_initial_value, bool is_compile_time_constant, int32_t write_count);
 bool skia_rs_sksl_transform_should_eliminate_dead_function(int32_t element_kind, bool is_main, int32_t call_count, bool remove_dead_functions);
 bool skia_rs_sksl_transform_should_eliminate_dead_global_variable(int32_t element_kind, const uint8_t* name_ptr, size_t name_len, bool is_dead, bool only_private_globals, bool remove_dead_variables);
-bool skia_rs_sksl_transform_can_eliminate_dead_local_variable(bool var_exists, int32_t read_count, int8_t storage);
 bool skia_rs_sksl_transform_has_any_dead_local_variable(const LocalVarUsageInfo* vars, size_t count);
 DeadLocalElimState* skia_rs_sksl_transform_dead_local_state_create(void);
 void skia_rs_sksl_transform_dead_local_state_destroy(DeadLocalElimState* state);

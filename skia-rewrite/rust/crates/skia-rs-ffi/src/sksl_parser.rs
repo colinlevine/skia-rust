@@ -23,14 +23,12 @@ use skia_rs_sksl_parser::inliner::{
     CandidateCostInfo, ParamInlineInfo,
 };
 use skia_rs_sksl_parser::parser::{
-    apply_layout_int, assignment_op_for_token, is_whitespace_token, lookup_layout_qualifier,
-    parse_modifier_token, parse_sksl_float, parse_sksl_int, range_of_at_least_one_char,
-    unary_op_for_token, ExprHandle, FfiForLoopPositions, FfiParsedField, FfiTypeLookup,
-    FuncDeclHandle, ParserEngine, ParserHost, StmtHandle, SymTabHandle, TypeHandle, VarHandle,
+    ExprHandle, FfiForLoopPositions, FfiParsedField, FfiTypeLookup, FuncDeclHandle, ParserEngine,
+    ParserHost, StmtHandle, SymTabHandle, TypeHandle, VarHandle,
 };
 use skia_rs_sksl_parser::types::{
-    BlockKind, FfiLayout, FfiModifiers, FfiPosition, OperatorKind, OverrideFlag, ProgramKind,
-    RawToken, ReturnComplexity, TokenKind, VariableStorage, Version,
+    BlockKind, FfiModifiers, FfiPosition, OperatorKind, OverrideFlag, ProgramKind, RawToken,
+    ReturnComplexity, VariableStorage, Version,
 };
 
 // ============================================================================
@@ -1143,128 +1141,5 @@ pub unsafe extern "C" fn skia_rs_sksl_parser_parse_declarations(
     engine.parse_declarations();
     if !out_fatal.is_null() {
         *out_fatal = engine.encountered_fatal_error;
-    }
-}
-
-#[no_mangle]
-pub extern "C" fn skia_rs_sksl_parser_is_whitespace_token(kind: i32) -> bool {
-    match TokenKind::from_i32(kind) {
-        Some(k) => is_whitespace_token(k),
-        None => false,
-    }
-}
-
-#[no_mangle]
-pub extern "C" fn skia_rs_sksl_parser_parse_modifier_token(kind: i32) -> i32 {
-    match TokenKind::from_i32(kind) {
-        Some(k) => parse_modifier_token(k),
-        None => 0,
-    }
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn skia_rs_sksl_parser_lookup_layout_qualifier(
-    name_ptr: *const u8,
-    name_len: usize,
-    out_flag: *mut i32,
-    out_takes_int: *mut bool,
-) -> bool {
-    let name = slice_from_raw(name_ptr, name_len);
-    match lookup_layout_qualifier(name) {
-        Some((flag, takes_int)) => {
-            if !out_flag.is_null() {
-                *out_flag = flag;
-            }
-            if !out_takes_int.is_null() {
-                *out_takes_int = takes_int;
-            }
-            true
-        }
-        None => false,
-    }
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn skia_rs_sksl_parser_apply_layout_int(
-    layout: *mut FfiLayout,
-    flag: i32,
-    value: i32,
-) {
-    if !layout.is_null() {
-        apply_layout_int(&mut *layout, flag, value);
-    }
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn skia_rs_sksl_parser_parse_int(
-    ptr: *const u8,
-    len: usize,
-    out: *mut i64,
-) -> bool {
-    match parse_sksl_int(slice_from_raw(ptr, len)) {
-        Some(v) => {
-            if !out.is_null() {
-                *out = v;
-            }
-            true
-        }
-        None => false,
-    }
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn skia_rs_sksl_parser_parse_float(
-    ptr: *const u8,
-    len: usize,
-    out: *mut f32,
-) -> bool {
-    match parse_sksl_float(slice_from_raw(ptr, len)) {
-        Some(v) => {
-            if !out.is_null() {
-                *out = v;
-            }
-            true
-        }
-        None => false,
-    }
-}
-
-#[no_mangle]
-pub extern "C" fn skia_rs_sksl_parser_range_of_at_least_one_char(
-    start: i32,
-    end: i32,
-) -> FfiPosition {
-    range_of_at_least_one_char(start, end)
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn skia_rs_sksl_parser_assignment_op_for_token(
-    kind: i32,
-    out_op: *mut u8,
-) -> bool {
-    match TokenKind::from_i32(kind).and_then(assignment_op_for_token) {
-        Some(op) => {
-            if !out_op.is_null() {
-                *out_op = op as u8;
-            }
-            true
-        }
-        None => false,
-    }
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn skia_rs_sksl_parser_unary_op_for_token(
-    kind: i32,
-    out_op: *mut u8,
-) -> bool {
-    match TokenKind::from_i32(kind).and_then(unary_op_for_token) {
-        Some(op) => {
-            if !out_op.is_null() {
-                *out_op = op as u8;
-            }
-            true
-        }
-        None => false,
     }
 }
