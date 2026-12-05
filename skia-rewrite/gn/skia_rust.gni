@@ -31,7 +31,7 @@ declare_args() {
   skia_rust_sksg = true
   skia_rust_svg_dom = false
   skia_rust_svg_filters = false
-  skia_rust_skottie_core = false
+  skia_rust_skottie_core = true
   skia_rust_skottie_layers = false
   skia_rust_skottie_effects = false
 }

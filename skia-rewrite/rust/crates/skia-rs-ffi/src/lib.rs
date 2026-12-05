@@ -80,3 +80,4 @@ pub mod svg_writer;
 pub mod sksg;
 pub mod shaper;
 pub mod pdf_core;
+pub mod skottie_core;

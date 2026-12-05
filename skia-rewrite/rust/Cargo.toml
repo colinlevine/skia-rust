@@ -75,6 +75,7 @@ members = [
     "crates/skia-rs-sksg",
     "crates/skia-rs-shaper",
     "crates/skia-rs-pdf-core",
+    "crates/skia-rs-skottie-core",
     "crates/skia-rs-ffi",
 ]
 

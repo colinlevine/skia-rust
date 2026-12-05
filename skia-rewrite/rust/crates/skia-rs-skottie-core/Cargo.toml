@@ -1,0 +1,10 @@
+[package]
+name = "skia-rs-skottie-core"
+version = "0.1.0"
+edition = "2021"
+license = "BSD-3-Clause"
+description = "Safe Rust implementation of Skia Skottie core, animators, transforms, camera, layers, blend modes, and utilities"
+
+[dependencies]
+skia-rs-geometry = { path = "../skia-rs-geometry" }
+skia-rs-math = { path = "../skia-rs-math" }
