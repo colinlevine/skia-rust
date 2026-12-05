@@ -22,6 +22,7 @@
 //! Usage:
 //!   cargo run --release --manifest-path tools/bench_ab/Cargo.toml -- [OPTIONS]
 
+use std::collections::BTreeMap;
 use std::env;
 use std::fs;
 use std::os::unix::fs::symlink;
@@ -721,9 +722,146 @@ fn run_clean_build(
     })
 }
 
-fn bench_sizes(cfg: &Config) -> Result<(), String> {
-    let base_out = cfg.repo_root.join("skia-baseline/out/Original");
-    let rust_out = cfg.repo_root.join("skia-rewrite/out/Rust");
+/// Parses GN `key = value` pairs from either a single-line `--args=...` string or an `args.gn` file.
+fn parse_gn_args(input: &str) -> BTreeMap<String, String> {
+    let mut map = BTreeMap::new();
+    let mut cleaned = String::new();
+    for line in input.lines() {
+        let no_comment = line.split('#').next().unwrap_or("");
+        cleaned.push_str(no_comment);
+        cleaned.push(' ');
+    }
+    // Normalize `key = val` -> `key=val` so whitespace-splitting yields `key=val` tokens.
+    let mut normalized = String::with_capacity(cleaned.len());
+    let chars: Vec<char> = cleaned.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] == '=' {
+            while normalized.ends_with(' ') || normalized.ends_with('\t') {
+                normalized.pop();
+            }
+            normalized.push('=');
+            i += 1;
+            while i < chars.len() && (chars[i] == ' ' || chars[i] == '\t') {
+                i += 1;
+            }
+        } else {
+            normalized.push(chars[i]);
+            i += 1;
+        }
+    }
+    for tok in normalized.split_whitespace() {
+        if let Some((k, v)) = tok.split_once('=') {
+            let k = k.trim();
+            let v = v.trim();
+            if !k.is_empty() && !v.is_empty() {
+                map.insert(k.to_string(), v.to_string());
+            }
+        }
+    }
+    map
+}
+
+fn out_dir_matches_profile(out_dir: &Path, expected_gn_args: &str, is_rust: bool) -> bool {
+    let args_path = out_dir.join("args.gn");
+    let dm_path = out_dir.join("dm");
+    let lib_path = out_dir.join("libskia.a");
+    if !args_path.exists() || !dm_path.exists() || !lib_path.exists() {
+        return false;
+    }
+    if is_rust && !out_dir.join("libskia_rs_ffi.a").exists() {
+        return false;
+    }
+    let Ok(contents) = fs::read_to_string(&args_path) else {
+        return false;
+    };
+    parse_gn_args(&contents) == parse_gn_args(expected_gn_args)
+}
+
+struct MatchedOutDirs {
+    base_out: PathBuf,
+    rust_out: PathBuf,
+}
+
+/// Ensures both Baseline and Rust `dm` + `libskia.a` directories match `cfg.gn_args`.
+/// Reuses existing `out/Original` or `out/Rust` when their `args.gn` matches exactly;
+/// otherwise builds a matching `dm` once inside `cfg.tmp_root` (never writing to `skia-baseline/`).
+fn ensure_matched_dm_outs(cfg: &Config) -> Result<MatchedOutDirs, String> {
+    let path_env = build_path_env(&cfg.repo_root);
+    let gn_arg = format!("--args={}", cfg.gn_args);
+
+    let orig_base_out = cfg.repo_root.join("skia-baseline/out/Original");
+    let base_out = if out_dir_matches_profile(&orig_base_out, &cfg.gn_args, false) {
+        eprintln!(
+            "[bench_ab] Reusing matched Baseline [{}]: {}",
+            cfg.profile.label(),
+            orig_base_out.display()
+        );
+        orig_base_out
+    } else {
+        let tmp_tree = cfg
+            .tmp_root
+            .join(format!("matched-{}-base", cfg.profile.label()));
+        eprintln!(
+            "[bench_ab] Building matched Baseline dm [{}] in {} (skia-baseline/ untouched)...",
+            cfg.profile.label(),
+            tmp_tree.display()
+        );
+        setup_isolated_tree(&cfg.repo_root.join("skia-baseline"), &tmp_tree, None)?;
+        run_quiet(
+            Command::new("./bin/gn")
+                .current_dir(&tmp_tree)
+                .env("PATH", &path_env)
+                .args(["gen", "out/Bench", &gn_arg]),
+        )?;
+        run_quiet(
+            Command::new("./third_party/ninja/ninja")
+                .current_dir(&tmp_tree)
+                .env("PATH", &path_env)
+                .args(["-C", "out/Bench", "dm"]),
+        )?;
+        tmp_tree.join("out/Bench")
+    };
+
+    let orig_rust_out = cfg.repo_root.join("skia-rewrite/out/Rust");
+    let rust_out = if out_dir_matches_profile(&orig_rust_out, &cfg.gn_args, true) {
+        eprintln!(
+            "[bench_ab] Reusing matched Rust [{}]: {}",
+            cfg.profile.label(),
+            orig_rust_out.display()
+        );
+        orig_rust_out
+    } else {
+        let tmp_tree = cfg
+            .tmp_root
+            .join(format!("matched-{}-rust", cfg.profile.label()));
+        eprintln!(
+            "[bench_ab] Building matched Rust dm [{}] in {}...",
+            cfg.profile.label(),
+            tmp_tree.display()
+        );
+        setup_isolated_tree(&cfg.repo_root.join("skia-rewrite"), &tmp_tree, None)?;
+        run_quiet(
+            Command::new("./bin/gn")
+                .current_dir(&tmp_tree)
+                .env("PATH", &path_env)
+                .args(["gen", "out/Bench", &gn_arg]),
+        )?;
+        run_quiet(
+            Command::new("./third_party/ninja/ninja")
+                .current_dir(&tmp_tree)
+                .env("PATH", &path_env)
+                .args(["-C", "out/Bench", "dm"]),
+        )?;
+        tmp_tree.join("out/Bench")
+    };
+
+    Ok(MatchedOutDirs { base_out, rust_out })
+}
+
+fn bench_sizes(cfg: &Config, matched: &MatchedOutDirs) -> Result<(), String> {
+    let base_out = &matched.base_out;
+    let rust_out = &matched.rust_out;
     let sizes_tmp = cfg.tmp_root.join("sizes");
     let _ = fs::remove_dir_all(&sizes_tmp);
     fs::create_dir_all(&sizes_tmp).map_err(|e| format!("mkdir {}: {e}", sizes_tmp.display()))?;
@@ -819,9 +957,9 @@ fn run_dm_sharded(
     Ok((wall, max_peak, sum_wall))
 }
 
-fn bench_exec(cfg: &Config) -> Result<(), String> {
-    let base_dm = cfg.repo_root.join("skia-baseline/out/Original/dm");
-    let rust_dm = cfg.repo_root.join("skia-rewrite/out/Rust/dm");
+fn bench_exec(cfg: &Config, matched: &MatchedOutDirs) -> Result<(), String> {
+    let base_dm = matched.base_out.join("dm");
+    let rust_dm = matched.rust_out.join("dm");
     let res_path = cfg.repo_root.join("skia-rewrite/resources");
 
     println!(
@@ -1226,15 +1364,27 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     }
+    let matched_outs = if cfg.run_sizes || cfg.run_exec {
+        match ensure_matched_dm_outs(&cfg) {
+            Ok(m) => Some(m),
+            Err(e) => {
+                eprintln!("ERROR (preparing matched profile binaries): {e}");
+                let _ = fs::remove_dir_all(&cfg.tmp_root);
+                return ExitCode::FAILURE;
+            }
+        }
+    } else {
+        None
+    };
     if cfg.run_sizes {
-        if let Err(e) = bench_sizes(&cfg) {
+        if let Err(e) = bench_sizes(&cfg, matched_outs.as_ref().expect("matched outs")) {
             eprintln!("ERROR (sizes): {e}");
             let _ = fs::remove_dir_all(&cfg.tmp_root);
             return ExitCode::FAILURE;
         }
     }
     if cfg.run_exec {
-        if let Err(e) = bench_exec(&cfg) {
+        if let Err(e) = bench_exec(&cfg, matched_outs.as_ref().expect("matched outs")) {
             eprintln!("ERROR (exec): {e}");
             let _ = fs::remove_dir_all(&cfg.tmp_root);
             return ExitCode::FAILURE;
@@ -1282,5 +1432,13 @@ mod tests {
         assert!(Profile::Ganesh.default_gn_args().contains("skia_enable_graphite=false"));
         assert!(Profile::Full.default_gn_args().contains("skia_use_dawn=false"));
         assert!(Profile::FullDawn.default_gn_args().contains("skia_use_dawn=true"));
+    }
+
+    #[test]
+    fn test_parse_gn_args_matching() {
+        let args_gn_file = "# comment\nis_debug = false\nskia_use_fontconfig = false\nskia_use_system_freetype2 = false\nskia_use_gl = false\n";
+        assert_eq!(parse_gn_args(args_gn_file), parse_gn_args(CPU_GN_ARGS));
+        assert_ne!(parse_gn_args(args_gn_file), parse_gn_args(GPU_GN_ARGS));
+        assert_ne!(parse_gn_args(GPU_GN_ARGS), parse_gn_args(GPU_DAWN_GN_ARGS));
     }
 }
