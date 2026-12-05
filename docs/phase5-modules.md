@@ -2,7 +2,7 @@
 
 > Back to master plan: **[`PORTING.md`](../PORTING.md)** | Performance A/B report: **[`BENCHMARKS.md`](../BENCHMARKS.md)**
 >
-> **Status:** In Progress (`4/19` checkpoints — `P5.0` + `3/18` modules ported [`P5.1`, `P5.2`, `P5.3`]; single milestone `phase5-pre-cleanup` → `phase5-complete`).
+> **Status:** In Progress (`5/19` checkpoints — `P5.0` + `4/18` modules ported [Layer 1 complete: `P5.1`–`P5.4`]; single milestone `phase5-pre-cleanup` → `phase5-complete`).
 
 ---
 
@@ -81,7 +81,7 @@ flowchart TD
 | P5.1 | `skia-rs-skcms` | `skia_rust_skcms` | **4 files (`3,419` lines, 100% pure Rust):** `modules/skcms/`: `skcms.cc`, `src/skcms_TransformBaseline.cc`, `src/skcms_TransformHsw.cc`, `src/skcms_TransformSkx.cc` *(ICC profile parsing, transfer-function approximation, gamut matrices, color pixel-format transforms)* | P5.0 | Wave A (2-way) | **Done** (`DM: 1000/1000`, `P2: 7032/7032`, `2656/2656` CPU tests, `14/14` Rust tests) |
 | P5.2 | `skia-rs-bentleyottmann` | `skia_rust_bentleyottmann` | **9 files (`1,527` lines, 100% pure Rust):** `modules/bentleyottmann/src/`: `Int96`, `Point`, `Segment`, `Contour`, `EventQueue`, `SweepLine`, `Myers`, `BentleyOttmann1`, `BruteForceCrossings` | P5.0 | Wave A (2-way) | **Done** (`DM: 1000/1000`, `P2: 7032/7032`, `28/28` BentleyOttmann C++ tests, `28/28` Rust tests) |
 | P5.3 | `skia-rs-xml-json` | `skia_rust_xml_json` | **4 files (`1,880` lines):** `src/xml/` (`SkDOM`, `SkXMLParser`, `SkXMLWriter`) + `modules/jsonreader/` (`SkJSONReader`) *(safe Rust DOM/writer/JSON parser; thin `third_party/expat` boundary for `SkXMLParser`)* | P5.0 | Wave B (2-way) | **Done** (`P5: 2159/2159 [lottie 187, svg-dom 14, pdf 979, svg-write 979]`, `DOM/JSON/SVG/Xmp/Skottie` C++ tests, `21/21` Rust tests) |
-| P5.4 | `skia-rs-resources` | `skia_rust_resources` | **4 active files (`~640` lines, 100% pure Rust):** `modules/skresources/src/` (`SkResources`, `SkAnimCodecPlayer`) + `modules/audioplayer/` (`SkAudioPlayer`, `SkAudioPlayer_none`; `3` platform audio files deferred) | P5.0 | Wave B (2-way) | **Pending** |
+| P5.4 | `skia-rs-resources` | `skia_rust_resources` | **4 active files (`~640` lines, 100% pure Rust):** `modules/skresources/src/` (`SkResources`, `SkAnimCodecPlayer`) + `modules/audioplayer/` (`SkAudioPlayer`, `SkAudioPlayer_none`; `3` platform audio files deferred) | P5.0 | Wave B (2-way) | **Done** (`DM: 1000/1000`, `2656/2656` CPU tests, `P5` verified, `17/17` Rust tests) |
 
 ### Layer 2 — SVG Writer, Unicode & Text Shaping (3 Subagents, max 2 Concurrent)
 | # | Module / Crate | GN Flag | Key Skia Files Covered (13 active files, ~5,900 lines) | Depends On | Parallel Group | Status |
