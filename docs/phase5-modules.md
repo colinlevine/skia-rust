@@ -2,7 +2,7 @@
 
 > Back to master plan: **[`PORTING.md`](../PORTING.md)** | Performance A/B report: **[`BENCHMARKS.md`](../BENCHMARKS.md)**
 >
-> **Status:** In Progress (`13/19` checkpoints — `P5.0` + `12/18` modules ported [`P5.1`–`P5.10`, `P5.13`, `P5.16`]; single milestone `phase5-pre-cleanup` → `phase5-complete`).
+> **Status:** In Progress (`14/19` checkpoints — `P5.0` + `13/18` modules ported [`P5.1`–`P5.10`, `P5.13`–`P5.14`, `P5.16`]; single milestone `phase5-pre-cleanup` → `phase5-complete`).
 
 ---
 
@@ -107,7 +107,7 @@ flowchart TD
 | # | Module / Crate | GN Flag | Key Skia Files Covered (68 active files, 8,729 lines) | Depends On | Parallel Group | Status |
 |---|---|---|---|---|---|---|
 | P5.13 | `skia-rs-sksg` | `skia_rust_sksg` | **23 files (`2,454` lines, 100% pure Rust):** `modules/sksg/src/`: `SkSGNode`, `SkSGRenderNode`, `SkSGGeometryNode`, `SkSGEffectNode`, `SkSGPaint`, `SkSGPath`, `SkSGRect`, `SkSGPlane`, `SkSGGroup`, `SkSGDraw`, `SkSGImage`, `SkSGText`, `SkSGGradient`, `SkSGTransform`, `SkSGClipEffect`, `SkSGColorFilter`, `SkSGMaskEffect`, `SkSGOpacityEffect`, `SkSGRenderEffect`, `SkSGGeometryEffect`, `SkSGMerge`, `SkSGInvalidationController`, `SkSGScene` | P5.0 | Wave E (2-way w/ P5.9) | **Done** (`lottie: 187/187`, `DM: 1000/1000`, `2656/2656` CPU tests incl. `SkSG`/`Skottie`, `18/18` Rust tests) |
-| P5.14 | `skia-rs-svg-dom` | `skia_rust_svg_dom` | **28 files (`4,788` lines, 100% pure Rust):** `modules/svg/src/`: `SkSVGDOM`, `SkSVGNode`, `SkSVGAttribute`, `SkSVGAttributeParser`, `SkSVGValue`, `SkSVGRenderContext`, `SkSVGSVG`, `SkSVGContainer`, `SkSVGTransformableNode`, `SkSVGShape`, `SkSVGCircle`, `SkSVGEllipse`, `SkSVGLine`, `SkSVGPath`, `SkSVGPoly`, `SkSVGRect`, `SkSVGGradient`, `SkSVGLinearGradient`, `SkSVGRadialGradient`, `SkSVGStop`, `SkSVGClipPath`, `SkSVGMask`, `SkSVGPattern`, `SkSVGImage`, `SkSVGUse`, `SkSVGText`, `SkSVGOpenTypeSVGDecoder` + `modules/svg/utils/SvgTool.cpp` | P5.3, P5.4, P5.7 | Wave F (2-way w/ P5.10) | **Pending** |
+| P5.14 | `skia-rs-svg-dom` | `skia_rust_svg_dom` | **28 files (`4,788` lines, 100% pure Rust):** `modules/svg/src/`: `SkSVGDOM`, `SkSVGNode`, `SkSVGAttribute`, `SkSVGAttributeParser`, `SkSVGValue`, `SkSVGRenderContext`, `SkSVGSVG`, `SkSVGContainer`, `SkSVGTransformableNode`, `SkSVGShape`, `SkSVGCircle`, `SkSVGEllipse`, `SkSVGLine`, `SkSVGPath`, `SkSVGPoly`, `SkSVGRect`, `SkSVGGradient`, `SkSVGLinearGradient`, `SkSVGRadialGradient`, `SkSVGStop`, `SkSVGClipPath`, `SkSVGMask`, `SkSVGPattern`, `SkSVGImage`, `SkSVGUse`, `SkSVGText`, `SkSVGOpenTypeSVGDecoder` + `modules/svg/utils/SvgTool.cpp` | P5.3, P5.4, P5.7 | Wave F (2-way w/ P5.10) | **Done** (`P5: 2159/2159 [svg-dom 14/14, lottie 187/187, pdf 979/979, svg-write 979/979]`, `DM: 1000/1000`, `2656/2656` CPU tests incl. `SVG*`, `svg_tool` linked, `9/9` Rust test suites) |
 | P5.15 | `skia-rs-svg-filters` | `skia_rust_svg_filters` | **17 files (`1,487` lines, 100% pure Rust):** `modules/svg/src/`: `SkSVGFilter`, `SkSVGFilterContext`, `SkSVGFe`, `SkSVGFeBlend`, `SkSVGFeColorMatrix`, `SkSVGFeComponentTransfer`, `SkSVGFeComposite`, `SkSVGFeDisplacementMap`, `SkSVGFeFlood`, `SkSVGFeGaussianBlur`, `SkSVGFeImage`, `SkSVGFeLightSource`, `SkSVGFeLighting`, `SkSVGFeMerge`, `SkSVGFeMorphology`, `SkSVGFeOffset`, `SkSVGFeTurbulence` | P5.14 | Wave G (2-way w/ P5.11) | **Pending** |
 
 ### Layer 6 — Skottie Lottie Engine (`modules/skottie/`) (3 Subagents, max 2 Concurrent)
