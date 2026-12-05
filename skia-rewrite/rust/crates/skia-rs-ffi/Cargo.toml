@@ -79,3 +79,4 @@ skia-rs-xml-json = { path = "../skia-rs-xml-json" }
 skia-rs-resources = { path = "../skia-rs-resources" }
 skia-rs-unicode = { path = "../skia-rs-unicode" }
 skia-rs-svg-writer = { path = "../skia-rs-svg-writer" }
+skia-rs-sksg = { path = "../skia-rs-sksg" }

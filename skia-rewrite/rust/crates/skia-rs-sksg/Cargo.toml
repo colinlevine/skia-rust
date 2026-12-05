@@ -1,0 +1,9 @@
+[package]
+name = "skia-rs-sksg"
+version = "0.1.0"
+edition = "2021"
+license = "BSD-3-Clause"
+description = "Safe Rust implementation of Skia SkSG scene graph module (InvalidationController, Node, RenderNode, EffectNode, Group, Geometry, Paint, Gradient, ColorFilter, Merge, Transform, Scene)"
+
+[dependencies]
+skia-rs-geometry = { path = "../skia-rs-geometry" }
