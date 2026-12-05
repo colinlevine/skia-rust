@@ -22,7 +22,7 @@ declare_args() {
   skia_rust_resources = true
   skia_rust_svg_writer = true
   skia_rust_unicode = true
-  skia_rust_shaper = false
+  skia_rust_shaper = true
   skia_rust_pdf_core = false
   skia_rust_pdf_device = false
   skia_rust_paragraph_core = false

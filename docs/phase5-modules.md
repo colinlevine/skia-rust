@@ -2,7 +2,7 @@
 
 > Back to master plan: **[`PORTING.md`](../PORTING.md)** | Performance A/B report: **[`BENCHMARKS.md`](../BENCHMARKS.md)**
 >
-> **Status:** In Progress (`8/19` checkpoints — `P5.0` + `7/18` modules ported [`P5.1`–`P5.6`, `P5.13`]; single milestone `phase5-pre-cleanup` → `phase5-complete`).
+> **Status:** In Progress (`9/19` checkpoints — `P5.0` + `8/18` modules ported [Layers 1–2 complete: `P5.1`–`P5.7`, plus `P5.13`]; single milestone `phase5-pre-cleanup` → `phase5-complete`).
 
 ---
 
@@ -88,7 +88,7 @@ flowchart TD
 |---|---|---|---|---|---|---|
 | P5.5 | `skia-rs-svg-writer` | `skia_rust_svg_writer` | **2 files (`1,413` lines, 100% pure Rust):** `src/svg/`: `SkSVGCanvas`, `SkSVGDevice` | P5.3 | Wave C (2-way) | **Done** (`P5: 2159/2159 [svg-write 979/979, pdf 979/979, lottie 187/187, svg-dom 14/14]`, `SVG*` C++ tests, `16/16` Rust tests) |
 | P5.6 | `skia-rs-unicode` | `skia_rust_unicode` | **6 active files (`~2,100` lines):** `modules/skunicode/src/`: `SkUnicode`, `SkUnicode_hardcoded`, `SkUnicode_icu`, `SkUnicode_icu_bidi`, `SkUnicode_icu_builtin`, `SkBidiFactory_icu_full` *(safe Rust Unicode/bidi/break-iterator orchestration; thin `third_party/icu` boundary; `7` alt/OS backends deferred)* | P5.0 | Wave C (2-way) | **Done** (`DM: 1000/1000`, `2656/2656` CPU tests incl. `Unicode/Shaper/Paragraph/Skottie`, `lottie: 187/187`, `30/30` Rust tests) |
-| P5.7 | `skia-rs-shaper` | `skia_rust_shaper` | **5 active files (`~2,400` lines):** `modules/skshaper/src/`: `SkShaper`, `SkShaper_factory`, `SkShaper_primitive`, `SkShaper_skunicode`, `SkShaper_harfbuzz` *(safe Rust run/font/bidi iteration & primitive shaper; thin `third_party/harfbuzz` shaping boundary; macOS CoreText deferred)* | P5.6 | Wave D (2-way w/ P5.8) | **Pending** |
+| P5.7 | `skia-rs-shaper` | `skia_rust_shaper` | **5 active files (`~2,400` lines):** `modules/skshaper/src/`: `SkShaper`, `SkShaper_factory`, `SkShaper_primitive`, `SkShaper_skunicode`, `SkShaper_harfbuzz` *(safe Rust run/font/bidi iteration & primitive shaper; thin `third_party/harfbuzz` shaping boundary; macOS CoreText deferred)* | P5.6 | Wave D (2-way w/ P5.8) | **Done** (`DM: 1000/1000`, `2656/2656` CPU tests, `lottie: 187/187`, `svg-dom: 14/14`, `25/25` Rust tests) |
 
 ### Layer 3 — PDF Backend (`src/pdf/`) (2 Subagents, Pipelined)
 | # | Module / Crate | GN Flag | Key Skia Files Covered (21 active + 1 stub = 22 files, 9,902 lines) | Depends On | Parallel Group | Status |

@@ -78,3 +78,4 @@ pub mod resources;
 pub mod unicode;
 pub mod svg_writer;
 pub mod sksg;
+pub mod shaper;
