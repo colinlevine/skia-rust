@@ -2,7 +2,7 @@
 
 > Back to master plan: **[`PORTING.md`](../PORTING.md)** | Performance A/B report: **[`BENCHMARKS.md`](../BENCHMARKS.md)**
 >
-> **Status:** In Progress (`9/19` checkpoints — `P5.0` + `8/18` modules ported [Layers 1–2 complete: `P5.1`–`P5.7`, plus `P5.13`]; single milestone `phase5-pre-cleanup` → `phase5-complete`).
+> **Status:** In Progress (`10/19` checkpoints — `P5.0` + `9/18` modules ported [Layers 1–2 + `P5.8` + `P5.13`]; single milestone `phase5-pre-cleanup` → `phase5-complete`).
 
 ---
 
@@ -93,7 +93,7 @@ flowchart TD
 ### Layer 3 — PDF Backend (`src/pdf/`) (2 Subagents, Pipelined)
 | # | Module / Crate | GN Flag | Key Skia Files Covered (21 active + 1 stub = 22 files, 9,902 lines) | Depends On | Parallel Group | Status |
 |---|---|---|---|---|---|---|
-| P5.8 | `skia-rs-pdf-core` | `skia_rust_pdf_core` | **13 active files (`4,825` lines) + `SkDocument_PDF_None` stub:** `src/pdf/`: `SkClusterator`, `SkDeflate`, `SkKeyedImage`, `SkPDFTypes`, `SkPDFUtils`, `SkPDFMetadata`, `SkPDFResourceDict`, `SkPDFTag`, `SkPDFFont`, `SkPDFType1Font`, `SkPDFSubsetFont`, `SkPDFMakeCIDGlyphWidthsArray`, `SkPDFMakeToUnicodeCmap` *(safe Rust PDF object model, metadata, accessibility tags, Type1/CID fonts & CMap generation; thin `third_party/zlib` deflate + `third_party/harfbuzz` `hb-subset` boundary)* | P5.3 | Wave D (2-way w/ P5.7) | **Pending** |
+| P5.8 | `skia-rs-pdf-core` | `skia_rust_pdf_core` | **13 active files (`4,825` lines) + `SkDocument_PDF_None` stub:** `src/pdf/`: `SkClusterator`, `SkDeflate`, `SkKeyedImage`, `SkPDFTypes`, `SkPDFUtils`, `SkPDFMetadata`, `SkPDFResourceDict`, `SkPDFTag`, `SkPDFFont`, `SkPDFType1Font`, `SkPDFSubsetFont`, `SkPDFMakeCIDGlyphWidthsArray`, `SkPDFMakeToUnicodeCmap` *(safe Rust PDF object model, metadata, accessibility tags, Type1/CID fonts & CMap generation; thin `third_party/zlib` deflate + `third_party/harfbuzz` `hb-subset` boundary)* | P5.3 | Wave D (2-way w/ P5.7) | **Done** (`pdf: 979/979`, `DM: 1000/1000`, `2656/2656` CPU tests incl. all `30` `PDF*` tests, `38/38` Rust tests) |
 | P5.9 | `skia-rs-pdf-device` | `skia_rust_pdf_device` | **8 files (`5,055` lines, 100% pure Rust):** `src/pdf/`: `SkPDFDocument`, `SkPDFDevice`, `SkPDFBitmap`, `SkPDFFormXObject`, `SkPDFShader`, `SkPDFGradientShader`, `SkPDFGraphicState`, `SkPDFGraphicStackState` | P5.8 | Wave E (2-way w/ P5.13) | **Pending** |
 
 ### Layer 4 — Text Paragraph & Plain-Text Editor (3 Subagents, max 2 Concurrent)

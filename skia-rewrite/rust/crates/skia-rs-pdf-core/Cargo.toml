@@ -1,0 +1,8 @@
+[package]
+name = "skia-rs-pdf-core"
+version = "0.1.0"
+edition = "2021"
+license = "BSD-3-Clause"
+description = "Safe Rust implementation of Skia PDF core, font, tag, metadata, and stream utilities (src/pdf/)"
+
+[dependencies]

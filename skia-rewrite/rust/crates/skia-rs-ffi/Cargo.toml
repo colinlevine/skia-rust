@@ -81,3 +81,4 @@ skia-rs-unicode = { path = "../skia-rs-unicode" }
 skia-rs-svg-writer = { path = "../skia-rs-svg-writer" }
 skia-rs-sksg = { path = "../skia-rs-sksg" }
 skia-rs-shaper = { path = "../skia-rs-shaper" }
+skia-rs-pdf-core = { path = "../skia-rs-pdf-core" }

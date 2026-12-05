@@ -1339,6 +1339,25 @@ optional("pdf") {
   ]
   public = skia_pdf_public
   sources = skia_pdf_sources
+  if (skia_rust_pdf_core) {
+    sources -= [
+      "//src/pdf/SkClusterator.cpp",
+      "//src/pdf/SkDeflate.cpp",
+      "//src/pdf/SkKeyedImage.cpp",
+      "//src/pdf/SkPDFTypes.cpp",
+      "//src/pdf/SkPDFUtils.cpp",
+      "//src/pdf/SkPDFMetadata.cpp",
+      "//src/pdf/SkPDFResourceDict.cpp",
+      "//src/pdf/SkPDFTag.cpp",
+      "//src/pdf/SkPDFFont.cpp",
+      "//src/pdf/SkPDFType1Font.cpp",
+      "//src/pdf/SkPDFSubsetFont.cpp",
+      "//src/pdf/SkPDFMakeCIDGlyphWidthsArray.cpp",
+      "//src/pdf/SkPDFMakeToUnicodeCmap.cpp",
+    ]
+    sources += [ "src/rust_bridge/pdf_core_rust.cpp" ]
+    deps += [ ":skia_rs_ffi" ]
+  }
   sources_when_disabled = [ "src/pdf/SkDocument_PDF_None.cpp" ]
   if (skia_pdf_subset_harfbuzz) {
     deps += [ "//third_party/harfbuzz" ]

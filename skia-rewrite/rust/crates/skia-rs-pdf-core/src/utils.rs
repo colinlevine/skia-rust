@@ -1,0 +1,751 @@
+//! Safe Rust port of `src/pdf/SkPDFUtils.cpp` and `src/pdf/SkKeyedImage.cpp`,
+//! plus exact `SkFloatToDecimal` formatting.
+
+use crate::resource_dict::{self, ResourceType};
+
+/// Maximum length of a decimal float string including NUL terminator (`49`).
+pub const MAX_FLOAT_TO_DECIMAL_LEN: usize = 49;
+
+/// Number of decimal places for float color components (`4`).
+pub const FLOAT_COLOR_DECIMAL_COUNT: usize = 4;
+
+// ============================================================================
+// Exact port of SkFloatToDecimal (src/utils/SkFloatToDecimal.cpp)
+// ============================================================================
+
+fn pow_by_squaring(mut value: f64, mut base: f64, mut e: i32) -> f64 {
+    debug_assert!(e > 0);
+    loop {
+        if (e & 1) != 0 {
+            value *= base;
+        }
+        e >>= 1;
+        if e == 0 {
+            return value;
+        }
+        base *= base;
+    }
+}
+
+fn pow10(e: i32) -> f64 {
+    match e {
+        0 => 1.0,
+        1 => 10.0,
+        2 => 100.0,
+        3 => 1e+03,
+        4 => 1e+04,
+        5 => 1e+05,
+        6 => 1e+06,
+        7 => 1e+07,
+        8 => 1e+08,
+        9 => 1e+09,
+        10 => 1e+10,
+        11 => 1e+11,
+        12 => 1e+12,
+        13 => 1e+13,
+        14 => 1e+14,
+        15 => 1e+15,
+        _ if e > 15 => pow_by_squaring(1e+15, 10.0, e - 15),
+        _ => pow_by_squaring(1.0, 0.1, -e),
+    }
+}
+
+/// Computes the binary exponent `exp` such that `value = m * 2^exp` with `0.5 <= m < 1.0`,
+/// matching `std::frexp(value, &exp)` for positive finite non-zero `f32`.
+#[inline]
+fn frexp_exp_positive(value: f32) -> i32 {
+    let bits = value.to_bits();
+    let raw_exp = ((bits >> 23) & 0xFF) as i32;
+    if raw_exp != 0 {
+        raw_exp - 126
+    } else {
+        let mant = bits & 0x007F_FFFF;
+        let lz = (mant.leading_zeros() as i32) - 9;
+        -126 - lz
+    }
+}
+
+/// Formats `value` into decimal notation without scientific notation, matching
+/// Skia's `SkFloatToDecimal` bit-for-bit. Returns `(buffer, len)` with NUL at `buffer[len]`.
+pub fn float_to_decimal(mut value: f32) -> ([u8; MAX_FLOAT_TO_DECIMAL_LEN], usize) {
+    let mut output = [0u8; MAX_FLOAT_TO_DECIMAL_LEN];
+    let mut out_idx = 0usize;
+    let end = MAX_FLOAT_TO_DECIMAL_LEN - 1;
+
+    if value == f32::INFINITY {
+        value = f32::MAX;
+    }
+    if value == f32::NEG_INFINITY {
+        value = -f32::MAX;
+    }
+    if !value.is_finite() || value == 0.0f32 {
+        output[0] = b'0';
+        output[1] = 0;
+        return (output, 1);
+    }
+    if value < 0.0f32 {
+        output[out_idx] = b'-';
+        out_idx += 1;
+        value = -value;
+    }
+
+    let binary_exponent = frexp_exp_positive(value);
+    const K_LOG2: f64 = 0.3010299956639812;
+    let decimal_exponent = (K_LOG2 * (binary_exponent as f64)).floor() as i32;
+    let mut decimal_shift = decimal_exponent - 8;
+    let power = pow10(-decimal_shift);
+    let mut d = ((value as f64) * power + 0.5) as i32;
+    if d > 167_772_159 {
+        decimal_shift = decimal_exponent - 7;
+        d = ((value as f64) * (power * 0.1) + 0.5) as i32;
+    }
+    while d % 10 == 0 {
+        d /= 10;
+        decimal_shift += 1;
+    }
+
+    let mut buffer = [0u8; 9];
+    let mut buffer_index = 0usize;
+    loop {
+        buffer[buffer_index] = (d % 10) as u8;
+        buffer_index += 1;
+        d /= 10;
+        if d == 0 {
+            break;
+        }
+    }
+
+    if decimal_shift >= 0 {
+        while buffer_index > 0 {
+            buffer_index -= 1;
+            output[out_idx] = b'0' + buffer[buffer_index];
+            out_idx += 1;
+        }
+        for _ in 0..decimal_shift {
+            output[out_idx] = b'0';
+            out_idx += 1;
+        }
+    } else {
+        let mut places_before_decimal = (buffer_index as i32) + decimal_shift;
+        if places_before_decimal > 0 {
+            while places_before_decimal > 0 {
+                places_before_decimal -= 1;
+                buffer_index -= 1;
+                output[out_idx] = b'0' + buffer[buffer_index];
+                out_idx += 1;
+            }
+            output[out_idx] = b'.';
+            out_idx += 1;
+        } else {
+            output[out_idx] = b'.';
+            out_idx += 1;
+            let mut places_after_decimal = -places_before_decimal;
+            while places_after_decimal > 0 {
+                places_after_decimal -= 1;
+                output[out_idx] = b'0';
+                out_idx += 1;
+            }
+        }
+        while buffer_index > 0 {
+            buffer_index -= 1;
+            output[out_idx] = b'0' + buffer[buffer_index];
+            out_idx += 1;
+            if out_idx == end {
+                break;
+            }
+        }
+    }
+    output[out_idx] = 0;
+    (output, out_idx)
+}
+
+/// Appends a formatted PDF scalar to `out`.
+#[inline]
+pub fn append_scalar(value: f32, out: &mut Vec<u8>) {
+    let (buf, len) = float_to_decimal(value);
+    out.extend_from_slice(&buf[..len]);
+}
+
+// ============================================================================
+// Color component formatting (ColorToDecimal / ColorToDecimalF)
+// ============================================================================
+
+fn print_permil_as_decimal(mut x: i32, result: &mut [u8], places: usize) -> usize {
+    result[0] = b'.';
+    for i in (1..=places).rev() {
+        result[i] = b'0' + ((x % 10) as u8);
+        x /= 10;
+    }
+    let mut j = places;
+    while j > 1 {
+        if result[j] != b'0' {
+            break;
+        }
+        j -= 1;
+    }
+    result[j + 1] = 0;
+    j + 1
+}
+
+/// Matches `sk_float_round2int` (`sk_float_saturate2int(floor(x + 0.5))`).
+#[inline]
+fn sk_float_round2int(x: f32) -> i32 {
+    const MAX_S32_FITS_IN_FLOAT: f32 = 2_147_483_520.0;
+    const MIN_S32_FITS_IN_FLOAT: f32 = -2_147_483_648.0;
+    let r = (x + 0.5f32).floor();
+    let r = if r < MAX_S32_FITS_IN_FLOAT {
+        r
+    } else {
+        MAX_S32_FITS_IN_FLOAT
+    };
+    let r = if r > MIN_S32_FITS_IN_FLOAT {
+        r
+    } else {
+        MIN_S32_FITS_IN_FLOAT
+    };
+    r as i32
+}
+
+/// Exact port of `SkPDFUtils::ColorToDecimal`.
+pub fn color_to_decimal(value: u8) -> ([u8; 5], usize) {
+    let mut result = [0u8; 5];
+    if value == 255 || value == 0 {
+        result[0] = if value != 0 { b'1' } else { b'0' };
+        result[1] = 0;
+        return (result, 1);
+    }
+    // SkFixedRoundToInt((SK_Fixed1 * 1000 / 255) * value)
+    // SK_Fixed1 = 65536, SK_FixedHalf = 32768
+    let fixed_factor: i32 = (65536 * 1000) / 255;
+    let x = ((fixed_factor * (value as i32)) + 32768) >> 16;
+    let len = print_permil_as_decimal(x, &mut result, 3);
+    (result, len)
+}
+
+/// Exact port of `SkPDFUtils::ColorToDecimalF`.
+pub fn color_to_decimal_f(value: f32) -> ([u8; FLOAT_COLOR_DECIMAL_COUNT + 2], usize) {
+    const FACTOR: i32 = 10_000;
+    let mut result = [0u8; FLOAT_COLOR_DECIMAL_COUNT + 2];
+    let x = sk_float_round2int(value * (FACTOR as f32));
+    if x >= FACTOR || x <= 0 {
+        result[0] = if x > 0 { b'1' } else { b'0' };
+        result[1] = 0;
+        return (result, 1);
+    }
+    let len = print_permil_as_decimal(x, &mut result, FLOAT_COLOR_DECIMAL_COUNT);
+    (result, len)
+}
+
+// ============================================================================
+// Blend mode names (SkPDFUtils::BlendModeName)
+// ============================================================================
+
+/// Maps `SkBlendMode` discriminant to PDF blend mode name (PDF32000 11.3.5).
+pub fn blend_mode_name(mode: i32) -> Option<&'static str> {
+    match mode {
+        3 => Some("Normal"),      // kSrcOver
+        11 => Some("Normal"),     // kXor (unsupported)
+        12 => Some("Normal"),     // kPlus (unsupported)
+        14 => Some("Screen"),     // kScreen
+        15 => Some("Overlay"),    // kOverlay
+        16 => Some("Darken"),     // kDarken
+        17 => Some("Lighten"),    // kLighten
+        18 => Some("ColorDodge"), // kColorDodge
+        19 => Some("ColorBurn"),  // kColorBurn
+        20 => Some("HardLight"),  // kHardLight
+        21 => Some("SoftLight"),  // kSoftLight
+        22 => Some("Difference"), // kDifference
+        23 => Some("Exclusion"),  // kExclusion
+        24 => Some("Multiply"),   // kMultiply
+        25 => Some("Hue"),        // kHue
+        26 => Some("Saturation"), // kSaturation
+        27 => Some("Color"),      // kColor
+        28 => Some("Luminosity"), // kLuminosity
+        _ => None,
+    }
+}
+
+// ============================================================================
+// PDF path / graphics content stream operators
+// ============================================================================
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Point {
+    pub x: f32,
+    pub y: f32,
+}
+
+pub fn move_to(x: f32, y: f32, out: &mut Vec<u8>) {
+    append_scalar(x, out);
+    out.push(b' ');
+    append_scalar(y, out);
+    out.extend_from_slice(b" m\n");
+}
+
+pub fn append_line(x: f32, y: f32, out: &mut Vec<u8>) {
+    append_scalar(x, out);
+    out.push(b' ');
+    append_scalar(y, out);
+    out.extend_from_slice(b" l\n");
+}
+
+pub fn append_cubic(
+    ctl1_x: f32,
+    ctl1_y: f32,
+    ctl2_x: f32,
+    ctl2_y: f32,
+    dst_x: f32,
+    dst_y: f32,
+    out: &mut Vec<u8>,
+) {
+    let use_c = ctl2_x != dst_x || ctl2_y != dst_y;
+    append_scalar(ctl1_x, out);
+    out.push(b' ');
+    append_scalar(ctl1_y, out);
+    out.push(b' ');
+    if use_c {
+        append_scalar(ctl2_x, out);
+        out.push(b' ');
+        append_scalar(ctl2_y, out);
+        out.push(b' ');
+    }
+    append_scalar(dst_x, out);
+    out.push(b' ');
+    append_scalar(dst_y, out);
+    out.push(b' ');
+    out.extend_from_slice(if use_c { b"c\n" } else { b"y\n" });
+}
+
+pub fn append_quad(p0: Point, p1: Point, p2: Point, out: &mut Vec<u8>) {
+    // Matches SkConvertQuadToCubic exactly:
+    // scale = (float)(2.0 / 3.0)
+    // c1 = s0 + (s1 - s0) * scale
+    // c2 = s2 + (s1 - s2) * scale
+    let scale: f32 = (2.0_f64 / 3.0_f64) as f32;
+    let c1_x = p0.x + (p1.x - p0.x) * scale;
+    let c1_y = p0.y + (p1.y - p0.y) * scale;
+    let c2_x = p2.x + (p1.x - p2.x) * scale;
+    let c2_y = p2.y + (p1.y - p2.y) * scale;
+    append_cubic(c1_x, c1_y, c2_x, c2_y, p2.x, p2.y, out);
+}
+
+pub fn append_rectangle(left: f32, top: f32, right: f32, bottom: f32, out: &mut Vec<u8>) {
+    // Matches std::min(rect.fBottom, rect.fTop)
+    let b = if bottom < top { bottom } else { top };
+    append_scalar(left, out);
+    out.push(b' ');
+    append_scalar(b, out);
+    out.push(b' ');
+    append_scalar(right - left, out);
+    out.push(b' ');
+    append_scalar(bottom - top, out);
+    out.extend_from_slice(b" re\n");
+}
+
+pub fn close_path(out: &mut Vec<u8>) {
+    out.extend_from_slice(b"h\n");
+}
+
+/// `style`: 0 = Fill, 1 = Stroke, 2 = StrokeAndFill (matches `SkPaint::Style`).
+/// `fill_type`: 0 = Winding, 1 = EvenOdd, 2 = InverseWinding, 3 = InverseEvenOdd.
+pub fn paint_path(style: u32, fill_type: u32, out: &mut Vec<u8>) {
+    match style {
+        0 => out.push(b'f'),
+        2 => out.push(b'B'),
+        1 => out.push(b'S'),
+        _ => {}
+    }
+    if style != 1 && fill_type == 1 {
+        out.push(b'*');
+    }
+    out.push(b'\n');
+}
+
+pub fn apply_graphic_state(object_index: i32, out: &mut Vec<u8>) {
+    resource_dict::write_resource_name(out, ResourceType::ExtGState, object_index);
+    out.extend_from_slice(b" gs\n");
+}
+
+pub fn apply_pattern(object_index: i32, out: &mut Vec<u8>) {
+    out.extend_from_slice(b"/Pattern CS/Pattern cs");
+    resource_dict::write_resource_name(out, ResourceType::Pattern, object_index);
+    out.extend_from_slice(b" SCN");
+    resource_dict::write_resource_name(out, ResourceType::Pattern, object_index);
+    out.extend_from_slice(b" scn\n");
+}
+
+pub fn append_transform(affine: [f32; 6], out: &mut Vec<u8>) {
+    for v in affine {
+        append_scalar(v, out);
+        out.push(b' ');
+    }
+    out.extend_from_slice(b"cm\n");
+}
+
+// ============================================================================
+// ContourBuffer for SkPDFUtils::EmitPath
+// ============================================================================
+
+/// Path verb opcode passed to `ContourBuffer` (conics are pre-converted to quads).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum PdfPathVerb {
+    Move = 0,
+    Line = 1,
+    Quad = 2,
+    Cubic = 3,
+    Close = 4,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Line {
+    orig: Point,
+    vec: Point,
+}
+
+fn all_points_eq(pts: &[Point]) -> bool {
+    if pts.len() <= 1 {
+        return true;
+    }
+    let first = pts[0];
+    pts[1..].iter().all(|p| p.x == first.x && p.y == first.y)
+}
+
+fn select_line(pts: &[Point]) -> Option<Line> {
+    let p0 = pts[0];
+    for p in pts[1..].iter().rev() {
+        if p.x != p0.x || p.y != p0.y {
+            return Some(Line {
+                orig: p0,
+                vec: Point {
+                    x: p.x - p0.x,
+                    y: p.y - p0.y,
+                },
+            });
+        }
+    }
+    None
+}
+
+/// Safe Rust port of `ContourBuffer` in `src/pdf/SkPDFUtils.cpp`.
+pub struct ContourBuffer {
+    discard_empty_area: bool,
+    preserve_empty_verbs: bool,
+    buffer: Vec<u8>,
+    current_line: Option<Line>,
+    all_collinear: bool,
+    wrote_content: bool,
+    output: Vec<u8>,
+}
+
+impl ContourBuffer {
+    pub fn new(preserve_empty_verbs: bool, discard_empty_area: bool) -> Self {
+        Self {
+            discard_empty_area,
+            preserve_empty_verbs,
+            buffer: Vec::new(),
+            current_line: None,
+            all_collinear: true,
+            wrote_content: false,
+            output: Vec::new(),
+        }
+    }
+
+    fn update_state(&mut self, pts: &[Point]) {
+        if !self.discard_empty_area || !self.all_collinear {
+            return;
+        }
+        if self.current_line.is_none() {
+            self.current_line = select_line(pts);
+            if self.current_line.is_none() {
+                return;
+            }
+        }
+        let line = self.current_line.unwrap();
+        const EPS: f32 = 1.0f32 / ((1u32 << 24) as f32);
+        for pt in &pts[1..] {
+            let dx = pt.x - line.orig.x;
+            let dy = pt.y - line.orig.y;
+            let cross = line.vec.x * dy - line.vec.y * dx;
+            if !(cross.abs() <= EPS) {
+                self.all_collinear = false;
+                break;
+            }
+        }
+    }
+
+    pub fn append_move(&mut self, p0: Point) {
+        self.flush_contour();
+        move_to(p0.x, p0.y, &mut self.buffer);
+    }
+
+    pub fn append_line(&mut self, p0: Point, p1: Point) {
+        let pts = [p0, p1];
+        if !self.preserve_empty_verbs && all_points_eq(&pts) {
+            return;
+        }
+        self.update_state(&pts);
+        append_line(p1.x, p1.y, &mut self.buffer);
+    }
+
+    pub fn append_quad(&mut self, p0: Point, p1: Point, p2: Point) {
+        let pts = [p0, p1, p2];
+        if !self.preserve_empty_verbs && all_points_eq(&pts) {
+            return;
+        }
+        self.update_state(&pts);
+        append_quad(p0, p1, p2, &mut self.buffer);
+    }
+
+    /// Appends a quad already produced from a conic (empty-verb check already passed).
+    pub fn append_conic_quad(&mut self, p0: Point, p1: Point, p2: Point) {
+        let pts = [p0, p1, p2];
+        self.update_state(&pts);
+        append_quad(p0, p1, p2, &mut self.buffer);
+    }
+
+    pub fn append_cubic(&mut self, p0: Point, p1: Point, p2: Point, p3: Point) {
+        let pts = [p0, p1, p2, p3];
+        if !self.preserve_empty_verbs && all_points_eq(&pts) {
+            return;
+        }
+        self.update_state(&pts);
+        append_cubic(p1.x, p1.y, p2.x, p2.y, p3.x, p3.y, &mut self.buffer);
+    }
+
+    pub fn append_close(&mut self) {
+        close_path(&mut self.buffer);
+        self.flush_contour();
+    }
+
+    pub fn flush_contour(&mut self) {
+        let discard = self.discard_empty_area && self.all_collinear;
+        if !discard && !self.buffer.is_empty() {
+            self.output.extend_from_slice(&self.buffer);
+            self.wrote_content = true;
+        }
+        self.buffer.clear();
+        self.current_line = None;
+        self.all_collinear = true;
+    }
+
+    pub fn finish(mut self) -> (Vec<u8>, bool) {
+        self.flush_contour();
+        (self.output, self.wrote_content)
+    }
+}
+
+// ============================================================================
+// SkKeyedImage / SkBitmapKey helpers (src/pdf/SkKeyedImage.cpp)
+// ============================================================================
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct IRect {
+    pub left: i32,
+    pub top: i32,
+    pub right: i32,
+    pub bottom: i32,
+}
+
+impl IRect {
+    pub fn intersect(self, other: IRect) -> Option<IRect> {
+        let r = IRect {
+            left: self.left.max(other.left),
+            top: self.top.max(other.top),
+            right: self.right.min(other.right),
+            bottom: self.bottom.min(other.bottom),
+        };
+        if r.left < r.right && r.top < r.bottom {
+            Some(r)
+        } else {
+            None
+        }
+    }
+
+    pub fn make_offset(self, dx: i32, dy: i32) -> IRect {
+        IRect {
+            left: self.left.saturating_add(dx),
+            top: self.top.saturating_add(dy),
+            right: self.right.saturating_add(dx),
+            bottom: self.bottom.saturating_add(dy),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct BitmapKey {
+    pub subset: IRect,
+    pub id: u32,
+}
+
+/// Computes `SkBitmapKeyFromImage` fields from image / optional backing bitmap metadata.
+pub fn bitmap_key_from_image(
+    has_image: bool,
+    has_bitmap: bool,
+    img_bounds: IRect,
+    pixel_ref_origin_x: i32,
+    pixel_ref_origin_y: i32,
+    bitmap_gen_id: u32,
+    image_unique_id: u32,
+) -> BitmapKey {
+    if !has_image {
+        return BitmapKey::default();
+    }
+    if has_bitmap {
+        BitmapKey {
+            subset: img_bounds.make_offset(pixel_ref_origin_x, pixel_ref_origin_y),
+            id: bitmap_gen_id,
+        }
+    } else {
+        BitmapKey {
+            subset: img_bounds,
+            id: image_unique_id,
+        }
+    }
+}
+
+/// Computes the intersected subset rectangle and resulting `BitmapKey` for `SkKeyedImage::subset`.
+pub fn subset_bitmap_key(
+    orig_key: BitmapKey,
+    img_bounds: IRect,
+    subset: IRect,
+) -> Option<(IRect, BitmapKey)> {
+    let intersected = subset.intersect(img_bounds)?;
+    let new_key = BitmapKey {
+        subset: intersected.make_offset(orig_key.subset.left, orig_key.subset.top),
+        id: orig_key.id,
+    };
+    Some((intersected, new_key))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fmt(v: f32) -> String {
+        let (buf, len) = float_to_decimal(v);
+        std::str::from_utf8(&buf[..len]).unwrap().to_string()
+    }
+
+    #[test]
+    fn test_float_to_decimal_special_and_roundtrip() {
+        assert_eq!(fmt(0.0), "0");
+        assert_eq!(fmt(-0.0), "0");
+        assert_eq!(fmt(f32::NAN), "0");
+        assert_eq!(fmt(0.5), ".5");
+        assert_eq!(fmt(-0.5), "-.5");
+        assert_eq!(fmt(1.0), "1");
+        assert_eq!(fmt(-1.0), "-1");
+        assert_eq!(fmt(42.0), "42");
+        assert_eq!(fmt(110999.75), "110999.75");
+
+        let cases = [
+            0.0f32,
+            -0.0,
+            1.0,
+            -1.0,
+            std::f32::consts::PI,
+            0.1,
+            f32::MIN_POSITIVE,
+            f32::MAX,
+            -f32::MIN_POSITIVE,
+            -f32::MAX,
+            f32::MIN_POSITIVE / 16.0,
+            -f32::MIN_POSITIVE / 16.0,
+            -f32::MIN_POSITIVE / 8_388_608.0,
+            1.0 / 65536.0,
+            50_000_000.1,
+        ];
+        for v in cases {
+            let s = fmt(v);
+            assert!(s.len() < MAX_FLOAT_TO_DECIMAL_LEN);
+            let parsed: f32 = s.parse().expect("valid decimal float");
+            assert_eq!(parsed, v, "roundtrip failed for {v}: got {s}");
+        }
+        // Inf -> FLT_MAX
+        assert_eq!(fmt(f32::INFINITY), fmt(f32::MAX));
+        assert_eq!(fmt(f32::NEG_INFINITY), fmt(-f32::MAX));
+    }
+
+    #[test]
+    fn test_color_to_decimal_all_256() {
+        for i in 0u16..256 {
+            let (buf, len) = color_to_decimal(i as u8);
+            let s = std::str::from_utf8(&buf[..len]).unwrap();
+            let f: f64 = s.parse().unwrap();
+            let rt = (0.5 + f * 255.0) as i32;
+            assert_eq!(rt, i as i32, "byte {i} formatted as {s}");
+        }
+        assert_eq!(&color_to_decimal(0).0[..1], b"0");
+        assert_eq!(&color_to_decimal(255).0[..1], b"1");
+    }
+
+    #[test]
+    fn test_color_to_decimal_f() {
+        let fmt_cf = |v: f32| {
+            let (b, l) = color_to_decimal_f(v);
+            std::str::from_utf8(&b[..l]).unwrap().to_string()
+        };
+        assert_eq!(fmt_cf(0.0), "0");
+        assert_eq!(fmt_cf(-0.5), "0");
+        assert_eq!(fmt_cf(1.0), "1");
+        assert_eq!(fmt_cf(1.5), "1");
+        assert_eq!(fmt_cf(0.5), ".5");
+        assert_eq!(fmt_cf(0.25), ".25");
+        assert_eq!(fmt_cf(0.1234), ".1234");
+    }
+
+    #[test]
+    fn test_contour_buffer_collinear_discard() {
+        let mut cb = ContourBuffer::new(false, true);
+        // Collinear contour: M10,10 L20,20 L30,30 -> discarded
+        cb.append_move(Point { x: 10.0, y: 10.0 });
+        cb.append_line(Point { x: 10.0, y: 10.0 }, Point { x: 20.0, y: 20.0 });
+        cb.append_line(Point { x: 20.0, y: 20.0 }, Point { x: 30.0, y: 30.0 });
+        // Non-collinear contour: M10,10 L20,20 L20,30 Z -> kept
+        cb.append_move(Point { x: 10.0, y: 10.0 });
+        cb.append_line(Point { x: 10.0, y: 10.0 }, Point { x: 20.0, y: 20.0 });
+        cb.append_line(Point { x: 20.0, y: 20.0 }, Point { x: 20.0, y: 30.0 });
+        cb.append_close();
+        let (out, wrote) = cb.finish();
+        assert!(wrote);
+        assert_eq!(out, b"10 10 m\n20 20 l\n20 30 l\nh\n");
+    }
+
+    #[test]
+    fn test_pdf_operators() {
+        let mut out = Vec::new();
+        append_rectangle(10.0, 20.0, 110.0, 70.0, &mut out);
+        assert_eq!(out, b"10 20 100 50 re\n");
+
+        out.clear();
+        apply_graphic_state(5, &mut out);
+        assert_eq!(out, b"/G5 gs\n");
+
+        out.clear();
+        apply_pattern(3, &mut out);
+        assert_eq!(out, b"/Pattern CS/Pattern cs/P3 SCN/P3 scn\n");
+
+        out.clear();
+        paint_path(0, 1, &mut out);
+        assert_eq!(out, b"f*\n");
+
+        out.clear();
+        append_transform([1.0, 0.0, 0.0, 1.0, 10.0, 20.0], &mut out);
+        assert_eq!(out, b"1 0 0 1 10 20 cm\n");
+    }
+
+    #[test]
+    fn test_subset_bitmap_key() {
+        let orig = BitmapKey {
+            subset: IRect { left: 10, top: 20, right: 110, bottom: 120 },
+            id: 42,
+        };
+        let bounds = IRect { left: 0, top: 0, right: 100, bottom: 100 };
+        let sub = IRect { left: 5, top: 10, right: 55, bottom: 60 };
+        let (inter, key) = subset_bitmap_key(orig, bounds, sub).unwrap();
+        assert_eq!(inter, sub);
+        assert_eq!(key.id, 42);
+        assert_eq!(key.subset, IRect { left: 15, top: 30, right: 65, bottom: 80 });
+    }
+}

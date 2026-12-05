@@ -1,0 +1,136 @@
+//! Safe Rust port of `src/pdf/SkPDFResourceDict.cpp`.
+
+use std::fmt::Write as _;
+
+/// Resource categories matching `SkPDFResourceType`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u32)]
+pub enum ResourceType {
+    ExtGState = 0,
+    Pattern = 1,
+    XObject = 2,
+    Font = 3,
+}
+
+impl ResourceType {
+    pub fn from_u32(v: u32) -> Option<Self> {
+        match v {
+            0 => Some(Self::ExtGState),
+            1 => Some(Self::Pattern),
+            2 => Some(Self::XObject),
+            3 => Some(Self::Font),
+            _ => None,
+        }
+    }
+
+    pub const fn prefix(self) -> char {
+        match self {
+            Self::ExtGState => 'G',
+            Self::Pattern => 'P',
+            Self::XObject => 'X',
+            Self::Font => 'F',
+        }
+    }
+
+    pub const fn dict_key(self) -> &'static str {
+        match self {
+            Self::ExtGState => "ExtGState",
+            Self::Pattern => "Pattern",
+            Self::XObject => "XObject",
+            Self::Font => "Font",
+        }
+    }
+}
+
+/// Standard PDF ProcSet names emitted by `SkPDFMakeResourceDict`.
+pub const PROC_SETS: [&str; 5] = ["PDF", "Text", "ImageB", "ImageC", "ImageI"];
+
+/// Formats a resource name without leading slash (e.g. `"G12"`, `"F3"`).
+pub fn format_resource_name(ty: ResourceType, key: i32) -> String {
+    let mut s = String::with_capacity(12);
+    s.push(ty.prefix());
+    let _ = write!(&mut s, "{}", key);
+    s
+}
+
+/// Appends a PDF resource name with leading slash (e.g. `"/G12"`, `"/P7"`).
+pub fn write_resource_name(out: &mut Vec<u8>, ty: ResourceType, key: i32) {
+    out.push(b'/');
+    out.push(ty.prefix() as u8);
+    let mut tmp = String::with_capacity(12);
+    let _ = write!(&mut tmp, "{}", key);
+    out.extend_from_slice(tmp.as_bytes());
+}
+
+/// One sub-dictionary of a PDF resource dictionary.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResourceSubdict {
+    pub dict_key: &'static str,
+    pub entries: Vec<(String, i32)>,
+}
+
+/// Builds the non-empty subdictionaries for a PDF resource dictionary in the
+/// exact canonical Skia order: `ExtGState`, `Pattern`, `XObject`, `Font`.
+pub fn build_resource_subdicts(
+    graphic_states: &[i32],
+    shaders: &[i32],
+    xobjects: &[i32],
+    fonts: &[i32],
+) -> Vec<ResourceSubdict> {
+    let mut result = Vec::with_capacity(4);
+    let lists = [
+        (ResourceType::ExtGState, graphic_states),
+        (ResourceType::Pattern, shaders),
+        (ResourceType::XObject, xobjects),
+        (ResourceType::Font, fonts),
+    ];
+    for (ty, list) in lists {
+        if !list.is_empty() {
+            let entries = list
+                .iter()
+                .map(|&r| (format_resource_name(ty, r), r))
+                .collect();
+            result.push(ResourceSubdict {
+                dict_key: ty.dict_key(),
+                entries,
+            });
+        }
+    }
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_write_resource_name() {
+        let mut out = Vec::new();
+        write_resource_name(&mut out, ResourceType::ExtGState, 5);
+        assert_eq!(out, b"/G5");
+
+        out.clear();
+        write_resource_name(&mut out, ResourceType::Pattern, 12);
+        assert_eq!(out, b"/P12");
+
+        out.clear();
+        write_resource_name(&mut out, ResourceType::XObject, 0);
+        assert_eq!(out, b"/X0");
+
+        out.clear();
+        write_resource_name(&mut out, ResourceType::Font, 99);
+        assert_eq!(out, b"/F99");
+    }
+
+    #[test]
+    fn test_build_resource_subdicts() {
+        let subdicts = build_resource_subdicts(&[3, 4], &[], &[10], &[7]);
+        assert_eq!(subdicts.len(), 3);
+        assert_eq!(subdicts[0].dict_key, "ExtGState");
+        assert_eq!(subdicts[0].entries, vec![("G3".into(), 3), ("G4".into(), 4)]);
+        assert_eq!(subdicts[1].dict_key, "XObject");
+        assert_eq!(subdicts[1].entries, vec![("X10".into(), 10)]);
+        assert_eq!(subdicts[2].dict_key, "Font");
+        assert_eq!(subdicts[2].entries, vec![("F7".into(), 7)]);
+    }
+}
