@@ -90,3 +90,4 @@ skia-rs-skottie-layers = { path = "../skia-rs-skottie-layers" }
 skia-rs-paragraph-layout = { path = "../skia-rs-paragraph-layout" }
 skia-rs-svg-filters = { path = "../skia-rs-svg-filters" }
 skia-rs-skottie-effects = { path = "../skia-rs-skottie-effects" }
+skia-rs-editor = { path = "../skia-rs-editor" }

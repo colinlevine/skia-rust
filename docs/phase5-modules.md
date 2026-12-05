@@ -2,7 +2,7 @@
 
 > Back to master plan: **[`PORTING.md`](../PORTING.md)** | Performance A/B report: **[`BENCHMARKS.md`](../BENCHMARKS.md)**
 >
-> **Status:** In Progress (`18/19` checkpoints — `P5.0` + `17/18` modules ported [`P5.1`–`P5.11`, `P5.13`–`P5.18`]; single milestone `phase5-pre-cleanup` → `phase5-complete`).
+> **Status:** Porting Complete (`19/19` checkpoints — `P5.0` + `18/18` modules ported; ready for `phase5-pre-cleanup` → cleanup → `BENCHMARKS.md` → `phase5-complete`).
 
 ---
 
@@ -101,7 +101,7 @@ flowchart TD
 |---|---|---|---|---|---|---|
 | P5.10 | `skia-rs-paragraph-core` | `skia_rust_paragraph_core` | **9 files (`~3,100` lines, 100% pure Rust):** `modules/skparagraph/src/`: `ParagraphStyle`, `TextStyle`, `TextShadow`, `FontArguments`, `FontCollection`, `TypefaceFontProvider`, `ParagraphCache`, `OneLineShaper` + `modules/skparagraph/utils/TestFontCollection.cpp` | P5.6, P5.7 | Wave F (2-way w/ P5.14) | **Done** (`253/253` Paragraph C++ tests, `DM: 1000/1000`, `2656/2656` CPU tests, `24/24` Rust tests) |
 | P5.11 | `skia-rs-paragraph-layout` | `skia_rust_paragraph_layout` | **7 files (`~4,650` lines, 100% pure Rust):** `modules/skparagraph/src/`: `Run`, `TextWrapper`, `TextLine`, `Decorations`, `ParagraphPainterImpl`, `ParagraphBuilderImpl`, `ParagraphImpl` | P5.10 | Wave G (2-way w/ P5.15) | **Done** (`253/253` Paragraph C++ tests, `DM: 1000/1000`, `2656/2656` CPU tests, `28/28` Rust tests) |
-| P5.12 | `skia-rs-editor` | `skia_rust_editor` | **4 files (`1,039` lines, 100% pure Rust):** `modules/skplaintexteditor/src/`: `editor`, `shape`, `stringslice`, `word_boundaries` | P5.6, P5.7 | Wave H (2-way w/ P5.16) | **Pending** |
+| P5.12 | `skia-rs-editor` | `skia_rust_editor` | **4 files (`1,039` lines, 100% pure Rust):** `modules/skplaintexteditor/src/`: `editor`, `shape`, `stringslice`, `word_boundaries` | P5.6, P5.7 | Wave H (2-way w/ P5.16) | **Done** (`editor_lib`/`shape`/`word_boundaries` built, `DM: 1000/1000`, `2656/2656` CPU tests, `22/22` Rust tests) |
 
 ### Layer 5 — Scene Graph (`sksg`) & SVG DOM/Filters (`modules/svg/`) (3 Subagents, max 2 Concurrent)
 | # | Module / Crate | GN Flag | Key Skia Files Covered (68 active files, 8,729 lines) | Depends On | Parallel Group | Status |

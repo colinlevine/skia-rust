@@ -3,6 +3,7 @@
 # found in the LICENSE file.
 
 import("../../gn/skia.gni")
+import("../../gn/skia_rust.gni")
 import("../../modules/skshaper/skshaper.gni")
 
 if ((skia_use_icu || skia_use_libgrapheme || skia_use_icu4x) &&
@@ -14,10 +15,14 @@ if ((skia_use_icu || skia_use_libgrapheme || skia_use_icu4x) &&
       "include/stringslice.h",
       "include/stringview.h",
     ]
-    sources = [
-      "src/editor.cpp",
-      "src/stringslice.cpp",
-    ]
+    if (skia_rust_editor) {
+      sources = [ "../../src/rust_bridge/editor_lib_rust.cpp" ]
+    } else {
+      sources = [
+        "src/editor.cpp",
+        "src/stringslice.cpp",
+      ]
+    }
     public_deps = [ "../..:skia" ]
     deps = [ ":shape" ]
   }
@@ -25,7 +30,11 @@ if ((skia_use_icu || skia_use_libgrapheme || skia_use_icu4x) &&
   skia_source_set("shape") {
     include_dirs = [ "../.." ]
     public = [ "src/shape.h" ]
-    sources = [ "src/shape.cpp" ]
+    if (skia_rust_editor) {
+      sources = [ "../../src/rust_bridge/editor_shape_rust.cpp" ]
+    } else {
+      sources = [ "src/shape.cpp" ]
+    }
     public_deps = [ "../..:skia" ]
     deps = [
       ":word_boundaries",
@@ -37,7 +46,11 @@ if ((skia_use_icu || skia_use_libgrapheme || skia_use_icu4x) &&
   skia_source_set("word_boundaries") {
     include_dirs = [ "../.." ]
     public = [ "src/word_boundaries.h" ]
-    sources = [ "src/word_boundaries.cpp" ]
+    if (skia_rust_editor) {
+      sources = [ "../../src/rust_bridge/editor_word_boundaries_rust.cpp" ]
+    } else {
+      sources = [ "src/word_boundaries.cpp" ]
+    }
     deps = [ "../../modules/skunicode" ]
   }
 

@@ -83,6 +83,7 @@ members = [
     "crates/skia-rs-paragraph-layout",
     "crates/skia-rs-svg-filters",
     "crates/skia-rs-skottie-effects",
+    "crates/skia-rs-editor",
     "crates/skia-rs-ffi",
 ]
 

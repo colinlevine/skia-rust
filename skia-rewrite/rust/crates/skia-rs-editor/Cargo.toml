@@ -1,0 +1,8 @@
+[package]
+name = "skia-rs-editor"
+version = "0.1.0"
+edition = "2021"
+license = "BSD-3-Clause"
+description = "Safe Rust implementation of Skia's SkPlainTextEditor module (StringSlice, Editor, Shape run handler & cursor bounds, UTF-8 word boundaries)"
+
+[dependencies]

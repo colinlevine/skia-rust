@@ -88,3 +88,4 @@ pub mod skottie_layers;
 pub mod paragraph_layout;
 pub mod svg_filters;
 pub mod skottie_effects;
+pub mod editor;
