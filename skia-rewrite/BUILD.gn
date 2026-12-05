@@ -1358,6 +1358,22 @@ optional("pdf") {
     sources += [ "src/rust_bridge/pdf_core_rust.cpp" ]
     deps += [ ":skia_rs_ffi" ]
   }
+  if (skia_rust_pdf_device) {
+    sources -= [
+      "//src/pdf/SkPDFBitmap.cpp",
+      "//src/pdf/SkPDFDevice.cpp",
+      "//src/pdf/SkPDFDocument.cpp",
+      "//src/pdf/SkPDFFormXObject.cpp",
+      "//src/pdf/SkPDFGradientShader.cpp",
+      "//src/pdf/SkPDFGraphicStackState.cpp",
+      "//src/pdf/SkPDFGraphicState.cpp",
+      "//src/pdf/SkPDFShader.cpp",
+    ]
+    sources += [ "src/rust_bridge/pdf_device_rust.cpp" ]
+    if (!skia_rust_pdf_core) {
+      deps += [ ":skia_rs_ffi" ]
+    }
+  }
   sources_when_disabled = [ "src/pdf/SkDocument_PDF_None.cpp" ]
   if (skia_pdf_subset_harfbuzz) {
     deps += [ "//third_party/harfbuzz" ]

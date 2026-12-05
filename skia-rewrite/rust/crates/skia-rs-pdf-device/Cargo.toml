@@ -1,0 +1,9 @@
+[package]
+name = "skia-rs-pdf-device"
+version = "0.1.0"
+edition = "2021"
+license = "BSD-3-Clause"
+description = "Safe Rust implementation of Skia PDF device, document, shaders, gradients, bitmap, and graphic state (src/pdf/)"
+
+[dependencies]
+skia-rs-pdf-core = { path = "../skia-rs-pdf-core" }
