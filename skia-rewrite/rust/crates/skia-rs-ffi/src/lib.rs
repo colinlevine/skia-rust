@@ -85,3 +85,4 @@ pub mod paragraph_core;
 pub mod pdf_device;
 pub mod svg_dom;
 pub mod skottie_layers;
+pub mod paragraph_layout;

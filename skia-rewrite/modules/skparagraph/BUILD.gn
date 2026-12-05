@@ -41,6 +41,18 @@ if (skia_enable_skparagraph && skia_enable_skshaper && skia_enable_skunicode &&
       ]
       sources += [ "../../src/rust_bridge/skparagraph_core_rust.cpp" ]
     }
+    if (skia_rust_paragraph_layout) {
+      sources -= [
+        "//modules/skparagraph/src/Decorations.cpp",
+        "//modules/skparagraph/src/ParagraphBuilderImpl.cpp",
+        "//modules/skparagraph/src/ParagraphImpl.cpp",
+        "//modules/skparagraph/src/ParagraphPainterImpl.cpp",
+        "//modules/skparagraph/src/Run.cpp",
+        "//modules/skparagraph/src/TextLine.cpp",
+        "//modules/skparagraph/src/TextWrapper.cpp",
+      ]
+      sources += [ "../../src/rust_bridge/skparagraph_layout_rust.cpp" ]
+    }
     public_deps = [
       "../..:skia",
       "../skunicode",

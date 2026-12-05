@@ -80,6 +80,7 @@ members = [
     "crates/skia-rs-pdf-device",
     "crates/skia-rs-svg-dom",
     "crates/skia-rs-skottie-layers",
+    "crates/skia-rs-paragraph-layout",
     "crates/skia-rs-ffi",
 ]
 

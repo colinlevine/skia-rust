@@ -26,7 +26,7 @@ declare_args() {
   skia_rust_pdf_core = true
   skia_rust_pdf_device = true
   skia_rust_paragraph_core = true
-  skia_rust_paragraph_layout = false
+  skia_rust_paragraph_layout = true
   skia_rust_editor = false
   skia_rust_sksg = true
   skia_rust_svg_dom = true
