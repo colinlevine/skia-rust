@@ -3,12 +3,21 @@
 //! Safe Rust A/B performance benchmarking harness for `skia-rust`.
 //!
 //! Compares `skia-baseline/` (untouched upstream C++ Skia, never written to)
-//! against `skia-rewrite/` (safe Rust rewrite) across:
-//! 1. Execution time & peak RSS (`--src gm --nogpu --config 8888` and `--src tests`, median of N runs).
-//! 2. Clean build time (`libskia.a` and/or full `dm`, breaking out GN / Rust / C++ + link)
-//!    using isolated `/tmp` symlink trees so `skia-baseline/` stays strictly read-only.
-//! 3. Single-file incremental rebuild time (`.cpp` touch vs root/leaf `.rs` touch).
-//! 4. Binary & archive sizes (unstripped & stripped `dm`, `libskia.a`, `libskia_rs_ffi.a`).
+//! against `skia-rewrite/` (safe Rust rewrite) — or across historical milestone
+//! git tags via temporary detached `/tmp` worktrees without touching `main` —
+//! under fixed, explicitly named GN build profiles:
+//!
+//!   - `cpu` (default): `is_debug=false skia_use_fontconfig=false
+//!       skia_use_system_freetype2=false skia_use_gl=false`
+//!       CPU-only subset matching `BASELINE.toml` & Phases 1–3.
+//!   - `full`: `is_debug=false skia_use_fontconfig=false
+//!       skia_use_system_freetype2=false skia_enable_ganesh=true
+//!       skia_enable_graphite=true skia_use_vulkan=true skia_use_gl=true
+//!       skia_use_egl=true skia_use_dawn=false`
+//!       Single combined `libskia.a` with CPU + Codecs + SkSL + Ganesh
+//!       (Vk/GL/EGL) + Graphite (Vk) + PDF/SVG (without third-party Dawn CMake).
+//!   - `full-dawn`: Same combined `libskia.a` with `skia_use_dawn=true`
+//!       (adds third-party Dawn CMake and Graphite WebGPU/Dawn runtime support).
 //!
 //! Usage:
 //!   cargo run --release --manifest-path tools/bench_ab/Cargo.toml -- [OPTIONS]
@@ -18,21 +27,128 @@ use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
-use std::time::{Instant, SystemTime};
+use std::thread;
+use std::time::{Duration, Instant, SystemTime};
 
-const DEFAULT_GN_ARGS: &str =
+const CPU_GN_ARGS: &str =
     "is_debug=false skia_use_fontconfig=false skia_use_system_freetype2=false skia_use_gl=false";
+
+const GANESH_GN_ARGS: &str =
+    "is_debug=false skia_use_fontconfig=false skia_use_system_freetype2=false \
+     skia_enable_ganesh=true skia_enable_graphite=false skia_use_vulkan=true \
+     skia_use_gl=true skia_use_egl=true";
+
+const GPU_GN_ARGS: &str =
+    "is_debug=false skia_use_fontconfig=false skia_use_system_freetype2=false \
+     skia_enable_ganesh=true skia_enable_graphite=true skia_use_vulkan=true \
+     skia_use_gl=true skia_use_egl=true skia_use_dawn=false";
+
+const GPU_DAWN_GN_ARGS: &str =
+    "is_debug=false skia_use_fontconfig=false skia_use_system_freetype2=false \
+     skia_enable_ganesh=true skia_enable_graphite=true skia_use_vulkan=true \
+     skia_use_gl=true skia_use_egl=true skia_use_dawn=true";
+
+const DEFAULT_SWEEP_TAGS: &[&str] = &[
+    "phase1-complete",
+    "phase2-complete",
+    "phase3-complete",
+    "phase4a-complete",
+    "phase4-complete",
+];
+
+const EXTERNAL_SYMLINK_PATHS: &[&str] = &[
+    "bin/gn",
+    "buildtools",
+    "third_party/externals",
+    "third_party/gn",
+    "third_party/ninja",
+];
+
+const GPU_ENV: &[(&str, &str)] = &[
+    ("LP_NUM_THREADS", "1"),
+    (
+        "VK_ICD_FILENAMES",
+        "/usr/share/vulkan/icd.d/lvp_icd.x86_64.json",
+    ),
+    ("LIBGL_ALWAYS_SOFTWARE", "1"),
+    ("EGL_PLATFORM", "surfaceless"),
+];
+
+const EXCLUDES_CPU: &[&str] = &["~^graphite-replay$", "~^graphitestart$"];
+
+const EXCLUDES_GANESH: &[&str] = &[
+    "~^graphite-replay$",
+    "~^graphitestart$",
+    "~^wacky_yuv_formats_fromimages$",
+    "~^wacky_yuv_formats_limited_fromimages$",
+];
+
+const EXCLUDES_GRAPHITE: &[&str] = &[
+    "~^PlusMergesAA$",
+    "~^aaxfermodes$",
+    "~^dstreadshuffle$",
+    "~^pathops_blend$",
+    "~^pictures$",
+];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Profile {
+    Cpu,
+    Ganesh,
+    Full,
+    FullDawn,
+    Custom,
+}
+
+impl Profile {
+    fn parse(s: &str) -> Result<Self, String> {
+        match s {
+            "cpu" => Ok(Self::Cpu),
+            "ganesh" => Ok(Self::Ganesh),
+            "full" | "gpu" => Ok(Self::Full),
+            "full-dawn" | "gpu-dawn" => Ok(Self::FullDawn),
+            _ => Err(format!(
+                "Unknown --profile '{s}' (expected: cpu, ganesh, full, full-dawn)"
+            )),
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Cpu => "cpu",
+            Self::Ganesh => "ganesh",
+            Self::Full => "full",
+            Self::FullDawn => "full-dawn",
+            Self::Custom => "custom",
+        }
+    }
+
+    fn default_gn_args(self) -> &'static str {
+        match self {
+            Self::Cpu => CPU_GN_ARGS,
+            Self::Ganesh => GANESH_GN_ARGS,
+            Self::Full => GPU_GN_ARGS,
+            Self::FullDawn => GPU_DAWN_GN_ARGS,
+            Self::Custom => CPU_GN_ARGS,
+        }
+    }
+}
 
 struct Config {
     repo_root: PathBuf,
+    profile: Profile,
     gn_args: String,
     runs: usize,
+    cooldown_secs: u64,
+    standalone_rust: bool,
     run_sizes: bool,
     run_exec: bool,
     run_clean_libskia: bool,
     run_clean_dm: bool,
     run_incr: bool,
+    sweep_tags: Vec<String>,
     tmp_root: PathBuf,
+    json_out: Option<PathBuf>,
 }
 
 fn parse_args() -> Result<Config, String> {
@@ -44,35 +160,64 @@ fn parse_args() -> Result<Config, String> {
 
     let mut cfg = Config {
         repo_root: default_root,
-        gn_args: DEFAULT_GN_ARGS.to_string(),
+        profile: Profile::Cpu,
+        gn_args: CPU_GN_ARGS.to_string(),
         runs: 3,
+        cooldown_secs: 15,
+        standalone_rust: true,
         run_sizes: false,
         run_exec: false,
         run_clean_libskia: false,
         run_clean_dm: false,
         run_incr: false,
+        sweep_tags: Vec::new(),
         tmp_root: PathBuf::from("/tmp/skia-rs-bench-ab"),
+        json_out: None,
     };
 
     let mut any_section = false;
+    let mut custom_gn = false;
     let mut it = env::args().skip(1);
     while let Some(arg) = it.next() {
         match arg.as_str() {
             "--repo-root" => {
                 cfg.repo_root = PathBuf::from(it.next().ok_or("--repo-root requires a value")?);
             }
+            "--profile" => {
+                let s = it.next().ok_or("--profile requires a value")?;
+                cfg.profile = Profile::parse(&s)?;
+                if !custom_gn {
+                    cfg.gn_args = cfg.profile.default_gn_args().to_string();
+                }
+            }
             "--gn-args" => {
                 cfg.gn_args = it.next().ok_or("--gn-args requires a value")?;
+                cfg.profile = Profile::Custom;
+                custom_gn = true;
             }
             "--runs" => {
                 let s = it.next().ok_or("--runs requires a value")?;
-                cfg.runs = s.parse::<usize>().map_err(|_| format!("Invalid --runs: {s}"))?;
+                cfg.runs = s
+                    .parse::<usize>()
+                    .map_err(|_| format!("Invalid --runs: {s}"))?;
                 if cfg.runs == 0 {
                     return Err("--runs must be >= 1".to_string());
                 }
             }
+            "--cooldown-secs" => {
+                let s = it.next().ok_or("--cooldown-secs requires a value")?;
+                cfg.cooldown_secs = s
+                    .parse::<u64>()
+                    .map_err(|_| format!("Invalid --cooldown-secs: {s}"))?;
+            }
+            "--no-standalone-rust" => {
+                cfg.standalone_rust = false;
+            }
             "--tmp-root" => {
                 cfg.tmp_root = PathBuf::from(it.next().ok_or("--tmp-root requires a value")?);
+            }
+            "--json" => {
+                cfg.json_out = Some(PathBuf::from(it.next().ok_or("--json requires a value")?));
             }
             "--sizes" => {
                 cfg.run_sizes = true;
@@ -94,6 +239,23 @@ fn parse_args() -> Result<Config, String> {
                 cfg.run_incr = true;
                 any_section = true;
             }
+            "--sweep-tags" => {
+                let s = it.next().ok_or("--sweep-tags requires comma-separated tags")?;
+                cfg.sweep_tags = s
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|t| !t.is_empty())
+                    .map(String::from)
+                    .collect();
+                if cfg.sweep_tags.is_empty() {
+                    return Err("--sweep-tags cannot be empty".to_string());
+                }
+                any_section = true;
+            }
+            "--sweep-all" => {
+                cfg.sweep_tags = DEFAULT_SWEEP_TAGS.iter().map(|s| (*s).to_string()).collect();
+                any_section = true;
+            }
             "--all" => {
                 cfg.run_sizes = true;
                 cfg.run_exec = true;
@@ -111,7 +273,6 @@ fn parse_args() -> Result<Config, String> {
     }
 
     if !any_section {
-        // Default fast+complete suite (skips full 13-min clean dm unless --clean-dm or --all is passed).
         cfg.run_sizes = true;
         cfg.run_exec = true;
         cfg.run_clean_libskia = true;
@@ -125,19 +286,30 @@ fn print_help() {
     println!(
         "Usage: bench-ab [OPTIONS]\n\
          \n\
+         Profiles:\n\
+           --profile cpu          CPU-only subset (Phases 1-3 GN args, skia_use_gl=false)\n\
+           --profile ganesh       CPU + Ganesh GPU libskia.a (Vk/GL/EGL, no Graphite/Dawn — Phase 4A args)\n\
+           --profile full         Combined CPU + GPU libskia.a (Ganesh + Graphite Vk/GL/EGL, no Dawn)\n\
+           --profile full-dawn    Combined CPU + GPU libskia.a + third-party Dawn CMake\n\
+           --gn-args STRING       Override GN args directly (marks profile as custom)\n\
+         \n\
          Sections (default if none specified: --sizes --exec --clean-libskia --incr):\n\
-           --sizes            Compare unstripped/stripped dm, libskia.a, and libskia_rs_ffi.a sizes\n\
-           --exec             Run 3-run median execution time & peak RSS on gm and tests\n\
-           --clean-libskia    Clean gn + ninja libskia.a build time (baseline vs rewrite)\n\
-           --clean-dm         Clean gn + ninja dm build time (baseline vs rewrite, ~12-13 min each)\n\
-           --incr             Incremental single-file dm rebuild times (.cpp vs root/leaf .rs)\n\
-           --all              Run all sections including --clean-dm\n\
+           --sizes                Compare unstripped/stripped dm, libskia.a, and libskia_rs_ffi.a\n\
+           --exec                 Run execution time & peak RSS benchmarks for active profile\n\
+           --clean-libskia        Clean parallel gn + ninja libskia.a build time & archive sizes\n\
+           --clean-dm             Clean parallel gn + ninja dm build time\n\
+           --incr                 Incremental single-file dm rebuild times (.cpp vs root/leaf .rs)\n\
+           --sweep-tags T1,T2,..  Clean libskia.a + sizes across baseline and git tags via /tmp worktrees\n\
+           --sweep-all            Shortcut for --sweep-tags phase1-complete,phase2-complete,phase3-complete,phase4a-complete,phase4-complete\n\
+           --all                  Run sizes, exec, clean-libskia, clean-dm, and incr\n\
          \n\
          Options:\n\
-           --runs N           Number of runs per execution workload (default: 3)\n\
-           --gn-args STRING   GN args string (default: baseline CPU 8888 args)\n\
-           --repo-root PATH   Repository root path\n\
-           --tmp-root PATH    Temp directory for isolated builds (default: /tmp/skia-rs-bench-ab)"
+           --runs N               Runs per median exec workload (default: 3)\n\
+           --cooldown-secs N      Cooldown seconds between clean builds (default: 15)\n\
+           --no-standalone-rust   Skip standalone clean `cargo build --release` timing\n\
+           --json PATH            Write machine-readable JSON summary to PATH\n\
+           --repo-root PATH       Repository root path\n\
+           --tmp-root PATH        Temp directory for isolated builds (default: /tmp/skia-rs-bench-ab)"
     );
 }
 
@@ -167,14 +339,6 @@ fn median(mut vals: Vec<f64>) -> f64 {
 
 fn parse_peak_mb(output: &str) -> u64 {
     let mut max_mb = 0u64;
-    for token in output.split_whitespace() {
-        if let Some(num) = token.strip_suffix("MB") {
-            if let Ok(v) = num.parse::<u64>() {
-                // Peak values appear as `<N>MB peak`; checking adjacent token is even cleaner:
-                let _ = v;
-            }
-        }
-    }
     let tokens: Vec<&str> = output.split_whitespace().collect();
     for w in tokens.windows(2) {
         if w[1].starts_with("peak") {
@@ -190,6 +354,15 @@ fn parse_peak_mb(output: &str) -> u64 {
     max_mb
 }
 
+fn build_path_env(repo_root: &Path) -> String {
+    let ninja_dir = repo_root.join("skia-baseline/third_party/ninja");
+    let cargo_bin = env::var("HOME")
+        .map(|h| PathBuf::from(h).join(".cargo/bin"))
+        .unwrap_or_else(|_| PathBuf::from("/usr/local/bin"));
+    let orig = env::var("PATH").unwrap_or_default();
+    format!("{}:{}:{}", ninja_dir.display(), cargo_bin.display(), orig)
+}
+
 fn run_capture(cmd: &mut Command) -> Result<(f64, String), String> {
     let t0 = Instant::now();
     let out = cmd
@@ -202,11 +375,19 @@ fn run_capture(cmd: &mut Command) -> Result<(f64, String), String> {
         String::from_utf8_lossy(&out.stderr)
     );
     if !out.status.success() {
+        let tail = combined
+            .lines()
+            .rev()
+            .take(30)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect::<Vec<_>>()
+            .join("\n");
         return Err(format!(
-            "Command {:?} failed with {}:\n{}",
+            "Command {:?} failed with {}:\n{tail}",
             cmd.get_program(),
-            out.status,
-            combined.lines().rev().take(20).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("\n")
+            out.status
         ));
     }
     Ok((dt, combined))
@@ -214,16 +395,39 @@ fn run_capture(cmd: &mut Command) -> Result<(f64, String), String> {
 
 fn run_quiet(cmd: &mut Command) -> Result<f64, String> {
     let t0 = Instant::now();
-    let status = cmd
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
+    let out = cmd
+        .output()
         .map_err(|e| format!("Failed to spawn {:?}: {e}", cmd.get_program()))?;
     let dt = t0.elapsed().as_secs_f64();
-    if !status.success() {
-        return Err(format!("Command {:?} failed with {status}", cmd.get_program()));
+    if !out.status.success() {
+        let combined = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let tail = combined
+            .lines()
+            .rev()
+            .take(30)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect::<Vec<_>>()
+            .join("\n");
+        return Err(format!(
+            "Command {:?} failed with {}:\n{tail}",
+            cmd.get_program(),
+            out.status
+        ));
     }
     Ok(dt)
+}
+
+fn cooldown(secs: u64) {
+    if secs > 0 {
+        eprintln!("[bench_ab] Cooling down {secs}s...");
+        thread::sleep(Duration::from_secs(secs));
+    }
 }
 
 fn touch_file(path: &Path) -> Result<(), String> {
@@ -236,8 +440,7 @@ fn touch_file(path: &Path) -> Result<(), String> {
 }
 
 /// Creates a symlinked mirror of `src_dir` inside `dst_dir` (excluding `out/`).
-/// If `copy_rel` is provided (e.g. `src/core/SkMathPriv.cpp`), only that file is copied
-/// into a real directory so touching it never alters mtimes in `src_dir`.
+/// If `copy_rel` is provided, only that file is copied so touching it never alters mtimes in `src_dir`.
 fn setup_isolated_tree(
     src_dir: &Path,
     dst_dir: &Path,
@@ -284,13 +487,238 @@ fn mirror_dir(
                 fs::create_dir_all(&d).map_err(|e| format!("mkdir {}: {e}", d.display()))?;
                 mirror_dir(&s, &d, Some(rest.as_path()), false)?;
             } else {
-                fs::copy(&s, &d).map_err(|e| format!("copy {} -> {}: {e}", s.display(), d.display()))?;
+                fs::copy(&s, &d)
+                    .map_err(|e| format!("copy {} -> {}: {e}", s.display(), d.display()))?;
             }
         } else {
-            symlink(&s, &d).map_err(|e| format!("symlink {} -> {}: {e}", s.display(), d.display()))?;
+            symlink(&s, &d)
+                .map_err(|e| format!("symlink {} -> {}: {e}", s.display(), d.display()))?;
         }
     }
     Ok(())
+}
+
+/// RAII guard for a temporary detached `git worktree` in `/tmp` so historical tags
+/// can be benchmarked without ever modifying `main` or rewriting history.
+struct TempWorktree {
+    repo_root: PathBuf,
+    path: PathBuf,
+}
+
+impl TempWorktree {
+    fn create(repo_root: &Path, tmp_root: &Path, tag: &str) -> Result<Self, String> {
+        let safe_name: String = tag
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+            .collect();
+        let path = tmp_root.join(format!("wt-{safe_name}"));
+        if path.exists() {
+            let _ = Command::new("git")
+                .current_dir(repo_root)
+                .args(["worktree", "remove", "--force"])
+                .arg(&path)
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+            let _ = fs::remove_dir_all(&path);
+        }
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).map_err(|e| format!("mkdir {}: {e}", parent.display()))?;
+        }
+        run_quiet(
+            Command::new("git")
+                .current_dir(repo_root)
+                .args(["worktree", "add", "--detach"])
+                .arg(&path)
+                .arg(tag),
+        )?;
+
+        // Populate git-ignored read-only external symlinks inside the worktree's
+        // `skia-baseline/` (and `skia-rewrite/` if missing) pointing at the real
+        // read-only `repo_root/skia-baseline/` externals.
+        let real_base = repo_root.join("skia-baseline");
+        let wt_base = path.join("skia-baseline");
+        let wt_rew = path.join("skia-rewrite");
+        for rel in EXTERNAL_SYMLINK_PATHS {
+            let target = real_base.join(rel);
+            if !target.exists() {
+                continue;
+            }
+            for root in [&wt_base, &wt_rew] {
+                let link_path = root.join(rel);
+                // `exists()` follows symlinks, so it returns false for missing OR broken symlinks.
+                if !link_path.exists() {
+                    if link_path.symlink_metadata().is_ok() {
+                        let _ = fs::remove_file(&link_path);
+                    }
+                    if let Some(p) = link_path.parent() {
+                        let _ = fs::create_dir_all(p);
+                    }
+                    symlink(&target, &link_path).map_err(|e| {
+                        format!(
+                            "symlink {} -> {}: {e}",
+                            target.display(),
+                            link_path.display()
+                        )
+                    })?;
+                }
+            }
+        }
+
+        Ok(Self {
+            repo_root: repo_root.to_path_buf(),
+            path,
+        })
+    }
+}
+
+impl Drop for TempWorktree {
+    fn drop(&mut self) {
+        let _ = Command::new("git")
+            .current_dir(&self.repo_root)
+            .args(["worktree", "remove", "--force"])
+            .arg(&self.path)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+        let _ = fs::remove_dir_all(&self.path);
+    }
+}
+
+#[derive(Clone, Debug)]
+struct CleanBuildResult {
+    label: String,
+    gn_s: f64,
+    /// True parallel `ninja <target>` wall time (Cargo + C++ overlapped naturally by Ninja).
+    ninja_s: f64,
+    /// Optional standalone clean `cargo build --release --package skia-rs-ffi` wall time.
+    standalone_rust_s: Option<f64>,
+    libskia_bytes: u64,
+    ffi_bytes: u64,
+    incr_cpp_s: Option<f64>,
+}
+
+impl CleanBuildResult {
+    fn total_s(&self) -> f64 {
+        self.gn_s + self.ninja_s
+    }
+
+    fn total_archive_bytes(&self) -> u64 {
+        self.libskia_bytes + self.ffi_bytes
+    }
+}
+
+fn measure_standalone_rust(cfg: &Config, src_dir: &Path, tag: &str) -> Result<f64, String> {
+    let manifest = src_dir.join("rust/Cargo.toml");
+    if !manifest.exists() {
+        return Ok(0.0);
+    }
+    let cargo_target = cfg.tmp_root.join(format!("cargo-only-{tag}"));
+    if cargo_target.exists() {
+        let _ = fs::remove_dir_all(&cargo_target);
+    }
+    let path_env = build_path_env(&cfg.repo_root);
+    let dt = run_quiet(
+        Command::new("cargo")
+            .env("PATH", path_env)
+            .args(["build", "--release", "--manifest-path"])
+            .arg(&manifest)
+            .arg("--target-dir")
+            .arg(&cargo_target)
+            .args(["--package", "skia-rs-ffi"]),
+    )?;
+    let _ = fs::remove_dir_all(&cargo_target);
+    Ok(dt)
+}
+
+fn run_clean_build(
+    cfg: &Config,
+    src_dir: &Path,
+    label: &str,
+    tag_slug: &str,
+    target: &str,
+    is_rust: bool,
+    incr_cpp_rel: Option<&Path>,
+) -> Result<CleanBuildResult, String> {
+    let tmp_dir = cfg.tmp_root.join(format!("clean-{tag_slug}"));
+    setup_isolated_tree(src_dir, &tmp_dir, incr_cpp_rel)?;
+
+    let path_env = build_path_env(&cfg.repo_root);
+    let gn_arg = format!("--args={}", cfg.gn_args);
+    eprintln!(
+        "[bench_ab] Building [{profile}] {label} ({target})...",
+        profile = cfg.profile.label()
+    );
+
+    let gn_s = run_quiet(
+        Command::new("./bin/gn")
+            .current_dir(&tmp_dir)
+            .env("PATH", &path_env)
+            .args(["gen", "out/Bench", &gn_arg]),
+    )?;
+
+    // Single real `ninja` invocation so Cargo and C++ compile in parallel naturally.
+    let ninja_s = run_quiet(
+        Command::new("./third_party/ninja/ninja")
+            .current_dir(&tmp_dir)
+            .env("PATH", &path_env)
+            .args(["-C", "out/Bench", target]),
+    )?;
+
+    let out_dir = tmp_dir.join("out/Bench");
+    let libskia_bytes = fs::metadata(out_dir.join("libskia.a"))
+        .map(|m| m.len())
+        .unwrap_or(0);
+    let ffi_bytes = if is_rust {
+        fs::metadata(out_dir.join("libskia_rs_ffi.a"))
+            .map(|m| m.len())
+            .unwrap_or(0)
+    } else {
+        0
+    };
+
+    let incr_cpp_s = if let Some(rel) = incr_cpp_rel {
+        touch_file(&tmp_dir.join(rel))?;
+        Some(run_quiet(
+            Command::new("./third_party/ninja/ninja")
+                .current_dir(&tmp_dir)
+                .env("PATH", &path_env)
+                .args(["-C", "out/Bench", target]),
+        )?)
+    } else {
+        None
+    };
+
+    let _ = fs::remove_dir_all(&tmp_dir);
+
+    let standalone_rust_s = if is_rust && cfg.standalone_rust {
+        cooldown(cfg.cooldown_secs.min(5));
+        eprintln!("[bench_ab] Measuring standalone clean Rust workspace ({label})...");
+        Some(measure_standalone_rust(cfg, src_dir, tag_slug)?)
+    } else {
+        None
+    };
+
+    eprintln!(
+        "[bench_ab] Done {label}: total={:.2}s (gn={:.2}s, ninja={:.2}s{}) archive={}",
+        gn_s + ninja_s,
+        gn_s,
+        ninja_s,
+        standalone_rust_s
+            .map(|s| format!(", standalone_rust={s:.2}s"))
+            .unwrap_or_default(),
+        format_mb(libskia_bytes + ffi_bytes)
+    );
+
+    Ok(CleanBuildResult {
+        label: label.to_string(),
+        gn_s,
+        ninja_s,
+        standalone_rust_s,
+        libskia_bytes,
+        ffi_bytes,
+        incr_cpp_s,
+    })
 }
 
 fn bench_sizes(cfg: &Config) -> Result<(), String> {
@@ -328,7 +756,7 @@ fn bench_sizes(cfg: &Config) -> Result<(), String> {
 
     let _ = fs::remove_dir_all(&sizes_tmp);
 
-    println!("\n### Binary & Archive Size\n");
+    println!("\n### Binary & Archive Size [profile: {}]\n", cfg.profile.label());
     println!("| Artifact | Baseline C++ | Rust Rewrite | Delta |");
     println!("|---|---:|---:|---:|");
     println!(
@@ -354,61 +782,93 @@ fn bench_sizes(cfg: &Config) -> Result<(), String> {
     Ok(())
 }
 
-fn bench_exec(cfg: &Config) -> Result<(), String> {
-    let base_dir = cfg.repo_root.join("skia-baseline");
-    let rust_dir = cfg.repo_root.join("skia-rewrite");
-    let base_dm = base_dir.join("out/Original/dm");
-    let rust_dm = rust_dir.join("out/Rust/dm");
+fn run_dm_sharded(
+    dm_bin: &Path,
+    res_path: &Path,
+    base_args: &[&str],
+    shards: usize,
+) -> Result<(f64, u64, f64), String> {
+    let t0 = Instant::now();
+    let results: Result<Vec<(f64, u64)>, String> = thread::scope(|s| {
+        let mut handles = Vec::with_capacity(shards);
+        for i in 0..shards {
+            handles.push(s.spawn(move || -> Result<(f64, u64), String> {
+                let mut cmd = Command::new(dm_bin);
+                cmd.current_dir("/tmp")
+                    .arg("--resourcePath")
+                    .arg(res_path)
+                    .args(base_args)
+                    .args(["--shard", &i.to_string(), "--shards", &shards.to_string()]);
+                for (k, v) in GPU_ENV {
+                    cmd.env(k, v);
+                }
+                let (dt, out) = run_capture(&mut cmd)?;
+                Ok((dt, parse_peak_mb(&out)))
+            }));
+        }
+        let mut out = Vec::with_capacity(shards);
+        for h in handles {
+            out.push(h.join().map_err(|_| "shard thread panicked".to_string())??);
+        }
+        Ok(out)
+    });
+    let shard_res = results?;
+    let wall = t0.elapsed().as_secs_f64();
+    let max_peak = shard_res.iter().map(|(_, p)| *p).max().unwrap_or(0);
+    let sum_wall = shard_res.iter().map(|(d, _)| *d).sum::<f64>();
+    Ok((wall, max_peak, sum_wall))
+}
 
-    println!("\n### Execution Time & Peak Memory (Median of {} Runs)\n", cfg.runs);
+fn bench_exec(cfg: &Config) -> Result<(), String> {
+    let base_dm = cfg.repo_root.join("skia-baseline/out/Original/dm");
+    let rust_dm = cfg.repo_root.join("skia-rewrite/out/Rust/dm");
+    let res_path = cfg.repo_root.join("skia-rewrite/resources");
+
+    println!(
+        "\n### Execution Time & Peak Memory [profile: {}] (Median of {} Runs)\n",
+        cfg.profile.label(),
+        cfg.runs
+    );
     println!("| Workload | Baseline C++ | Rust Rewrite | Delta |");
     println!("|---|---:|---:|---:|");
 
-    for (label, extra_args, needs_write) in [
-        ("--src gm --nogpu --config 8888", vec!["--src", "gm", "--nogpu", "--config", "8888"], true),
-        ("--src tests --nogpu --config 8888", vec!["--src", "tests", "--nogpu", "--config", "8888"], false),
+    let mut cpu_gm_args: Vec<&str> = vec!["--src", "gm", "--nogpu", "--nographite", "--config", "8888", "--match"];
+    cpu_gm_args.extend_from_slice(EXCLUDES_CPU);
+    let cpu_test_args: Vec<&str> = vec!["--src", "tests", "--nogpu", "--nographite", "--config", "8888"];
+
+    for (label, extra_args) in [
+        ("--src gm --nogpu --nographite --config 8888", cpu_gm_args),
+        ("--src tests --nogpu --nographite --config 8888", cpu_test_args),
     ] {
         let mut b_times = Vec::with_capacity(cfg.runs);
         let mut r_times = Vec::with_capacity(cfg.runs);
         let mut b_peak = 0u64;
         let mut r_peak = 0u64;
 
-        for i in 0..cfg.runs {
-            let mut b_cmd = Command::new(&base_dm);
-            b_cmd.current_dir(&base_dir).args(&extra_args);
-            let b_write = cfg.tmp_root.join(format!("exec-base-{i}"));
-            if needs_write {
-                let _ = fs::remove_dir_all(&b_write);
-                fs::create_dir_all(&b_write)
-                    .map_err(|e| format!("mkdir {}: {e}", b_write.display()))?;
-                b_cmd.arg("--writePath").arg(&b_write);
-            }
-            let (dt, out) = run_capture(&mut b_cmd)?;
+        for _ in 0..cfg.runs {
+            let (dt, out) = run_capture(
+                Command::new(&base_dm)
+                    .current_dir("/tmp")
+                    .arg("--resourcePath")
+                    .arg(&res_path)
+                    .args(&extra_args),
+            )?;
             b_times.push(dt);
             b_peak = b_peak.max(parse_peak_mb(&out));
-            if needs_write {
-                let _ = fs::remove_dir_all(&b_write);
-            }
 
-            let mut r_cmd = Command::new(&rust_dm);
-            r_cmd.current_dir(&rust_dir).args(&extra_args);
-            let r_write = cfg.tmp_root.join(format!("exec-rust-{i}"));
-            if needs_write {
-                let _ = fs::remove_dir_all(&r_write);
-                fs::create_dir_all(&r_write)
-                    .map_err(|e| format!("mkdir {}: {e}", r_write.display()))?;
-                r_cmd.arg("--writePath").arg(&r_write);
-            }
-            let (dt, out) = run_capture(&mut r_cmd)?;
+            let (dt, out) = run_capture(
+                Command::new(&rust_dm)
+                    .current_dir("/tmp")
+                    .arg("--resourcePath")
+                    .arg(&res_path)
+                    .args(&extra_args),
+            )?;
             r_times.push(dt);
             r_peak = r_peak.max(parse_peak_mb(&out));
-            if needs_write {
-                let _ = fs::remove_dir_all(&r_write);
-            }
         }
 
-        let b_med = median(b_times.clone());
-        let r_med = median(r_times.clone());
+        let b_med = median(b_times);
+        let r_med = median(r_times);
         println!(
             "| `{label}` (wall) | `{b_med:.2}s` | `{r_med:.2}s` | `{}` |",
             format_delta(b_med, r_med)
@@ -419,127 +879,192 @@ fn bench_exec(cfg: &Config) -> Result<(), String> {
         );
     }
 
-    Ok(())
-}
+    if matches!(cfg.profile, Profile::Ganesh | Profile::Full | Profile::FullDawn) {
+        for gpu_cfg in ["vk", "gl", "gles"] {
+            let mut args = vec!["--src", "gm", "--config", gpu_cfg, "--nographite", "--match"];
+            args.extend_from_slice(EXCLUDES_GANESH);
+            let mut b_cmd = Command::new(&base_dm);
+            b_cmd.current_dir("/tmp").arg("--resourcePath").arg(&res_path).args(&args);
+            let mut r_cmd = Command::new(&rust_dm);
+            r_cmd.current_dir("/tmp").arg("--resourcePath").arg(&res_path).args(&args);
+            for (k, v) in GPU_ENV {
+                b_cmd.env(k, v);
+                r_cmd.env(k, v);
+            }
+            let (bt, bo) = run_capture(&mut b_cmd)?;
+            let (rt, ro) = run_capture(&mut r_cmd)?;
+            let bp = parse_peak_mb(&bo);
+            let rp = parse_peak_mb(&ro);
+            println!(
+                "| `--src gm --config {gpu_cfg}` (wall, 1 run) | `{bt:.2}s` | `{rt:.2}s` | `{}` |",
+                format_delta(bt, rt)
+            );
+            println!(
+                "| `--src gm --config {gpu_cfg}` (peak RSS) | `{bp} MB` | `{rp} MB` | `{}` |",
+                format_delta(bp as f64, rp as f64)
+            );
+        }
 
-struct CleanBuildResult {
-    gn_s: f64,
-    rust_s: f64,
-    cpp_s: f64,
-    incr_cpp_s: Option<f64>,
-}
-
-impl CleanBuildResult {
-    fn total(&self) -> f64 {
-        self.gn_s + self.rust_s + self.cpp_s
+        // Ganesh Mock (3-run median)
+        let mut mock_args = vec!["--src", "gm", "--config", "mock", "--nographite", "--match"];
+        mock_args.extend_from_slice(EXCLUDES_GANESH);
+        let mut b_times = Vec::with_capacity(cfg.runs);
+        let mut r_times = Vec::with_capacity(cfg.runs);
+        let mut b_peak = 0u64;
+        let mut r_peak = 0u64;
+        for _ in 0..cfg.runs {
+            let mut b_cmd = Command::new(&base_dm);
+            b_cmd.current_dir("/tmp").arg("--resourcePath").arg(&res_path).args(&mock_args);
+            let mut r_cmd = Command::new(&rust_dm);
+            r_cmd.current_dir("/tmp").arg("--resourcePath").arg(&res_path).args(&mock_args);
+            for (k, v) in GPU_ENV {
+                b_cmd.env(k, v);
+                r_cmd.env(k, v);
+            }
+            let (bt, bo) = run_capture(&mut b_cmd)?;
+            let (rt, ro) = run_capture(&mut r_cmd)?;
+            b_times.push(bt);
+            r_times.push(rt);
+            b_peak = b_peak.max(parse_peak_mb(&bo));
+            r_peak = r_peak.max(parse_peak_mb(&ro));
+        }
+        let bm = median(b_times);
+        let rm = median(r_times);
+        println!(
+            "| `--src gm --config mock` (wall, median) | `{bm:.2}s` | `{rm:.2}s` | `{}` |",
+            format_delta(bm, rm)
+        );
+        println!(
+            "| `--src gm --config mock` (peak RSS) | `{b_peak} MB` | `{r_peak} MB` | `{}` |",
+            format_delta(b_peak as f64, r_peak as f64)
+        );
     }
-}
 
-fn run_clean_build(
-    cfg: &Config,
-    src_dir: &Path,
-    tag: &str,
-    target: &str,
-    is_rust: bool,
-    incr_cpp_rel: Option<&Path>,
-) -> Result<CleanBuildResult, String> {
-    let tmp_dir = cfg.tmp_root.join(format!("clean-{tag}"));
-    setup_isolated_tree(src_dir, &tmp_dir, incr_cpp_rel)?;
+    if matches!(cfg.profile, Profile::Full | Profile::FullDawn) {
+        let mut grvk_args = vec!["--src", "gm", "--config", "grvk", "--match"];
+        grvk_args.extend_from_slice(EXCLUDES_GRAPHITE);
+        let (bw, bp, bs) = run_dm_sharded(&base_dm, &res_path, &grvk_args, 6)?;
+        let (rw, rp, rs) = run_dm_sharded(&rust_dm, &res_path, &grvk_args, 6)?;
+        println!(
+            "| `--src gm --config grvk` (6 shards, wall) | `{bw:.2}s` *(sum `{bs:.2}s`)* | `{rw:.2}s` *(sum `{rs:.2}s`)* | `{}` |",
+            format_delta(bw, rw)
+        );
+        println!(
+            "| `--src gm --config grvk` (max shard peak RSS) | `{bp} MB` | `{rp} MB` | `{}` |",
+            format_delta(bp as f64, rp as f64)
+        );
 
-    let gn_arg = format!("--args={}", cfg.gn_args);
-    let gn_s = run_quiet(
-        Command::new("./bin/gn")
-            .current_dir(&tmp_dir)
-            .args(["gen", "out/Bench", &gn_arg]),
-    )?;
+        let grtest_args = vec![
+            "--src",
+            "tests",
+            "--nocpu",
+            "--nogpu",
+            "--match",
+            "~PaintParamsKeyTestReduced",
+            "~BigImageTest_Graphite",
+        ];
+        let (bw, bp, bs) = run_dm_sharded(&base_dm, &res_path, &grtest_args, 4)?;
+        let (rw, rp, rs) = run_dm_sharded(&rust_dm, &res_path, &grtest_args, 4)?;
+        println!(
+            "| `--src tests --nocpu --nogpu` (Graphite tests, 4 shards) | `{bw:.2}s` *(sum `{bs:.2}s`)* | `{rw:.2}s` *(sum `{rs:.2}s`)* | `{}` |",
+            format_delta(bw, rw)
+        );
+        println!(
+            "| `--src tests --nocpu --nogpu` (max shard peak RSS) | `{bp} MB` | `{rp} MB` | `{}` |",
+            format_delta(bp as f64, rp as f64)
+        );
 
-    let rust_s = if is_rust {
-        run_quiet(
-            Command::new("./third_party/ninja/ninja")
-                .current_dir(&tmp_dir)
-                .args(["-C", "out/Bench", "skia_rs_ffi"]),
-        )?
-    } else {
-        0.0
-    };
+        if cfg.profile == Profile::FullDawn {
+            let mut grdawn_args = vec!["--src", "gm", "--config", "grdawn_vk", "--match"];
+            grdawn_args.extend_from_slice(EXCLUDES_GRAPHITE);
+            let (bw, bp, bs) = run_dm_sharded(&base_dm, &res_path, &grdawn_args, 6)?;
+            let (rw, rp, rs) = run_dm_sharded(&rust_dm, &res_path, &grdawn_args, 6)?;
+            println!(
+                "| `--src gm --config grdawn_vk` (6 shards, wall) | `{bw:.2}s` *(sum `{bs:.2}s`)* | `{rw:.2}s` *(sum `{rs:.2}s`)* | `{}` |",
+                format_delta(bw, rw)
+            );
+            println!(
+                "| `--src gm --config grdawn_vk` (max shard peak RSS) | `{bp} MB` | `{rp} MB` | `{}` |",
+                format_delta(bp as f64, rp as f64)
+            );
+        }
+    }
 
-    let cpp_s = run_quiet(
-        Command::new("./third_party/ninja/ninja")
-            .current_dir(&tmp_dir)
-            .args(["-C", "out/Bench", target]),
-    )?;
-
-    let incr_cpp_s = if let Some(rel) = incr_cpp_rel {
-        touch_file(&tmp_dir.join(rel))?;
-        Some(run_quiet(
-            Command::new("./third_party/ninja/ninja")
-                .current_dir(&tmp_dir)
-                .args(["-C", "out/Bench", target]),
-        )?)
-    } else {
-        None
-    };
-
-    let _ = fs::remove_dir_all(&tmp_dir);
-    Ok(CleanBuildResult {
-        gn_s,
-        rust_s,
-        cpp_s,
-        incr_cpp_s,
-    })
+    Ok(())
 }
 
 fn bench_compile(cfg: &Config) -> Result<(), String> {
     let base_dir = cfg.repo_root.join("skia-baseline");
     let rust_dir = cfg.repo_root.join("skia-rewrite");
 
-    println!("\n### Compile Time\n");
+    println!(
+        "\n### Compile Time [profile: {}]\n\nGN args: `{}`\n",
+        cfg.profile.label(),
+        cfg.gn_args
+    );
     println!("| Build Measurement | Baseline C++ | Rust Rewrite | Delta |");
     println!("|---|---:|---:|---:|");
 
     if cfg.run_clean_libskia {
-        let b = run_clean_build(cfg, &base_dir, "libskia-base", "libskia.a", false, None)?;
-        let r = run_clean_build(cfg, &rust_dir, "libskia-rust", "libskia.a", true, None)?;
+        let b = run_clean_build(cfg, &base_dir, "Baseline C++", "libskia-base", "libskia.a", false, None)?;
+        cooldown(cfg.cooldown_secs);
+        let r = run_clean_build(cfg, &rust_dir, "Rust Rewrite", "libskia-rust", "libskia.a", true, None)?;
         println!(
-            "| Clean `libskia.a` | `{:.2}s` *(gn {:.2}s + C++ {:.2}s)* | `{:.2}s` *(gn {:.2}s + Rust {:.2}s + C++ {:.2}s)* | `{}` |",
-            b.total(),
+            "| Clean `libskia.a` [{}] | `{:.2}s` *(gn {:.2}s + ninja {:.2}s)* | `{:.2}s` *(gn {:.2}s + parallel ninja {:.2}s)* | `{}` |",
+            cfg.profile.label(),
+            b.total_s(),
             b.gn_s,
-            b.cpp_s,
-            r.total(),
+            b.ninja_s,
+            r.total_s(),
             r.gn_s,
-            r.rust_s,
-            r.cpp_s,
-            format_delta(b.total(), r.total())
+            r.ninja_s,
+            format_delta(b.total_s(), r.total_s())
+        );
+        if let Some(rs) = r.standalone_rust_s {
+            println!("| Clean Rust workspace (standalone `cargo build --release`) | — | `{rs:.2}s` | — |");
+        }
+        println!(
+            "| Clean `libskia.a` (+ `libskia_rs_ffi.a`) size [{}] | {} | {} ({} + {}) | `{}` |",
+            cfg.profile.label(),
+            format_mb(b.libskia_bytes),
+            format_mb(r.total_archive_bytes()),
+            format_mb(r.libskia_bytes),
+            format_mb(r.ffi_bytes),
+            format_delta(b.libskia_bytes as f64, r.total_archive_bytes() as f64)
         );
     }
 
     if cfg.run_clean_dm {
+        cooldown(cfg.cooldown_secs);
         let b = run_clean_build(
             cfg,
             &base_dir,
+            "Baseline dm",
             "dm-base",
             "dm",
             false,
             Some(Path::new("src/core/SkMathPriv.cpp")),
         )?;
+        cooldown(cfg.cooldown_secs);
         let r = run_clean_build(
             cfg,
             &rust_dir,
+            "Rust dm",
             "dm-rust",
             "dm",
             true,
             Some(Path::new("src/rust_bridge/SkMath_rust.cpp")),
         )?;
         println!(
-            "| Clean full `dm` | `{:.2}s` *(gn {:.2}s + C++/link {:.2}s)* | `{:.2}s` *(gn {:.2}s + Rust {:.2}s + C++/link {:.2}s)* | `{}` |",
-            b.total(),
+            "| Clean full `dm` [{}] | `{:.2}s` *(gn {:.2}s + ninja {:.2}s)* | `{:.2}s` *(gn {:.2}s + parallel ninja {:.2}s)* | `{}` |",
+            cfg.profile.label(),
+            b.total_s(),
             b.gn_s,
-            b.cpp_s,
-            r.total(),
+            b.ninja_s,
+            r.total_s(),
             r.gn_s,
-            r.rust_s,
-            r.cpp_s,
-            format_delta(b.total(), r.total())
+            r.ninja_s,
+            format_delta(b.total_s(), r.total_s())
         );
         if let (Some(bi), Some(ri)) = (b.incr_cpp_s, r.incr_cpp_s) {
             println!(
@@ -550,37 +1075,136 @@ fn bench_compile(cfg: &Config) -> Result<(), String> {
     }
 
     if cfg.run_incr {
+        let path_env = build_path_env(&cfg.repo_root);
         let cpp_path = rust_dir.join("src/rust_bridge/SkMath_rust.cpp");
         let root_rs = rust_dir.join("rust/crates/skia-rs-math/src/lib.rs");
-        let leaf_rs = rust_dir.join("rust/crates/skia-rs-canvas/src/lib.rs");
+        let leaf_rs = if rust_dir.join("rust/crates/skia-rs-graphite-vk-exec/src/lib.rs").exists() {
+            rust_dir.join("rust/crates/skia-rs-graphite-vk-exec/src/lib.rs")
+        } else {
+            rust_dir.join("rust/crates/skia-rs-canvas/src/lib.rs")
+        };
 
-        if cpp_path.exists() {
-            touch_file(&cpp_path)?;
-            let dt = run_quiet(
-                Command::new("./third_party/ninja/ninja")
-                    .current_dir(&rust_dir)
-                    .args(["-C", "out/Rust", "dm"]),
-            )?;
-            println!("| Incremental `dm` (Rust bridge `.cpp` touch) | — | `{dt:.2}s` | — |");
+        for (label, p) in [
+            ("Incremental `dm` (Rust bridge `.cpp` touch)", cpp_path),
+            ("Incremental `dm` (root `.rs` touch)", root_rs),
+            ("Incremental `dm` (leaf `.rs` touch)", leaf_rs),
+        ] {
+            if p.exists() {
+                touch_file(&p)?;
+                let dt = run_quiet(
+                    Command::new("./third_party/ninja/ninja")
+                        .current_dir(&rust_dir)
+                        .env("PATH", &path_env)
+                        .args(["-C", "out/Rust", "dm"]),
+                )?;
+                println!("| {label} | — | `{dt:.2}s` | — |");
+            }
         }
-        if root_rs.exists() {
-            touch_file(&root_rs)?;
-            let dt = run_quiet(
-                Command::new("./third_party/ninja/ninja")
-                    .current_dir(&rust_dir)
-                    .args(["-C", "out/Rust", "dm"]),
-            )?;
-            println!("| Incremental `dm` (root `.rs` touch) | — | `{dt:.2}s` | — |");
+    }
+
+    Ok(())
+}
+
+fn bench_sweep_tags(cfg: &Config) -> Result<(), String> {
+    let base_dir = cfg.repo_root.join("skia-baseline");
+    let mut rows: Vec<CleanBuildResult> = Vec::with_capacity(cfg.sweep_tags.len() + 1);
+
+    let base_res = run_clean_build(
+        cfg,
+        &base_dir,
+        "Baseline C++",
+        &format!("sweep-{}-base", cfg.profile.label()),
+        "libskia.a",
+        false,
+        None,
+    )?;
+    rows.push(base_res.clone());
+
+    for tag in &cfg.sweep_tags {
+        cooldown(cfg.cooldown_secs);
+        let wt = TempWorktree::create(&cfg.repo_root, &cfg.tmp_root, tag)?;
+        let wt_rew = wt.path.join("skia-rewrite");
+        let slug = format!(
+            "sweep-{}-{}",
+            cfg.profile.label(),
+            tag.replace(|c: char| !c.is_ascii_alphanumeric(), "_")
+        );
+        let res = run_clean_build(cfg, &wt_rew, tag, &slug, "libskia.a", true, None)?;
+        rows.push(res);
+        // `wt` drops here and removes the temporary worktree cleanly.
+    }
+
+    println!(
+        "\n### Cross-Phase Clean `libskia.a` Sweep [profile: {}]\n",
+        cfg.profile.label()
+    );
+    println!("GN args: `{}`\n", cfg.gn_args);
+    println!("| Stage / Tag | Clean `libskia.a` (parallel) | vs. Baseline | Standalone Rust (`cargo --release`) | `libskia.a` (+ `libskia_rs_ffi.a`) | Size vs. Baseline |");
+    println!("|---|---:|---:|---:|---:|---:|");
+    for r in &rows {
+        let time_delta = if r.label == "Baseline C++" {
+            "—".to_string()
+        } else {
+            format_delta(base_res.total_s(), r.total_s())
+        };
+        let rust_col = r
+            .standalone_rust_s
+            .map(|s| format!("`{s:.2}s`"))
+            .unwrap_or_else(|| "—".to_string());
+        let size_col = if r.ffi_bytes > 0 {
+            format!(
+                "`{}` *({} + {})*",
+                format_mb(r.total_archive_bytes()),
+                format_mb(r.libskia_bytes),
+                format_mb(r.ffi_bytes)
+            )
+        } else {
+            format!("`{}`", format_mb(r.libskia_bytes))
+        };
+        let size_delta = if r.label == "Baseline C++" {
+            "—".to_string()
+        } else {
+            format_delta(
+                base_res.libskia_bytes as f64,
+                r.total_archive_bytes() as f64,
+            )
+        };
+        println!(
+            "| `{}` | `{:.2}s` *(gn {:.2}s + ninja {:.2}s)* | `{time_delta}` | {rust_col} | {size_col} | `{size_delta}` |",
+            r.label,
+            r.total_s(),
+            r.gn_s,
+            r.ninja_s
+        );
+    }
+
+    if let Some(ref json_path) = cfg.json_out {
+        let mut entries = Vec::with_capacity(rows.len());
+        for r in &rows {
+            let rust_json = r
+                .standalone_rust_s
+                .map(|v| format!("{v:.2}"))
+                .unwrap_or_else(|| "null".to_string());
+            entries.push(format!(
+                "  {{\"label\": \"{}\", \"gn_s\": {:.2}, \"ninja_s\": {:.2}, \"total_s\": {:.2}, \"standalone_rust_s\": {}, \"libskia_bytes\": {}, \"ffi_bytes\": {}, \"total_archive_bytes\": {}}}",
+                r.label,
+                r.gn_s,
+                r.ninja_s,
+                r.total_s(),
+                rust_json,
+                r.libskia_bytes,
+                r.ffi_bytes,
+                r.total_archive_bytes()
+            ));
         }
-        if leaf_rs.exists() {
-            touch_file(&leaf_rs)?;
-            let dt = run_quiet(
-                Command::new("./third_party/ninja/ninja")
-                    .current_dir(&rust_dir)
-                    .args(["-C", "out/Rust", "dm"]),
-            )?;
-            println!("| Incremental `dm` (leaf `.rs` touch) | — | `{dt:.2}s` | — |");
-        }
+        let body = format!(
+            "{{\n  \"profile\": \"{}\",\n  \"gn_args\": \"{}\",\n  \"rows\": [\n{}\n  ]\n}}\n",
+            cfg.profile.label(),
+            cfg.gn_args,
+            entries.join(",\n")
+        );
+        fs::write(json_path, body)
+            .map_err(|e| format!("write {}: {e}", json_path.display()))?;
     }
 
     Ok(())
@@ -595,21 +1219,31 @@ fn main() -> ExitCode {
         }
     };
 
+    if !cfg.sweep_tags.is_empty() {
+        if let Err(e) = bench_sweep_tags(&cfg) {
+            eprintln!("ERROR (sweep): {e}");
+            let _ = fs::remove_dir_all(&cfg.tmp_root);
+            return ExitCode::FAILURE;
+        }
+    }
     if cfg.run_sizes {
         if let Err(e) = bench_sizes(&cfg) {
             eprintln!("ERROR (sizes): {e}");
+            let _ = fs::remove_dir_all(&cfg.tmp_root);
             return ExitCode::FAILURE;
         }
     }
     if cfg.run_exec {
         if let Err(e) = bench_exec(&cfg) {
             eprintln!("ERROR (exec): {e}");
+            let _ = fs::remove_dir_all(&cfg.tmp_root);
             return ExitCode::FAILURE;
         }
     }
     if cfg.run_clean_libskia || cfg.run_clean_dm || cfg.run_incr {
         if let Err(e) = bench_compile(&cfg) {
             eprintln!("ERROR (compile): {e}");
+            let _ = fs::remove_dir_all(&cfg.tmp_root);
             return ExitCode::FAILURE;
         }
     }
@@ -634,5 +1268,19 @@ mod tests {
     fn test_parse_peak_mb() {
         let sample = "[3726/3726] 899MB RAM, 1249MB peak, 0 queued, 1 threads:\nFinished!\n";
         assert_eq!(parse_peak_mb(sample), 1249);
+    }
+
+    #[test]
+    fn test_profiles() {
+        assert_eq!(Profile::parse("cpu").unwrap(), Profile::Cpu);
+        assert_eq!(Profile::parse("ganesh").unwrap(), Profile::Ganesh);
+        assert_eq!(Profile::parse("full").unwrap(), Profile::Full);
+        assert_eq!(Profile::parse("gpu").unwrap(), Profile::Full);
+        assert_eq!(Profile::parse("full-dawn").unwrap(), Profile::FullDawn);
+        assert_eq!(Profile::parse("gpu-dawn").unwrap(), Profile::FullDawn);
+        assert!(Profile::parse("invalid").is_err());
+        assert!(Profile::Ganesh.default_gn_args().contains("skia_enable_graphite=false"));
+        assert!(Profile::Full.default_gn_args().contains("skia_use_dawn=false"));
+        assert!(Profile::FullDawn.default_gn_args().contains("skia_use_dawn=true"));
     }
 }
