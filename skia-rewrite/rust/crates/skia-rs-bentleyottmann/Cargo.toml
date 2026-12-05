@@ -1,0 +1,8 @@
+[package]
+name = "skia-rs-bentleyottmann"
+version = "0.1.0"
+edition = "2021"
+license = "BSD-3-Clause"
+description = "Safe Rust implementation of Skia bentleyottmann module (Int96, Point, Segment, Contour, EventQueue, SweepLine, Myers, BentleyOttmann1, BruteForceCrossings)"
+
+[dependencies]

@@ -66,6 +66,7 @@ members = [
     "crates/skia-rs-graphite-vk-core",
     "crates/skia-rs-graphite-vk-exec",
     "crates/skia-rs-graphite-dawn",
+    "crates/skia-rs-bentleyottmann",
     "crates/skia-rs-ffi",
 ]
 

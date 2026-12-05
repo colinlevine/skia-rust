@@ -73,3 +73,4 @@ skia-rs-graphite-device = { path = "../skia-rs-graphite-device" }
 skia-rs-graphite-vk-core = { path = "../skia-rs-graphite-vk-core" }
 skia-rs-graphite-vk-exec = { path = "../skia-rs-graphite-vk-exec" }
 skia-rs-graphite-dawn = { path = "../skia-rs-graphite-dawn" }
+skia-rs-bentleyottmann = { path = "../skia-rs-bentleyottmann" }

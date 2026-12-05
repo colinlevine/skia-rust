@@ -2,7 +2,7 @@
 
 > Back to master plan: **[`PORTING.md`](../PORTING.md)** | Performance A/B report: **[`BENCHMARKS.md`](../BENCHMARKS.md)**
 >
-> **Status:** In Progress (`1/19` checkpoints — `P5.0` complete, `0/18` modules ported; single milestone `phase5-pre-cleanup` → `phase5-complete`).
+> **Status:** In Progress (`2/19` checkpoints — `P5.0` + `1/18` modules ported [`P5.2`]; single milestone `phase5-pre-cleanup` → `phase5-complete`).
 
 ---
 
@@ -79,7 +79,7 @@ flowchart TD
 | # | Module / Crate | GN Flag | Key Skia Files Covered (21 active files, ~7,466 lines) | Depends On | Parallel Group | Status |
 |---|---|---|---|---|---|---|
 | P5.1 | `skia-rs-skcms` | `skia_rust_skcms` | **4 files (`3,419` lines, 100% pure Rust):** `modules/skcms/`: `skcms.cc`, `src/skcms_TransformBaseline.cc`, `src/skcms_TransformHsw.cc`, `src/skcms_TransformSkx.cc` *(ICC profile parsing, transfer-function approximation, gamut matrices, color pixel-format transforms)* | P5.0 | Wave A (2-way) | **Pending** |
-| P5.2 | `skia-rs-bentleyottmann` | `skia_rust_bentleyottmann` | **9 files (`1,527` lines, 100% pure Rust):** `modules/bentleyottmann/src/`: `Int96`, `Point`, `Segment`, `Contour`, `EventQueue`, `SweepLine`, `Myers`, `BentleyOttmann1`, `BruteForceCrossings` | P5.0 | Wave A (2-way) | **Pending** |
+| P5.2 | `skia-rs-bentleyottmann` | `skia_rust_bentleyottmann` | **9 files (`1,527` lines, 100% pure Rust):** `modules/bentleyottmann/src/`: `Int96`, `Point`, `Segment`, `Contour`, `EventQueue`, `SweepLine`, `Myers`, `BentleyOttmann1`, `BruteForceCrossings` | P5.0 | Wave A (2-way) | **Done** (`DM: 1000/1000`, `P2: 7032/7032`, `28/28` BentleyOttmann C++ tests, `28/28` Rust tests) |
 | P5.3 | `skia-rs-xml-json` | `skia_rust_xml_json` | **4 files (`1,880` lines):** `src/xml/` (`SkDOM`, `SkXMLParser`, `SkXMLWriter`) + `modules/jsonreader/` (`SkJSONReader`) *(safe Rust DOM/writer/JSON parser; thin `third_party/expat` boundary for `SkXMLParser`)* | P5.0 | Wave B (2-way) | **Pending** |
 | P5.4 | `skia-rs-resources` | `skia_rust_resources` | **4 active files (`~640` lines, 100% pure Rust):** `modules/skresources/src/` (`SkResources`, `SkAnimCodecPlayer`) + `modules/audioplayer/` (`SkAudioPlayer`, `SkAudioPlayer_none`; `3` platform audio files deferred) | P5.0 | Wave B (2-way) | **Pending** |
 
