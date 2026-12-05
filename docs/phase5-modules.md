@@ -2,7 +2,7 @@
 
 > Back to master plan: **[`PORTING.md`](../PORTING.md)** | Performance A/B report: **[`BENCHMARKS.md`](../BENCHMARKS.md)**
 >
-> **Status:** Planned (`0/18` modules; single milestone `phase5-pre-cleanup` → `phase5-complete`).
+> **Status:** In Progress (`1/19` checkpoints — `P5.0` complete, `0/18` modules ported; single milestone `phase5-pre-cleanup` → `phase5-complete`).
 
 ---
 
@@ -73,7 +73,7 @@ flowchart TD
 ### Layer 0 — Baseline Verification Harness & GN Scaffolding (Coordinator, 0 Subagents)
 | # | Module / Crate | GN Flag | Scope & Deliverables | Depends On | Parallel Group | Status |
 |---|---|---|---|---|---|---|
-| P5.0 | `phase5-baseline` | `skia_rust_*` (18 flags) | Generate reference bit-exact MD5 baselines from untouched `skia-baseline/out/Original/dm` into git-ignored `baselines/phase5-modules/`: (1) `lottie/dm.json` (`187` Lottie animations via `--src lottie --lotties resources/skottie --config 8888`), (2) `svg-dom/dm.json` (`14` SVGs via `--src svg --svgs resources resources/fonts/svg resources/fonts/svg/planets --config 8888`), (3) `pdf/dm.json` (`979` PDF GM byte-streams via `--src gm --config pdf`), and (4) `svg-write/dm.json` (`~980` deterministic SVG XML GM streams via `--threads 1 --src gm --config svg`); extend `tools/verify_dm/` with `--phase5` / `--phase5-only` (verifying all 4 Phase 5 hash suites + `~400+` module/PDF/SVG/XML/JSON unit tests + Phases 1–3 regression); add 18 Phase 5 per-module toggles to `gn/skia_rust.gni`; confirm 100% baseline parity before Wave A starts | Phase 4 | Solo | **Pending** |
+| P5.0 | `phase5-baseline` | `skia_rust_*` (18 flags) | Generate reference bit-exact MD5 baselines from untouched `skia-baseline/out/Original/dm` into git-ignored `baselines/phase5-modules/`: (1) `lottie/dm.json` (`187` Lottie animations via `--src lottie --lotties resources/skottie --config 8888`), (2) `svg-dom/dm.json` (`14` SVGs via `--src svg --svgs resources resources/fonts/svg resources/fonts/svg/planets --config 8888`), (3) `pdf/dm.json` (`979` PDF GM byte-streams via `--src gm --config pdf`), and (4) `svg-write/dm.json` (`979` deterministic SVG XML GM streams via `--threads 0 --src gm --config svg`); extend `tools/verify_dm/` with `--phase5` / `--phase5-only` (verifying all 4 Phase 5 hash suites + `~400+` module/PDF/SVG/XML/JSON unit tests + Phases 1–3 regression); add 18 Phase 5 per-module toggles to `gn/skia_rust.gni`; confirm 100% baseline parity before Wave A starts (also caught & fixed 2 Phase 1 vector-output parity bugs in `skia-rs-canvas/src/device.rs` and `skia-rs-path/src/parse.rs`) | Phase 4 | Solo | **Done** (`DM: 1000/1000`, `P2: 7032/7032`, `P3: 3792/3792`, `P5: lottie 187/187, svg-dom 14/14, pdf 979/979, svg-write 979/979`) |
 
 ### Layer 1 — Independent Foundations, Parsers & Resources (4 Subagents, max 2 Concurrent)
 | # | Module / Crate | GN Flag | Key Skia Files Covered (21 active files, ~7,466 lines) | Depends On | Parallel Group | Status |
@@ -138,6 +138,6 @@ flowchart TD
   - **Lottie (`187` animations):** `dm --src lottie --lotties resources/skottie --config 8888` hashes end-to-end across `jsonreader`, `skresources`, `skunicode`, `skshaper`, `sksg`, and `skottie`.
   - **SVG DOM (`14` SVGs):** `dm --src svg --svgs resources resources/fonts/svg resources/fonts/svg/planets --config 8888` + `coloremoji_svg` / `scaledemoji_svg` GMs + `4` `modules/svg/tests`.
   - **PDF Sink (`979` GMs):** `dm --src gm --config pdf` produces 100% deterministic PDF byte-stream MD5 hashes + `30` `PDF*` unit tests.
-  - **SVG Sink (`~980` GMs):** `dm --threads 1 --src gm --config svg` (`--threads 1` keeps `SkSVGDevice`'s global element IDs 100% deterministic) + `19` `SVGDeviceTest` + `SkDOMTest`.
+  - **SVG Sink (`979` GMs):** `dm --threads 0 --src gm --config svg` (`--threads 0` runs strictly single-threaded so `SkClipStack::gGenID`-based `<clipPath id="cl_N">` IDs are 100% deterministic) + `19` `SVGDeviceTest` + `SkDOMTest`.
   - **Module Unit Tests & Core Regression:** `28` BentleyOttmann, `30` Unicode, `4` Shaper, `259` SkParagraph, `24` Skottie, `2` SkSG, `5` JSON tests + `paragraph_*` GMs + `1,000` CPU `8888` GMs + `7,032` Phase 2 ICC/color-space hashes (`skcms`).
 - **Single Milestone Cleanup & Unified Benchmarks:** Once all `18/18` modules pass full verification, tag `phase5-pre-cleanup`, remove all `222` ported/pruned Phase 5 C++ files (`221` active + `SkDocument_PDF_None.cpp`) & `18` GN toggles, run a clean from-scratch rebuild + full Phases 1–5 verification (including Ganesh/Graphite GPU regression), run the unified `tools/bench_ab` harness (`--profile full`, `--profile cpu`, plus Phase 5 exec workloads) into [`BENCHMARKS.md`](../BENCHMARKS.md), and tag `phase5-complete`.

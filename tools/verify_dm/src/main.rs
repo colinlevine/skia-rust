@@ -34,6 +34,8 @@ struct Args {
     phase4a_only: bool,
     phase4b: bool,
     phase4b_only: bool,
+    phase5: bool,
+    phase5_only: bool,
     skip_protected_check: bool,
     match_filter: Option<String>,
 }
@@ -60,6 +62,8 @@ fn parse_args() -> Result<Args, String> {
         phase4a_only: false,
         phase4b: false,
         phase4b_only: false,
+        phase5: false,
+        phase5_only: false,
         skip_protected_check: false,
         match_filter: None,
     };
@@ -124,6 +128,15 @@ fn parse_args() -> Result<Args, String> {
                 args.phase4a = true;
                 args.phase4b = true;
             }
+            "--phase5" => {
+                args.phase2 = true;
+                args.phase3 = true;
+                args.phase5 = true;
+            }
+            "--phase5-only" => {
+                args.phase5 = true;
+                args.phase5_only = true;
+            }
             "--skip-protected-check" => {
                 args.skip_protected_check = true;
             }
@@ -136,7 +149,8 @@ fn parse_args() -> Result<Args, String> {
                      [--baseline-json PATH] [--phase2] [--phase2-only] \
                      [--phase2-baseline-json PATH] [--phase3] [--phase3-only] \
                      [--phase3-baseline-tsv PATH] [--phase4a] [--phase4a-only] \
-                     [--phase4b] [--phase4] [--match PATTERN] [--skip-protected-check]"
+                     [--phase4b] [--phase4] [--phase5] [--phase5-only] \
+                     [--match PATTERN] [--skip-protected-check]"
                 );
                 std::process::exit(0);
             }
@@ -1232,6 +1246,72 @@ fn run_and_verify_phase4b(
     Ok(())
 }
 
+fn run_and_verify_phase5(
+    repo_root: &Path,
+    rewrite_dir: &Path,
+    dm_bin: &Path,
+    write_path_rel: &str,
+    match_filter: Option<&str>,
+) -> Result<(), String> {
+    // 1. Lottie / Skottie animations (187 JSON animations through jsonreader + skresources + sksg + skottie)
+    run_and_verify_suite(
+        "Phase 5 (lottie)",
+        repo_root,
+        rewrite_dir,
+        dm_bin,
+        "--resourcePath resources --src lottie --lotties resources/skottie --config 8888 --nogpu --nographite",
+        &format!("{write_path_rel}-p5-lottie"),
+        &repo_root.join("baselines/phase5-modules/lottie/dm.json"),
+        match_filter,
+        true,
+        &[],
+    )?;
+
+    // 2. SVG DOM rendering (14 SVGs through src/xml + modules/svg + skresources + skshaper)
+    run_and_verify_suite(
+        "Phase 5 (svg-dom)",
+        repo_root,
+        rewrite_dir,
+        dm_bin,
+        "--resourcePath resources --src svg --svgs resources resources/fonts/svg resources/fonts/svg/planets --config 8888 --nogpu --nographite",
+        &format!("{write_path_rel}-p5-svg-dom"),
+        &repo_root.join("baselines/phase5-modules/svg-dom/dm.json"),
+        match_filter,
+        true,
+        &[],
+    )?;
+
+    // 3. PDF sink export (979 deterministic PDF GM byte-streams through src/pdf)
+    run_and_verify_suite(
+        "Phase 5 (pdf)",
+        repo_root,
+        rewrite_dir,
+        dm_bin,
+        "--resourcePath resources --src gm --config pdf --nogpu --nographite --match ~^graphite-replay$ ~^graphitestart$ ~^rectangle_texture$ ~^render_to_mipmapped_yuv_image_planes$ ~^wacky_yuv_formats_fromimages$ ~^wacky_yuv_formats_limited_fromimages$ ~^ycbcrimage$",
+        &format!("{write_path_rel}-p5-pdf"),
+        &repo_root.join("baselines/phase5-modules/pdf/dm.json"),
+        match_filter,
+        true,
+        &[],
+    )?;
+
+    // 4. SVG sink export (979 deterministic SVG GM XML streams through src/svg + src/xml; --threads 0 for deterministic element IDs)
+    run_and_verify_suite(
+        "Phase 5 (svg-write)",
+        repo_root,
+        rewrite_dir,
+        dm_bin,
+        "--resourcePath resources --threads 0 --src gm --config svg --nogpu --nographite --match ~^graphite-replay$ ~^graphitestart$ ~^rectangle_texture$ ~^render_to_mipmapped_yuv_image_planes$ ~^wacky_yuv_formats_fromimages$ ~^wacky_yuv_formats_limited_fromimages$ ~^ycbcrimage$",
+        &format!("{write_path_rel}-p5-svg-write"),
+        &repo_root.join("baselines/phase5-modules/svg-write/dm.json"),
+        match_filter,
+        true,
+        &[],
+    )?;
+
+    Ok(())
+}
+
 fn run() -> Result<(), String> {
     let args = parse_args()?;
     let repo_root = fs::canonicalize(&args.repo_root)
@@ -1245,7 +1325,11 @@ fn run() -> Result<(), String> {
     let dm_bin = rewrite_dir.join(&args.dm_bin);
     let baseline_toml = repo_root.join("BASELINE.toml");
 
-    let run_only_sub = args.phase2_only || args.phase3_only || args.phase4a_only || args.phase4b_only;
+    let run_only_sub = args.phase2_only
+        || args.phase3_only
+        || args.phase4a_only
+        || args.phase4b_only
+        || args.phase5_only;
 
     if !run_only_sub {
         let raw_flags = format!(
@@ -1269,7 +1353,12 @@ fn run() -> Result<(), String> {
         )?;
     }
 
-    if args.phase2 && !args.phase3_only && !args.phase4a_only && !args.phase4b_only {
+    if args.phase2
+        && !args.phase3_only
+        && !args.phase4a_only
+        && !args.phase4b_only
+        && !args.phase5_only
+    {
         let raw_flags = read_toml_str(&baseline_toml, "dm_phase2_flags")?;
         let ref_json = args
             .phase2_baseline_json
@@ -1289,7 +1378,7 @@ fn run() -> Result<(), String> {
         )?;
     }
 
-    if args.phase3 && !args.phase4a_only && !args.phase4b_only {
+    if args.phase3 && !args.phase4a_only && !args.phase4b_only && !args.phase5_only {
         let ref_tsv = args
             .phase3_baseline_tsv
             .unwrap_or_else(|| repo_root.join("baselines/phase3-sksl/sksl_hashes.tsv"));
@@ -1302,7 +1391,7 @@ fn run() -> Result<(), String> {
         )?;
     }
 
-    if args.phase4a && !args.phase4b_only {
+    if args.phase4a && !args.phase4b_only && !args.phase5_only {
         run_and_verify_phase4a(
             &repo_root,
             &rewrite_dir,
@@ -1312,8 +1401,18 @@ fn run() -> Result<(), String> {
         )?;
     }
 
-    if args.phase4b {
+    if args.phase4b && !args.phase5_only {
         run_and_verify_phase4b(
+            &repo_root,
+            &rewrite_dir,
+            &dm_bin,
+            &args.write_path,
+            args.match_filter.as_deref(),
+        )?;
+    }
+
+    if args.phase5 {
+        run_and_verify_phase5(
             &repo_root,
             &rewrite_dir,
             &dm_bin,

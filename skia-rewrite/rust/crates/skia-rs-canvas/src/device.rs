@@ -161,7 +161,7 @@ pub fn device_draw_region_needs_path(
     has_path_effect: bool,
     is_aa: bool,
 ) -> bool {
-    let is_non_translate = (local_to_device.compute_type_mask() as i32 & !TRANSLATE_MASK) != 0;
+    let is_non_translate = (local_to_device.get_type_cached() & !TRANSLATE_MASK) != 0;
     let complex_paint = paint_style != PAINT_STYLE_FILL || has_mask_filter || has_path_effect;
     let anti_alias = is_aa
         && (!is_int_f32(local_to_device.mat[2]) || !is_int_f32(local_to_device.mat[5]));
@@ -173,7 +173,7 @@ pub fn device_draw_device_is_strict(is_nearest: bool, relative_transform: &Matri
     if !is_nearest {
         return true;
     }
-    let mask = relative_transform.compute_type_mask() as i32;
+    let mask = relative_transform.get_type_cached();
     let is_translate_only = (mask & !TRANSLATE_MASK) == 0;
     !is_translate_only
         || !scalar_is_int(relative_transform.mat[2])
@@ -380,7 +380,7 @@ pub fn can_apply_dst_matrix_as_ctm(m: &Matrix, has_mask_filter: bool) -> bool {
     if !has_mask_filter {
         return true;
     }
-    (m.compute_type_mask() as i32) <= TRANSLATE_MASK
+    m.get_type_cached() <= TRANSLATE_MASK
 }
 
 /// Matches `SkBitmapDevice::drawImageRect` geometric planning.
@@ -597,5 +597,26 @@ mod tests {
         );
         assert_eq!(keys, [42, 0, 5, 7, 69, 39]);
         assert_eq!(tiled_image_unique_id_key_values(99), [99, 0, 0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn test_matrix_type_mask_helpers_ignore_rect_stays_rect_bit() {
+        let id = Matrix::identity();
+        let mut trans = Matrix::identity();
+        trans.set_translate(10.0, 20.0);
+        let mut scale = Matrix::identity();
+        scale.set_scale(2.0, 1.0);
+
+        assert!(!device_draw_region_needs_path(&id, PAINT_STYLE_FILL, false, false, false));
+        assert!(!device_draw_region_needs_path(&trans, PAINT_STYLE_FILL, false, false, true));
+        assert!(device_draw_region_needs_path(&scale, PAINT_STYLE_FILL, false, false, false));
+
+        assert!(!device_draw_device_is_strict(true, &id));
+        assert!(!device_draw_device_is_strict(true, &trans));
+        assert!(device_draw_device_is_strict(true, &scale));
+
+        assert!(can_apply_dst_matrix_as_ctm(&id, true));
+        assert!(can_apply_dst_matrix_as_ctm(&trans, true));
+        assert!(!can_apply_dst_matrix_as_ctm(&scale, true));
     }
 }

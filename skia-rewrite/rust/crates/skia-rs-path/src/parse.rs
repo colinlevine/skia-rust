@@ -5,7 +5,6 @@ use crate::iter::LegacyPathIter;
 use crate::types::{ArcSize, Direction, FillType, PathDataBuf, Verb};
 use skia_rs_geometry::geometry::Conic;
 use skia_rs_geometry::Point;
-use skia_rs_math::float_to_decimal::{float_to_decimal, MAX_FLOAT_TO_DECIMAL_LEN};
 
 #[inline]
 fn is_ws(b: u8) -> bool {
@@ -435,11 +434,82 @@ pub enum PathEncoding {
     Relative = 1,
 }
 
+/// Formats an `f32` matching `SkWStream::writeScalarAsText` -> `SkStrAppendScalar`
+/// (`snprintf("%.8g", (double)v)` plus portable `"nan"` / `"inf"` / `"-inf"`).
 fn write_scalar_as_text(out: &mut String, v: f32) {
-    let mut buf = [0u8; MAX_FLOAT_TO_DECIMAL_LEN];
-    let len = float_to_decimal(v, &mut buf) as usize;
-    if let Ok(s) = core::str::from_utf8(&buf[..len]) {
-        out.push_str(s);
+    use core::fmt::Write as _;
+
+    if v.is_nan() {
+        out.push_str("nan");
+        return;
+    }
+    if v.is_infinite() {
+        out.push_str(if v > 0.0 { "inf" } else { "-inf" });
+        return;
+    }
+    if v.is_sign_negative() {
+        out.push('-');
+    }
+    let abs_d = (v as f64).abs();
+    if abs_d == 0.0 {
+        out.push('0');
+        return;
+    }
+
+    // Format with exact IEEE-754 round-to-nearest-even to 8 significant digits:
+    // "<d>.<ddddddd>e<exp>".
+    let sci = format!("{:.7e}", abs_d);
+    let (mant, exp_str) = sci.split_once('e').unwrap_or((&sci, "0"));
+    let exp: i32 = exp_str.parse().unwrap_or(0);
+
+    let mut digits = [0u8; 8];
+    let mut dlen = 0usize;
+    for &b in mant.as_bytes() {
+        if b.is_ascii_digit() && dlen < 8 {
+            digits[dlen] = b;
+            dlen += 1;
+        }
+    }
+    let mut trimmed = dlen;
+    while trimmed > 1 && digits[trimmed - 1] == b'0' {
+        trimmed -= 1;
+    }
+
+    if !(-4..8).contains(&exp) {
+        out.push(digits[0] as char);
+        if trimmed > 1 {
+            out.push('.');
+            for &b in &digits[1..trimmed] {
+                out.push(b as char);
+            }
+        }
+        let _ = write!(out, "e{:+03}", exp);
+    } else if exp < 0 {
+        out.push_str("0.");
+        for _ in 0..(-exp - 1) {
+            out.push('0');
+        }
+        for &b in &digits[..trimmed] {
+            out.push(b as char);
+        }
+    } else {
+        let int_digits = (exp as usize) + 1;
+        if int_digits >= trimmed {
+            for &b in &digits[..trimmed] {
+                out.push(b as char);
+            }
+            for _ in 0..(int_digits - trimmed) {
+                out.push('0');
+            }
+        } else {
+            for &b in &digits[..int_digits] {
+                out.push(b as char);
+            }
+            out.push('.');
+            for &b in &digits[int_digits..trimmed] {
+                out.push(b as char);
+            }
+        }
     }
 }
 
@@ -469,11 +539,9 @@ pub fn to_svg_string(
             write_scalar_as_text(out, pt.y);
         }
         debug_assert!(!pts.is_empty());
-        current_point = if rel_selector {
-            pts[pts.len() - 1]
-        } else {
-            Point::ZERO
-        };
+        let scale = if rel_selector { 1.0_f32 } else { 0.0_f32 };
+        let last = pts[pts.len() - 1];
+        current_point = Point::new(last.x * scale, last.y * scale);
     };
 
     let mut iter = LegacyPathIter::new(points, verbs, conics, false);
