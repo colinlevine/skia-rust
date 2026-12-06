@@ -47,7 +47,10 @@ static_assert(sizeof(ScalePixelsPlan) == 56);
 
 namespace {
 static constexpr bool kPMColorIsBGRA = (SK_R32_SHIFT == 16);
+#ifndef SKIA_RS_U_const_IRect_anonymous_as_irect_const_SkIRect_bb8efa
+#define SKIA_RS_U_const_IRect_anonymous_as_irect_const_SkIRect_bb8efa
 inline const IRect* as_irect(const SkIRect* r) { return reinterpret_cast<const IRect*>(r); }
+#endif
 inline IRect* as_irect(SkIRect* r) { return reinterpret_cast<IRect*>(r); }
 inline SkColor4f from_c4f(Color4f c) { return std::bit_cast<SkColor4f>(c); }
 inline const uint8_t* fast_getaddr(const SkPixmap& pm, int x, int y) {

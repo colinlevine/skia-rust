@@ -92,17 +92,32 @@ using skgpu::VertexColor;
 using skgpu::VertexWriter;
 
 namespace {
+#ifndef SKIA_RS_U_void_anonymous_matrix_to_9_const_SkMatrix_float_3c0da7
+#define SKIA_RS_U_void_anonymous_matrix_to_9_const_SkMatrix_float_3c0da7
 static void matrix_to_9(const SkMatrix& m, float out[9]) { m.get9(out); }
+#endif
+#ifndef SKIA_RS_U_void_anonymous_rect_to_4_const_SkRect_float_81e910
+#define SKIA_RS_U_void_anonymous_rect_to_4_const_SkRect_float_81e910
 static void rect_to_4(const SkRect& r, float out[4]) {
     out[0] = r.fLeft; out[1] = r.fTop; out[2] = r.fRight; out[3] = r.fBottom;
 }
+#endif
+#ifndef SKIA_RS_U_SkRect_anonymous_rect_from_4_const_float_957424
+#define SKIA_RS_U_SkRect_anonymous_rect_from_4_const_float_957424
 static SkRect rect_from_4(const float in[4]) { return SkRect::MakeLTRB(in[0], in[1], in[2], in[3]); }
+#endif
+#ifndef SKIA_RS_U_void_anonymous_append_to_vert_void_const_char_si_83a0f0
+#define SKIA_RS_U_void_anonymous_append_to_vert_void_const_char_si_83a0f0
 static void append_to_vert(void* ctx, const char* data, size_t len) {
     static_cast<GrGLSLVertexBuilder*>(ctx)->codeAppend(data, len);
 }
+#endif
+#ifndef SKIA_RS_U_void_anonymous_append_to_frag_void_const_char_si_9dfbe3
+#define SKIA_RS_U_void_anonymous_append_to_frag_void_const_char_si_9dfbe3
 static void append_to_frag(void* ctx, const char* data, size_t len) {
     static_cast<GrGLSLFPFragmentBuilder*>(ctx)->codeAppend(data, len);
 }
+#endif
 static void capture_std_string(void* ctx, const char* data, size_t len) {
     static_cast<std::string*>(ctx)->assign(data, len);
 }

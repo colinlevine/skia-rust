@@ -156,17 +156,26 @@ static void copy_tarray_u8_cb(void* ctx, const uint8_t* ptr, size_t len) {
 static void copy_vec_u8_cb(void* ctx, const uint8_t* ptr, size_t len) {
     static_cast<std::vector<uint8_t>*>(ctx)->assign(ptr, ptr + len);
 }
+#ifndef SKIA_RS_U_FfiQuad_anonymous_to_ffi_quad_const_GrQuad_92728a
+#define SKIA_RS_U_FfiQuad_anonymous_to_ffi_quad_const_GrQuad_92728a
 static inline FfiQuad to_ffi_quad(const GrQuad& q) {
     FfiQuad out;
     std::memcpy(&out, &q, sizeof(FfiQuad));
     return out;
 }
+#endif
+#ifndef SKIA_RS_U_void_anonymous_from_ffi_quad_const_FfiQuad_GrQua_89fd85
+#define SKIA_RS_U_void_anonymous_from_ffi_quad_const_FfiQuad_GrQua_89fd85
 static inline void from_ffi_quad(const FfiQuad& fq, GrQuad* q) {
     memcpy(q->xs(), fq.x, 4 * sizeof(float));
     memcpy(q->ys(), fq.y, 4 * sizeof(float));
     memcpy(q->ws(), fq.w, 4 * sizeof(float));
 }
+#endif
+#ifndef SKIA_RS_U_void_anonymous_matrix_to_9_const_SkMatrix_float_3c0da7
+#define SKIA_RS_U_void_anonymous_matrix_to_9_const_SkMatrix_float_3c0da7
 static void matrix_to_9(const SkMatrix& m, float out[9]) { m.get9(out); }
+#endif
 static SkMatrix matrix_from_9(const float in[9]) { SkMatrix m; m.set9(in); return m; }
 }  // namespace
 

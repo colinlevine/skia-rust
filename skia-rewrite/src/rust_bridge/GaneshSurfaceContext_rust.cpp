@@ -133,13 +133,28 @@ struct GrShaderCaps;
 namespace {
 static_assert(sizeof(SkRect) == sizeof(Rect) && sizeof(SkIRect) == sizeof(IRect) &&
               sizeof(SkPoint) == sizeof(SkiaRsPoint));
+#ifndef SKIA_RS_U_Rect_anonymous_to_rs_const_SkRect_766e68
+#define SKIA_RS_U_Rect_anonymous_to_rs_const_SkRect_766e68
 inline Rect to_rs(const SkRect& r) { return {r.fLeft, r.fTop, r.fRight, r.fBottom}; }
+#endif
+#ifndef SKIA_RS_U_IRect_anonymous_to_rs_const_SkIRect_fe1d8f
+#define SKIA_RS_U_IRect_anonymous_to_rs_const_SkIRect_fe1d8f
 inline IRect to_rs(const SkIRect& r) { return {r.fLeft, r.fTop, r.fRight, r.fBottom}; }
+#endif
 inline SkiaRsPoint to_rs(const SkPoint& p) { return {p.fX, p.fY}; }
+#ifndef SKIA_RS_U_SkRect_anonymous_to_sk_const_Rect_a044e9
+#define SKIA_RS_U_SkRect_anonymous_to_sk_const_Rect_a044e9
 inline SkRect to_sk(const Rect& r) { return SkRect::MakeLTRB(r.left, r.top, r.right, r.bottom); }
+#endif
+#ifndef SKIA_RS_U_SkIRect_anonymous_to_sk_const_IRect_a2cf98
+#define SKIA_RS_U_SkIRect_anonymous_to_sk_const_IRect_a2cf98
 inline SkIRect to_sk(const IRect& r) { return SkIRect::MakeLTRB(r.left, r.top, r.right, r.bottom); }
+#endif
 inline SkPoint to_sk(const SkiaRsPoint& p) { return SkPoint::Make(p.x, p.y); }
+#ifndef SKIA_RS_U_IRect_anonymous_rs_ptr_SkIRect_dea276
+#define SKIA_RS_U_IRect_anonymous_rs_ptr_SkIRect_dea276
 inline IRect* rs_ptr(SkIRect* r) { return reinterpret_cast<IRect*>(r); }
+#endif
 inline uint8_t origin_to_u8(GrSurfaceOrigin origin) { return origin == kBottomLeft_GrSurfaceOrigin ? 1 : 0; }
 inline GrSurfaceOrigin u8_to_origin(uint8_t v) {
     return v == 1 ? kBottomLeft_GrSurfaceOrigin : kTopLeft_GrSurfaceOrigin;
@@ -166,6 +181,7 @@ inline void matrix_to_f9(const SkMatrix& m, float out[9]) { m.get9(out); }
 }  // anonymous namespace
 
 using namespace skia_private;
+#undef ASSERT_SINGLE_OWNER
 #define ASSERT_SINGLE_OWNER         SKGPU_ASSERT_SINGLE_OWNER(this->singleOwner())
 #define RETURN_IF_ABANDONED         if (this->fContext->abandoned()) { return; }
 #define RETURN_FALSE_IF_ABANDONED   if (this->fContext->abandoned()) { return false; }

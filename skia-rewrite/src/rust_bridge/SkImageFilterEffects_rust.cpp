@@ -91,19 +91,52 @@ static_assert(sizeof(skif::Mapping) == 192);
 static_assert(sizeof(skif::Vector) == sizeof(FVector));
 
 namespace {
+#ifndef SKIA_RS_U_const_Mapping_anonymous_as_map_const_skif_Mappin_613ad5
+#define SKIA_RS_U_const_Mapping_anonymous_as_map_const_skif_Mappin_613ad5
 inline const Mapping* as_map(const skif::Mapping* m) { return reinterpret_cast<const Mapping*>(m); }
+#endif
+#ifndef SKIA_RS_U_const_Matrix_anonymous_as_mat_const_SkMatrix_5d5786
+#define SKIA_RS_U_const_Matrix_anonymous_as_mat_const_SkMatrix_5d5786
 inline const Matrix* as_mat(const SkMatrix* m) { return reinterpret_cast<const Matrix*>(m); }
+#endif
+#ifndef SKIA_RS_U_Rect_anonymous_to_rect_SkRect_2bb673
+#define SKIA_RS_U_Rect_anonymous_to_rect_SkRect_2bb673
 inline Rect to_rect(SkRect r) { return std::bit_cast<Rect>(r); }
+#endif
+#ifndef SKIA_RS_U_SkRect_anonymous_from_rect_Rect_4a3c10
+#define SKIA_RS_U_SkRect_anonymous_from_rect_Rect_4a3c10
 inline SkRect from_rect(Rect r) { return std::bit_cast<SkRect>(r); }
+#endif
+#ifndef SKIA_RS_U_IRect_anonymous_to_irect_SkIRect_c6f8b8
+#define SKIA_RS_U_IRect_anonymous_to_irect_SkIRect_c6f8b8
 inline IRect to_irect(SkIRect r) { return std::bit_cast<IRect>(r); }
+#endif
+#ifndef SKIA_RS_U_SkIRect_anonymous_from_irect_IRect_36dbea
+#define SKIA_RS_U_SkIRect_anonymous_from_irect_IRect_36dbea
 inline SkIRect from_irect(IRect r) { return std::bit_cast<SkIRect>(r); }
+#endif
+#ifndef SKIA_RS_U_IRect_anonymous_as_irect_SkIRect_ea4e6a
+#define SKIA_RS_U_IRect_anonymous_as_irect_SkIRect_ea4e6a
 inline IRect* as_irect(SkIRect* r) { return reinterpret_cast<IRect*>(r); }
+#endif
+#ifndef SKIA_RS_U_SkiaRsPoint_anonymous_to_pt_SkPoint_2be6dd
+#define SKIA_RS_U_SkiaRsPoint_anonymous_to_pt_SkPoint_2be6dd
 inline SkiaRsPoint to_pt(SkPoint p) { return std::bit_cast<SkiaRsPoint>(p); }
+#endif
 inline IPoint to_ipt(SkIPoint p) { return std::bit_cast<IPoint>(p); }
+#ifndef SKIA_RS_U_Point3_anonymous_to_p3_SkPoint3_aabde7
+#define SKIA_RS_U_Point3_anonymous_to_p3_SkPoint3_aabde7
 inline Point3 to_p3(SkPoint3 p) { return std::bit_cast<Point3>(p); }
+#endif
 inline Point3* as_p3(SkPoint3* p) { return reinterpret_cast<Point3*>(p); }
+#ifndef SKIA_RS_U_Size_anonymous_to_size_SkSize_c40dcd
+#define SKIA_RS_U_Size_anonymous_to_size_SkSize_c40dcd
 inline Size to_size(SkSize s) { return std::bit_cast<Size>(s); }
+#endif
+#ifndef SKIA_RS_U_ISize_anonymous_to_isize_SkISize_b1ecce
+#define SKIA_RS_U_ISize_anonymous_to_isize_SkISize_b1ecce
 inline ISize to_isize(SkISize s) { return std::bit_cast<ISize>(s); }
+#endif
 inline SkISize from_isize(ISize s) { return std::bit_cast<SkISize>(s); }
 inline FVector to_fvec(skif::Vector v) { return std::bit_cast<FVector>(v); }
 inline skif::Vector from_fvec(FVector v) { return std::bit_cast<skif::Vector>(v); }

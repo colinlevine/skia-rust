@@ -55,14 +55,26 @@ using namespace skia_private;
 static_assert(sizeof(SkMatrix) == sizeof(Matrix) && sizeof(SkRect) == sizeof(Rect) &&
               sizeof(SkPoint) == sizeof(SkiaRsPoint));
 namespace {
+#ifndef SKIA_RS_U_const_Matrix_anonymous_rs_mat_const_SkMatrix_a2b1fd
+#define SKIA_RS_U_const_Matrix_anonymous_rs_mat_const_SkMatrix_a2b1fd
 inline const Matrix* rs_mat(const SkMatrix* m) { return reinterpret_cast<const Matrix*>(m); }
+#endif
+#ifndef SKIA_RS_U_SkMatrix_anonymous_sk_mat_const_Matrix_0d7942
+#define SKIA_RS_U_SkMatrix_anonymous_sk_mat_const_Matrix_0d7942
 inline SkMatrix sk_mat(const Matrix& m) {
     SkMatrix out;
     std::memcpy(static_cast<void*>(&out), &m, sizeof(SkMatrix));
     return out;
 }
+#endif
+#ifndef SKIA_RS_U_Rect_anonymous_rs_rect_SkRect_2e79d8
+#define SKIA_RS_U_Rect_anonymous_rs_rect_SkRect_2e79d8
 inline Rect rs_rect(SkRect r) { return {r.fLeft, r.fTop, r.fRight, r.fBottom}; }
+#endif
+#ifndef SKIA_RS_U_SkRect_anonymous_sk_rect_Rect_136254
+#define SKIA_RS_U_SkRect_anonymous_sk_rect_Rect_136254
 inline SkRect sk_rect(Rect r) { return {r.left, r.top, r.right, r.bottom}; }
+#endif
 }  // namespace
 
 namespace sktext::gpu {

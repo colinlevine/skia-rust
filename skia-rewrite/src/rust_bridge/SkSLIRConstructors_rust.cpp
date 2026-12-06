@@ -54,10 +54,15 @@ namespace {
 
 using SkiaRsMatrixSlotLookup = MatrixSlotLookup;
 
+#ifndef SKIA_RS_U_SkiaRsSkSLExprStrView_anonymous_to_view_std_stri_718e67
+#define SKIA_RS_U_SkiaRsSkSLExprStrView_anonymous_to_view_std_stri_718e67
 static inline SkiaRsSkSLExprStrView to_view(std::string_view sv) {
     return {reinterpret_cast<const uint8_t*>(sv.data()), sv.size()};
 }
+#endif
 
+#ifndef SKIA_RS_U_std_string_anonymous_take_string_SkiaRsSkSLExprS_232ba9
+#define SKIA_RS_U_std_string_anonymous_take_string_SkiaRsSkSLExprS_232ba9
 static inline std::string take_string(SkiaRsSkSLExprString s) {
     std::string out;
     if (s.ptr && s.len > 0) {
@@ -66,6 +71,7 @@ static inline std::string take_string(SkiaRsSkSLExprString s) {
     skia_rs_sksl_expr_free_string(s);
     return out;
 }
+#endif
 
 }  // namespace
 

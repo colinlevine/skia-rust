@@ -133,12 +133,27 @@ using namespace skia_private;
 
 namespace {
 static_assert(sizeof(SkRect) == sizeof(Rect) && sizeof(SkIRect) == sizeof(IRect));
+#ifndef SKIA_RS_U_Rect_anonymous_to_rs_const_SkRect_766e68
+#define SKIA_RS_U_Rect_anonymous_to_rs_const_SkRect_766e68
 inline Rect to_rs(const SkRect& r) { return {r.fLeft, r.fTop, r.fRight, r.fBottom}; }
+#endif
+#ifndef SKIA_RS_U_IRect_anonymous_to_rs_const_SkIRect_fe1d8f
+#define SKIA_RS_U_IRect_anonymous_to_rs_const_SkIRect_fe1d8f
 inline IRect to_rs(const SkIRect& r) { return {r.fLeft, r.fTop, r.fRight, r.fBottom}; }
+#endif
+#ifndef SKIA_RS_U_SkRect_anonymous_to_sk_const_Rect_a044e9
+#define SKIA_RS_U_SkRect_anonymous_to_sk_const_Rect_a044e9
 inline SkRect to_sk(const Rect& r) { return SkRect::MakeLTRB(r.left, r.top, r.right, r.bottom); }
+#endif
+#ifndef SKIA_RS_U_SkIRect_anonymous_to_sk_const_IRect_a2cf98
+#define SKIA_RS_U_SkIRect_anonymous_to_sk_const_IRect_a2cf98
 inline SkIRect to_sk(const IRect& r) { return SkIRect::MakeLTRB(r.left, r.top, r.right, r.bottom); }
+#endif
 inline Rect* rs_ptr(SkRect* r) { return reinterpret_cast<Rect*>(r); }
+#ifndef SKIA_RS_U_IRect_anonymous_rs_ptr_SkIRect_dea276
+#define SKIA_RS_U_IRect_anonymous_rs_ptr_SkIRect_dea276
 inline IRect* rs_ptr(SkIRect* r) { return reinterpret_cast<IRect*>(r); }
+#endif
 inline GrClip::Effect u8_to_clip_effect(uint8_t v) {
     switch (v) {
         case 0: return GrClip::Effect::kClipped;

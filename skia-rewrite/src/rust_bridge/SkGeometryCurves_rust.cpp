@@ -27,15 +27,30 @@ static_assert(sizeof(SkRect) == sizeof(Rect));
 static_assert(sizeof(SkMatrix) == 40);
 
 namespace {
+#ifndef SKIA_RS_U_SkiaRsPoint_anonymous_rs_SkPoint_d7fee8
+#define SKIA_RS_U_SkiaRsPoint_anonymous_rs_SkPoint_d7fee8
 inline SkiaRsPoint rs(SkPoint p) { return std::bit_cast<SkiaRsPoint>(p); }
+#endif
 inline SkPoint sk(SkiaRsPoint p) { return std::bit_cast<SkPoint>(p); }
 inline SkRect sk(Rect r) { return std::bit_cast<SkRect>(r); }
+#ifndef SKIA_RS_U_SkiaRsPoint_anonymous_rs_SkPoint_396955
+#define SKIA_RS_U_SkiaRsPoint_anonymous_rs_SkPoint_396955
 inline SkiaRsPoint* rs(SkPoint* p) { return reinterpret_cast<SkiaRsPoint*>(p); }
+#endif
+#ifndef SKIA_RS_U_const_SkiaRsPoint_anonymous_rs_const_SkPoint_e0c9a0
+#define SKIA_RS_U_const_SkiaRsPoint_anonymous_rs_const_SkPoint_e0c9a0
 inline const SkiaRsPoint* rs(const SkPoint* p) { return reinterpret_cast<const SkiaRsPoint*>(p); }
+#endif
 inline Conic* rs(SkConic* c) { return reinterpret_cast<Conic*>(c); }
 inline const Conic* rs(const SkConic* c) { return reinterpret_cast<const Conic*>(c); }
+#ifndef SKIA_RS_U_const_Rect_anonymous_rs_const_SkRect_904862
+#define SKIA_RS_U_const_Rect_anonymous_rs_const_SkRect_904862
 inline const Rect* rs(const SkRect* r) { return reinterpret_cast<const Rect*>(r); }
+#endif
+#ifndef SKIA_RS_U_const_Matrix_anonymous_rs_const_SkMatrix_154b55
+#define SKIA_RS_U_const_Matrix_anonymous_rs_const_SkMatrix_154b55
 inline const Matrix* rs(const SkMatrix* m) { return reinterpret_cast<const Matrix*>(m); }
+#endif
 }  // namespace
 
 // --- SkGeometry ---

@@ -35,8 +35,14 @@ SkiaRsPathRawView to_path_raw_view(const SkPathRaw& raw);
 }
 
 namespace {
+#ifndef SKIA_RS_U_const_SkiaRsPoint_anonymous_rs_const_SkPoint_e0c9a0
+#define SKIA_RS_U_const_SkiaRsPoint_anonymous_rs_const_SkPoint_e0c9a0
 inline const SkiaRsPoint* rs(const SkPoint* p) { return reinterpret_cast<const SkiaRsPoint*>(p); }
+#endif
+#ifndef SKIA_RS_U_const_IRect_anonymous_rs_const_SkIRect_e89832
+#define SKIA_RS_U_const_IRect_anonymous_rs_const_SkIRect_e89832
 inline const IRect* rs(const SkIRect* r) { return reinterpret_cast<const IRect*>(r); }
+#endif
 inline EdgeBase* rs_edge(SkEdge* e) { return reinterpret_cast<EdgeBase*>(&e->fX); }
 inline const EdgeBase* rs_edge(const SkEdge* e) {
     return reinterpret_cast<const EdgeBase*>(&e->fX);

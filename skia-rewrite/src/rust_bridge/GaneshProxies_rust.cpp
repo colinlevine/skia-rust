@@ -80,11 +80,14 @@
 #include <utility>
 class GrOpFlushState;
 namespace {
+#ifndef SKIA_RS_U_skgpu_Swizzle_anonymous_swizzle_from_key_uint16__e45f20
+#define SKIA_RS_U_skgpu_Swizzle_anonymous_swizzle_from_key_uint16__e45f20
 static skgpu::Swizzle swizzle_from_key(uint16_t key) {
     static constexpr char kChars[6] = {'r', 'g', 'b', 'a', '0', '1'};
     auto ch = [](uint16_t idx) -> char { return idx < 6 ? kChars[idx] : 'r'; };
     return skgpu::Swizzle(ch((key >> 0) & 0xf), ch((key >> 4) & 0xf), ch((key >> 8) & 0xf), ch((key >> 12) & 0xf));
 }
+#endif
 }  // namespace
 
 // 1. GrSurfaceProxy (`src/gpu/ganesh/GrSurfaceProxy.cpp`)

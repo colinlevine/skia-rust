@@ -98,16 +98,33 @@ namespace {
 
 #ifdef SK_PMCOLOR_IS_RGBA
 constexpr bool kPmColorIsRgba = true;
-constexpr bool kPmColorIsBgra = false;
 #else
 constexpr bool kPmColorIsRgba = false;
+#endif
+#ifndef SKIA_RS_U_kPmColorIsBgra
+#define SKIA_RS_U_kPmColorIsBgra
+#ifdef SK_PMCOLOR_IS_BGRA
 constexpr bool kPmColorIsBgra = true;
+#else
+constexpr bool kPmColorIsBgra = false;
+#endif
 #endif
 
+#ifndef SKIA_RS_U_ISize_anonymous_to_rs_size_SkISize_affc43
+#define SKIA_RS_U_ISize_anonymous_to_rs_size_SkISize_affc43
 inline ISize to_rs_size(SkISize s) { return {s.fWidth, s.fHeight}; }
+#endif
+#ifndef SKIA_RS_U_IRect_anonymous_to_rs_rect_SkIRect_4dfad9
+#define SKIA_RS_U_IRect_anonymous_to_rs_rect_SkIRect_4dfad9
 inline IRect to_rs_rect(SkIRect r) { return {r.fLeft, r.fTop, r.fRight, r.fBottom}; }
+#endif
+#ifndef SKIA_RS_U_SkIRect_anonymous_from_rs_rect_IRect_72b453
+#define SKIA_RS_U_SkIRect_anonymous_from_rs_rect_IRect_72b453
 inline SkIRect from_rs_rect(IRect r) { return SkIRect::MakeLTRB(r.left, r.top, r.right, r.bottom); }
+#endif
 
+#ifndef SKIA_RS_U_const_IRect_anonymous_opt_rs_rect_const_SkIRect__0f7d3d
+#define SKIA_RS_U_const_IRect_anonymous_opt_rs_rect_const_SkIRect__0f7d3d
 inline const IRect* opt_rs_rect(const SkIRect* r, IRect* storage) {
     if (!r) {
         return nullptr;
@@ -115,6 +132,7 @@ inline const IRect* opt_rs_rect(const SkIRect* r, IRect* storage) {
     *storage = to_rs_rect(*r);
     return storage;
 }
+#endif
 
 const SkFrame* get_frame(const SkFrameHolder* fh, int idx) { return fh ? fh->getFrame(idx) : nullptr; }
 

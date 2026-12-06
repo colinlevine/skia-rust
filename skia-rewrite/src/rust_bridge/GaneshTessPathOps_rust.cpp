@@ -74,10 +74,22 @@ using namespace skia_private;
 #include "src/rust_bridge/gen/skia_rs_ganesh_ops_path.h"
 namespace {
 static_assert(sizeof(SkRect) == sizeof(Rect) && sizeof(SkIRect) == sizeof(IRect));
+#ifndef SKIA_RS_U_const_Rect_anonymous_rs_rect_const_SkRect_82132a
+#define SKIA_RS_U_const_Rect_anonymous_rs_rect_const_SkRect_82132a
 inline const Rect* rs_rect(const SkRect* r) { return reinterpret_cast<const Rect*>(r); }
+#endif
+#ifndef SKIA_RS_U_Rect_anonymous_rs_rect_SkRect_304e97
+#define SKIA_RS_U_Rect_anonymous_rs_rect_SkRect_304e97
 inline Rect* rs_rect(SkRect* r) { return reinterpret_cast<Rect*>(r); }
+#endif
+#ifndef SKIA_RS_U_const_IRect_anonymous_rs_irect_const_SkIRect_a1307a
+#define SKIA_RS_U_const_IRect_anonymous_rs_irect_const_SkIRect_a1307a
 inline const IRect* rs_irect(const SkIRect* r) { return reinterpret_cast<const IRect*>(r); }
+#endif
+#ifndef SKIA_RS_U_SkRect_anonymous_to_sk_rect_Rect_1da468
+#define SKIA_RS_U_SkRect_anonymous_to_sk_rect_Rect_1da468
 inline SkRect to_sk_rect(Rect r) { return SkRect::MakeLTRB(r.left, r.top, r.right, r.bottom); }
+#endif
 }  // namespace
 
 // 1. PathInnerTriangulateOp.cpp
@@ -438,7 +450,7 @@ void PathStencilCoverOp::onPrePrepare(GrRecordingContext* context,
     if (fCoverBBoxProgram) context->priv().recordProgramInfo(fCoverBBoxProgram);
 }
 
-SKGPU_DECLARE_STATIC_UNIQUE_KEY(gUnitQuadBufferKey);
+SKGPU_DECLARE_STATIC_UNIQUE_KEY(gTessUnitQuadBufferKey);
 bool PathStencilCoverOp::onPrepare(GrOpFlushState* flushState) {
     if (!fTessellator) {
         this->prePreparePrograms({flushState->allocator(), flushState->writeView(),
@@ -500,9 +512,9 @@ bool PathStencilCoverOp::onPrepare(GrOpFlushState* flushState) {
     }
     if (!flushState->caps().shaderCaps()->fVertexIDSupport) {
         constexpr static SkPoint kUnitQuad[4] = {{0, 0}, {0, 1}, {1, 0}, {1, 1}};
-        SKGPU_DEFINE_STATIC_UNIQUE_KEY(gUnitQuadBufferKey);
+        SKGPU_DEFINE_STATIC_UNIQUE_KEY(gTessUnitQuadBufferKey);
         fBBoxVertexBufferIfNoIDSupport = flushState->resourceProvider()->findOrMakeStaticBuffer(
-                GrGpuBufferType::kVertex, sizeof(kUnitQuad), kUnitQuad, gUnitQuadBufferKey);
+                GrGpuBufferType::kVertex, sizeof(kUnitQuad), kUnitQuad, gTessUnitQuadBufferKey);
     }
     return true;
 }

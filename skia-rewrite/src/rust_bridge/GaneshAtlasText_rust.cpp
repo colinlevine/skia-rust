@@ -88,7 +88,10 @@ static_assert(sizeof(SkMatrix) == sizeof(Matrix));
 static_assert(sizeof(SkPoint) == sizeof(SkiaRsPoint));
 static_assert(sizeof(SkRect) == sizeof(Rect));
 static_assert(sizeof(SkIRect) == sizeof(IRect));
+#ifndef SKIA_RS_U_SkIRect_anonymous_to_sk_irect_IRect_b250f5
+#define SKIA_RS_U_SkIRect_anonymous_to_sk_irect_IRect_b250f5
 inline SkIRect to_sk_irect(IRect r) { return SkIRect::MakeLTRB(r.left, r.top, r.right, r.bottom); }
+#endif
 inline Rect to_rs_rect(const SkRect& r) { return {r.fLeft, r.fTop, r.fRight, r.fBottom}; }
 inline Matrix to_rs_matrix(const SkMatrix& m) {
     Matrix out;

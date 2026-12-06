@@ -75,9 +75,12 @@
 #include "src/rust_bridge/gen/skia_rs_ganesh_effects.h"
 struct SkV4;
 namespace {
+#ifndef SKIA_RS_U_void_anonymous_append_to_sk_string_void_const_ch_f41b9b
+#define SKIA_RS_U_void_anonymous_append_to_sk_string_void_const_ch_f41b9b
 static void append_to_sk_string(void* ctx, const char* data, size_t len) {
     static_cast<SkString*>(ctx)->append(data, len);
 }
+#endif
 
 static void append_to_byte_vec(void* ctx, const char* data, size_t len) {
     auto* v = static_cast<std::vector<uint8_t>*>(ctx);

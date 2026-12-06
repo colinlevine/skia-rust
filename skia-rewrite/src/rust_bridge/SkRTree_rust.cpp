@@ -30,8 +30,14 @@ static_assert(sizeof(RTreeBranch) == 20);
 static_assert(sizeof(RTreeNode) == 224);
 
 namespace {
+#ifndef SKIA_RS_U_const_Rect_anonymous_as_r_const_SkRect_691a5f
+#define SKIA_RS_U_const_Rect_anonymous_as_r_const_SkRect_691a5f
 inline const ::Rect* as_r(const SkRect* r) { return reinterpret_cast<const ::Rect*>(r); }
+#endif
+#ifndef SKIA_RS_U_Rect_anonymous_as_rm_SkRect_382bd6
+#define SKIA_RS_U_Rect_anonymous_as_rm_SkRect_382bd6
 inline ::Rect* as_rm(SkRect* r) { return reinterpret_cast<::Rect*>(r); }
+#endif
 }  // namespace
 
 SkRTree::SkRTree() : fCount(0) {}

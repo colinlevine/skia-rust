@@ -71,13 +71,34 @@ static_assert(sizeof(SkDrawShadowRec) == 40);
 static_assert(sizeof(FfiSpotFactoryParams) == 20);
 
 namespace {
+#ifndef SKIA_RS_U_const_Matrix_anonymous_as_mat_const_SkMatrix_5d5786
+#define SKIA_RS_U_const_Matrix_anonymous_as_mat_const_SkMatrix_5d5786
 inline const Matrix* as_mat(const SkMatrix* m) { return reinterpret_cast<const Matrix*>(m); }
+#endif
+#ifndef SKIA_RS_U_const_SkiaRsPoint_anonymous_as_pt_const_SkPoint_67154f
+#define SKIA_RS_U_const_SkiaRsPoint_anonymous_as_pt_const_SkPoint_67154f
 inline const SkiaRsPoint* as_pt(const SkPoint* p) { return reinterpret_cast<const SkiaRsPoint*>(p); }
+#endif
+#ifndef SKIA_RS_U_SkiaRsPoint_anonymous_as_pt_SkPoint_4b364e
+#define SKIA_RS_U_SkiaRsPoint_anonymous_as_pt_SkPoint_4b364e
 inline SkiaRsPoint* as_pt(SkPoint* p) { return reinterpret_cast<SkiaRsPoint*>(p); }
+#endif
+#ifndef SKIA_RS_U_SkiaRsPoint_anonymous_to_pt_SkPoint_2be6dd
+#define SKIA_RS_U_SkiaRsPoint_anonymous_to_pt_SkPoint_2be6dd
 inline SkiaRsPoint to_pt(SkPoint p) { return std::bit_cast<SkiaRsPoint>(p); }
+#endif
+#ifndef SKIA_RS_U_SkPoint_anonymous_from_pt_SkiaRsPoint_0de337
+#define SKIA_RS_U_SkPoint_anonymous_from_pt_SkiaRsPoint_0de337
 inline SkPoint from_pt(SkiaRsPoint p) { return std::bit_cast<SkPoint>(p); }
+#endif
+#ifndef SKIA_RS_U_Point3_anonymous_to_p3_SkPoint3_aabde7
+#define SKIA_RS_U_Point3_anonymous_to_p3_SkPoint3_aabde7
 inline Point3 to_p3(SkPoint3 p) { return std::bit_cast<Point3>(p); }
+#endif
+#ifndef SKIA_RS_U_Rect_anonymous_to_rect_SkRect_2bb673
+#define SKIA_RS_U_Rect_anonymous_to_rect_SkRect_2bb673
 inline Rect to_rect(SkRect r) { return std::bit_cast<Rect>(r); }
+#endif
 inline DrawShadowRec* as_rec(SkDrawShadowRec* r) { return reinterpret_cast<DrawShadowRec*>(r); }
 inline const DrawShadowRec* as_rec(const SkDrawShadowRec* r) { return reinterpret_cast<const DrawShadowRec*>(r); }
 

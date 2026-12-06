@@ -83,12 +83,15 @@
 
 #include "src/rust_bridge/gen/skia_rs_sksl_analysis.h"
 
+#ifndef SKIA_RS_SKSL_ANALYSIS_TYPEKEY_DEFINED
+#define SKIA_RS_SKSL_ANALYSIS_TYPEKEY_DEFINED
 struct TypeKey {
     uintptr_t resolved_id;
     int32_t array_columns;
     bool is_array;
     uint8_t pad[3];
 };
+#endif
 
 struct ExprNode {
     double literal_value;
@@ -174,6 +177,8 @@ using SkiaRsIntrinsicCallCount = IntrinsicCallCount;
 // Arena serialization helpers
 // ============================================================================
 
+#ifndef SKIA_RS_U_anonymous_SkiaRsTypeKey_anonymous_make_type_key__0c3a56
+#define SKIA_RS_U_anonymous_SkiaRsTypeKey_anonymous_make_type_key__0c3a56
 static SkiaRsTypeKey make_type_key(const SkSL::Type& type) {
     const SkSL::Type& resolved = type.resolve();
     if (resolved.isArray()) {
@@ -191,6 +196,7 @@ static SkiaRsTypeKey make_type_key(const SkSL::Type& type) {
         {0, 0, 0},
     };
 }
+#endif
 
 struct ExprArena {
     std::vector<SkiaRsExprNode> nodes;
@@ -348,10 +354,17 @@ struct ExprArena {
     }
 };
 
+#ifndef SKIA_RS_U_void_anonymous_copy_string_cb_void_const_uint8_t_2e45ab
+#define SKIA_RS_U_void_anonymous_copy_string_cb_void_const_uint8_t_2e45ab
 static void copy_string_cb(void* ctx, const uint8_t* ptr, size_t len) {
     auto* out = static_cast<std::string*>(ctx);
-    out->assign(reinterpret_cast<const char*>(ptr), len);
+    if (ptr && len > 0) {
+        out->assign(reinterpret_cast<const char*>(ptr), len);
+    } else {
+        out->clear();
+    }
 }
+#endif
 
 }  // namespace
 

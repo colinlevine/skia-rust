@@ -48,9 +48,12 @@ SkIRect from_rs_irect(const DawnIRect& r) {
     return SkIRect::MakeLTRB(r.left, r.top, r.right, r.bottom);
 }
 
+#ifndef SKIA_RS_U_void_anonymous_dawn_log_err_cb_void_const_uint8__a26bc0
+#define SKIA_RS_U_void_anonymous_dawn_log_err_cb_void_const_uint8__a26bc0
 void dawn_log_err_cb(void*, const uint8_t* msg, size_t len) {
     SKIA_LOG_E("%.*s", static_cast<int>(len), reinterpret_cast<const char*>(msg));
 }
+#endif
 
 }  // namespace
 

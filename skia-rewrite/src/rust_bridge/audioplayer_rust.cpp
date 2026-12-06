@@ -11,29 +11,11 @@
 
 #include "include/core/SkData.h"
 #include "modules/audioplayer/SkAudioPlayer.h"
+#include "src/rust_bridge/gen/skia_rs_resources.h"
 
 #include <cstdint>
 
 namespace {
-
-extern "C" {
-
-bool skia_rs_audio_prepare_set_time(double requested,
-                                    double duration,
-                                    double current_time,
-                                    double* out_time);
-
-double skia_rs_audio_normalized_to_time(double normalized, double duration);
-double skia_rs_audio_time_to_normalized(double time, double duration);
-
-bool skia_rs_audio_should_set_state(uint8_t current_state, uint8_t requested_state);
-
-bool skia_rs_audio_prepare_set_rate(float requested, float current_rate, float* out_rate);
-bool skia_rs_audio_prepare_set_volume(float requested, float current_volume, float* out_volume);
-
-bool skia_rs_audio_default_backend_available();
-
-}  // extern "C"
 
 uint8_t state_to_u8(SkAudioPlayer::State s) {
     switch (s) {

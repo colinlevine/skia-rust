@@ -181,7 +181,6 @@ skia_graphite_sources = [
   "$_src/gpu/graphite/render/CommonDepthStencilSettings.h",
   "$_src/gpu/graphite/render/CoverBoundsRenderStep.h",
   "$_src/gpu/graphite/render/CoverageMaskRenderStep.h",
-  "$_src/gpu/graphite/render/DynamicInstancesPatchAllocator.h",
   "$_src/gpu/graphite/render/MeshRenderStep.h",
   "$_src/gpu/graphite/render/MiddleOutFanRenderStep.h",
   "$_src/gpu/graphite/render/PerEdgeAAQuadRenderStep.h",

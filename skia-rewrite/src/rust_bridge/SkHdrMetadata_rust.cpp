@@ -23,6 +23,8 @@
 
 namespace {
 
+#ifndef SKIA_RS_U_sk_sp_SkData_anonymous_take_meta_bytes_SkiaRsMet_a0b32c
+#define SKIA_RS_U_sk_sp_SkData_anonymous_take_meta_bytes_SkiaRsMet_a0b32c
 sk_sp<SkData> take_meta_bytes(SkiaRsMetaBytes buf) {
     if (!buf.ptr) {
         return SkData::MakeEmpty();
@@ -31,6 +33,7 @@ sk_sp<SkData> take_meta_bytes(SkiaRsMetaBytes buf) {
     skia_rs_codec_meta_free_bytes(buf);
     return data;
 }
+#endif
 
 SkString take_meta_string(SkiaRsMetaBytes buf) {
     SkString s = (buf.ptr && buf.len > 0)

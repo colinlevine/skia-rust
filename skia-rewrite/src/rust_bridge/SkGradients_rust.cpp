@@ -77,7 +77,10 @@ static_assert(sizeof(SkPMColor4f) == sizeof(Color4f));
 
 namespace {
 inline Matrix* as_mat(SkMatrix* m) { return reinterpret_cast<Matrix*>(m); }
+#ifndef SKIA_RS_U_SkiaRsPoint_anonymous_to_pt_SkPoint_2be6dd
+#define SKIA_RS_U_SkiaRsPoint_anonymous_to_pt_SkPoint_2be6dd
 inline SkiaRsPoint to_pt(SkPoint p) { return std::bit_cast<SkiaRsPoint>(p); }
+#endif
 inline Color4f to_c4f(SkPMColor4f c) { return std::bit_cast<Color4f>(c); }
 inline SkColor4f from_c4f(Color4f c) { return std::bit_cast<SkColor4f>(c); }
 inline const Color4f* as_c4f(const SkColor4f* c) { return reinterpret_cast<const Color4f*>(c); }

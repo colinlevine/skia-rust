@@ -101,13 +101,25 @@ static_assert(sizeof(SkM44) == 64);
 static_assert(sizeof(SkBBoxHierarchy::Metadata) == sizeof(bool));
 
 namespace {
+#ifndef SKIA_RS_U_Rect_anonymous_to_r_SkRect_5e2618
+#define SKIA_RS_U_Rect_anonymous_to_r_SkRect_5e2618
 inline ::Rect to_r(SkRect r) { return std::bit_cast<::Rect>(r); }
+#endif
+#ifndef SKIA_RS_U_Rect_anonymous_as_rm_SkRect_382bd6
+#define SKIA_RS_U_Rect_anonymous_as_rm_SkRect_382bd6
 inline ::Rect* as_rm(SkRect* r) { return reinterpret_cast<::Rect*>(r); }
+#endif
+#ifndef SKIA_RS_U_SkIRect_anonymous_from_ir_IRect_911b97
+#define SKIA_RS_U_SkIRect_anonymous_from_ir_IRect_911b97
 inline SkIRect from_ir(::IRect r) { return std::bit_cast<SkIRect>(r); }
+#endif
 inline const ::SkiaRsPoint* as_pt(const SkPoint* p) {
     return reinterpret_cast<const ::SkiaRsPoint*>(p);
 }
+#ifndef SKIA_RS_U_const_Matrix_anonymous_as_m_const_SkMatrix_393355
+#define SKIA_RS_U_const_Matrix_anonymous_as_m_const_SkMatrix_393355
 inline const ::Matrix* as_m(const SkMatrix* m) { return reinterpret_cast<const ::Matrix*>(m); }
+#endif
 inline ::Matrix* as_mm(SkMatrix* m) { return reinterpret_cast<::Matrix*>(m); }
 inline const ::M44* as_m44(const SkM44* m) { return reinterpret_cast<const ::M44*>(m); }
 }  // namespace

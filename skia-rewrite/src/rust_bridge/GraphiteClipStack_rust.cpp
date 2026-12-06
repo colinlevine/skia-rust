@@ -65,18 +65,35 @@
 
 namespace {
 
+#ifndef SKIA_RS_U_FfiGraphiteRect_anonymous_to_rs_grect_const_skgp_e5f580
+#define SKIA_RS_U_FfiGraphiteRect_anonymous_to_rs_grect_const_skgp_e5f580
 inline FfiGraphiteRect to_rs_grect(const skgpu::graphite::Rect& r) {
     FfiGraphiteRect out;
     r.vals().store(out.vals);
     return out;
 }
+#endif
+#ifndef SKIA_RS_U_skgpu_graphite_Rect_anonymous_from_rs_grect_FfiG_de80cf
+#define SKIA_RS_U_skgpu_graphite_Rect_anonymous_from_rs_grect_FfiG_de80cf
 inline skgpu::graphite::Rect from_rs_grect(FfiGraphiteRect r) {
     return skgpu::graphite::Rect::FromVals(skvx::float4::Load(r.vals));
 }
+#endif
+#ifndef SKIA_RS_U_FfiIRect_anonymous_to_rs_irect_SkIRect_737495
+#define SKIA_RS_U_FfiIRect_anonymous_to_rs_irect_SkIRect_737495
 inline FfiIRect to_rs_irect(SkIRect r) { return {r.fLeft, r.fTop, r.fRight, r.fBottom}; }
+#endif
+#ifndef SKIA_RS_U_FfiRect_anonymous_to_rs_rect_SkRect_39c7dd
+#define SKIA_RS_U_FfiRect_anonymous_to_rs_rect_SkRect_39c7dd
 inline FfiRect to_rs_rect(SkRect r) { return {r.fLeft, r.fTop, r.fRight, r.fBottom}; }
+#endif
+#ifndef SKIA_RS_U_SkRect_anonymous_from_rs_rect_FfiRect_7f61ec
+#define SKIA_RS_U_SkRect_anonymous_from_rs_rect_FfiRect_7f61ec
 inline SkRect from_rs_rect(FfiRect r) { return SkRect::MakeLTRB(r.left, r.top, r.right, r.bottom); }
+#endif
 
+#ifndef SKIA_RS_U_FfiTransform_anonymous_to_rs_transform_const_skg_9bde7a
+#define SKIA_RS_U_FfiTransform_anonymous_to_rs_transform_const_skg_9bde7a
 inline FfiTransform to_rs_transform(const skgpu::graphite::Transform& t) {
     FfiTransform out;
     t.matrix().getColMajor(out.m);
@@ -88,6 +105,7 @@ inline FfiTransform to_rs_transform(const skgpu::graphite::Transform& t) {
     out.max_scale_factor = sf.second;
     return out;
 }
+#endif
 
 }  // namespace
 

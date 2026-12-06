@@ -68,7 +68,10 @@ struct LatticeNextOut {
 namespace {
 inline const IRect* rs(const SkIRect* r) { return reinterpret_cast<const IRect*>(r); }
 inline const Rect* rs(const SkRect* r) { return reinterpret_cast<const Rect*>(r); }
+#ifndef SKIA_RS_U_const_Matrix_anonymous_rs_const_SkMatrix_154b55
+#define SKIA_RS_U_const_Matrix_anonymous_rs_const_SkMatrix_154b55
 inline const Matrix* rs(const SkMatrix* m) { return reinterpret_cast<const Matrix*>(m); }
+#endif
 }  // namespace
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////

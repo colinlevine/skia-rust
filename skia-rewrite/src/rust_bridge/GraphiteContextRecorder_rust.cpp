@@ -166,10 +166,19 @@ static_assert(static_cast<uint8_t>(skgpu::graphite::Coverage::kNone) == 0 &&
 static_assert(static_cast<uint8_t>(skgpu::graphite::DstReadStrategy::kNoneRequired) == 0 &&
               static_cast<uint8_t>(skgpu::graphite::DstReadStrategy::kFramebufferFetch) == 4);
 
+#ifndef SKIA_RS_U_FfiISize_anonymous_to_rs_isize_SkISize_f66906
+#define SKIA_RS_U_FfiISize_anonymous_to_rs_isize_SkISize_f66906
 inline FfiISize to_rs_isize(SkISize s) { return {s.width(), s.height()}; }
+#endif
 inline FfiIPoint to_rs_ipoint(SkIVector p) { return {p.x(), p.y()}; }
+#ifndef SKIA_RS_U_FfiIRect_anonymous_to_rs_irect_SkIRect_737495
+#define SKIA_RS_U_FfiIRect_anonymous_to_rs_irect_SkIRect_737495
 inline FfiIRect to_rs_irect(SkIRect r) { return {r.fLeft, r.fTop, r.fRight, r.fBottom}; }
+#endif
+#ifndef SKIA_RS_U_SkIRect_anonymous_from_rs_irect_FfiIRect_0dd9aa
+#define SKIA_RS_U_SkIRect_anonymous_from_rs_irect_FfiIRect_0dd9aa
 inline SkIRect from_rs_irect(FfiIRect r) { return SkIRect::MakeLTRB(r.left, r.top, r.right, r.bottom); }
+#endif
 inline const uint8_t* u8_ptr(const char* s) { return reinterpret_cast<const uint8_t*>(s); }
 
 template <typename Fn>
@@ -270,6 +279,7 @@ void ContextPriv::disableSmallSizeReadCPUFallback_ForTesting(bool disable) {
 }
 #endif
 
+#undef ASSERT_SINGLE_OWNER
 #define ASSERT_SINGLE_OWNER SKGPU_ASSERT_SINGLE_OWNER(this->singleOwner())
 #define ASSERT_SINGLE_OWNER_PRIV SKGPU_ASSERT_SINGLE_OWNER(fRecorder->singleOwner())
 

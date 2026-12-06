@@ -131,7 +131,10 @@
 #include <utility>
 #include "src/rust_bridge/gen/skia_rs_ganesh_surface.h"
 namespace {
+#ifndef SKIA_RS_U_IRect_anonymous_to_rs_const_SkIRect_fe1d8f
+#define SKIA_RS_U_IRect_anonymous_to_rs_const_SkIRect_fe1d8f
 inline IRect to_rs(const SkIRect& r) { return {r.fLeft, r.fTop, r.fRight, r.fBottom}; }
+#endif
 inline uint8_t policy_to_u8(GrImageTexGenPolicy p) {
     switch (p) {
         case GrImageTexGenPolicy::kDraw:                     return 0;

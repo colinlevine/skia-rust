@@ -116,14 +116,20 @@ using namespace skia_private;
 
 namespace {
 static_assert(sizeof(GrQuad) == sizeof(FfiQuad));
+#ifndef SKIA_RS_U_FfiQuad_anonymous_to_ffi_quad_const_GrQuad_92728a
+#define SKIA_RS_U_FfiQuad_anonymous_to_ffi_quad_const_GrQuad_92728a
 static inline FfiQuad to_ffi_quad(const GrQuad& q) {
     FfiQuad out;
     std::memcpy(&out, &q, sizeof(FfiQuad));
     return out;
 }
+#endif
+#ifndef SKIA_RS_U_void_anonymous_from_ffi_quad_const_FfiQuad_GrQua_89fd85
+#define SKIA_RS_U_void_anonymous_from_ffi_quad_const_FfiQuad_GrQua_89fd85
 static inline void from_ffi_quad(const FfiQuad& fq, GrQuad* q) {
     std::memcpy(static_cast<void*>(q), &fq, sizeof(FfiQuad));
 }
+#endif
 static FfiVertexSpec to_ffi_spec(const skgpu::ganesh::QuadPerEdgeAA::VertexSpec& s) {
     return FfiVertexSpec{
             static_cast<uint32_t>(s.deviceQuadType()), static_cast<uint32_t>(s.localQuadType()),
@@ -131,17 +137,32 @@ static FfiVertexSpec to_ffi_spec(const skgpu::ganesh::QuadPerEdgeAA::VertexSpec&
             s.hasSubset(), s.usesCoverageAA(), s.compatibleWithCoverageAsAlpha(), s.requiresGeometrySubset(),
     };
 }
+#ifndef SKIA_RS_U_void_anonymous_matrix_to_9_const_SkMatrix_float_3c0da7
+#define SKIA_RS_U_void_anonymous_matrix_to_9_const_SkMatrix_float_3c0da7
 static void matrix_to_9(const SkMatrix& m, float out[9]) { m.get9(out); }
+#endif
+#ifndef SKIA_RS_U_void_anonymous_rect_to_4_const_SkRect_float_81e910
+#define SKIA_RS_U_void_anonymous_rect_to_4_const_SkRect_float_81e910
 static void rect_to_4(const SkRect& r, float out[4]) {
     out[0] = r.fLeft; out[1] = r.fTop; out[2] = r.fRight; out[3] = r.fBottom;
 }
+#endif
+#ifndef SKIA_RS_U_SkRect_anonymous_rect_from_4_const_float_957424
+#define SKIA_RS_U_SkRect_anonymous_rect_from_4_const_float_957424
 static SkRect rect_from_4(const float in[4]) { return SkRect::MakeLTRB(in[0], in[1], in[2], in[3]); }
+#endif
+#ifndef SKIA_RS_U_void_anonymous_append_to_vert_void_const_char_si_83a0f0
+#define SKIA_RS_U_void_anonymous_append_to_vert_void_const_char_si_83a0f0
 static void append_to_vert(void* ctx, const char* data, size_t len) {
     static_cast<GrGLSLVertexBuilder*>(ctx)->codeAppend(data, len);
 }
+#endif
+#ifndef SKIA_RS_U_void_anonymous_append_to_frag_void_const_char_si_9dfbe3
+#define SKIA_RS_U_void_anonymous_append_to_frag_void_const_char_si_9dfbe3
 static void append_to_frag(void* ctx, const char* data, size_t len) {
     static_cast<GrGLSLFPFragmentBuilder*>(ctx)->codeAppend(data, len);
 }
+#endif
 }  // anonymous namespace
 
 // 1. QuadPerEdgeAA

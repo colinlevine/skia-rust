@@ -59,6 +59,7 @@ static_assert(static_cast<int32_t>(skgpu::graphite::PrecompileContext::ExternalF
 
 namespace skgpu::graphite {
 
+#undef ASSERT_SINGLE_OWNER
 #define ASSERT_SINGLE_OWNER SKGPU_ASSERT_SINGLE_OWNER(&fSingleOwner)
 
 PrecompileContext::~PrecompileContext() { ASSERT_SINGLE_OWNER }

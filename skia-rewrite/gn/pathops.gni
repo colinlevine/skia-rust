@@ -17,14 +17,11 @@ skia_pathops_public = [ "$_include/pathops/SkPathOps.h" ]
 #  //src/pathops:_pathops_hdrs
 #  //src/pathops:_pathops_srcs
 skia_pathops_sources = [
-  "$_src/pathops/SkAddIntersections.h",
-  "$_src/pathops/SkIntersectionHelper.h",
   "$_src/pathops/SkIntersections.h",
   "$_src/pathops/SkLineParameters.h",
   "$_src/pathops/SkOpAngle.h",
   "$_src/pathops/SkOpCoincidence.h",
   "$_src/pathops/SkOpContour.h",
-  "$_src/pathops/SkOpEdgeBuilder.h",
   "$_src/pathops/SkOpSegment.h",
   "$_src/pathops/SkOpSpan.h",
   "$_src/pathops/SkPathOpsBounds.h",

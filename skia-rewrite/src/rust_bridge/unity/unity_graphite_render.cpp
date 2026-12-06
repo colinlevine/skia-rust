@@ -1,0 +1,13 @@
+// Unity TU: :graphite (Graphite render, tasks, clipstack, atlas-text, context/recorder, device, surface/image)
+#include "../GraphiteRenderer_rust.cpp"
+#include "../GraphiteRenderStepsShapes_rust.cpp"
+#include "../GraphiteRenderStepsTess_rust.cpp"
+#include "../GraphiteRenderStepsText_rust.cpp"
+#include "../GraphiteLayout_rust.cpp"
+#include "../GraphiteDrawPass_rust.cpp"
+#include "../GraphiteTasks_rust.cpp"
+#include "../GraphiteClipStack_rust.cpp"
+#include "../GraphiteAtlasText_rust.cpp"
+#include "../GraphiteContextRecorder_rust.cpp"
+#include "../GraphiteDevice_rust.cpp"
+#include "../GraphiteSurfaceImage_rust.cpp"

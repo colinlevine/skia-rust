@@ -71,8 +71,14 @@ static_assert(sizeof(LazyValidatorPlan) == 16);
 static_assert(sizeof(PictureSubsetPlan) == 52);
 static_assert(SkTiledImageUtils::kNumImageKeyValues == 6);
 
+#ifndef SKIA_RS_U_const_Matrix_anonymous_as_m_const_SkMatrix_393355
+#define SKIA_RS_U_const_Matrix_anonymous_as_m_const_SkMatrix_393355
 inline const ::Matrix* as_m(const SkMatrix* m) { return reinterpret_cast<const ::Matrix*>(m); }
+#endif
+#ifndef SKIA_RS_U_const_IRect_anonymous_as_ir_const_SkIRect_0a3f1f
+#define SKIA_RS_U_const_IRect_anonymous_as_ir_const_SkIRect_0a3f1f
 inline const ::IRect* as_ir(const SkIRect* r) { return reinterpret_cast<const ::IRect*>(r); }
+#endif
 
 }  // namespace
 

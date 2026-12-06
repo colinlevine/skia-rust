@@ -74,16 +74,25 @@ static_assert(sizeof(SkRect) == sizeof(Rect));
 static_assert(sizeof(SkSamplingOptions) == 24);
 
 namespace {
+#ifndef SKIA_RS_U_kIsAndroidFramework
+#define SKIA_RS_U_kIsAndroidFramework
 constexpr bool kIsAndroidFramework =
 #if defined(SK_BUILD_FOR_ANDROID_FRAMEWORK)
         true;
 #else
         false;
 #endif
+#endif
 
+#ifndef SKIA_RS_U_const_Matrix_anonymous_as_mat_const_SkMatrix_5d5786
+#define SKIA_RS_U_const_Matrix_anonymous_as_mat_const_SkMatrix_5d5786
 inline const Matrix* as_mat(const SkMatrix* m) { return reinterpret_cast<const Matrix*>(m); }
+#endif
 inline M44* as_m44(SkM44* m) { return reinterpret_cast<M44*>(m); }
+#ifndef SKIA_RS_U_Rect_anonymous_to_rect_SkRect_2bb673
+#define SKIA_RS_U_Rect_anonymous_to_rect_SkRect_2bb673
 inline Rect to_rect(SkRect r) { return std::bit_cast<Rect>(r); }
+#endif
 inline const SamplingOptions* as_samp(const SkSamplingOptions* s) { return reinterpret_cast<const SamplingOptions*>(s); }
 inline SamplingOptions* as_samp(SkSamplingOptions* s) { return reinterpret_cast<SamplingOptions*>(s); }
 }  // namespace

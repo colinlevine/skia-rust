@@ -18,6 +18,7 @@
 #include "include/core/SkCanvas.h"
 #include "include/core/SkPaint.h"
 #include "include/core/SkRect.h"
+#include "src/rust_bridge/gen/skia_rs_editor.h"
 
 #include <cassert>
 #include <cstddef>
@@ -28,129 +29,6 @@
 #include <vector>
 
 using namespace SkPlainTextEditor;
-
-extern "C" {
-
-struct SkiaRsEditorIPoint {
-    int32_t x;
-    int32_t y;
-};
-
-struct SkiaRsEditorRect {
-    float left;
-    float top;
-    float right;
-    float bottom;
-};
-
-struct SkiaRsEditorIRect {
-    int32_t left;
-    int32_t top;
-    int32_t right;
-    int32_t bottom;
-};
-
-struct SkiaRsEditorTextPosition {
-    size_t text_byte_index;
-    size_t paragraph_index;
-};
-
-struct SkiaRsEditorLineView {
-    const uint8_t* text_ptr;
-    size_t text_len;
-    const SkiaRsEditorRect* cursor_pos_ptr;
-    size_t cursor_pos_len;
-    const size_t* line_end_offsets_ptr;
-    size_t line_end_offsets_len;
-    const uint8_t* word_boundaries_ptr;
-    size_t word_boundaries_len;
-    SkiaRsEditorIPoint origin;
-    bool has_blob_bounds;
-    SkiaRsEditorIRect blob_bounds_round_out;
-    int32_t height;
-};
-
-struct SkiaRsEditorRemovePlan {
-    int32_t kind;
-    size_t start_paragraph;
-    size_t start_byte;
-    size_t end_paragraph;
-    size_t end_byte_or_len;
-    SkiaRsEditorTextPosition result_pos;
-};
-
-struct SkiaRsEditorLineRange {
-    size_t start;
-    size_t len;
-};
-
-struct SkiaRsEditorLineRanges {
-    SkiaRsEditorLineRange* ptr;
-    size_t len;
-    size_t cap;
-};
-
-struct SkiaRsEditorRects {
-    SkiaRsEditorRect* ptr;
-    size_t len;
-    size_t cap;
-};
-
-// StringSlice FFI
-size_t skia_rs_editor_stringslice_round_capacity(size_t size);
-void skia_rs_editor_stringslice_compute_insert(size_t cur_len,
-                                               size_t offset,
-                                               size_t insert_len,
-                                               size_t* out_clamped_offset,
-                                               size_t* out_new_len);
-void skia_rs_editor_stringslice_insert_in_place(uint8_t* buf_ptr,
-                                                size_t buf_cap,
-                                                size_t* cur_len_ptr,
-                                                size_t offset,
-                                                const uint8_t* text_ptr,
-                                                size_t length);
-void skia_rs_editor_stringslice_remove_in_place(uint8_t* buf_ptr,
-                                                size_t buf_cap,
-                                                size_t* cur_len_ptr,
-                                                size_t offset,
-                                                size_t length);
-
-// Editor FFI
-bool skia_rs_editor_valid_utf8(const uint8_t* utf8_ptr, size_t utf8_len);
-size_t skia_rs_editor_count_newlines(const uint8_t* utf8_ptr, size_t utf8_len);
-SkiaRsEditorLineRanges skia_rs_editor_split_lines(const uint8_t* utf8_ptr, size_t utf8_len);
-void skia_rs_editor_free_line_ranges(SkiaRsEditorLineRanges buf);
-
-SkiaRsEditorTextPosition skia_rs_editor_move(const SkiaRsEditorLineView* lines_ptr,
-                                             size_t lines_len,
-                                             int32_t movement,
-                                             SkiaRsEditorTextPosition pos);
-SkiaRsEditorTextPosition skia_rs_editor_get_position(const SkiaRsEditorLineView* lines_ptr,
-                                                     size_t lines_len,
-                                                     int32_t width,
-                                                     SkiaRsEditorIPoint xy);
-SkiaRsEditorRect skia_rs_editor_get_location(const SkiaRsEditorLineView* lines_ptr,
-                                             size_t lines_len,
-                                             SkiaRsEditorTextPosition cursor);
-size_t skia_rs_editor_copy(const SkiaRsEditorLineView* lines_ptr,
-                           size_t lines_len,
-                           SkiaRsEditorTextPosition pos1,
-                           SkiaRsEditorTextPosition pos2,
-                           uint8_t* dst_ptr);
-SkiaRsEditorRemovePlan skia_rs_editor_plan_remove(const SkiaRsEditorLineView* lines_ptr,
-                                                  size_t lines_len,
-                                                  SkiaRsEditorTextPosition pos1,
-                                                  SkiaRsEditorTextPosition pos2);
-SkiaRsEditorRects skia_rs_editor_selection_rects(const SkiaRsEditorLineView* lines_ptr,
-                                                 size_t lines_len,
-                                                 SkiaRsEditorTextPosition sel_begin,
-                                                 SkiaRsEditorTextPosition sel_end);
-void skia_rs_editor_free_rects(SkiaRsEditorRects buf);
-int32_t skia_rs_editor_compute_line_origins(const int32_t* heights_ptr,
-                                            size_t heights_len,
-                                            SkiaRsEditorIPoint* out_origins_ptr);
-
-}  // extern "C"
 
 static_assert(sizeof(SkRect) == sizeof(SkiaRsEditorRect) &&
                       offsetof(SkRect, fLeft) == offsetof(SkiaRsEditorRect, left) &&

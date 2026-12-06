@@ -24,6 +24,7 @@
 #include "include/core/SkTypes.h"
 #include "modules/skplaintexteditor/src/word_boundaries.h"
 #include "modules/skshaper/include/SkShaper.h"
+#include "src/rust_bridge/gen/skia_rs_editor.h"
 
 #if defined(SK_SHAPER_HARFBUZZ_AVAILABLE) && defined(SK_SHAPER_UNICODE_AVAILABLE)
 #include "modules/skshaper/include/SkShaper_harfbuzz.h"
@@ -50,88 +51,7 @@ class SkUnicode;
 #include <vector>
 
 using namespace SkPlainTextEditor;
-
-extern "C" {
-
-struct SkiaRsEditorRunHandlerState;
-
-struct SkiaRsEditorPoint {
-    float x;
-    float y;
-};
-
-struct SkiaRsEditorRect {
-    float left;
-    float top;
-    float right;
-    float bottom;
-};
-
-struct SkiaRsEditorFontMetrics {
-    float ascent;
-    float descent;
-    float leading;
-};
-
-struct SkiaRsEditorRunBufferPrep {
-    int32_t glyph_count;
-    int32_t utf8_range_size;
-    SkiaRsEditorPoint position;
-};
-
-struct SkiaRsEditorSizes {
-    size_t* ptr;
-    size_t len;
-    size_t cap;
-};
-
-bool skia_rs_editor_shape_validate_utf8(const uint8_t* utf8_ptr, size_t utf8_len);
-
-SkiaRsEditorRunHandlerState* skia_rs_editor_shape_run_handler_new();
-void skia_rs_editor_shape_run_handler_free(SkiaRsEditorRunHandlerState* ptr);
-void skia_rs_editor_shape_run_handler_begin_line(SkiaRsEditorRunHandlerState* ptr);
-void skia_rs_editor_shape_run_handler_run_info(SkiaRsEditorRunHandlerState* ptr,
-                                               SkiaRsEditorFontMetrics metrics);
-void skia_rs_editor_shape_run_handler_commit_run_info(SkiaRsEditorRunHandlerState* ptr);
-SkiaRsEditorRunBufferPrep skia_rs_editor_shape_run_handler_prepare_run_buffer(
-        SkiaRsEditorRunHandlerState* ptr,
-        size_t glyph_count,
-        size_t utf8_range_begin,
-        size_t utf8_range_size);
-void skia_rs_editor_shape_run_handler_commit_run_buffer(SkiaRsEditorRunHandlerState* ptr,
-                                                        size_t utf8_range_end,
-                                                        SkiaRsEditorPoint advance,
-                                                        uint32_t* clusters_ptr,
-                                                        size_t clusters_len);
-void skia_rs_editor_shape_run_handler_commit_line(SkiaRsEditorRunHandlerState* ptr);
-SkiaRsEditorPoint skia_rs_editor_shape_run_handler_end_point(
-        const SkiaRsEditorRunHandlerState* ptr);
-SkiaRsEditorRect skia_rs_editor_shape_run_handler_final_rect(
-        const SkiaRsEditorRunHandlerState* ptr,
-        float font_size,
-        SkiaRsEditorFontMetrics fallback_metrics);
-SkiaRsEditorSizes skia_rs_editor_shape_run_handler_finish_line_breaks(
-        const SkiaRsEditorRunHandlerState* ptr);
-int32_t skia_rs_editor_shape_run_handler_vertical_advance(
-        const SkiaRsEditorRunHandlerState* ptr,
-        float font_spacing,
-        bool has_text);
-void skia_rs_editor_free_sizes(SkiaRsEditorSizes buf);
-
-void skia_rs_editor_shape_init_unset_bounds(SkiaRsEditorRect* out_rects, size_t len);
-void skia_rs_editor_shape_set_character_bounds(const uint8_t* utf8_ptr,
-                                               size_t utf8_len,
-                                               size_t utf8_text_bytes,
-                                               const SkiaRsEditorPoint* positions_ptr,
-                                               const float* advances_ptr,
-                                               const uint32_t* clusters_ptr,
-                                               size_t glyph_count,
-                                               float ascent,
-                                               float descent,
-                                               SkiaRsEditorRect* cursors_ptr,
-                                               size_t cursors_len);
-
-}  // extern "C"
+using SkiaRsEditorRunHandlerState = RunHandlerState;
 
 static_assert(sizeof(SkPoint) == sizeof(SkiaRsEditorPoint) &&
                       offsetof(SkPoint, fX) == offsetof(SkiaRsEditorPoint, x) &&

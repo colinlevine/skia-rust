@@ -75,7 +75,10 @@ static_assert(sizeof(BitmapExtractSubsetResult) == 24);
 static_assert(sizeof(ExtractAlphaMaskSetup) == 20);
 
 namespace {
+#ifndef SKIA_RS_U_const_IRect_anonymous_as_irect_const_SkIRect_bb8efa
+#define SKIA_RS_U_const_IRect_anonymous_as_irect_const_SkIRect_bb8efa
 inline const IRect* as_irect(const SkIRect* r) { return reinterpret_cast<const IRect*>(r); }
+#endif
 inline IPoint to_ipt(SkIPoint p) { return std::bit_cast<IPoint>(p); }
 inline SkIPoint from_ipt(IPoint p) { return std::bit_cast<SkIPoint>(p); }
 }  // namespace

@@ -55,13 +55,19 @@
 #include <vector>
 #include "src/rust_bridge/gen/skia_rs_ganesh_effects.h"
 namespace {
+#ifndef SKIA_RS_U_void_anonymous_append_to_frag_builder_void_const_97acfa
+#define SKIA_RS_U_void_anonymous_append_to_frag_builder_void_const_97acfa
 static void append_to_frag_builder(void* ctx, const char* data, size_t len) {
     static_cast<GrGLSLFPFragmentBuilder*>(ctx)->codeAppend(data, len);
 }
+#endif
 
+#ifndef SKIA_RS_U_void_anonymous_append_to_sk_string_void_const_ch_f41b9b
+#define SKIA_RS_U_void_anonymous_append_to_sk_string_void_const_ch_f41b9b
 static void append_to_sk_string(void* ctx, const char* data, size_t len) {
     static_cast<SkString*>(ctx)->append(data, len);
 }
+#endif
 }  // namespace
 
 // 1. GrOvalEffect

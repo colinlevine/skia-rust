@@ -1,0 +1,11 @@
+// Unity TU: :gpu (Ganesh ops-draw, ops-path, ops-task)
+#include "../GaneshOpsBase_rust.cpp"
+#include "../GaneshPathRenderers_rust.cpp"
+#include "../GaneshAnalyticPathOps_rust.cpp"
+#include "../GaneshAtlasPathOps_rust.cpp"
+#include "../GaneshOvalShadowOps_rust.cpp"
+#include "../GaneshRectQuadOps_rust.cpp"
+#include "../GaneshSmallPathOps_rust.cpp"
+#include "../GaneshTessPathOps_rust.cpp"
+#include "../GaneshTextureMeshDashOps_rust.cpp"
+#include "../GaneshOpsTask_rust.cpp"

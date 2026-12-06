@@ -71,15 +71,23 @@ using namespace skia_private;
 
 namespace {
 
+#ifndef SKIA_RS_U_template_class_H_uint64_t_anonymous_vk_to_u64_H_b32aa1
+#define SKIA_RS_U_template_class_H_uint64_t_anonymous_vk_to_u64_H_b32aa1
 template <typename H> inline uint64_t vk_to_u64(H h) {
     if constexpr (std::is_pointer_v<H>) { return reinterpret_cast<uintptr_t>(h); }
     else { return static_cast<uint64_t>(h); }
 }
+#endif
+#ifndef SKIA_RS_U_template_class_H_H_anonymous_u64_to_vk_uint64_t_6a4072
+#define SKIA_RS_U_template_class_H_H_anonymous_u64_to_vk_uint64_t_6a4072
 template <typename H> inline H u64_to_vk(uint64_t v) {
     if constexpr (std::is_pointer_v<H>) { return reinterpret_cast<H>(static_cast<uintptr_t>(v)); }
     else { return static_cast<H>(v); }
 }
+#endif
 
+#ifndef SKIA_RS_U_bool_anonymous_vk_check_result_cb_void_int32_t_c_d40754
+#define SKIA_RS_U_bool_anonymous_vk_check_result_cb_void_int32_t_c_d40754
 bool vk_check_result_cb(void* gpuCtx, int32_t res, const char* opName, bool logOnErr) {
     auto* gpu = static_cast<GrVkGpu*>(gpuCtx);
     VkResult vkRes = static_cast<VkResult>(res);
@@ -89,15 +97,22 @@ bool vk_check_result_cb(void* gpuCtx, int32_t res, const char* opName, bool logO
     }
     return gpu->checkVkResult(vkRes);
 }
+#endif
 
+#ifndef SKIA_RS_U_struct_anonymous_VkCtx_84e9ac
+#define SKIA_RS_U_struct_anonymous_VkCtx_84e9ac
 struct VkCtx {
     SkiaRsVkDeviceCtx c;
     explicit VkCtx(const GrVkGpu* g)
             : c{&g->vkInterface()->fFunctions, g->device(), const_cast<GrVkGpu*>(g), vk_check_result_cb} {}
     operator const SkiaRsVkDeviceCtx*() const { return &c; }
 };
+#endif
 
+#ifndef SKIA_RS_U_SkiaRsVkIRect_anonymous_to_ffi_irect_const_SkIRe_0c813c
+#define SKIA_RS_U_SkiaRsVkIRect_anonymous_to_ffi_irect_const_SkIRe_0c813c
 inline SkiaRsVkIRect to_ffi_irect(const SkIRect& r) { return {r.fLeft, r.fTop, r.fRight, r.fBottom}; }
+#endif
 
 inline void set_transfer_dst(GrVkGpu* g, GrVkImage* img) {
     img->setImageLayout(g, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_ACCESS_TRANSFER_WRITE_BIT,

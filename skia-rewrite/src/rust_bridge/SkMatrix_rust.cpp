@@ -30,12 +30,27 @@ static_assert(sizeof(SkISize) == sizeof(ISize));
 
 namespace {
 inline Matrix* rs(SkMatrix* m) { return reinterpret_cast<Matrix*>(m); }
+#ifndef SKIA_RS_U_const_Matrix_anonymous_rs_const_SkMatrix_154b55
+#define SKIA_RS_U_const_Matrix_anonymous_rs_const_SkMatrix_154b55
 inline const Matrix* rs(const SkMatrix* m) { return reinterpret_cast<const Matrix*>(m); }
+#endif
 inline Rect* rs(SkRect* r) { return reinterpret_cast<Rect*>(r); }
+#ifndef SKIA_RS_U_const_Rect_anonymous_rs_const_SkRect_904862
+#define SKIA_RS_U_const_Rect_anonymous_rs_const_SkRect_904862
 inline const Rect* rs(const SkRect* r) { return reinterpret_cast<const Rect*>(r); }
+#endif
+#ifndef SKIA_RS_U_SkiaRsPoint_anonymous_rs_SkPoint_d7fee8
+#define SKIA_RS_U_SkiaRsPoint_anonymous_rs_SkPoint_d7fee8
 inline SkiaRsPoint rs(SkPoint p) { return std::bit_cast<SkiaRsPoint>(p); }
+#endif
+#ifndef SKIA_RS_U_SkiaRsPoint_anonymous_rs_SkPoint_396955
+#define SKIA_RS_U_SkiaRsPoint_anonymous_rs_SkPoint_396955
 inline SkiaRsPoint* rs(SkPoint* p) { return reinterpret_cast<SkiaRsPoint*>(p); }
+#endif
+#ifndef SKIA_RS_U_const_SkiaRsPoint_anonymous_rs_const_SkPoint_e0c9a0
+#define SKIA_RS_U_const_SkiaRsPoint_anonymous_rs_const_SkPoint_e0c9a0
 inline const SkiaRsPoint* rs(const SkPoint* p) { return reinterpret_cast<const SkiaRsPoint*>(p); }
+#endif
 inline Point3* rs(SkPoint3* p) { return reinterpret_cast<Point3*>(p); }
 inline Size* rs(SkSize* s) { return reinterpret_cast<Size*>(s); }
 inline const RSXform* rs(const SkRSXform* x) { return reinterpret_cast<const RSXform*>(x); }

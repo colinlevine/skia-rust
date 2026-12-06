@@ -59,16 +59,22 @@
 
 namespace {
 
+#ifndef SKIA_RS_U_void_anonymous_assign_string_sink_const_uint8_t__8f68a8
+#define SKIA_RS_U_void_anonymous_assign_string_sink_const_uint8_t__8f68a8
 void assign_string_sink(const uint8_t* data, size_t len, void* ctx) {
     static_cast<std::string*>(ctx)->assign(reinterpret_cast<const char*>(data), len);
 }
+#endif
 
+#ifndef SKIA_RS_U_template_class_Fn_std_string_anonymous_ffi_str_F_161f86
+#define SKIA_RS_U_template_class_Fn_std_string_anonymous_ffi_str_F_161f86
 template <typename Fn>
 std::string ffi_str(Fn&& fn) {
     std::string out;
     fn(assign_string_sink, &out);
     return out;
 }
+#endif
 
 template <typename V, size_t VC, size_t IC, typename FillV, typename FillI>
 void init_static_buffers(skgpu::graphite::StaticBufferManager* bm,

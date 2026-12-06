@@ -90,10 +90,19 @@ using namespace skia_private;
 #include "src/rust_bridge/gen/skia_rs_ganesh_ops_path.h"
 namespace {
 static_assert(sizeof(SkRect) == sizeof(Rect) && sizeof(SkIRect) == sizeof(IRect));
+#ifndef SKIA_RS_U_const_Rect_anonymous_rs_rect_const_SkRect_82132a
+#define SKIA_RS_U_const_Rect_anonymous_rs_rect_const_SkRect_82132a
 inline const Rect* rs_rect(const SkRect* r) { return reinterpret_cast<const Rect*>(r); }
+#endif
+#ifndef SKIA_RS_U_const_IRect_anonymous_rs_irect_const_SkIRect_a1307a
+#define SKIA_RS_U_const_IRect_anonymous_rs_irect_const_SkIRect_a1307a
 inline const IRect* rs_irect(const SkIRect* r) { return reinterpret_cast<const IRect*>(r); }
+#endif
 inline SkIRect to_sk_irect(IRect r) { return SkIRect::MakeLTRB(r.left, r.top, r.right, r.bottom); }
+#ifndef SKIA_RS_U_SkRect_anonymous_to_sk_rect_Rect_1da468
+#define SKIA_RS_U_SkRect_anonymous_to_sk_rect_Rect_1da468
 inline SkRect to_sk_rect(Rect r) { return SkRect::MakeLTRB(r.left, r.top, r.right, r.bottom); }
+#endif
 template <typename T>
 bool refs_atlas(const T* proxyOwner, const GrSurfaceProxy* atlasProxy) {
     bool refsAtlas = false;

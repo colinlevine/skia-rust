@@ -74,7 +74,10 @@ static_assert(sizeof(GrIRect16) == sizeof(IRect16));
 static_assert(sizeof(SkIRect) == sizeof(IRect));
 static_assert(sizeof(SkISize) == sizeof(ISize));
 static_assert(sizeof(SkMatrix) == sizeof(Matrix));
+#ifndef SKIA_RS_U_SkIRect_anonymous_to_sk_irect_IRect_b250f5
+#define SKIA_RS_U_SkIRect_anonymous_to_sk_irect_IRect_b250f5
 inline SkIRect to_sk_irect(IRect r) { return SkIRect::MakeLTRB(r.left, r.top, r.right, r.bottom); }
+#endif
 inline SkISize to_sk_isize(ISize s) { return SkISize::Make(s.width, s.height); }
 inline ISize to_rs_isize(SkISize s) { return {s.fWidth, s.fHeight}; }
 }  // namespace

@@ -289,6 +289,7 @@ bool GrResourceAllocator::assign() {
 DECLARE_SKMESSAGEBUS_MESSAGE(skgpu::UniqueKeyInvalidatedMessage, uint32_t, true)
 DECLARE_SKMESSAGEBUS_MESSAGE(GrResourceCache::UnrefResourceMessage, GrDirectContext::DirectContextID,
                              /*AllowCopyableMessage=*/false)
+#undef ASSERT_SINGLE_OWNER
 #define ASSERT_SINGLE_OWNER SKGPU_ASSERT_SINGLE_OWNER(fSingleOwner)
 static skgpu::Protected resource_is_protected(const GrGpuResource* resource) {
     if (const GrSurface* surface = resource->asSurface()) {

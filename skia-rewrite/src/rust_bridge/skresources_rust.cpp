@@ -33,6 +33,7 @@
 #include "include/private/SkMutex.h"
 #include "src/codec/SkCodecImageGenerator.h"
 #include "src/core/SkOSFile.h"
+#include "src/rust_bridge/gen/skia_rs_resources.h"
 #include "src/utils/SkOSPath.h"
 
 #include <cstddef>
@@ -49,92 +50,9 @@
 
 namespace {
 
-struct SkiaRsResourcesBytes {
-    uint8_t* ptr;
-    size_t len;
-    size_t cap;
-};
-
-struct SkiaRsAnimFrameInput {
-    int32_t duration_ms;
-    int32_t required_frame;
-    int32_t alpha_type;
-    int32_t disposal_method;
-};
-
-struct SkiaRsAnimDecodePlan {
-    bool use_cached;
-    int32_t frame_index;
-    bool promote_to_premul;
-    int32_t copy_prior_frame;
-    bool apply_origin;
-    int32_t oriented_width;
-    int32_t oriented_height;
-    float origin_matrix[9];
-    float inverse_origin_matrix[9];
-};
-
-struct SkiaRsAnimPlayer;
-
 constexpr uint8_t kRsPreDecodeKeepAsIs = 0;
 constexpr uint8_t kRsPreDecodeMakeRaster = 1;
 constexpr uint8_t kRsPreDecodeDownscale = 2;
-
-extern "C" {
-
-void skia_rs_res_free_bytes(SkiaRsResourcesBytes buf);
-
-void skia_rs_res_join_path(const char* base_dir,
-                           const char* resource_path,
-                           const char* resource_name,
-                           uint8_t separator,
-                           SkiaRsResourcesBytes* out);
-
-bool skia_rs_res_decode_data_uri(const char* prefix,
-                                 const char* uri,
-                                 SkiaRsResourcesBytes* out);
-
-void skia_rs_res_normalize_cache_key(const char* resource_id, SkiaRsResourcesBytes* out);
-
-bool skia_rs_res_is_multi_frame(uint32_t duration_ms);
-bool skia_rs_res_should_generate_frame(bool has_cached_frame, uint32_t duration_ms);
-uint32_t skia_rs_res_seconds_to_msec(float t_secs);
-
-uint8_t skia_rs_res_plan_predecode(uint8_t strategy,
-                                   bool is_lazy,
-                                   int32_t width,
-                                   int32_t height,
-                                   int32_t* out_width,
-                                   int32_t* out_height);
-
-#if defined(HAVE_VIDEO_DECODER)
-double skia_rs_res_video_pin_time(float t_float, double duration);
-bool skia_rs_res_video_needs_rewind(double stamp0, double t);
-bool skia_rs_res_video_should_advance(bool eof, double stamp1, double t);
-#endif
-
-SkiaRsAnimPlayer* skia_rs_anim_player_new(int32_t width,
-                                          int32_t height,
-                                          int32_t origin,
-                                          bool is_opaque,
-                                          const SkiaRsAnimFrameInput* frames_ptr,
-                                          size_t frame_count);
-
-void skia_rs_anim_player_destroy(SkiaRsAnimPlayer* player);
-uint32_t skia_rs_anim_player_duration(const SkiaRsAnimPlayer* player);
-bool skia_rs_anim_player_is_static(const SkiaRsAnimPlayer* player);
-uint32_t skia_rs_anim_player_frame_end_time(const SkiaRsAnimPlayer* player, size_t index);
-int32_t skia_rs_anim_player_current_index(const SkiaRsAnimPlayer* player);
-void skia_rs_anim_player_dimensions(const SkiaRsAnimPlayer* player,
-                                    int32_t* out_width,
-                                    int32_t* out_height);
-bool skia_rs_anim_player_seek(SkiaRsAnimPlayer* player, uint32_t msec);
-bool skia_rs_anim_player_plan_frame(const SkiaRsAnimPlayer* player,
-                                    int32_t index,
-                                    SkiaRsAnimDecodePlan* out_plan);
-void skia_rs_anim_player_mark_cached(SkiaRsAnimPlayer* player, int32_t index);
-
-}  // extern "C"
 
 struct AnimPlayerRegistry {
     SkMutex mutex;

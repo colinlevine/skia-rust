@@ -47,10 +47,13 @@ static constexpr const char* kStaticModuleSources[7] = {
         SKSL_MINIFIED_sksl_vert,
 };
 
+#ifndef SKIA_RS_U_void_anonymous_copy_string_cb_void_const_uint8_t_2e45ab
+#define SKIA_RS_U_void_anonymous_copy_string_cb_void_const_uint8_t_2e45ab
 void copy_string_cb(void* ctx, const uint8_t* data, size_t len) {
     auto* out = static_cast<std::string*>(ctx);
     out->assign(reinterpret_cast<const char*>(data), len);
 }
+#endif
 
 }  // namespace
 

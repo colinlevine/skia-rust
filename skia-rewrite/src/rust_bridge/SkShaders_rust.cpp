@@ -138,23 +138,38 @@ static_assert(sizeof(::MatrixRec) == 124);
 static_assert(sizeof(SkRasterPipelineContexts::CoordClampCtx) == sizeof(CoordClampCtx));
 
 namespace {
+#ifndef SKIA_RS_U_kIsAndroidFramework
+#define SKIA_RS_U_kIsAndroidFramework
 constexpr bool kIsAndroidFramework =
 #if defined(SK_BUILD_FOR_ANDROID_FRAMEWORK)
         true;
 #else
         false;
 #endif
+#endif
 
+#ifndef SKIA_RS_U_const_Matrix_anonymous_as_mat_const_SkMatrix_5d5786
+#define SKIA_RS_U_const_Matrix_anonymous_as_mat_const_SkMatrix_5d5786
 inline const Matrix* as_mat(const SkMatrix* m) { return reinterpret_cast<const Matrix*>(m); }
+#endif
 inline Matrix* as_mat(SkMatrix* m) { return reinterpret_cast<Matrix*>(m); }
 inline Color4f to_c4f(SkColor4f c) { return std::bit_cast<Color4f>(c); }
 inline Color4f to_c4f(SkPMColor4f c) { return std::bit_cast<Color4f>(c); }
 inline SkColor4f from_c4f(Color4f c) { return std::bit_cast<SkColor4f>(c); }
 inline Color4f* as_c4f(SkColor4f* c) { return reinterpret_cast<Color4f*>(c); }
+#ifndef SKIA_RS_U_Rect_anonymous_to_rect_SkRect_2bb673
+#define SKIA_RS_U_Rect_anonymous_to_rect_SkRect_2bb673
 inline Rect to_rect(SkRect r) { return std::bit_cast<Rect>(r); }
+#endif
 inline SkiaRsPoint to_pt(SkPoint p) { return std::bit_cast<SkiaRsPoint>(p); }
+#ifndef SKIA_RS_U_Size_anonymous_to_size_SkSize_c40dcd
+#define SKIA_RS_U_Size_anonymous_to_size_SkSize_c40dcd
 inline Size to_size(SkSize s) { return std::bit_cast<Size>(s); }
+#endif
+#ifndef SKIA_RS_U_ISize_anonymous_to_isize_SkISize_b1ecce
+#define SKIA_RS_U_ISize_anonymous_to_isize_SkISize_b1ecce
 inline ISize to_isize(SkISize s) { return std::bit_cast<ISize>(s); }
+#endif
 inline const ISize* as_isize(const SkISize* s) { return reinterpret_cast<const ISize*>(s); }
 }  // namespace
 

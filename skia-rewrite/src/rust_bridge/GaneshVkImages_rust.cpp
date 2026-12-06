@@ -44,6 +44,8 @@
 
 namespace {
 
+#ifndef SKIA_RS_U_template_class_H_uint64_t_anonymous_vk_to_u64_H_b32aa1
+#define SKIA_RS_U_template_class_H_uint64_t_anonymous_vk_to_u64_H_b32aa1
 template <typename H>
 inline uint64_t vk_to_u64(H h) {
     if constexpr (std::is_pointer_v<H>) {
@@ -52,7 +54,10 @@ inline uint64_t vk_to_u64(H h) {
         return static_cast<uint64_t>(h);
     }
 }
+#endif
 
+#ifndef SKIA_RS_U_template_class_H_H_anonymous_u64_to_vk_uint64_t_6a4072
+#define SKIA_RS_U_template_class_H_H_anonymous_u64_to_vk_uint64_t_6a4072
 template <typename H>
 inline H u64_to_vk(uint64_t v) {
     if constexpr (std::is_pointer_v<H>) {
@@ -61,7 +66,10 @@ inline H u64_to_vk(uint64_t v) {
         return static_cast<H>(v);
     }
 }
+#endif
 
+#ifndef SKIA_RS_U_bool_anonymous_vk_check_result_cb_void_int32_t_c_d40754
+#define SKIA_RS_U_bool_anonymous_vk_check_result_cb_void_int32_t_c_d40754
 bool vk_check_result_cb(void* gpuCtx, int32_t res, const char* opName, bool logOnErr) {
     auto* gpu = static_cast<GrVkGpu*>(gpuCtx);
     VkResult vkRes = static_cast<VkResult>(res);
@@ -71,13 +79,17 @@ bool vk_check_result_cb(void* gpuCtx, int32_t res, const char* opName, bool logO
     }
     return gpu->checkVkResult(vkRes);
 }
+#endif
 
+#ifndef SKIA_RS_U_struct_anonymous_VkCtx_84e9ac
+#define SKIA_RS_U_struct_anonymous_VkCtx_84e9ac
 struct VkCtx {
     SkiaRsVkDeviceCtx c;
     explicit VkCtx(const GrVkGpu* g)
             : c{&g->vkInterface()->fFunctions, g->device(), const_cast<GrVkGpu*>(g), vk_check_result_cb} {}
     operator const SkiaRsVkDeviceCtx*() const { return &c; }
 };
+#endif
 
 inline void copy_ffi_attachments_desc(const SkiaRsVkAttachmentsDescriptor& src,
                                       GrVkRenderPass::AttachmentsDescriptor* dst) {

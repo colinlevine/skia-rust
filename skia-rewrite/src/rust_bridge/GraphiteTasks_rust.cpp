@@ -64,8 +64,14 @@ static_assert(static_cast<uint32_t>(skgpu::graphite::Task::Status::kSuccess) == 
 static_assert(static_cast<uint8_t>(skgpu::graphite::Caps::AttachmentSizePolicy::kExact) == 0 &&
               static_cast<uint8_t>(skgpu::graphite::Caps::AttachmentSizePolicy::kMSAARenderArea) == 2);
 
+#ifndef SKIA_RS_U_FfiIRect_anonymous_to_rs_const_SkIRect_02e516
+#define SKIA_RS_U_FfiIRect_anonymous_to_rs_const_SkIRect_02e516
 inline FfiIRect to_rs(const SkIRect& r) { return {r.fLeft, r.fTop, r.fRight, r.fBottom}; }
+#endif
+#ifndef SKIA_RS_U_SkIRect_anonymous_from_rs_const_FfiIRect_a12f75
+#define SKIA_RS_U_SkIRect_anonymous_from_rs_const_FfiIRect_a12f75
 inline SkIRect from_rs(const FfiIRect& r) { return SkIRect::MakeLTRB(r.left, r.top, r.right, r.bottom); }
+#endif
 inline FfiIPoint to_rs(const SkIPoint& p) { return {p.fX, p.fY}; }
 inline SkIPoint from_rs(const FfiIPoint& p) { return {p.x, p.y}; }
 inline FfiISize to_rs(const SkISize& s) { return {s.fWidth, s.fHeight}; }

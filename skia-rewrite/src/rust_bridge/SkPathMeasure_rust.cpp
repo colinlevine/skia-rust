@@ -39,8 +39,14 @@ static_assert(sizeof(SkPoint) == sizeof(SkiaRsPoint));
 
 namespace {
 
+#ifndef SKIA_RS_U_SkiaRsPoint_anonymous_rs_SkPoint_396955
+#define SKIA_RS_U_SkiaRsPoint_anonymous_rs_SkPoint_396955
 inline SkiaRsPoint* rs(SkPoint* p) { return reinterpret_cast<SkiaRsPoint*>(p); }
+#endif
+#ifndef SKIA_RS_U_const_SkiaRsPoint_anonymous_rs_const_SkPoint_e0c9a0
+#define SKIA_RS_U_const_SkiaRsPoint_anonymous_rs_const_SkPoint_e0c9a0
 inline const SkiaRsPoint* rs(const SkPoint* p) { return reinterpret_cast<const SkiaRsPoint*>(p); }
+#endif
 
 FfiPathBuilder make_seed_builder(const SkPathBuilder* dst, bool seeded,
                                  const SkPoint* seedPt, const uint8_t* seedVerb) {

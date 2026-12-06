@@ -54,6 +54,8 @@ static_assert(skgpu::graphite::kTextureFormatCount == 52);
 
 namespace {
 
+#ifndef SKIA_RS_U_skgpu_Swizzle_anonymous_swizzle_from_key_uint16__e45f20
+#define SKIA_RS_U_skgpu_Swizzle_anonymous_swizzle_from_key_uint16__e45f20
 inline skgpu::Swizzle swizzle_from_key(uint16_t key) {
     char s[4];
     for (int i = 0; i < 4; ++i) {
@@ -68,6 +70,7 @@ inline skgpu::Swizzle swizzle_from_key(uint16_t key) {
     }
     return skgpu::Swizzle(s);
 }
+#endif
 
 inline FfiColorSpaceXformFlags to_ffi_cs(const SkColorSpaceXformSteps::Flags& f) {
     return FfiColorSpaceXformFlags{f.unpremul, f.linearize, f.src_ootf, f.gamut_transform,

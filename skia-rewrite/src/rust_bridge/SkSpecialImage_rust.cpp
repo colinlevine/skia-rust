@@ -27,11 +27,20 @@ static_assert(sizeof(SkRect) == sizeof(Rect));
 static_assert(sizeof(SkMatrix) == 40);
 
 namespace {
+#ifndef SKIA_RS_U_const_IRect_anonymous_as_irect_const_SkIRect_bb8efa
+#define SKIA_RS_U_const_IRect_anonymous_as_irect_const_SkIRect_bb8efa
 inline const IRect* as_irect(const SkIRect* r) { return reinterpret_cast<const IRect*>(r); }
+#endif
 inline SkIRect from_irect(IRect r) { return std::bit_cast<SkIRect>(r); }
 inline SkRect from_rect(Rect r) { return std::bit_cast<SkRect>(r); }
+#ifndef SKIA_RS_U_const_Matrix_anonymous_as_mat_const_SkMatrix_5d5786
+#define SKIA_RS_U_const_Matrix_anonymous_as_mat_const_SkMatrix_5d5786
 inline const Matrix* as_mat(const SkMatrix* m) { return reinterpret_cast<const Matrix*>(m); }
+#endif
+#ifndef SKIA_RS_U_Matrix_anonymous_as_mat_SkMatrix_93f1d2
+#define SKIA_RS_U_Matrix_anonymous_as_mat_SkMatrix_93f1d2
 inline Matrix* as_mat(SkMatrix* m) { return reinterpret_cast<Matrix*>(m); }
+#endif
 }  // namespace
 
 SkSpecialImage::SkSpecialImage(const SkIRect& subset, uint32_t uniqueID,

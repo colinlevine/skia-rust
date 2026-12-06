@@ -53,7 +53,10 @@ static_assert(offsetof(PreparedMaskDest, row_bytes) == 16);
 
 namespace {
 inline const IRect* as_irect(const SkIRect* r) { return reinterpret_cast<const IRect*>(r); }
+#ifndef SKIA_RS_U_SkIRect_anonymous_from_irect_IRect_36dbea
+#define SKIA_RS_U_SkIRect_anonymous_from_irect_IRect_36dbea
 inline SkIRect from_irect(IRect r) { return std::bit_cast<SkIRect>(r); }
+#endif
 inline const Rect* as_rect(const SkRect* r) { return reinterpret_cast<const Rect*>(r); }
 inline Size* as_size(SkSize* s) { return reinterpret_cast<Size*>(s); }
 }  // namespace

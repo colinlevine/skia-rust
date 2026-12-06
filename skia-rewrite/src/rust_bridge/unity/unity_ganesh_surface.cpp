@@ -1,0 +1,11 @@
+// Unity TU: :gpu (Ganesh tasks, clip/blur, contexts, ddl, device, images, surface, mock)
+#include "../GaneshRenderTasks_rust.cpp"
+#include "../GaneshFlushDrawing_rust.cpp"
+#include "../GaneshClipBlur_rust.cpp"
+#include "../GaneshContexts_rust.cpp"
+#include "../GaneshDDL_rust.cpp"
+#include "../GaneshDevice_rust.cpp"
+#include "../GaneshImages_rust.cpp"
+#include "../GaneshSurface_rust.cpp"
+#include "../GaneshSurfaceContext_rust.cpp"
+#include "../GaneshMock_rust.cpp"

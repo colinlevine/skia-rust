@@ -12,6 +12,7 @@
 #include "include/core/SkTypes.h"
 #include "modules/skplaintexteditor/src/word_boundaries.h"
 #include "modules/skunicode/include/SkUnicode.h"
+#include "src/rust_bridge/gen/skia_rs_editor.h"
 
 #if defined(SK_UNICODE_ICU_IMPLEMENTATION)
 #include "modules/skunicode/include/SkUnicode_icu.h"
@@ -29,15 +30,6 @@
 #include <cstdint>
 #include <memory>
 #include <vector>
-
-extern "C" {
-
-void skia_rs_editor_word_boundaries_fill_mask(const size_t* positions_ptr,
-                                              size_t positions_len,
-                                              uint8_t* out_mask_ptr,
-                                              size_t byte_count);
-
-}  // extern "C"
 
 namespace {
 

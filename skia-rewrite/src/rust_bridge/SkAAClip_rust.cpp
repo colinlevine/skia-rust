@@ -35,8 +35,14 @@ struct YOffset { int32_t fY; uint32_t fOffset; };
 static_assert(sizeof(YOffset) == 8);
 
 namespace {
+#ifndef SKIA_RS_U_IRect_anonymous_rs_SkIRect_b7e3a0
+#define SKIA_RS_U_IRect_anonymous_rs_SkIRect_b7e3a0
 inline IRect* rs(SkIRect* r) { return reinterpret_cast<IRect*>(r); }
+#endif
+#ifndef SKIA_RS_U_const_IRect_anonymous_rs_const_SkIRect_e89832
+#define SKIA_RS_U_const_IRect_anonymous_rs_const_SkIRect_e89832
 inline const IRect* rs(const SkIRect* r) { return reinterpret_cast<const IRect*>(r); }
+#endif
 
 #ifdef SK_DEBUG
 struct AutoAAClipValidate {

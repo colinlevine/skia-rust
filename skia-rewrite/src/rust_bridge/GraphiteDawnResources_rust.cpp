@@ -79,9 +79,12 @@ uint64_t steady_tp_to_ns(skgpu::StdSteadyClock::time_point tp) {
             std::chrono::duration_cast<std::chrono::nanoseconds>(tp.time_since_epoch()).count());
 }
 
+#ifndef SKIA_RS_U_void_anonymous_dawn_log_err_cb_void_const_uint8__a26bc0
+#define SKIA_RS_U_void_anonymous_dawn_log_err_cb_void_const_uint8__a26bc0
 void dawn_log_err_cb(void*, const uint8_t* msg, size_t len) {
     SKIA_LOG_E("%.*s", static_cast<int>(len), reinterpret_cast<const char*>(msg));
 }
+#endif
 
 }  // namespace
 

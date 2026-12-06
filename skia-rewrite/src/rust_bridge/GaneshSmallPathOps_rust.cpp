@@ -82,9 +82,18 @@ using namespace skia_private;
 #include "src/rust_bridge/gen/skia_rs_ganesh_ops_path.h"
 namespace {
 static_assert(sizeof(SkRect) == sizeof(Rect) && sizeof(SkIRect) == sizeof(IRect) && sizeof(SkPoint3) == sizeof(Point3));
+#ifndef SKIA_RS_U_const_Rect_anonymous_rs_rect_const_SkRect_82132a
+#define SKIA_RS_U_const_Rect_anonymous_rs_rect_const_SkRect_82132a
 inline const Rect* rs_rect(const SkRect* r) { return reinterpret_cast<const Rect*>(r); }
+#endif
+#ifndef SKIA_RS_U_Rect_anonymous_rs_rect_SkRect_304e97
+#define SKIA_RS_U_Rect_anonymous_rs_rect_SkRect_304e97
 inline Rect* rs_rect(SkRect* r) { return reinterpret_cast<Rect*>(r); }
+#endif
+#ifndef SKIA_RS_U_IRect_anonymous_rs_irect_SkIRect_85d956
+#define SKIA_RS_U_IRect_anonymous_rs_irect_SkIRect_85d956
 inline IRect* rs_irect(SkIRect* r) { return reinterpret_cast<IRect*>(r); }
+#endif
 inline Point3* rs_pt3(SkPoint3* p) { return reinterpret_cast<Point3*>(p); }
 }  // namespace
 

@@ -73,10 +73,22 @@ inline ISize rs_isize(SkISize s) { return {s.fWidth, s.fHeight}; }
 inline SkISize sk_isize(ISize s) { return {s.width, s.height}; }
 inline IRect rs_irect(SkIRect r) { return {r.fLeft, r.fTop, r.fRight, r.fBottom}; }
 inline SkIRect sk_irect(IRect r) { return {r.left, r.top, r.right, r.bottom}; }
+#ifndef SKIA_RS_U_Rect_anonymous_rs_rect_SkRect_2e79d8
+#define SKIA_RS_U_Rect_anonymous_rs_rect_SkRect_2e79d8
 inline Rect rs_rect(SkRect r) { return {r.fLeft, r.fTop, r.fRight, r.fBottom}; }
+#endif
+#ifndef SKIA_RS_U_SkRect_anonymous_sk_rect_Rect_136254
+#define SKIA_RS_U_SkRect_anonymous_sk_rect_Rect_136254
 inline SkRect sk_rect(Rect r) { return {r.left, r.top, r.right, r.bottom}; }
+#endif
+#ifndef SKIA_RS_U_SkiaRsPoint_anonymous_rs_pt_SkPoint_fd0782
+#define SKIA_RS_U_SkiaRsPoint_anonymous_rs_pt_SkPoint_fd0782
 inline SkiaRsPoint rs_pt(SkPoint p) { return {p.fX, p.fY}; }
+#endif
+#ifndef SKIA_RS_U_const_Matrix_anonymous_rs_mat_const_SkMatrix_a2b1fd
+#define SKIA_RS_U_const_Matrix_anonymous_rs_mat_const_SkMatrix_a2b1fd
 inline const Matrix* rs_mat(const SkMatrix* m) { return reinterpret_cast<const Matrix*>(m); }
+#endif
 template <typename Fn>
 std::string rs_fetch_std_string(Fn&& fn) {
     size_t n = fn(nullptr, 0);

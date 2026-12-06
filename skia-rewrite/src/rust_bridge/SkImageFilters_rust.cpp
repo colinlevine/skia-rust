@@ -65,16 +65,43 @@ static_assert(sizeof(SkISize) == sizeof(ISize));
 static_assert(sizeof(skif::Mapping) == 192);
 
 namespace {
+#ifndef SKIA_RS_U_const_Mapping_anonymous_as_map_const_skif_Mappin_613ad5
+#define SKIA_RS_U_const_Mapping_anonymous_as_map_const_skif_Mappin_613ad5
 inline const Mapping* as_map(const skif::Mapping* m) { return reinterpret_cast<const Mapping*>(m); }
+#endif
+#ifndef SKIA_RS_U_Rect_anonymous_to_rect_SkRect_2bb673
+#define SKIA_RS_U_Rect_anonymous_to_rect_SkRect_2bb673
 inline Rect to_rect(SkRect r) { return std::bit_cast<Rect>(r); }
+#endif
+#ifndef SKIA_RS_U_SkRect_anonymous_from_rect_Rect_4a3c10
+#define SKIA_RS_U_SkRect_anonymous_from_rect_Rect_4a3c10
 inline SkRect from_rect(Rect r) { return std::bit_cast<SkRect>(r); }
+#endif
+#ifndef SKIA_RS_U_Rect_anonymous_as_rect_SkRect_82a732
+#define SKIA_RS_U_Rect_anonymous_as_rect_SkRect_82a732
 inline Rect* as_rect(SkRect* r) { return reinterpret_cast<Rect*>(r); }
+#endif
+#ifndef SKIA_RS_U_IRect_anonymous_to_irect_SkIRect_c6f8b8
+#define SKIA_RS_U_IRect_anonymous_to_irect_SkIRect_c6f8b8
 inline IRect to_irect(SkIRect r) { return std::bit_cast<IRect>(r); }
+#endif
+#ifndef SKIA_RS_U_SkIRect_anonymous_from_irect_IRect_36dbea
+#define SKIA_RS_U_SkIRect_anonymous_from_irect_IRect_36dbea
 inline SkIRect from_irect(IRect r) { return std::bit_cast<SkIRect>(r); }
+#endif
+#ifndef SKIA_RS_U_IRect_anonymous_as_irect_SkIRect_ea4e6a
+#define SKIA_RS_U_IRect_anonymous_as_irect_SkIRect_ea4e6a
 inline IRect* as_irect(SkIRect* r) { return reinterpret_cast<IRect*>(r); }
+#endif
+#ifndef SKIA_RS_U_Size_anonymous_to_size_SkSize_c40dcd
+#define SKIA_RS_U_Size_anonymous_to_size_SkSize_c40dcd
 inline Size to_size(SkSize s) { return std::bit_cast<Size>(s); }
+#endif
 inline SkSize from_size(Size s) { return std::bit_cast<SkSize>(s); }
+#ifndef SKIA_RS_U_ISize_anonymous_to_isize_SkISize_b1ecce
+#define SKIA_RS_U_ISize_anonymous_to_isize_SkISize_b1ecce
 inline ISize to_isize(SkISize s) { return std::bit_cast<ISize>(s); }
+#endif
 }  // namespace
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////

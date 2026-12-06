@@ -92,10 +92,13 @@ struct SkIPoint;
 
 constexpr bool kRPEnableLiveTrace = false;
 
+#ifndef SKIA_RS_LENIENT_SKSL_DESERIALIZATION_DEFINED
+#define SKIA_RS_LENIENT_SKSL_DESERIALIZATION_DEFINED
 #if defined(SK_BUILD_FOR_DEBUGGER)
 constexpr bool kLenientSkSLDeserialization = true;
 #else
 constexpr bool kLenientSkSLDeserialization = false;
+#endif
 #endif
 
 using ChildType = SkRuntimeEffect::ChildType;

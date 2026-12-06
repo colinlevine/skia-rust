@@ -77,9 +77,15 @@ inline const ScalerContextRec* rs_rec(const SkScalerContextRec* r) {
 inline ScalerContextRec* rs_rec(SkScalerContextRec* r) {
     return reinterpret_cast<ScalerContextRec*>(r);
 }
+#ifndef SKIA_RS_U_const_Matrix_anonymous_rs_mat_const_SkMatrix_a2b1fd
+#define SKIA_RS_U_const_Matrix_anonymous_rs_mat_const_SkMatrix_a2b1fd
 inline const Matrix* rs_mat(const SkMatrix* m) { return reinterpret_cast<const Matrix*>(m); }
+#endif
 inline Matrix* rs_mat(SkMatrix* m) { return reinterpret_cast<Matrix*>(m); }
+#ifndef SKIA_RS_U_const_Rect_anonymous_rs_rect_const_SkRect_82132a
+#define SKIA_RS_U_const_Rect_anonymous_rs_rect_const_SkRect_82132a
 inline const Rect* rs_rect(const SkRect* r) { return reinterpret_cast<const Rect*>(r); }
+#endif
 inline const IRect* rs_irect(const SkIRect* r) { return reinterpret_cast<const IRect*>(r); }
 inline SkMatrix from_rs_mat(const Matrix& m) {
     SkMatrix out;

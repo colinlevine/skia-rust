@@ -44,9 +44,15 @@ using namespace skia_private;
 namespace {
 static_assert(sizeof(SkPoint) == sizeof(SkiaRsPoint) && sizeof(SkRect) == sizeof(Rect) &&
               sizeof(GrQuad) == 52 && sizeof(DrawQuad) == 108 && sizeof(GrQuadUtils::TessellationHelper) == 336);
+#ifndef SKIA_RS_U_SkiaRsPoint_anonymous_rs_pt_SkPoint_fd0782
+#define SKIA_RS_U_SkiaRsPoint_anonymous_rs_pt_SkPoint_fd0782
 inline SkiaRsPoint rs_pt(SkPoint p) { return {p.fX, p.fY}; }
+#endif
 inline SkPoint sk_pt(SkiaRsPoint p) { return {p.x, p.y}; }
+#ifndef SKIA_RS_U_Rect_anonymous_rs_rect_SkRect_2e79d8
+#define SKIA_RS_U_Rect_anonymous_rs_rect_SkRect_2e79d8
 inline Rect rs_rect(SkRect r) { return {r.fLeft, r.fTop, r.fRight, r.fBottom}; }
+#endif
 inline SkRect sk_rect(Rect r) { return {r.left, r.top, r.right, r.bottom}; }
 inline const Rect* rs_rect_ptr(const SkRect* r) { return reinterpret_cast<const Rect*>(r); }
 inline Rect* rs_rect_ptr(SkRect* r) { return reinterpret_cast<Rect*>(r); }

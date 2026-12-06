@@ -65,15 +65,39 @@ static_assert(static_cast<uint8_t>(SkPathVerb::kCubic) == 4);
 static_assert(static_cast<uint8_t>(SkPathVerb::kClose) == 5);
 
 namespace {
+#ifndef SKIA_RS_U_const_SkiaRsPoint_anonymous_as_pt_const_SkPoint_67154f
+#define SKIA_RS_U_const_SkiaRsPoint_anonymous_as_pt_const_SkPoint_67154f
 inline const SkiaRsPoint* as_pt(const SkPoint* p) { return reinterpret_cast<const SkiaRsPoint*>(p); }
+#endif
+#ifndef SKIA_RS_U_SkiaRsPoint_anonymous_as_pt_SkPoint_4b364e
+#define SKIA_RS_U_SkiaRsPoint_anonymous_as_pt_SkPoint_4b364e
 inline SkiaRsPoint* as_pt(SkPoint* p) { return reinterpret_cast<SkiaRsPoint*>(p); }
+#endif
+#ifndef SKIA_RS_U_SkiaRsPoint_anonymous_to_pt_SkPoint_2be6dd
+#define SKIA_RS_U_SkiaRsPoint_anonymous_to_pt_SkPoint_2be6dd
 inline SkiaRsPoint to_pt(SkPoint p) { return std::bit_cast<SkiaRsPoint>(p); }
+#endif
+#ifndef SKIA_RS_U_SkPoint_anonymous_from_pt_SkiaRsPoint_0de337
+#define SKIA_RS_U_SkPoint_anonymous_from_pt_SkiaRsPoint_0de337
 inline SkPoint from_pt(SkiaRsPoint p) { return std::bit_cast<SkPoint>(p); }
+#endif
+#ifndef SKIA_RS_U_const_Matrix_anonymous_as_mat_const_SkMatrix_5d5786
+#define SKIA_RS_U_const_Matrix_anonymous_as_mat_const_SkMatrix_5d5786
 inline const Matrix* as_mat(const SkMatrix* m) { return reinterpret_cast<const Matrix*>(m); }
+#endif
 inline const Rect* as_rect(const SkRect* r) { return reinterpret_cast<const Rect*>(r); }
+#ifndef SKIA_RS_U_Rect_anonymous_as_rect_SkRect_82a732
+#define SKIA_RS_U_Rect_anonymous_as_rect_SkRect_82a732
 inline Rect* as_rect(SkRect* r) { return reinterpret_cast<Rect*>(r); }
+#endif
+#ifndef SKIA_RS_U_Rect_anonymous_to_rect_SkRect_2bb673
+#define SKIA_RS_U_Rect_anonymous_to_rect_SkRect_2bb673
 inline Rect to_rect(SkRect r) { return std::bit_cast<Rect>(r); }
+#endif
+#ifndef SKIA_RS_U_SkRect_anonymous_from_rect_Rect_4a3c10
+#define SKIA_RS_U_SkRect_anonymous_from_rect_Rect_4a3c10
 inline SkRect from_rect(Rect r) { return std::bit_cast<SkRect>(r); }
+#endif
 }  // namespace
 
 // ============================================================================

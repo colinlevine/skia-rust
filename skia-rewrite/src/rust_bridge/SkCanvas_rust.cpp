@@ -111,15 +111,39 @@ static_assert(sizeof(SkMatrix) == sizeof(Matrix));
 static_assert(sizeof(SkM44) == sizeof(M44));
 
 namespace {
+#ifndef SKIA_RS_U_const_M44_anonymous_rs_const_SkM44_8876c4
+#define SKIA_RS_U_const_M44_anonymous_rs_const_SkM44_8876c4
 inline const M44* rs(const SkM44* m) { return reinterpret_cast<const M44*>(m); }
+#endif
+#ifndef SKIA_RS_U_const_Matrix_anonymous_rs_const_SkMatrix_154b55
+#define SKIA_RS_U_const_Matrix_anonymous_rs_const_SkMatrix_154b55
 inline const Matrix* rs(const SkMatrix* m) { return reinterpret_cast<const Matrix*>(m); }
+#endif
+#ifndef SKIA_RS_U_const_Rect_anonymous_rs_const_SkRect_904862
+#define SKIA_RS_U_const_Rect_anonymous_rs_const_SkRect_904862
 inline const Rect* rs(const SkRect* r) { return reinterpret_cast<const Rect*>(r); }
+#endif
+#ifndef SKIA_RS_U_Rect_anonymous_to_rs_const_SkRect_766e68
+#define SKIA_RS_U_Rect_anonymous_to_rs_const_SkRect_766e68
 inline Rect to_rs(const SkRect& r) { return {r.fLeft, r.fTop, r.fRight, r.fBottom}; }
+#endif
+#ifndef SKIA_RS_U_IRect_anonymous_to_rs_const_SkIRect_fe1d8f
+#define SKIA_RS_U_IRect_anonymous_to_rs_const_SkIRect_fe1d8f
 inline IRect to_rs(const SkIRect& r) { return {r.fLeft, r.fTop, r.fRight, r.fBottom}; }
+#endif
 inline ISize to_rs(const SkISize& s) { return {s.fWidth, s.fHeight}; }
+#ifndef SKIA_RS_U_SkRect_anonymous_from_rs_const_Rect_6fb8e0
+#define SKIA_RS_U_SkRect_anonymous_from_rs_const_Rect_6fb8e0
 inline SkRect from_rs(const Rect& r) { return {r.left, r.top, r.right, r.bottom}; }
+#endif
+#ifndef SKIA_RS_U_SkIRect_anonymous_from_rs_const_IRect_66fede
+#define SKIA_RS_U_SkIRect_anonymous_from_rs_const_IRect_66fede
 inline SkIRect from_rs(const IRect& r) { return {r.left, r.top, r.right, r.bottom}; }
+#endif
+#ifndef SKIA_RS_U_SkPoint_anonymous_from_rs_const_SkiaRsPoint_d14178
+#define SKIA_RS_U_SkPoint_anonymous_from_rs_const_SkiaRsPoint_d14178
 inline SkPoint from_rs(const SkiaRsPoint& p) { return {p.x, p.y}; }
+#endif
 }  // namespace
 
 // ============================================================================

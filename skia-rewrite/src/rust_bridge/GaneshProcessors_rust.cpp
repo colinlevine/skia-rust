@@ -146,9 +146,12 @@ class SkBitmap;
 #include "src/rust_bridge/gen/skia_rs_ganesh_glsl.h"
 enum class SkTileMode;
 namespace {
+#ifndef SKIA_RS_U_void_anonymous_append_to_skstring_const_uint8_t__f6492d
+#define SKIA_RS_U_void_anonymous_append_to_skstring_const_uint8_t__f6492d
 void append_to_skstring(const uint8_t* ptr, size_t len, void* ctx) {
     static_cast<SkString*>(ctx)->append(reinterpret_cast<const char*>(ptr), len);
 }
+#endif
 
 void append_to_shader_builder(const uint8_t* ptr, size_t len, void* ctx) {
     static_cast<GrGLSLShaderBuilder*>(ctx)->codeAppend(reinterpret_cast<const char*>(ptr), len);

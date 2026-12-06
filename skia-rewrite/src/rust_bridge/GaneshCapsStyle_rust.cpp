@@ -124,17 +124,26 @@
 using namespace skia_private;
 
 namespace {
+#ifndef SKIA_RS_U_float_anonymous_eval_skcms_tf_const_TransferFunc_6a5137
+#define SKIA_RS_U_float_anonymous_eval_skcms_tf_const_TransferFunc_6a5137
 static float eval_skcms_tf(const TransferFunction* tf, float x) {
     return skcms_TransferFunction_eval(reinterpret_cast<const skcms_TransferFunction*>(tf), x);
 }
+#endif
+#ifndef SKIA_RS_U_const_ColorSpaceXformSteps_anonymous_rs_steps_co_4a197f
+#define SKIA_RS_U_const_ColorSpaceXformSteps_anonymous_rs_steps_co_4a197f
 inline const ColorSpaceXformSteps* rs_steps(const SkColorSpaceXformSteps* s) {
     return reinterpret_cast<const ColorSpaceXformSteps*>(s);
 }
+#endif
 inline SkRandomState* rs_rng(SkRandom* r) { return reinterpret_cast<SkRandomState*>(r); }
+#ifndef SKIA_RS_U_skgpu_Swizzle_anonymous_swizzle_from_key_uint16__e45f20
+#define SKIA_RS_U_skgpu_Swizzle_anonymous_swizzle_from_key_uint16__e45f20
 static skgpu::Swizzle swizzle_from_key(uint16_t k) {
     static constexpr char kMap[6] = {'r', 'g', 'b', 'a', '0', '1'};
     return skgpu::Swizzle(kMap[(k >> 0) & 0xF], kMap[(k >> 4) & 0xF], kMap[(k >> 8) & 0xF], kMap[(k >> 12) & 0xF]);
 }
+#endif
 
 static uint32_t workarounds_to_mask(const GrDriverBugWorkarounds& w) {
     uint32_t mask = 0;

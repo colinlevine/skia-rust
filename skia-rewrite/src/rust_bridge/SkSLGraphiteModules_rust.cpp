@@ -11,6 +11,7 @@
 #include "src/sksl/SkSLGraphiteModules.h"
 
 #include "include/core/SkTypes.h"
+#include "src/rust_bridge/gen/skia_rs_graphite_shaders.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -23,13 +24,6 @@
 #include "src/sksl/generated/sksl_graphite_frag.unoptimized.sksl"
 #include "src/sksl/generated/sksl_graphite_vert.unoptimized.sksl"
 #endif
-
-extern "C" {
-bool skia_rs_graphite_shaders_load_modules(const uint8_t* frag,
-                                           size_t frag_len,
-                                           const uint8_t* vert,
-                                           size_t vert_len);
-}  // extern "C"
 
 namespace SkSL::Loader {
 

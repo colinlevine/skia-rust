@@ -135,6 +135,7 @@ class GrBackendSemaphore;
 class GrClip;
 struct SkDrawShadowRec;
 using namespace skia_private;
+#undef ASSERT_SINGLE_OWNER
 #define ASSERT_SINGLE_OWNER SKGPU_ASSERT_SINGLE_OWNER(fContext->priv().singleOwner())
 #if defined(GPU_TEST_UTILS)
 int gOverrideMaxTextureSizeGanesh = 0;
@@ -142,7 +143,10 @@ std::atomic<int> gNumTilesDrawnGanesh{0};
 #endif
 #include "src/rust_bridge/gen/skia_rs_ganesh_surface.h"
 namespace {
+#ifndef SKIA_RS_U_Rect_anonymous_to_rs_const_SkRect_766e68
+#define SKIA_RS_U_Rect_anonymous_to_rs_const_SkRect_766e68
 inline Rect to_rs(const SkRect& r) { return {r.fLeft, r.fTop, r.fRight, r.fBottom}; }
+#endif
 inline GrPrimitiveType point_mode_to_primitive_type(SkCanvas::PointMode mode) {
     switch (mode) {
         case SkCanvas::kPoints_PointMode: return GrPrimitiveType::kPoints;

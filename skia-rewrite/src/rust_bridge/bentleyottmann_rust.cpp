@@ -20,6 +20,7 @@
 #include "modules/bentleyottmann/include/Point.h"
 #include "modules/bentleyottmann/include/Segment.h"
 #include "modules/bentleyottmann/include/SweepLine.h"
+#include "src/rust_bridge/gen/skia_rs_bentleyottmann.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -29,71 +30,51 @@
 #include <variant>
 #include <vector>
 
-namespace {
-
-struct SkiaRsBoInt96 {
-    int64_t hi;
-    uint32_t lo;
-};
-static_assert(sizeof(SkiaRsBoInt96) == sizeof(bentleyottmann::Int96));
-
-struct SkiaRsBoPoint {
-    int32_t x;
-    int32_t y;
-};
-static_assert(sizeof(SkiaRsBoPoint) == sizeof(bentleyottmann::Point));
-static_assert(sizeof(SkiaRsBoPoint) == sizeof(contour::Point));
-static_assert(sizeof(SkiaRsBoPoint) == sizeof(myers::Point));
-
-struct SkiaRsBoSegment {
-    SkiaRsBoPoint p0;
-    SkiaRsBoPoint p1;
-};
-static_assert(sizeof(SkiaRsBoSegment) == sizeof(bentleyottmann::Segment));
-
-struct SkiaRsBoCrossing {
-    SkiaRsBoSegment s0;
-    SkiaRsBoSegment s1;
-    SkiaRsBoPoint crossing;
-};
-static_assert(sizeof(SkiaRsBoCrossing) == sizeof(bentleyottmann::Crossing));
-
-struct SkiaRsBoContourBounds {
-    int32_t left;
-    int32_t top;
-    int32_t right;
-    int32_t bottom;
-};
-static_assert(sizeof(SkiaRsBoContourBounds) == sizeof(SkIRect));
-
-struct SkiaRsBoCompactContour {
-    SkiaRsBoContourBounds bounds;
+// Complete definitions for pointer-only FFI structs forward-declared in
+// `gen/skia_rs_bentleyottmann.h`.
+struct CompactContour {
+    ::ContourBounds bounds;
     int32_t end;
 };
 
-struct SkiaRsBoEvent {
-    SkiaRsBoPoint where_pt;
-    uint32_t kind;  // 0 = Lower, 1 = Cross, 2 = Upper
-    SkiaRsBoSegment s0;
-    SkiaRsBoSegment s1;
+struct Crossing {
+    ::Segment s0;
+    ::Segment s1;
+    ::Point crossing;
 };
 
-struct SkiaRsMyersSegment {
-    SkiaRsBoPoint upper;
-    SkiaRsBoPoint lower;
+struct MyersCrossing {
+    ::MyersSegment higher;
+    ::MyersSegment lower;
 };
+
+namespace {
+
+using SkiaRsBoInt96 = ::Int96;
+using SkiaRsBoPoint = ::Point;
+using SkiaRsBoContourPoint = ::ContourPoint;
+using SkiaRsBoSegment = ::Segment;
+using SkiaRsBoCrossing = ::Crossing;
+using SkiaRsBoContourBounds = ::ContourBounds;
+using SkiaRsBoCompactContour = ::CompactContour;
+using SkiaRsBoEvent = ::FfiBoEvent;
+using SkiaRsMyersPoint = ::MyersPoint;
+using SkiaRsMyersSegment = ::MyersSegment;
+using SkiaRsMyersCrossing = ::MyersCrossing;
+using SkiaRsBoContours = ::Contours;
+using SkiaRsBoEventBatch = ::EventPointBatch;
+using SkiaRsBoCrossingVec = ::BoCrossingVec;
+using SkiaRsBoMyersCrossingVec = ::BoMyersCrossingVec;
+
+static_assert(sizeof(SkiaRsBoInt96) == sizeof(bentleyottmann::Int96));
+static_assert(sizeof(SkiaRsBoPoint) == sizeof(bentleyottmann::Point));
+static_assert(sizeof(SkiaRsBoContourPoint) == sizeof(contour::Point));
+static_assert(sizeof(SkiaRsMyersPoint) == sizeof(myers::Point));
+static_assert(sizeof(SkiaRsBoSegment) == sizeof(bentleyottmann::Segment));
+static_assert(sizeof(SkiaRsBoCrossing) == sizeof(bentleyottmann::Crossing));
+static_assert(sizeof(SkiaRsBoContourBounds) == sizeof(SkIRect));
 static_assert(sizeof(SkiaRsMyersSegment) == sizeof(myers::Segment));
-
-struct SkiaRsMyersCrossing {
-    SkiaRsMyersSegment higher;
-    SkiaRsMyersSegment lower;
-};
 static_assert(sizeof(SkiaRsMyersCrossing) == sizeof(myers::Crossing));
-
-struct SkiaRsBoContours;
-struct SkiaRsBoEventBatch;
-struct SkiaRsBoCrossingVec;
-struct SkiaRsBoMyersCrossingVec;
 
 inline SkiaRsBoInt96 to_ffi(const bentleyottmann::Int96& v) { return {v.hi, v.lo}; }
 inline bentleyottmann::Int96 from_ffi(SkiaRsBoInt96 v) { return {v.hi, v.lo}; }
@@ -108,8 +89,8 @@ inline bentleyottmann::Segment from_ffi(SkiaRsBoSegment s) {
     return {from_ffi_bo_pt(s.p0), from_ffi_bo_pt(s.p1)};
 }
 
-inline SkiaRsBoPoint to_ffi(myers::Point p) { return {p.x, p.y}; }
-inline myers::Point from_ffi_myers_pt(SkiaRsBoPoint p) { return {p.x, p.y}; }
+inline SkiaRsMyersPoint to_ffi(myers::Point p) { return {p.x, p.y}; }
+inline myers::Point from_ffi_myers_pt(SkiaRsMyersPoint p) { return {p.x, p.y}; }
 
 inline SkiaRsMyersSegment to_ffi(const myers::Segment& s) {
     return {to_ffi(s.upper()), to_ffi(s.lower())};
@@ -118,8 +99,8 @@ inline myers::Segment from_ffi(SkiaRsMyersSegment s) {
     return myers::Segment{from_ffi_myers_pt(s.upper), from_ffi_myers_pt(s.lower)};
 }
 
-inline SkiaRsBoPoint to_ffi(contour::Point p) { return {p.x, p.y}; }
-inline contour::Point from_ffi_contour_pt(SkiaRsBoPoint p) { return {p.x, p.y}; }
+inline SkiaRsBoContourPoint to_ffi(contour::Point p) { return {p.x, p.y}; }
+inline contour::Point from_ffi_contour_pt(SkiaRsBoContourPoint p) { return {p.x, p.y}; }
 
 inline SkiaRsBoContourBounds to_ffi(SkIRect r) {
     return {r.fLeft, r.fTop, r.fRight, r.fBottom};
@@ -129,127 +110,6 @@ inline SkIRect from_ffi(SkiaRsBoContourBounds b) {
 }
 
 }  // namespace
-
-extern "C" {
-
-// 1. Int96
-SkiaRsBoInt96 skia_rs_bo_int96_make_i32(int32_t a);
-SkiaRsBoInt96 skia_rs_bo_int96_make_i64(int64_t a);
-bool skia_rs_bo_int96_eq(SkiaRsBoInt96 a, SkiaRsBoInt96 b);
-bool skia_rs_bo_int96_lt(SkiaRsBoInt96 a, SkiaRsBoInt96 b);
-SkiaRsBoInt96 skia_rs_bo_int96_add(SkiaRsBoInt96 a, SkiaRsBoInt96 b);
-SkiaRsBoInt96 skia_rs_bo_int96_mul_i64_i32(int64_t a, int32_t b);
-SkiaRsBoInt96 skia_rs_bo_int96_mul_i32_i64(int32_t a, int64_t b);
-
-// 2. Point
-bool skia_rs_bo_point_lt(SkiaRsBoPoint p0, SkiaRsBoPoint p1);
-bool skia_rs_bo_point_gt(SkiaRsBoPoint p0, SkiaRsBoPoint p1);
-bool skia_rs_bo_point_ge(SkiaRsBoPoint p0, SkiaRsBoPoint p1);
-bool skia_rs_bo_point_le(SkiaRsBoPoint p0, SkiaRsBoPoint p1);
-bool skia_rs_bo_point_eq(SkiaRsBoPoint p0, SkiaRsBoPoint p1);
-bool skia_rs_bo_point_ne(SkiaRsBoPoint p0, SkiaRsBoPoint p1);
-SkiaRsBoPoint skia_rs_bo_point_smallest();
-SkiaRsBoPoint skia_rs_bo_point_largest();
-bool skia_rs_bo_point_difference_too_big(SkiaRsBoPoint p0, SkiaRsBoPoint p1);
-
-// 3. Segment
-SkiaRsBoPoint skia_rs_bo_segment_upper(SkiaRsBoSegment s);
-SkiaRsBoPoint skia_rs_bo_segment_lower(SkiaRsBoSegment s);
-void skia_rs_bo_segment_bounds(
-        SkiaRsBoSegment s, int32_t* out_l, int32_t* out_t, int32_t* out_r, int32_t* out_b);
-bool skia_rs_bo_segment_eq(SkiaRsBoSegment s0, SkiaRsBoSegment s1);
-bool skia_rs_bo_segment_lt(SkiaRsBoSegment s0, SkiaRsBoSegment s1);
-bool skia_rs_bo_no_intersection_by_bounding_box(SkiaRsBoSegment s0, SkiaRsBoSegment s1);
-bool skia_rs_bo_intersect(SkiaRsBoSegment s0, SkiaRsBoSegment s1, SkiaRsBoPoint* out_pt);
-bool skia_rs_bo_less_than_at(SkiaRsBoSegment s0, SkiaRsBoSegment s1, int32_t y);
-bool skia_rs_bo_point_less_than_segment_in_x(SkiaRsBoPoint p, SkiaRsBoSegment s);
-bool skia_rs_bo_rounded_point_less_than_segment_in_x_lower(SkiaRsBoSegment s, SkiaRsBoPoint p);
-bool skia_rs_bo_rounded_point_less_than_segment_in_x_upper(SkiaRsBoSegment s, SkiaRsBoPoint p);
-int32_t skia_rs_bo_compare_slopes(SkiaRsBoSegment s0, SkiaRsBoSegment s1);
-
-// 4. Contour
-SkiaRsBoPoint skia_rs_bo_contour_round_point(float x, float y);
-SkiaRsBoContourBounds skia_rs_bo_contour_extend_rect(
-        SkiaRsBoContourBounds bounds, SkiaRsBoPoint p);
-SkiaRsBoContours* skia_rs_bo_contours_new();
-void skia_rs_bo_contours_verb_move(SkiaRsBoContours* c, float x, float y);
-void skia_rs_bo_contours_verb_line(SkiaRsBoContours* c, float x, float y);
-void skia_rs_bo_contours_verb_close(SkiaRsBoContours* c);
-void skia_rs_bo_contours_finish(SkiaRsBoContours* c);
-void skia_rs_bo_contours_data(const SkiaRsBoContours* c,
-                              const SkiaRsBoPoint** out_pts,
-                              size_t* out_pts_len,
-                              const SkiaRsBoCompactContour** out_contours,
-                              size_t* out_contours_len);
-void skia_rs_bo_contours_free(SkiaRsBoContours* c);
-
-// 5. EventQueue
-bool skia_rs_bo_event_queue_validate_bounds(const SkiaRsBoSegment* segments, size_t len);
-SkiaRsBoEventBatch* skia_rs_bo_event_queue_process_batch(SkiaRsBoPoint last_event_point,
-                                                         SkiaRsBoPoint event_point,
-                                                         const SkiaRsBoEvent* events,
-                                                         size_t len);
-void skia_rs_bo_event_batch_data(const SkiaRsBoEventBatch* batch,
-                                 bool* out_has_lower,
-                                 const SkiaRsBoSegment** out_del,
-                                 size_t* out_del_len,
-                                 const SkiaRsBoSegment** out_ins,
-                                 size_t* out_ins_len,
-                                 const SkiaRsBoPoint** out_lowers,
-                                 size_t* out_lowers_len);
-void skia_rs_bo_event_batch_free(SkiaRsBoEventBatch* batch);
-
-// 6. SweepLine
-void skia_rs_bo_sweep_line_sentinels(SkiaRsBoSegment* out_left, SkiaRsBoSegment* out_right);
-bool skia_rs_bo_sweep_line_verify(const SkiaRsBoSegment* segments, size_t len, int32_t y);
-size_t skia_rs_bo_sweep_line_handle_deletions(SkiaRsBoSegment* segments,
-                                              size_t len,
-                                              SkiaRsBoPoint event_point,
-                                              const SkiaRsBoSegment* removing,
-                                              size_t removing_len);
-void skia_rs_bo_sweep_line_find_insertion_and_crossings(const SkiaRsBoSegment* segments,
-                                                        size_t len,
-                                                        SkiaRsBoPoint event_point,
-                                                        const SkiaRsBoSegment* inserting,
-                                                        size_t inserting_len,
-                                                        size_t* out_insert_pos,
-                                                        SkiaRsBoCrossing* out_crossings,
-                                                        size_t* out_crossings_len);
-
-// 7 & 8. BentleyOttmann1 & BruteForceCrossings
-SkiaRsBoCrossingVec* skia_rs_bo_bentley_ottmann_1(const SkiaRsBoSegment* segments,
-                                                  size_t len,
-                                                  bool* out_ok);
-SkiaRsBoCrossingVec* skia_rs_bo_brute_force_crossings(const SkiaRsBoSegment* segments, size_t len);
-void skia_rs_bo_crossing_vec_data(const SkiaRsBoCrossingVec* v,
-                                  const SkiaRsBoCrossing** out_ptr,
-                                  size_t* out_len);
-void skia_rs_bo_crossing_vec_free(SkiaRsBoCrossingVec* v);
-
-// 9. Myers
-void skia_rs_bo_myers_segment_bounds(
-        SkiaRsMyersSegment s, int32_t* out_l, int32_t* out_t, int32_t* out_r, int32_t* out_b);
-bool skia_rs_bo_myers_segment_is_horizontal(SkiaRsMyersSegment s);
-bool skia_rs_bo_myers_segment_is_vertical(SkiaRsMyersSegment s);
-int64_t skia_rs_bo_myers_compare_slopes(SkiaRsMyersSegment s0, SkiaRsMyersSegment s1);
-bool skia_rs_bo_myers_slope_less_than(SkiaRsMyersSegment s0, SkiaRsMyersSegment s1);
-int64_t skia_rs_bo_myers_compare_point_to_segment(SkiaRsBoPoint p, SkiaRsMyersSegment s);
-bool skia_rs_bo_myers_segment_less_than_upper_to_insert(SkiaRsMyersSegment segment,
-                                                        SkiaRsMyersSegment to_insert);
-bool skia_rs_bo_myers_s0_less_than_s1_at_y(SkiaRsMyersSegment s0,
-                                           SkiaRsMyersSegment s1,
-                                           int32_t y);
-bool skia_rs_bo_myers_s0_intersects_s1(SkiaRsMyersSegment s0, SkiaRsMyersSegment s1);
-SkiaRsBoMyersCrossingVec* skia_rs_bo_myers_find_crossings(const SkiaRsMyersSegment* segments,
-                                                          size_t len);
-SkiaRsBoMyersCrossingVec* skia_rs_bo_myers_brute_force_crossings(
-        const SkiaRsMyersSegment* segments, size_t len);
-void skia_rs_bo_myers_crossing_vec_data(const SkiaRsBoMyersCrossingVec* v,
-                                        const SkiaRsMyersCrossing** out_ptr,
-                                        size_t* out_len);
-void skia_rs_bo_myers_crossing_vec_free(SkiaRsBoMyersCrossingVec* v);
-
-}  // extern "C"
 
 // ===========================================================================
 // 1. Int96, 2. Point, 3. Segment, 5. EventQueue, 6. SweepLine,
@@ -649,7 +509,7 @@ Contours Contours::Make(SkPath path) {
 
     skia_rs_bo_contours_finish(rs);
 
-    const SkiaRsBoPoint* ptsPtr = nullptr;
+    const SkiaRsBoContourPoint* ptsPtr = nullptr;
     size_t ptsLen = 0;
     const SkiaRsBoCompactContour* csPtr = nullptr;
     size_t csLen = 0;

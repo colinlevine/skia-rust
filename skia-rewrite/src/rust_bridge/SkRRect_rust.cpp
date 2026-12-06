@@ -26,9 +26,18 @@ static_assert(sizeof(SkPoint) == sizeof(SkiaRsPoint));
 namespace {
 inline RRect* rs(SkRRect* r) { return reinterpret_cast<RRect*>(r); }
 inline const RRect* rs(const SkRRect* r) { return reinterpret_cast<const RRect*>(r); }
+#ifndef SKIA_RS_U_const_Rect_anonymous_rs_const_SkRect_904862
+#define SKIA_RS_U_const_Rect_anonymous_rs_const_SkRect_904862
 inline const Rect* rs(const SkRect* r) { return reinterpret_cast<const Rect*>(r); }
+#endif
+#ifndef SKIA_RS_U_SkiaRsPoint_anonymous_rs_SkPoint_d7fee8
+#define SKIA_RS_U_SkiaRsPoint_anonymous_rs_SkPoint_d7fee8
 inline SkiaRsPoint rs(SkPoint p) { return std::bit_cast<SkiaRsPoint>(p); }
+#endif
+#ifndef SKIA_RS_U_const_SkiaRsPoint_anonymous_rs_const_SkPoint_e0c9a0
+#define SKIA_RS_U_const_SkiaRsPoint_anonymous_rs_const_SkPoint_e0c9a0
 inline const SkiaRsPoint* rs(const SkPoint* p) { return reinterpret_cast<const SkiaRsPoint*>(p); }
+#endif
 }  // namespace
 
 void SkRRect::setOval(const SkRect& oval) { skia_rs_rrect_set_oval(rs(this), rs(&oval)); }

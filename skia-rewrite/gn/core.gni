@@ -228,7 +228,6 @@ skia_core_sources = [
   "$_src/core/SkBlendModeBlender.h",
   "$_src/core/SkBlendModePriv.h",
   "$_src/core/SkBlenderBase.h",
-  "$_src/core/SkBlitBWMaskTemplate.h",
   "$_src/core/SkBlitMask.h",
   "$_src/core/SkBlitMask_opts_ssse3.cpp",
   "$_src/core/SkBlitRow.h",
@@ -338,7 +337,6 @@ skia_core_sources = [
   "$_src/core/SkPathData.h",
   "$_src/core/SkPathEffectBase.h",
   "$_src/core/SkPathEnums.h",
-  "$_src/core/SkPathMakers.h",
   "$_src/core/SkPathMeasurePriv.h",
   "$_src/core/SkPathPriv.h",
   "$_src/core/SkPathRaw.h",
@@ -439,7 +437,6 @@ skia_core_sources = [
   "$_src/core/SkUTF.h",
   "$_src/core/SkUtils.cpp",
   "$_src/core/SkUtils.h",
-  "$_src/core/SkValidationUtils.h",
   "$_src/core/SkVertState.h",
   "$_src/core/SkVerticesPriv.h",
   "$_src/core/SkVx.h",
@@ -498,8 +495,6 @@ skia_encode_public = [ "$_include/encode/SkEncoder.h" ]
 #  //src/encode:encoder_common
 #  //src/encode:icc_support
 skia_encode_srcs = [
-  "$_src/encode/SkICCPriv.h",
-  "$_src/encode/SkImageEncoderFns.h",
   "$_src/encode/SkImageEncoderPriv.h",
 ]
 

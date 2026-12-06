@@ -47,8 +47,14 @@ static_assert(sizeof(ProcStateParams) == 88);
 static_assert(sizeof(ChooseProcsResult) == 40);
 
 namespace {
+#ifndef SKIA_RS_U_const_Matrix_anonymous_as_mat_const_SkMatrix_5d5786
+#define SKIA_RS_U_const_Matrix_anonymous_as_mat_const_SkMatrix_5d5786
 inline const Matrix* as_mat(const SkMatrix* m) { return reinterpret_cast<const Matrix*>(m); }
+#endif
+#ifndef SKIA_RS_U_Matrix_anonymous_as_mat_SkMatrix_93f1d2
+#define SKIA_RS_U_Matrix_anonymous_as_mat_SkMatrix_93f1d2
 inline Matrix* as_mat(SkMatrix* m) { return reinterpret_cast<Matrix*>(m); }
+#endif
 
 static ProcStateParams make_params(const SkBitmapProcState& s) {
     return ProcStateParams{s.fInvMatrix, s.fInvSx, s.fInvKy, s.fFilterOneX, s.fFilterOneY,

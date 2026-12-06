@@ -72,10 +72,22 @@ static_assert(sizeof(SkIRect) == sizeof(IRect));
 static_assert(sizeof(SkRect) == sizeof(Rect));
 
 namespace {
+#ifndef SKIA_RS_U_IRect_anonymous_to_rs_const_SkIRect_fe1d8f
+#define SKIA_RS_U_IRect_anonymous_to_rs_const_SkIRect_fe1d8f
 inline IRect to_rs(const SkIRect& r) { return {r.fLeft, r.fTop, r.fRight, r.fBottom}; }
+#endif
+#ifndef SKIA_RS_U_Rect_anonymous_to_rs_const_SkRect_766e68
+#define SKIA_RS_U_Rect_anonymous_to_rs_const_SkRect_766e68
 inline Rect to_rs(const SkRect& r) { return {r.fLeft, r.fTop, r.fRight, r.fBottom}; }
+#endif
+#ifndef SKIA_RS_U_const_IRect_anonymous_rs_const_SkIRect_e89832
+#define SKIA_RS_U_const_IRect_anonymous_rs_const_SkIRect_e89832
 inline const IRect* rs(const SkIRect* r) { return reinterpret_cast<const IRect*>(r); }
+#endif
+#ifndef SKIA_RS_U_SkIRect_anonymous_from_rs_const_IRect_66fede
+#define SKIA_RS_U_SkIRect_anonymous_from_rs_const_IRect_66fede
 inline SkIRect from_rs(const IRect& r) { return {r.left, r.top, r.right, r.bottom}; }
+#endif
 struct BwBlitHContext { SkBlitter* blitter; int y; };
 void bw_emit_run(void* ctx, int32_t x, int32_t width) {
     auto* c = static_cast<BwBlitHContext*>(ctx);

@@ -63,15 +63,21 @@ using namespace skia_private;
 
 namespace {
 
+#ifndef SKIA_RS_U_std_string_anonymous_take_rust_string_SkiaRsSkSL_b30795
+#define SKIA_RS_U_std_string_anonymous_take_rust_string_SkiaRsSkSL_b30795
 inline std::string take_rust_string(SkiaRsSkSLIRString s) {
     std::string out(reinterpret_cast<const char*>(s.ptr), s.len);
     skia_rs_sksl_ir_free_string(s);
     return out;
 }
+#endif
 
+#ifndef SKIA_RS_U_const_uint8_t_anonymous_sv_ptr_std_string_view_441ace
+#define SKIA_RS_U_const_uint8_t_anonymous_sv_ptr_std_string_view_441ace
 inline const uint8_t* sv_ptr(std::string_view sv) {
     return reinterpret_cast<const uint8_t*>(sv.data());
 }
+#endif
 
 struct StmtErrorCtx {
     SkSL::ErrorReporter* errors;

@@ -80,12 +80,18 @@
 using namespace skia_private;
 
 namespace {
+#ifndef SKIA_RS_U_float_anonymous_eval_skcms_tf_const_TransferFunc_6a5137
+#define SKIA_RS_U_float_anonymous_eval_skcms_tf_const_TransferFunc_6a5137
 static float eval_skcms_tf(const TransferFunction* tf, float x) {
     return skcms_TransferFunction_eval(reinterpret_cast<const skcms_TransferFunction*>(tf), x);
 }
+#endif
+#ifndef SKIA_RS_U_const_ColorSpaceXformSteps_anonymous_rs_steps_co_4a197f
+#define SKIA_RS_U_const_ColorSpaceXformSteps_anonymous_rs_steps_co_4a197f
 inline const ColorSpaceXformSteps* rs_steps(const SkColorSpaceXformSteps* s) {
     return reinterpret_cast<const ColorSpaceXformSteps*>(s);
 }
+#endif
 
 static void copy_to_skstring(const uint8_t* ptr, size_t len, void* ctx) {
     auto* out = static_cast<SkString*>(ctx);

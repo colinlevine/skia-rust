@@ -52,7 +52,10 @@ namespace {
 inline EmbossLight to_light(const SkEmbossMaskFilter::Light& l) { return std::bit_cast<EmbossLight>(l); }
 inline SkEmbossMaskFilter::Light from_light(EmbossLight l) { return std::bit_cast<SkEmbossMaskFilter::Light>(l); }
 inline EmbossLight* as_light(SkEmbossMaskFilter::Light* l) { return reinterpret_cast<EmbossLight*>(l); }
+#ifndef SKIA_RS_U_const_Matrix_anonymous_as_mat_const_SkMatrix_5d5786
+#define SKIA_RS_U_const_Matrix_anonymous_as_mat_const_SkMatrix_5d5786
 inline const Matrix* as_mat(const SkMatrix* m) { return reinterpret_cast<const Matrix*>(m); }
+#endif
 inline SkIPoint from_ipt(IPoint p) { return std::bit_cast<SkIPoint>(p); }
 }  // namespace
 

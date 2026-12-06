@@ -88,11 +88,14 @@ inline FfiRenderPassDesc to_rs(const skgpu::graphite::RenderPassDesc& d) {
             d.fClearDepth, d.fClearStencil};
 }
 
+#ifndef SKIA_RS_U_skgpu_Swizzle_anonymous_swizzle_from_key_uint16__e45f20
+#define SKIA_RS_U_skgpu_Swizzle_anonymous_swizzle_from_key_uint16__e45f20
 inline skgpu::Swizzle swizzle_from_key(uint16_t key) {
     static constexpr char kChars[6] = {'r', 'g', 'b', 'a', '0', '1'};
     auto ch = [](uint16_t idx) -> char { return idx < 6 ? kChars[idx] : 'r'; };
     return skgpu::Swizzle(ch(key & 0xf), ch((key >> 4) & 0xf), ch((key >> 8) & 0xf), ch((key >> 12) & 0xf));
 }
+#endif
 
 inline skgpu::graphite::RenderPassDesc from_rs(const FfiRenderPassDesc& d) {
     skgpu::graphite::RenderPassDesc out;

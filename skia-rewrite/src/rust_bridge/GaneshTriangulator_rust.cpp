@@ -29,8 +29,14 @@
 #include <utility>
 static_assert(sizeof(SkPoint) == sizeof(SkiaRsPoint) && sizeof(SkRect) == sizeof(Rect));
 namespace {
+#ifndef SKIA_RS_U_SkiaRsPoint_anonymous_rs_pt_SkPoint_fd0782
+#define SKIA_RS_U_SkiaRsPoint_anonymous_rs_pt_SkPoint_fd0782
 inline SkiaRsPoint rs_pt(SkPoint p) { return {p.fX, p.fY}; }
+#endif
+#ifndef SKIA_RS_U_Rect_anonymous_rs_rect_SkRect_2e79d8
+#define SKIA_RS_U_Rect_anonymous_rs_rect_SkRect_2e79d8
 inline Rect rs_rect(SkRect r) { return {r.fLeft, r.fTop, r.fRight, r.fBottom}; }
+#endif
 }  // namespace
 
 // 1. GrAAConvexTessellator

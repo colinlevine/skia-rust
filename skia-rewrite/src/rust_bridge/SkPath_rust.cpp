@@ -63,12 +63,21 @@ inline const uint8_t* verbs_u8(SkSpan<const SkPathVerb> vbs) {
     return reinterpret_cast<const uint8_t*>(vbs.data());
 }
 inline SkiaRsPoint rs(SkPoint p) { return std::bit_cast<SkiaRsPoint>(p); }
+#ifndef SKIA_RS_U_SkiaRsPoint_anonymous_rs_SkPoint_396955
+#define SKIA_RS_U_SkiaRsPoint_anonymous_rs_SkPoint_396955
 inline SkiaRsPoint* rs(SkPoint* p) { return reinterpret_cast<SkiaRsPoint*>(p); }
+#endif
+#ifndef SKIA_RS_U_const_SkiaRsPoint_anonymous_rs_const_SkPoint_e0c9a0
+#define SKIA_RS_U_const_SkiaRsPoint_anonymous_rs_const_SkPoint_e0c9a0
 inline const SkiaRsPoint* rs(const SkPoint* p) { return reinterpret_cast<const SkiaRsPoint*>(p); }
+#endif
 inline Rect rs(SkRect r) { return std::bit_cast<Rect>(r); }
 inline Rect* rs(SkRect* r) { return reinterpret_cast<Rect*>(r); }
 inline SkRect sk(Rect r) { return std::bit_cast<SkRect>(r); }
+#ifndef SKIA_RS_U_const_Matrix_anonymous_rs_const_SkMatrix_154b55
+#define SKIA_RS_U_const_Matrix_anonymous_rs_const_SkMatrix_154b55
 inline const Matrix* rs(const SkMatrix* m) { return reinterpret_cast<const Matrix*>(m); }
+#endif
 inline RRect* rs(SkRRect* r) { return reinterpret_cast<RRect*>(r); }
 inline const RRect* rs(const SkRRect* r) { return reinterpret_cast<const RRect*>(r); }
 

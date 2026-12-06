@@ -87,16 +87,28 @@ DECLARE_SKMESSAGEBUS_MESSAGE(sktext::gpu::TextBlobRedrawCoordinator::PurgeBlobMe
 namespace {
 static_assert(sizeof(SkMatrix) == sizeof(Matrix) && sizeof(SkRect) == sizeof(Rect) &&
               sizeof(SkPoint) == sizeof(SkiaRsPoint) && sizeof(SkIPoint) == sizeof(IPoint));
+#ifndef SKIA_RS_U_const_Matrix_anonymous_rs_mat_const_SkMatrix_a2b1fd
+#define SKIA_RS_U_const_Matrix_anonymous_rs_mat_const_SkMatrix_a2b1fd
 inline const Matrix* rs_mat(const SkMatrix* m) { return reinterpret_cast<const Matrix*>(m); }
+#endif
 inline Matrix* rs_mat(SkMatrix* m) { return reinterpret_cast<Matrix*>(m); }
+#ifndef SKIA_RS_U_SkMatrix_anonymous_sk_mat_const_Matrix_0d7942
+#define SKIA_RS_U_SkMatrix_anonymous_sk_mat_const_Matrix_0d7942
 inline SkMatrix sk_mat(const Matrix& m) {
     SkMatrix out;
     std::memcpy(static_cast<void*>(&out), &m, sizeof(SkMatrix));
     return out;
 }
+#endif
+#ifndef SKIA_RS_U_SkiaRsPoint_anonymous_rs_pt_SkPoint_fd0782
+#define SKIA_RS_U_SkiaRsPoint_anonymous_rs_pt_SkPoint_fd0782
 inline SkiaRsPoint rs_pt(SkPoint p) { return {p.fX, p.fY}; }
+#endif
 inline SkPoint sk_pt(SkiaRsPoint p) { return {p.x, p.y}; }
+#ifndef SKIA_RS_U_Rect_anonymous_rs_rect_SkRect_2e79d8
+#define SKIA_RS_U_Rect_anonymous_rs_rect_SkRect_2e79d8
 inline Rect rs_rect(SkRect r) { return {r.fLeft, r.fTop, r.fRight, r.fBottom}; }
+#endif
 inline FfiGlyphRect to_rs_glyph_rect(SkGlyphRect g) {
     SkRect r = g.rect();
     return FfiGlyphRect{{-r.fLeft, -r.fTop, r.fRight, r.fBottom}};

@@ -867,21 +867,8 @@ optional("gpu_shared") {
   sources += skia_sksl_pipeline_sources
   sources += skia_sksl_codegen_sources
   sources += [
-    # Phase 3 unconditional safe Rust SkSL GPU codegen FFI bridge shims (:gpu_shared)
-    "src/rust_bridge/SkSLGLSLCodeGenerator_rust.cpp",
-    "src/rust_bridge/SkSLMetalCodeGenerator_rust.cpp",
-    "src/rust_bridge/SkSLPipelineStageCodeGenerator_rust.cpp",
-    "src/rust_bridge/SkSLSPIRVCodeGenerator_rust.cpp",
-    "src/rust_bridge/SkSLWGSLCodeGenerator_rust.cpp",
-  ]
-
-  sources += [
-    # Phase 4A unconditional safe Rust GPU shared, tessellation & GPU text FFI bridge shims
-    "src/rust_bridge/GpuShared_rust.cpp",
-    "src/rust_bridge/GpuTessellate_rust.cpp",
-    "src/rust_bridge/GpuTextCore_rust.cpp",
-    "src/rust_bridge/GpuTextSubRun_rust.cpp",
-    "src/rust_bridge/GpuTextRemoteCache_rust.cpp",
+    # Phase 3 & 4A unconditional safe Rust GPU shared/SkSL/tess/text unity bridge TU (:gpu_shared)
+    "src/rust_bridge/unity/unity_gpu_shared.cpp",
   ]
   if (skia_use_dawn) {
     public_defines += [ "SK_DAWN" ]
@@ -905,9 +892,8 @@ optional("gpu_shared") {
       public_deps += [ "src/gpu/vk/vulkanmemoryallocator" ]
     }
     sources += [
-      # Phase 4A unconditional safe Rust shared Vulkan FFI bridge shims
-      "src/rust_bridge/GpuVkShared_rust.cpp",
-      "src/rust_bridge/GpuVkPreferredFeatures_rust.cpp",
+      # Phase 4A shared Vulkan unity bridge TU
+      "src/rust_bridge/unity/unity_gpu_vk_shared.cpp",
     ]
     if (skia_use_vma) {
       sources += [ "src/rust_bridge/GpuVkVma_rust.cpp" ]
@@ -943,44 +929,10 @@ optional("gpu") {
   sources = skia_ganesh_private
 
   sources += [
-    # Phase 4A unconditional safe Rust backend-independent Ganesh FFI bridge shims
-    "src/rust_bridge/GaneshAnalyticEffects_rust.cpp",
-    "src/rust_bridge/GaneshAnalyticPathOps_rust.cpp",
-    "src/rust_bridge/GaneshAtlasPathOps_rust.cpp",
-    "src/rust_bridge/GaneshAtlasText_rust.cpp",
-    "src/rust_bridge/GaneshAtlas_rust.cpp",
-    "src/rust_bridge/GaneshBuffersGpu_rust.cpp",
-    "src/rust_bridge/GaneshCapsStyle_rust.cpp",
-    "src/rust_bridge/GaneshClipBlur_rust.cpp",
-    "src/rust_bridge/GaneshContexts_rust.cpp",
-    "src/rust_bridge/GaneshCoreTypes_rust.cpp",
-    "src/rust_bridge/GaneshDDL_rust.cpp",
-    "src/rust_bridge/GaneshDevice_rust.cpp",
-    "src/rust_bridge/GaneshFlushDrawing_rust.cpp",
-    "src/rust_bridge/GaneshGeoXferEffects_rust.cpp",
-    "src/rust_bridge/GaneshGlslBuilders_rust.cpp",
-    "src/rust_bridge/GaneshGradients_rust.cpp",
-    "src/rust_bridge/GaneshImages_rust.cpp",
-    "src/rust_bridge/GaneshMock_rust.cpp",
-    "src/rust_bridge/GaneshOpsBase_rust.cpp",
-    "src/rust_bridge/GaneshOpsTask_rust.cpp",
-    "src/rust_bridge/GaneshOvalShadowOps_rust.cpp",
-    "src/rust_bridge/GaneshPathRenderers_rust.cpp",
-    "src/rust_bridge/GaneshPipelineProgram_rust.cpp",
-    "src/rust_bridge/GaneshProcessors_rust.cpp",
-    "src/rust_bridge/GaneshProxies_rust.cpp",
-    "src/rust_bridge/GaneshQuadShape_rust.cpp",
-    "src/rust_bridge/GaneshRectQuadOps_rust.cpp",
-    "src/rust_bridge/GaneshRenderTasks_rust.cpp",
-    "src/rust_bridge/GaneshResourceCache_rust.cpp",
-    "src/rust_bridge/GaneshSmallPathOps_rust.cpp",
-    "src/rust_bridge/GaneshSurfaceContext_rust.cpp",
-    "src/rust_bridge/GaneshSurface_rust.cpp",
-    "src/rust_bridge/GaneshTessPathOps_rust.cpp",
-    "src/rust_bridge/GaneshTessellate_rust.cpp",
-    "src/rust_bridge/GaneshTextureEffects_rust.cpp",
-    "src/rust_bridge/GaneshTextureMeshDashOps_rust.cpp",
-    "src/rust_bridge/GaneshTriangulator_rust.cpp",
+    # Phase 4A unconditional safe Rust backend-independent Ganesh unity bridge TUs
+    "src/rust_bridge/unity/unity_ganesh_core.cpp",
+    "src/rust_bridge/unity/unity_ganesh_ops.cpp",
+    "src/rust_bridge/unity/unity_ganesh_surface.cpp",
   ]
   libs = []
   frameworks = []
@@ -1039,13 +991,8 @@ optional("gpu") {
     public += skia_gpu_gl_public
     sources += skia_gpu_gl_private
     sources += [
-      # Phase 4A unconditional safe Rust Ganesh OpenGL/EGL FFI bridge shims
-      "src/rust_bridge/GaneshGlCapsContext_rust.cpp",
-      "src/rust_bridge/GaneshGlGpu_rust.cpp",
-      "src/rust_bridge/GaneshGlInterface_rust.cpp",
-      "src/rust_bridge/GaneshGlPrograms_rust.cpp",
-      "src/rust_bridge/GaneshGlResources_rust.cpp",
-      "src/rust_bridge/GaneshGlUtilTypes_rust.cpp",
+      # Phase 4A Ganesh OpenGL unity bridge TU
+      "src/rust_bridge/unity/unity_ganesh_gl.cpp",
     ]
   }
 
@@ -1053,13 +1000,8 @@ optional("gpu") {
     public += skia_gpu_vk_public
     sources += skia_gpu_vk_private
     sources += [
-      # Phase 4A unconditional safe Rust Ganesh Vulkan FFI bridge shims
-      "src/rust_bridge/GaneshVkCapsUtil_rust.cpp",
-      "src/rust_bridge/GaneshVkCmdPass_rust.cpp",
-      "src/rust_bridge/GaneshVkGpu_rust.cpp",
-      "src/rust_bridge/GaneshVkImages_rust.cpp",
-      "src/rust_bridge/GaneshVkPassDescriptors_rust.cpp",
-      "src/rust_bridge/GaneshVkPipeline_rust.cpp",
+      # Phase 4A Ganesh Vulkan unity bridge TU
+      "src/rust_bridge/unity/unity_ganesh_vk.cpp",
     ]
     configs += [ ":use_skia_vulkan_headers" ]
     if (is_android) {
@@ -1253,57 +1195,15 @@ optional("graphite") {
     public_defines += [ "SK_PIPELINE_LIFETIME_LOGGING" ]
   }
   sources += [
-    "src/rust_bridge/GraphiteAtlasText_rust.cpp",
-    "src/rust_bridge/GraphiteBuffer_rust.cpp",
-    "src/rust_bridge/GraphiteCapsFormats_rust.cpp",
-    "src/rust_bridge/GraphiteClipStack_rust.cpp",
-    "src/rust_bridge/GraphiteCommandQueue_rust.cpp",
-    "src/rust_bridge/GraphiteCompute_rust.cpp",
-    "src/rust_bridge/GraphiteContextRecorder_rust.cpp",
-    "src/rust_bridge/GraphiteDevice_rust.cpp",
-    "src/rust_bridge/GraphiteDrawPass_rust.cpp",
-    "src/rust_bridge/GraphiteGeom_rust.cpp",
-    "src/rust_bridge/GraphiteKeyHelpers_rust.cpp",
-    "src/rust_bridge/GraphiteLayout_rust.cpp",
-    "src/rust_bridge/GraphitePaintKey_rust.cpp",
-    "src/rust_bridge/GraphitePipelines_rust.cpp",
-    "src/rust_bridge/GraphitePrecompileContext_rust.cpp",
-    "src/rust_bridge/GraphiteRenderStepsShapes_rust.cpp",
-    "src/rust_bridge/GraphiteRenderStepsTess_rust.cpp",
-    "src/rust_bridge/GraphiteRenderStepsText_rust.cpp",
-    "src/rust_bridge/GraphiteRenderer_rust.cpp",
-    "src/rust_bridge/GraphiteResourceCache_rust.cpp",
-    "src/rust_bridge/GraphiteResourceTypes_rust.cpp",
-    "src/rust_bridge/GraphiteShaderDict_rust.cpp",
-    "src/rust_bridge/GraphiteSharedContext_rust.cpp",
-    "src/rust_bridge/GraphiteSurfaceImage_rust.cpp",
-    "src/rust_bridge/GraphiteTasks_rust.cpp",
-    "src/rust_bridge/SkSLGraphiteModules_rust.cpp",
+    # Phase 4B Graphite core/render unity bridge TUs (precompile guarded by SK_ENABLE_PRECOMPILE)
+    "src/rust_bridge/unity/unity_graphite_core.cpp",
+    "src/rust_bridge/unity/unity_graphite_render.cpp",
   ]
-  if (skia_enable_precompile) {
-    sources += [
-      "src/rust_bridge/GraphitePrecompileEffects_rust.cpp",
-      "src/rust_bridge/GraphitePrecompilePaint_rust.cpp",
-    ]
-  }
   if (skia_use_vulkan) {
-    sources += [
-      "src/rust_bridge/GraphiteVkCaps_rust.cpp",
-      "src/rust_bridge/GraphiteVkCmdBuf_rust.cpp",
-      "src/rust_bridge/GraphiteVkPipelines_rust.cpp",
-      "src/rust_bridge/GraphiteVkQueueProvider_rust.cpp",
-      "src/rust_bridge/GraphiteVkRenderPass_rust.cpp",
-      "src/rust_bridge/GraphiteVkResources_rust.cpp",
-      "src/rust_bridge/GraphiteVkSpirv_rust.cpp",
-    ]
+    sources += [ "src/rust_bridge/unity/unity_graphite_vk.cpp" ]
   }
   if (skia_use_dawn) {
-    sources += [
-      "src/rust_bridge/GraphiteDawnCaps_rust.cpp",
-      "src/rust_bridge/GraphiteDawnCommandQueue_rust.cpp",
-      "src/rust_bridge/GraphiteDawnPipelines_rust.cpp",
-      "src/rust_bridge/GraphiteDawnResources_rust.cpp",
-    ]
+    sources += [ "src/rust_bridge/unity/unity_graphite_dawn.cpp" ]
   }
 }
 
@@ -2227,12 +2127,6 @@ skia_source_set("core") {
   configs = skia_library_configs
   public = skia_core_public
   sources = skia_core_sources
-  sources += [
-    # Phase 3 unconditional safe Rust SkSL & SkRuntimeEffect FFI bridge shims (:core)
-    "src/rust_bridge/SkRuntimeEffect_rust.cpp",
-    "src/rust_bridge/SkRuntimeShader_rust.cpp",
-    "src/rust_bridge/SkSLCore_TypeShared_rust.cpp",
-  ]
 
   public_deps = [ "//src/partition_alloc:raw_ptr" ]
 
@@ -2250,69 +2144,11 @@ skia_source_set("core") {
   public_deps += [ ":skia_rs_ffi" ]
 
   sources += [
-    # Phase 1 unconditional safe Rust FFI bridge shims (:core)
-    "src/rust_bridge/SkAAClip_rust.cpp",
-    "src/rust_bridge/SkBitmapProcState_rust.cpp",
-    "src/rust_bridge/SkBitmap_rust.cpp",
-    "src/rust_bridge/SkBlitOpts_rust.cpp",
-    "src/rust_bridge/SkBlitter_rust.cpp",
-    "src/rust_bridge/SkBlurEngine_rust.cpp",
-    "src/rust_bridge/SkBuffersString_rust.cpp",
-    "src/rust_bridge/SkCanvasHelpers_rust.cpp",
-    "src/rust_bridge/SkCanvas_rust.cpp",
-    "src/rust_bridge/SkClipStack_rust.cpp",
-    "src/rust_bridge/SkColorFilter_rust.cpp",
-    "src/rust_bridge/SkColorSpace_rust.cpp",
-    "src/rust_bridge/SkColor_rust.cpp",
-    "src/rust_bridge/SkCoreMisc_rust.cpp",
-    "src/rust_bridge/SkDataStream_rust.cpp",
-    "src/rust_bridge/SkDevice_rust.cpp",
-    "src/rust_bridge/SkDistanceFieldGen_rust.cpp",
-    "src/rust_bridge/SkDrawShadowInfo_rust.cpp",
-    "src/rust_bridge/SkDraw_rust.cpp",
-    "src/rust_bridge/SkDrawableLattice_rust.cpp",
-    "src/rust_bridge/SkEdge_rust.cpp",
-    "src/rust_bridge/SkFont_rust.cpp",
-    "src/rust_bridge/SkGeometryBasic_rust.cpp",
-    "src/rust_bridge/SkGeometryCurves_rust.cpp",
-    "src/rust_bridge/SkGlyphScaler_rust.cpp",
-    "src/rust_bridge/SkImageFilterCore_rust.cpp",
-    "src/rust_bridge/SkImageFilterTypes_rust.cpp",
-    "src/rust_bridge/SkImageShader_rust.cpp",
-    "src/rust_bridge/SkImage_LazyPicture_rust.cpp",
-    "src/rust_bridge/SkImage_rust.cpp",
-    "src/rust_bridge/SkMD5_rust.cpp",
-    "src/rust_bridge/SkMaskBlur_rust.cpp",
-    "src/rust_bridge/SkMaskFilterCore_rust.cpp",
-    "src/rust_bridge/SkMath_rust.cpp",
-    "src/rust_bridge/SkMatrix_rust.cpp",
-    "src/rust_bridge/SkMipmap_rust.cpp",
-    "src/rust_bridge/SkPaintDescriptor_rust.cpp",
-    "src/rust_bridge/SkPathEffectCore_rust.cpp",
-    "src/rust_bridge/SkPathMeasure_rust.cpp",
-    "src/rust_bridge/SkPath_rust.cpp",
-    "src/rust_bridge/SkPicture_rust.cpp",
-    "src/rust_bridge/SkPixmap_rust.cpp",
-    "src/rust_bridge/SkRRect_rust.cpp",
-    "src/rust_bridge/SkRTree_rust.cpp",
-    "src/rust_bridge/SkRasterClip_rust.cpp",
-    "src/rust_bridge/SkRasterPipeline_rust.cpp",
-    "src/rust_bridge/SkRecord_rust.cpp",
-    "src/rust_bridge/SkRegion_path_rust.cpp",
-    "src/rust_bridge/SkRegion_rust.cpp",
-    "src/rust_bridge/SkScan_AntiPath_rust.cpp",
-    "src/rust_bridge/SkScan_Hairline_rust.cpp",
-    "src/rust_bridge/SkScan_rust.cpp",
-    "src/rust_bridge/SkShaders_rust.cpp",
-    "src/rust_bridge/SkSpecialImage_rust.cpp",
-    "src/rust_bridge/SkStrike_rust.cpp",
-    "src/rust_bridge/SkStroke_rust.cpp",
-    "src/rust_bridge/SkSurface_rust.cpp",
-    "src/rust_bridge/SkSwizzleConvert_rust.cpp",
-    "src/rust_bridge/SkTextBlobRun_rust.cpp",
-    "src/rust_bridge/SkTypeface_rust.cpp",
-    "src/rust_bridge/SkVertices_rust.cpp",
-    "src/rust_bridge/SkYUV_rust.cpp",
+    # Phase 1 & 3 unconditional safe Rust unity bridge TUs (:core)
+    "src/rust_bridge/unity/unity_core_geom_color.cpp",
+    "src/rust_bridge/unity/unity_core_path_effects.cpp",
+    "src/rust_bridge/unity/unity_core_bitmap_picture.cpp",
+    "src/rust_bridge/unity/unity_core_canvas_raster_text.cpp",
   ]
 }
 
@@ -2385,22 +2221,8 @@ skia_component("skia") {
   sources += skia_colorfilters_sources
   sources += skia_effects_imagefilter_sources
   sources += [
-    # Phase 1 unconditional safe Rust FFI bridge shims (:skia)
-    "src/rust_bridge/SkBlenders_rust.cpp",
-    "src/rust_bridge/SkCanvasUtils_rust.cpp",
-    "src/rust_bridge/SkColorFilterEffects_rust.cpp",
-    "src/rust_bridge/SkColorMatrix_rust.cpp",
-    "src/rust_bridge/SkDashParsePath_rust.cpp",
-    "src/rust_bridge/SkFloatToDecimal_rust.cpp",
-    "src/rust_bridge/SkGradients_rust.cpp",
-    "src/rust_bridge/SkImageFilterEffects_rust.cpp",
-    "src/rust_bridge/SkImageFilters_rust.cpp",
-    "src/rust_bridge/SkMaskFilterEffects_rust.cpp",
-    "src/rust_bridge/SkMatrix22_rust.cpp",
-    "src/rust_bridge/SkMultiPictureDocument_rust.cpp",
-    "src/rust_bridge/SkPathEffects_rust.cpp",
-    "src/rust_bridge/SkShadows_rust.cpp",
-    "src/rust_bridge/SkTextUtils_rust.cpp",
+    # Phase 1 unconditional safe Rust effects/utils unity bridge TU (:skia)
+    "src/rust_bridge/unity/unity_skia_effects.cpp",
   ]
   sources += skia_codec_shared
   sources += skia_codec_decode_bmp
@@ -2409,27 +2231,8 @@ skia_component("skia") {
   sources += skia_sksl_core_module_sources
   sources += skia_sksl_tracing_sources
   sources += [
-    # Phase 3 unconditional safe Rust SkSL & SkRuntimeEffect FFI bridge shims (:skia)
-    "src/rust_bridge/GrMemoryPool_rust.cpp",
-    "src/rust_bridge/SkRuntimeColorFilter_rust.cpp",
-    "src/rust_bridge/SkRuntimeImageFilter_rust.cpp",
-    "src/rust_bridge/SkSLAnalysisPasses_rust.cpp",
-    "src/rust_bridge/SkSLAnalysis_rust.cpp",
-    "src/rust_bridge/SkSLCompiler_rust.cpp",
-    "src/rust_bridge/SkSLConstantFolder_rust.cpp",
-    "src/rust_bridge/SkSLCore_ModuleData_rust.cpp",
-    "src/rust_bridge/SkSLCore_rust.cpp",
-    "src/rust_bridge/SkSLIRConstructors_rust.cpp",
-    "src/rust_bridge/SkSLIRExpr_rust.cpp",
-    "src/rust_bridge/SkSLIRFunctions_rust.cpp",
-    "src/rust_bridge/SkSLIRStatements_rust.cpp",
-    "src/rust_bridge/SkSLIRTypes_rust.cpp",
-    "src/rust_bridge/SkSLInliner_rust.cpp",
-    "src/rust_bridge/SkSLParser_rust.cpp",
-    "src/rust_bridge/SkSLRasterPipelineBuilder_rust.cpp",
-    "src/rust_bridge/SkSLRasterPipelineCodeGenerator_rust.cpp",
-    "src/rust_bridge/SkSLTracing_rust.cpp",
-    "src/rust_bridge/SkSLTransform_rust.cpp",
+    # Phase 3 unconditional safe Rust SkSL & SkRuntimeEffect unity bridge TU (:skia)
+    "src/rust_bridge/unity/unity_skia_sksl.cpp",
   ]
   sources += skia_ports_sources
   sources += skia_android_core_srcs
@@ -2440,14 +2243,8 @@ skia_component("skia") {
     "src/ports/SkMemory_malloc.cpp",
     "src/sfnt/SkOTTable_name.cpp",
     "src/sfnt/SkOTUtils.cpp",
-    # Phase 2 unconditional safe Rust codec & metadata FFI bridge shims (:skia)
-    "src/rust_bridge/SkAndroidCodec_rust.cpp",
-    "src/rust_bridge/SkBmpCodec_rust.cpp",
-    "src/rust_bridge/SkCodecCore_rust.cpp",
-    "src/rust_bridge/SkCodecMeta_rust.cpp",
-    "src/rust_bridge/SkHdrMetadata_rust.cpp",
-    "src/rust_bridge/SkICC_rust.cpp",
-    "src/rust_bridge/SkSwizzler_rust.cpp",
+    # Phase 2 unconditional safe Rust codec & metadata unity bridge TU (:skia)
+    "src/rust_bridge/unity/unity_skia_codecs.cpp",
   ]
 
   # TODO(fmalita): remove from skia_utils_private after clients are migrated to

@@ -130,6 +130,7 @@ using namespace skia_private;
 using TextBlobRedrawCoordinator = sktext::gpu::TextBlobRedrawCoordinator;
 using StrikeCache = sktext::gpu::StrikeCache;
 using MaskFormat = skgpu::MaskFormat;
+#undef ASSERT_SINGLE_OWNER
 #define ASSERT_SINGLE_OWNER SKGPU_ASSERT_SINGLE_OWNER(this->singleOwner())
 #define ASSERT_PRIV_SINGLE_OWNER SKGPU_ASSERT_SINGLE_OWNER(this->context()->singleOwner())
 #include "src/rust_bridge/gen/skia_rs_ganesh_tasks.h"

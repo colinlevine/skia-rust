@@ -67,11 +67,16 @@ static_assert(offsetof(VkPhysicalDeviceVulkan11Features, samplerYcbcrConversion)
 static_assert(offsetof(VkPhysicalDeviceVulkan13Features, pipelineCreationCacheControl) ==
               sizeof(VkBaseInStructure) + 3 * sizeof(VkBool32));
 
+#ifndef SKIA_RS_U_template_class_H_H_anonymous_u64_to_vk_uint64_t_6a4072
+#define SKIA_RS_U_template_class_H_H_anonymous_u64_to_vk_uint64_t_6a4072
 template <typename H> inline H u64_to_vk(uint64_t v) {
     if constexpr (std::is_pointer_v<H>) { return reinterpret_cast<H>(static_cast<uintptr_t>(v)); }
     else { return static_cast<H>(v); }
 }
+#endif
 
+#ifndef SKIA_RS_U_bool_anonymous_vk_check_result_cb_void_int32_t_c_d40754
+#define SKIA_RS_U_bool_anonymous_vk_check_result_cb_void_int32_t_c_d40754
 bool vk_check_result_cb(void* gpuCtx, int32_t res, const char* opName, bool logOnErr) {
     auto* gpu = static_cast<GrVkGpu*>(gpuCtx);
     VkResult vkRes = static_cast<VkResult>(res);
@@ -81,10 +86,14 @@ bool vk_check_result_cb(void* gpuCtx, int32_t res, const char* opName, bool logO
     }
     return gpu->checkVkResult(vkRes);
 }
+#endif
 
+#ifndef SKIA_RS_U_SkiaRsVkDeviceCtx_anonymous_make_vk_ctx_GrVkGpu_e0051e
+#define SKIA_RS_U_SkiaRsVkDeviceCtx_anonymous_make_vk_ctx_GrVkGpu_e0051e
 inline SkiaRsVkDeviceCtx make_vk_ctx(GrVkGpu* g) {
     return {&g->vkInterface()->fFunctions, g->device(), g, &vk_check_result_cb};
 }
+#endif
 
 skgpu::Swizzle swizzle_from_key(uint16_t k) {
     static constexpr char kC[6] = {'r', 'g', 'b', 'a', '0', '1'};

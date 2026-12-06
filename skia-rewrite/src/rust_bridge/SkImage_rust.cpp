@@ -104,10 +104,22 @@ static_assert(sizeof(SkISize) == 8);
 static_assert(sizeof(MakeRasterImagePlan) == 2 * sizeof(size_t));
 static_assert(sizeof(RescaleStep) == 28);
 
+#ifndef SKIA_RS_U_const_IRect_anonymous_as_ir_const_SkIRect_0a3f1f
+#define SKIA_RS_U_const_IRect_anonymous_as_ir_const_SkIRect_0a3f1f
 inline const ::IRect* as_ir(const SkIRect* r) { return reinterpret_cast<const ::IRect*>(r); }
+#endif
+#ifndef SKIA_RS_U_const_ISize_anonymous_as_is_const_SkISize_28d9af
+#define SKIA_RS_U_const_ISize_anonymous_as_is_const_SkISize_28d9af
 inline const ::ISize* as_is(const SkISize* s) { return reinterpret_cast<const ::ISize*>(s); }
+#endif
+#ifndef SKIA_RS_U_SkRect_anonymous_from_r_Rect_babff7
+#define SKIA_RS_U_SkRect_anonymous_from_r_Rect_babff7
 inline SkRect from_r(::Rect r) { return std::bit_cast<SkRect>(r); }
+#endif
+#ifndef SKIA_RS_U_SkIRect_anonymous_from_ir_IRect_911b97
+#define SKIA_RS_U_SkIRect_anonymous_from_ir_IRect_911b97
 inline SkIRect from_ir(::IRect r) { return std::bit_cast<SkIRect>(r); }
+#endif
 
 }  // namespace
 

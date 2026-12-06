@@ -74,6 +74,7 @@ namespace skgpu::graphite {
 // 1. ResourceCache
 // ============================================================================
 
+#undef ASSERT_SINGLE_OWNER
 #define ASSERT_SINGLE_OWNER SKGPU_ASSERT_SINGLE_OWNER(fSingleOwner)
 
 namespace {

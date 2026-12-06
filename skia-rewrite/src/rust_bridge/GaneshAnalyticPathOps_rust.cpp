@@ -101,9 +101,18 @@ namespace {
 static_assert(sizeof(FfiBezierVertex) == 3 * sizeof(SkPoint));
 static_assert(sizeof(SkRect) == sizeof(Rect) && sizeof(SkIRect) == sizeof(IRect) &&
               sizeof(SkPoint) == sizeof(SkiaRsPoint));
+#ifndef SKIA_RS_U_const_Rect_anonymous_rs_rect_const_SkRect_82132a
+#define SKIA_RS_U_const_Rect_anonymous_rs_rect_const_SkRect_82132a
 inline const Rect* rs_rect(const SkRect* r) { return reinterpret_cast<const Rect*>(r); }
+#endif
+#ifndef SKIA_RS_U_Rect_anonymous_rs_rect_SkRect_304e97
+#define SKIA_RS_U_Rect_anonymous_rs_rect_SkRect_304e97
 inline Rect* rs_rect(SkRect* r) { return reinterpret_cast<Rect*>(r); }
+#endif
+#ifndef SKIA_RS_U_const_IRect_anonymous_rs_irect_const_SkIRect_a1307a
+#define SKIA_RS_U_const_IRect_anonymous_rs_irect_const_SkIRect_a1307a
 inline const IRect* rs_irect(const SkIRect* r) { return reinterpret_cast<const IRect*>(r); }
+#endif
 inline const SkiaRsPoint* rs_pt(const SkPoint* p) { return reinterpret_cast<const SkiaRsPoint*>(p); }
 inline SkiaRsPoint* rs_pt(SkPoint* p) { return reinterpret_cast<SkiaRsPoint*>(p); }
 static std::vector<FfiIterPathRecord> collect_path_records(const SkPath& path, bool forceClose) {

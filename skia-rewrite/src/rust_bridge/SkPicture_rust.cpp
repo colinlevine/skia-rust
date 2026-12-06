@@ -103,9 +103,18 @@ static_assert(sizeof(SkM44) == 64);
 
 namespace {
 
+#ifndef SKIA_RS_U_Rect_anonymous_to_r_SkRect_5e2618
+#define SKIA_RS_U_Rect_anonymous_to_r_SkRect_5e2618
 inline ::Rect to_r(SkRect r) { return std::bit_cast<::Rect>(r); }
+#endif
+#ifndef SKIA_RS_U_SkRect_anonymous_from_r_Rect_babff7
+#define SKIA_RS_U_SkRect_anonymous_from_r_Rect_babff7
 inline SkRect from_r(::Rect r) { return std::bit_cast<SkRect>(r); }
+#endif
+#ifndef SKIA_RS_U_const_Rect_anonymous_as_r_const_SkRect_691a5f
+#define SKIA_RS_U_const_Rect_anonymous_as_r_const_SkRect_691a5f
 inline const ::Rect* as_r(const SkRect* r) { return reinterpret_cast<const ::Rect*>(r); }
+#endif
 inline const ::PictInfo* as_pi(const SkPictInfo* p) {
     return reinterpret_cast<const ::PictInfo*>(p);
 }

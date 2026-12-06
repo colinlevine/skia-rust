@@ -41,13 +41,19 @@
 
 namespace {
 
+#ifndef SKIA_RS_U_kPmColorIsBgra
+#define SKIA_RS_U_kPmColorIsBgra
 #ifdef SK_PMCOLOR_IS_BGRA
 constexpr bool kPmColorIsBgra = true;
 #else
 constexpr bool kPmColorIsBgra = false;
 #endif
+#endif
 
+#ifndef SKIA_RS_U_ISize_anonymous_to_rs_size_SkISize_affc43
+#define SKIA_RS_U_ISize_anonymous_to_rs_size_SkISize_affc43
 inline ISize to_rs_size(SkISize s) { return {s.fWidth, s.fHeight}; }
+#endif
 size_t sk_stream_read_cb(void* ctx, uint8_t* dst, size_t size) {
     return static_cast<SkStream*>(ctx)->read(dst, size);
 }

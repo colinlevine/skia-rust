@@ -42,10 +42,22 @@ static_assert(sizeof(SkV4) == 16);
 static_assert(sizeof(RenderBlurPlan) == 88);
 
 namespace {
+#ifndef SKIA_RS_U_Size_anonymous_to_size_SkSize_c40dcd
+#define SKIA_RS_U_Size_anonymous_to_size_SkSize_c40dcd
 inline Size to_size(SkSize s) { return std::bit_cast<Size>(s); }
+#endif
+#ifndef SKIA_RS_U_ISize_anonymous_to_isize_SkISize_b1ecce
+#define SKIA_RS_U_ISize_anonymous_to_isize_SkISize_b1ecce
 inline ISize to_isize(SkISize s) { return std::bit_cast<ISize>(s); }
+#endif
+#ifndef SKIA_RS_U_IRect_anonymous_to_irect_SkIRect_c6f8b8
+#define SKIA_RS_U_IRect_anonymous_to_irect_SkIRect_c6f8b8
 inline IRect to_irect(SkIRect r) { return std::bit_cast<IRect>(r); }
+#endif
+#ifndef SKIA_RS_U_SkIRect_anonymous_from_irect_IRect_36dbea
+#define SKIA_RS_U_SkIRect_anonymous_from_irect_IRect_36dbea
 inline SkIRect from_irect(IRect r) { return std::bit_cast<SkIRect>(r); }
+#endif
 inline IRect* as_irect(SkIRect* r) { return reinterpret_cast<IRect*>(r); }
 inline V4* as_v4(SkV4* v) { return reinterpret_cast<V4*>(v); }
 

@@ -81,12 +81,15 @@
 #include <utility>
 #include <vector>
 
+#ifndef SKIA_RS_SKSL_ANALYSIS_TYPEKEY_DEFINED
+#define SKIA_RS_SKSL_ANALYSIS_TYPEKEY_DEFINED
 struct TypeKey {
     uintptr_t resolved_id;
     int32_t array_columns;
     bool is_array;
     uint8_t pad[3];
 };
+#endif
 
 struct StmtNode {
     int32_t kind;
@@ -328,6 +331,8 @@ struct StmtArena {
     }
 };
 
+#ifndef SKIA_RS_U_anonymous_SkiaRsTypeKey_anonymous_make_type_key__0c3a56
+#define SKIA_RS_U_anonymous_SkiaRsTypeKey_anonymous_make_type_key__0c3a56
 static SkiaRsTypeKey make_type_key(const SkSL::Type& type) {
     const SkSL::Type& resolved = type.resolve();
     if (resolved.isArray()) {
@@ -345,6 +350,7 @@ static SkiaRsTypeKey make_type_key(const SkSL::Type& type) {
         {0, 0, 0},
     };
 }
+#endif
 
 // ============================================================================
 // ProgramUsage event collector & delta applier

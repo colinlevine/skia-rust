@@ -54,6 +54,8 @@ const uint8_t* proc_get_string(const void* iface, uint32_t name) {
 
 constexpr SkiaRsGlCoreProcs kUtilCoreProcs{proc_get_string, nullptr, nullptr, nullptr, nullptr};
 
+#ifndef SKIA_RS_U_SkiaRsGlDriverInfo_anonymous_to_ffi_driver_info__b2039a
+#define SKIA_RS_U_SkiaRsGlDriverInfo_anonymous_to_ffi_driver_info__b2039a
 SkiaRsGlDriverInfo to_ffi_driver_info(const GrGLDriverInfo& i) {
     return {static_cast<uint32_t>(i.fStandard), i.fVersion, i.fGLSLVersion,
             static_cast<uint32_t>(i.fVendor), static_cast<uint32_t>(i.fRenderer),
@@ -64,6 +66,7 @@ SkiaRsGlDriverInfo to_ffi_driver_info(const GrGLDriverInfo& i) {
             static_cast<uint32_t>(i.fWebGLRenderer), i.fIsOverCommandBuffer,
             i.fIsRunningOverVirgl};
 }
+#endif
 
 GrGLDriverInfo from_ffi_driver_info(const SkiaRsGlDriverInfo& in) {
     GrGLDriverInfo o;

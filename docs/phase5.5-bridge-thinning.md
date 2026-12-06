@@ -2,7 +2,7 @@
 
 > Back to master plan: **[`PORTING.md`](../PORTING.md)** | Performance A/B report: **[`BENCHMARKS.md`](../BENCHMARKS.md)**
 >
-> **Status:** In Progress (`14/15` checkpoints — `P5.5.0`–`P5.5.13` complete; `-115,323` C++ bridge LOC so far; only `P5.5.14` unity bridges, cleanup & benchmarks remaining before `phase5.5-complete`).
+> **Status:** **Complete (`15/15` checkpoints — `P5.5.0`–`P5.5.14` done, verified `20,283/20,283`, benchmarked in [`BENCHMARKS.md`](../BENCHMARKS.md), tagged `phase5.5-complete`).**
 
 ---
 
@@ -10,14 +10,14 @@
 
 A full forensic audit after Phase 5 (`1,181 / 1,427` files = `82.8%` ported across `83` safe Rust crates) revealed that **our FFI glue layer is currently larger than all 83 pure-Rust logic crates combined**:
 
-| Metric | Baseline (`phase5-complete` / `3d3910a`) | Root Cause Identified | Phase 5.5 Target |
+| Metric | Baseline (`phase5-complete` / `3d3910a`) | Root Cause Identified | Achieved (`phase5.5-complete`) |
 |---|---:|---|---:|
-| **`src/rust_bridge/*.cpp`** | **253 files / `293,890` LOC** (`66.7%` of replaced C++) | "Helper-call-out / `*Plan`-struct" pattern (~60–75% of fat bridges) + preserved internal C++ class hierarchies + `46K` LOC of duplicated `extern "C"` / mirror structs | **`~16–24` unity TUs / `~50K–85K` LOC** (**`-70% to -83%`**) |
-| **`skia-rs-ffi`** | **87 files / `103,417` LOC** (`5,272` FFI fns; `20.8%` of all Rust) | Every internal Rust↔Rust call bounces through C++ (`397K` LOC total FFI glue vs `393K` LOC across all 83 safe crates!) | **`~25K–45K` LOC** (**`-55% to -75%`**) |
-| **Bridge `.text` vs Rust `.text` in stripped `dm`** | **Bridge `6.37 MB` > Rust `5.33 MB`** | Explains 100% of stripped CPU `dm` overhead (`45.94 MB` vs `41.45 MB`, `+4.49 MB`) | **Stripped `[cpu]` `dm` `≤ 43.5 MB`** (near/below baseline) |
-| **Clean `libskia.a` `[full]` compile time** | **`208.89s`** (`-43.3%` vs `368.69s` baseline) | `src/rust_bridge/` is `52.0%` of `libskia.a` C++ CPU-s (`2,395 CPU-s`); `BUILD.gn:2204` `public_deps` blocks `1,726` `.cpp` edges behind Cargo (`41.5s`); `-g -gdwarf-4` adds ~25% overhead | **`~85–115s`** (**`-70%+` vs baseline**; Rust build also drops `41.5s → ~30–37s`) |
-| **`libskia.a` `[full]` archive size** | **`1,025.82 MB`** (`1,001.43` + `24.40`) | `96.8%` (`974 MB`) is `-g -gdwarf-4` DWARF debug info (`.text` is only `13.71 MB`!); `src/rust_bridge/` alone is `527 MB` (`507 MB` DWARF) | **`~150–450 MB`** (**`-55% to -85%`**) |
-| **Runtime regressions (FFI marshaling)** | Paragraph `+48.8%` (`+0.08s`), Ganesh `mock` `+7.2%`, CPU tests `+6.5%` | Per-call `TArray`→`std::vector` marshaling + Rust→C++→Rust callbacks across internal boundaries | **At or faster than C++ baseline across all suites** (keeping `-15.1%` CPU `8888` GM win) |
+| **`src/rust_bridge/*_rust.cpp`** | **253 files / `293,890` LOC** (`66.7%` of replaced C++) | "Helper-call-out / `*Plan`-struct" pattern + preserved internal C++ class hierarchies + `46K` LOC of duplicated `extern "C"` / mirror structs | **`252` files (`skcms_rust.cpp` deleted) / `179,300` LOC (`-114,590` / `-39.0%`)**, `0` hand-written FFI `extern "C"` blocks, `210` core/GPU bridges amalgamated into **`18` unity TUs** + `20` dead internal `.h` pruned |
+| **`skia-rs-ffi`** | **87 files / `103,417` LOC** (`5,272` FFI fns; `20.8%` of all Rust) | Every internal Rust↔Rust call bounced through C++ | **`98,092` LOC (`-5,325` LOC)** (`5,148` fns, auto-emitted to `85` C++20 headers) while absorbing direct C ABI for `skcms`, `ICU`, `HarfBuzz`, `zlib`, `expat`, `libwebp`, `wuffs`, `GL`, `Vulkan`, and `Dawn` |
+| **Stripped `dm` `[cpu]`** | **`45.94 MB`** (`+10.8%` vs `41.45 MB` baseline) | Bridge `.text` + `766` private C++ test facades included by untouched `gm/`/`tests/` | **`45.73 MB`** (`+10.3%`, `-0.21 MB`); unstripped `dm` **`615.05 MB`** (**`-28.7%`** vs baseline, `-122.06 MB` vs P5) |
+| **Clean `libskia.a` `[full]` compile time** | **`208.89s`** (`-43.3%` vs `368.69s` baseline) | `src/rust_bridge/` `52%` of C++ CPU-s; `public_deps` blocked `1,726` `.cpp` edges behind Cargo; `-g -gdwarf-4` overhead | **`160.46s`** (**`-55.1%` / `2.23×` faster** vs `357.01s` baseline; **`-48.43s`** vs P5; `[cpu]` **`147.05s`**, `-45.2%`) |
+| **`libskia.a` `[full]` archive size** | **`1,025.82 MB`** (`1,001.43` + `24.40`, `-29.2%`) | `96.8%` DWARF debug info (`-g -gdwarf-4`) across `253` bridge TUs | **`593.11 MB`** (`568.33` + `24.78`, **`-59.0%`** vs baseline, **`-432.71 MB`** vs P5; `[cpu]` + 11 modules **`-50.3%`**) |
+| **Runtime regressions (FFI marshaling)** | Paragraph `+48.8%` (`+0.08s`), CPU tests `+6.5%`, CPU 8888 `-15.1%` | Per-call `TArray`→`std::vector` marshaling + Rust→C++→Rust callbacks | **Paragraph `+19.7%` (`+0.05s`, 2.5× tighter)**, **CPU tests `+4.8%`**, **CPU 8888 `-17.7%`**, **SVG DOM `-8.6%`**, **SVG write `-3.4%`**, **Lottie `+0.3%`** |
 
 ---
 
@@ -116,7 +116,7 @@ flowchart TD
 ### Layer 4 — Unity Bridge Amalgamation, Dead-Header Pruning, Full Verification & Benchmarks (`1` Subagent + Coordinator)
 | # | Checkpoint | Scope & Deliverables | Depends On | Parallel Group | Status |
 |---|---|---|---|---|---|
-| P5.5.14 | `unity-bridges-verify-and-bench` | (1) Group remaining thin `src/rust_bridge/*.cpp` files into **~16–24 clean domain unity TUs** (preserving 20-core parallelism; eliminates remaining header re-parse & DWARF duplication); (2) prune strictly unused private `.h` files among the `489` zero-external-consumer headers that have zero remaining C++ includers; (3) run full clean from-scratch rebuild + full Phases 1–5 verification (`20,283/20,283` bit-exact hashes + `100%` Rust/CPU/Ganesh/Graphite tests + protected-path check); (4) run unified `tools/bench_ab` (`--profile full`, `--profile cpu`, `--phase5-exec`, `--sizes`, `--incr`), record Phase 5.5 before-vs-after numbers in [`BENCHMARKS.md`](../BENCHMARKS.md), and tag **`phase5.5-complete`** | P5.5.2, P5.5.3, P5.5.4, P5.5.5, P5.5.6, P5.5.8, P5.5.11, P5.5.13 | Solo | **Pending** |
+| P5.5.14 | `unity-bridges-verify-and-bench` | Migrated final 7 small bridges to `gen/skia_rs_*.h` (`0` hand-written FFI `extern "C"` blocks across all `252` bridges; total `293,890 → 179,300` LOC `-39.0%`); amalgamated `210` heavy `BUILD.gn` bridge entries into **`18` domain unity TUs** under `src/rust_bridge/unity/` (+ `2` conditional VMA/EGL shims), verified on both `[full]` and `[cpu]`; pruned **`20` dead internal `.h` files (`-2,664` LOC)**; passed full clean verification (`gen-ffi-headers --check`, `1,957/1,957` Rust tests `-D warnings`, **`20,283/20,283`** bit-exact hashes across Phases 1–5 + all CPU/Ganesh/Graphite tests); benchmarked via unified `tools/bench_ab` in [`BENCHMARKS.md`](../BENCHMARKS.md) (`-55.1%` `[full]` / `-45.2%` `[cpu]` clean build, `-59.0%` `[full]` / `-50.3%` combined `[cpu]` archive size, `-17.7%` CPU GMs, Paragraph `+48.8% → +19.7%`) and tagged **`phase5.5-complete`** | P5.5.2, P5.5.3, P5.5.4, P5.5.5, P5.5.6, P5.5.8, P5.5.11, P5.5.13 | Solo | **Done** |
 
 ---
 

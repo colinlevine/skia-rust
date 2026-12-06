@@ -32,12 +32,17 @@
 
 namespace {
 
+#ifndef SKIA_RS_U_kPmColorIsBgra
+#define SKIA_RS_U_kPmColorIsBgra
 #ifdef SK_PMCOLOR_IS_BGRA
 constexpr bool kPmColorIsBgra = true;
 #else
 constexpr bool kPmColorIsBgra = false;
 #endif
+#endif
 
+#ifndef SKIA_RS_U_const_IRect_anonymous_opt_rs_rect_const_SkIRect__0f7d3d
+#define SKIA_RS_U_const_IRect_anonymous_opt_rs_rect_const_SkIRect__0f7d3d
 inline const IRect* opt_rs_rect(const SkIRect* r, IRect* storage) {
     if (!r) {
         return nullptr;
@@ -45,6 +50,7 @@ inline const IRect* opt_rs_rect(const SkIRect* r, IRect* storage) {
     *storage = {r->fLeft, r->fTop, r->fRight, r->fBottom};
     return storage;
 }
+#endif
 
 template <size_t ProcId>
 void rust_swizzle_row_proc(void* SK_RESTRICT dstRow,

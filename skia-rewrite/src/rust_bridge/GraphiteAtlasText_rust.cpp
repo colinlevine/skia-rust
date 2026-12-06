@@ -107,13 +107,22 @@
 
 namespace {
 
+#ifndef SKIA_RS_U_FfiIRect_anonymous_to_rs_irect_SkIRect_737495
+#define SKIA_RS_U_FfiIRect_anonymous_to_rs_irect_SkIRect_737495
 inline FfiIRect to_rs_irect(SkIRect r) { return {r.fLeft, r.fTop, r.fRight, r.fBottom}; }
+#endif
+#ifndef SKIA_RS_U_SkIRect_anonymous_from_rs_irect_FfiIRect_0dd9aa
+#define SKIA_RS_U_SkIRect_anonymous_from_rs_irect_FfiIRect_0dd9aa
 inline SkIRect from_rs_irect(FfiIRect r) { return SkIRect::MakeLTRB(r.left, r.top, r.right, r.bottom); }
+#endif
+#ifndef SKIA_RS_U_FfiGraphiteRect_anonymous_to_rs_grect_const_skgp_e5f580
+#define SKIA_RS_U_FfiGraphiteRect_anonymous_to_rs_grect_const_skgp_e5f580
 inline FfiGraphiteRect to_rs_grect(const skgpu::graphite::Rect& r) {
     FfiGraphiteRect out;
     r.vals().store(out.vals);
     return out;
 }
+#endif
 
 #ifdef SK_BUILD_FOR_ANDROID_FRAMEWORK
 constexpr bool kIgnoreFracTranslate = true;

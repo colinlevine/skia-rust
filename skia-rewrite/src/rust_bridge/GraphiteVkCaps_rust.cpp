@@ -63,15 +63,23 @@
 
 namespace {
 
+#ifndef SKIA_RS_U_template_class_H_uint64_t_anonymous_vk_to_u64_H_b32aa1
+#define SKIA_RS_U_template_class_H_uint64_t_anonymous_vk_to_u64_H_b32aa1
 template <typename H> inline uint64_t vk_to_u64(H h) {
     if constexpr (std::is_pointer_v<H>) { return reinterpret_cast<uintptr_t>(h); }
     else { return static_cast<uint64_t>(h); }
 }
+#endif
+#ifndef SKIA_RS_U_template_class_H_H_anonymous_u64_to_vk_uint64_t_6a4072
+#define SKIA_RS_U_template_class_H_H_anonymous_u64_to_vk_uint64_t_6a4072
 template <typename H> inline H u64_to_vk(uint64_t v) {
     if constexpr (std::is_pointer_v<H>) { return reinterpret_cast<H>(static_cast<uintptr_t>(v)); }
     else { return static_cast<H>(v); }
 }
+#endif
 
+#ifndef SKIA_RS_U_bool_anonymous_vk_check_result_cb_void_int32_t_c_d40754
+#define SKIA_RS_U_bool_anonymous_vk_check_result_cb_void_int32_t_c_d40754
 bool vk_check_result_cb(void* ctx, int32_t res, const char* op, bool logOnErr) {
     auto* sc = static_cast<const skgpu::graphite::VulkanSharedContext*>(ctx);
     VkResult vkRes = static_cast<VkResult>(res);
@@ -81,7 +89,10 @@ bool vk_check_result_cb(void* ctx, int32_t res, const char* op, bool logOnErr) {
     }
     return sc->checkVkResult(vkRes);
 }
+#endif
 
+#ifndef SKIA_RS_U_struct_anonymous_GrVkCtx_c82ec8
+#define SKIA_RS_U_struct_anonymous_GrVkCtx_c82ec8
 struct GrVkCtx {
     SkiaRsVkDeviceCtx c;
     explicit GrVkCtx(const skgpu::graphite::VulkanSharedContext* sc)
@@ -89,7 +100,10 @@ struct GrVkCtx {
                 const_cast<skgpu::graphite::VulkanSharedContext*>(sc), vk_check_result_cb} {}
     operator const SkiaRsVkDeviceCtx*() const { return &c; }
 };
+#endif
 
+#ifndef SKIA_RS_U_YcbcrConversionInfo_anonymous_to_rs_ycbcr_const__1ee7ff
+#define SKIA_RS_U_YcbcrConversionInfo_anonymous_to_rs_ycbcr_const__1ee7ff
 YcbcrConversionInfo to_rs_ycbcr(const skgpu::VulkanYcbcrConversionInfo& info) {
     return {static_cast<uint32_t>(info.format()),
             info.externalFormat(),
@@ -106,6 +120,7 @@ YcbcrConversionInfo to_rs_ycbcr(const skgpu::VulkanYcbcrConversionInfo& info) {
             info.samplerFilterMustMatchChromaFilter(),
             info.supportsLinearFilter()};
 }
+#endif
 
 VulkanTextureInfoData to_rs_tex_info(const skgpu::graphite::VulkanTextureInfo& info) {
     return {static_cast<uint8_t>(info.fSampleCount),
@@ -119,23 +134,32 @@ VulkanTextureInfoData to_rs_tex_info(const skgpu::graphite::VulkanTextureInfo& i
             to_rs_ycbcr(info.fYcbcrConversionInfo)};
 }
 
+#ifndef SKIA_RS_U_AttachmentDescInfo_anonymous_to_rs_att_const_skg_660498
+#define SKIA_RS_U_AttachmentDescInfo_anonymous_to_rs_att_const_skg_660498
 AttachmentDescInfo to_rs_att(const skgpu::graphite::AttachmentDesc& a) {
     return {static_cast<uint8_t>(a.fFormat), static_cast<uint8_t>(a.fLoadOp),
             static_cast<uint8_t>(a.fStoreOp), static_cast<uint8_t>(a.fSampleCount)};
 }
+#endif
 
+#ifndef SKIA_RS_U_skgpu_graphite_AttachmentDesc_anonymous_from_rs__a1b488
+#define SKIA_RS_U_skgpu_graphite_AttachmentDesc_anonymous_from_rs__a1b488
 skgpu::graphite::AttachmentDesc from_rs_att(const AttachmentDescInfo& a) {
     return {static_cast<skgpu::graphite::TextureFormat>(a.format),
             static_cast<skgpu::graphite::LoadOp>(a.load_op),
             static_cast<skgpu::graphite::StoreOp>(a.store_op),
             static_cast<skgpu::graphite::SampleCount>(a.sample_count)};
 }
+#endif
 
+#ifndef SKIA_RS_U_RenderPassCoreDesc_anonymous_to_rs_rp_const_skgp_54e105
+#define SKIA_RS_U_RenderPassCoreDesc_anonymous_to_rs_rp_const_skgp_54e105
 RenderPassCoreDesc to_rs_rp(const skgpu::graphite::RenderPassDesc& rp) {
     return {to_rs_att(rp.fColorAttachment), to_rs_att(rp.fColorResolveAttachment),
             to_rs_att(rp.fDepthStencilAttachment), static_cast<uint8_t>(rp.fSampleCount),
             rp.fWriteSwizzle.asKey(), static_cast<uint8_t>(rp.fDstReadStrategy)};
 }
+#endif
 
 skgpu::UniqueKey::Domain get_vk_pipeline_domain() {
     static const skgpu::UniqueKey::Domain kDomain = skgpu::UniqueKey::GenerateDomain();

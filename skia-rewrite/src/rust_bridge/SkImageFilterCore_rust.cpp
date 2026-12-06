@@ -48,12 +48,27 @@ static_assert(sizeof(SkIRect) == sizeof(IRect));
 static_assert(sizeof(SkImageFilterCacheKey) == 88);
 
 namespace {
+#ifndef SKIA_RS_U_const_Matrix_anonymous_as_mat_const_SkMatrix_5d5786
+#define SKIA_RS_U_const_Matrix_anonymous_as_mat_const_SkMatrix_5d5786
 inline const Matrix* as_mat(const SkMatrix* m) { return reinterpret_cast<const Matrix*>(m); }
+#endif
 inline const CacheKey* as_key(const SkImageFilterCacheKey* k) { return reinterpret_cast<const CacheKey*>(k); }
+#ifndef SKIA_RS_U_Rect_anonymous_to_rect_SkRect_2bb673
+#define SKIA_RS_U_Rect_anonymous_to_rect_SkRect_2bb673
 inline Rect to_rect(SkRect r) { return std::bit_cast<Rect>(r); }
+#endif
+#ifndef SKIA_RS_U_SkRect_anonymous_from_rect_Rect_4a3c10
+#define SKIA_RS_U_SkRect_anonymous_from_rect_Rect_4a3c10
 inline SkRect from_rect(Rect r) { return std::bit_cast<SkRect>(r); }
+#endif
+#ifndef SKIA_RS_U_IRect_anonymous_to_irect_SkIRect_c6f8b8
+#define SKIA_RS_U_IRect_anonymous_to_irect_SkIRect_c6f8b8
 inline IRect to_irect(SkIRect r) { return std::bit_cast<IRect>(r); }
+#endif
+#ifndef SKIA_RS_U_SkIRect_anonymous_from_irect_IRect_36dbea
+#define SKIA_RS_U_SkIRect_anonymous_from_irect_IRect_36dbea
 inline SkIRect from_irect(IRect r) { return std::bit_cast<SkIRect>(r); }
+#endif
 }  // namespace
 
 // ============================================================================

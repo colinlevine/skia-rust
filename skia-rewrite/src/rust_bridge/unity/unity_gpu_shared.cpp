@@ -1,0 +1,11 @@
+// Unity TU: :gpu_shared (unconditional SkSL codegen, GPU shared, tessellation, text)
+#include "../SkSLGLSLCodeGenerator_rust.cpp"
+#include "../SkSLMetalCodeGenerator_rust.cpp"
+#include "../SkSLPipelineStageCodeGenerator_rust.cpp"
+#include "../SkSLSPIRVCodeGenerator_rust.cpp"
+#include "../SkSLWGSLCodeGenerator_rust.cpp"
+#include "../GpuShared_rust.cpp"
+#include "../GpuTessellate_rust.cpp"
+#include "../GpuTextCore_rust.cpp"
+#include "../GpuTextSubRun_rust.cpp"
+#include "../GpuTextRemoteCache_rust.cpp"

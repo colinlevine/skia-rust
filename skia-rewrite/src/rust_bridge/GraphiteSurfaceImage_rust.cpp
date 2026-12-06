@@ -94,8 +94,14 @@
 
 namespace {
 
+#ifndef SKIA_RS_U_FfiISize_anonymous_to_rs_isize_SkISize_f66906
+#define SKIA_RS_U_FfiISize_anonymous_to_rs_isize_SkISize_f66906
 inline FfiISize to_rs_isize(SkISize s) { return {s.width(), s.height()}; }
+#endif
+#ifndef SKIA_RS_U_FfiIRect_anonymous_to_rs_irect_SkIRect_737495
+#define SKIA_RS_U_FfiIRect_anonymous_to_rs_irect_SkIRect_737495
 inline FfiIRect to_rs_irect(SkIRect r) { return {r.fLeft, r.fTop, r.fRight, r.fBottom}; }
+#endif
 
 inline skgpu::Swizzle swizzle_from_key(uint16_t key) {
     static constexpr char kChars[6] = {'r', 'g', 'b', 'a', '0', '1'};
@@ -104,6 +110,8 @@ inline skgpu::Swizzle swizzle_from_key(uint16_t key) {
     return skgpu::Swizzle(c);
 }
 
+#ifndef SKIA_RS_U_std_string_anonymous_rust_chained_label_std_stri_bfafaa
+#define SKIA_RS_U_std_string_anonymous_rust_chained_label_std_stri_bfafaa
 std::string rust_chained_label(std::string_view base, const char* forEmpty, const char* forConcat) {
     char buf[256];
     auto* ptr = reinterpret_cast<const uint8_t*>(base.data());
@@ -115,6 +123,7 @@ std::string rust_chained_label(std::string_view base, const char* forEmpty, cons
             ptr, base.size(), forEmpty, forConcat, reinterpret_cast<uint8_t*>(out.data()), out.size());
     return out;
 }
+#endif
 
 }  // namespace
 

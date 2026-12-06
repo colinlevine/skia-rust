@@ -159,6 +159,8 @@ static constexpr uint32_t kNoNode = std::numeric_limits<uint32_t>::max();
 // Callback helpers
 // ============================================================================
 
+#ifndef SKIA_RS_U_void_anonymous_copy_string_cb_void_const_uint8_t_2e45ab
+#define SKIA_RS_U_void_anonymous_copy_string_cb_void_const_uint8_t_2e45ab
 void copy_string_cb(void* ctx, const uint8_t* ptr, size_t len) {
     auto* out = static_cast<std::string*>(ctx);
     if (ptr && len > 0) {
@@ -167,6 +169,7 @@ void copy_string_cb(void* ctx, const uint8_t* ptr, size_t len) {
         out->clear();
     }
 }
+#endif
 
 void push_line_cb(void* ctx, const uint8_t* ptr, size_t len) {
     auto* out = static_cast<std::vector<std::string>*>(ctx);

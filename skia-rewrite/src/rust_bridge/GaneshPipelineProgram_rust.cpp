@@ -78,9 +78,12 @@ inline SkPMColor4f from_ffi_color(const FfiPMColor4f& c) {
     return {c.r, c.g, c.b, c.a};
 }
 
+#ifndef SKIA_RS_U_void_anonymous_append_to_skstring_const_uint8_t__f6492d
+#define SKIA_RS_U_void_anonymous_append_to_skstring_const_uint8_t__f6492d
 void append_to_skstring(const uint8_t* ptr, size_t len, void* ctx) {
     static_cast<SkString*>(ctx)->append(reinterpret_cast<const char*>(ptr), len);
 }
+#endif
 #if !defined(SK_ASSUME_SINGLE_GANESH_CONTEXT)
 static SkSpinlock gProcessorSpinlock;
 #endif

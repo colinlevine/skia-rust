@@ -115,21 +115,54 @@ static_assert(sizeof(SkRSXform) == sizeof(RSXform));
 static_assert(sizeof(SkXRect) == sizeof(XRect));
 
 namespace {
+#ifndef SKIA_RS_U_const_Matrix_anonymous_rs_const_SkMatrix_154b55
+#define SKIA_RS_U_const_Matrix_anonymous_rs_const_SkMatrix_154b55
 inline const Matrix* rs(const SkMatrix* m) { return reinterpret_cast<const Matrix*>(m); }
+#endif
 inline Matrix* rs(SkMatrix* m) { return reinterpret_cast<Matrix*>(m); }
+#ifndef SKIA_RS_U_Rect_anonymous_rs_SkRect_b91a11
+#define SKIA_RS_U_Rect_anonymous_rs_SkRect_b91a11
 inline Rect* rs(SkRect* r) { return reinterpret_cast<Rect*>(r); }
+#endif
+#ifndef SKIA_RS_U_IRect_anonymous_rs_SkIRect_b7e3a0
+#define SKIA_RS_U_IRect_anonymous_rs_SkIRect_b7e3a0
 inline IRect* rs(SkIRect* r) { return reinterpret_cast<IRect*>(r); }
+#endif
+#ifndef SKIA_RS_U_SkiaRsPoint_anonymous_rs_SkPoint_396955
+#define SKIA_RS_U_SkiaRsPoint_anonymous_rs_SkPoint_396955
 inline SkiaRsPoint* rs(SkPoint* p) { return reinterpret_cast<SkiaRsPoint*>(p); }
+#endif
+#ifndef SKIA_RS_U_const_SkiaRsPoint_anonymous_rs_const_SkPoint_e0c9a0
+#define SKIA_RS_U_const_SkiaRsPoint_anonymous_rs_const_SkPoint_e0c9a0
 inline const SkiaRsPoint* rs(const SkPoint* p) { return reinterpret_cast<const SkiaRsPoint*>(p); }
+#endif
+#ifndef SKIA_RS_U_Rect_anonymous_to_rs_const_SkRect_766e68
+#define SKIA_RS_U_Rect_anonymous_to_rs_const_SkRect_766e68
 inline Rect to_rs(const SkRect& r) { return {r.fLeft, r.fTop, r.fRight, r.fBottom}; }
+#endif
+#ifndef SKIA_RS_U_IRect_anonymous_to_rs_const_SkIRect_fe1d8f
+#define SKIA_RS_U_IRect_anonymous_to_rs_const_SkIRect_fe1d8f
 inline IRect to_rs(const SkIRect& r) { return {r.fLeft, r.fTop, r.fRight, r.fBottom}; }
+#endif
 inline SkiaRsPoint to_rs(const SkPoint& p) { return {p.fX, p.fY}; }
 inline Point3 to_rs(const SkPoint3& p) { return {p.fX, p.fY, p.fZ}; }
 inline RSXform to_rs(const SkRSXform& x) { return {x.fSCos, x.fSSin, x.fTx, x.fTy}; }
+#ifndef SKIA_RS_U_SkRect_anonymous_from_rs_const_Rect_6fb8e0
+#define SKIA_RS_U_SkRect_anonymous_from_rs_const_Rect_6fb8e0
 inline SkRect from_rs(const Rect& r) { return {r.left, r.top, r.right, r.bottom}; }
+#endif
+#ifndef SKIA_RS_U_SkIRect_anonymous_from_rs_const_IRect_66fede
+#define SKIA_RS_U_SkIRect_anonymous_from_rs_const_IRect_66fede
 inline SkIRect from_rs(const IRect& r) { return {r.left, r.top, r.right, r.bottom}; }
+#endif
+#ifndef SKIA_RS_U_SkPoint_anonymous_from_rs_const_SkiaRsPoint_d14178
+#define SKIA_RS_U_SkPoint_anonymous_from_rs_const_SkiaRsPoint_d14178
 inline SkPoint from_rs(const SkiaRsPoint& p) { return {p.x, p.y}; }
+#endif
+#ifndef SKIA_RS_U_SkMatrix_anonymous_from_rs_const_Matrix_5fec17
+#define SKIA_RS_U_SkMatrix_anonymous_from_rs_const_Matrix_5fec17
 inline SkMatrix from_rs(const Matrix& m) { SkMatrix o; memcpy(static_cast<void*>(&o), &m, sizeof(o)); return o; }
+#endif
 }  // namespace
 
 // ============================================================================

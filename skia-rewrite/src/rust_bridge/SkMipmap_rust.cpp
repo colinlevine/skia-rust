@@ -60,7 +60,10 @@ static constexpr bool kLegacyAnisotropicMipmapScale = true;
 #else
 static constexpr bool kLegacyAnisotropicMipmapScale = false;
 #endif
+#ifndef SKIA_RS_U_const_Matrix_anonymous_as_mat_const_SkMatrix_5d5786
+#define SKIA_RS_U_const_Matrix_anonymous_as_mat_const_SkMatrix_5d5786
 inline const Matrix* as_mat(const SkMatrix* m) { return reinterpret_cast<const Matrix*>(m); }
+#endif
 inline Size to_size(SkSize s) { return std::bit_cast<Size>(s); }
 inline SkISize from_isize(ISize s) { return std::bit_cast<SkISize>(s); }
 }  // namespace
