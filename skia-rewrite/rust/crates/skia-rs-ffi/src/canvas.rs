@@ -17,8 +17,17 @@ use skia_rs_canvas::{
     mesh_doc::{self, DocumentTrimResult, MeshAttrDesc},
     pixel_recs::{self, PixelsRecTrimResult},
 };
-use skia_rs_geometry::{IPoint, IRect, ISize, Matrix, Point, Point3, RSXform, Rect, M44};
+use skia_rs_geometry::{IPoint, IRect, ISize, Matrix, Point, Point3, RSXform, Rect, SkiaRsPoint, M44};
 use std::slice;
+
+#[inline]
+unsafe fn slice_from<'a, T>(ptr: *const T, len: usize) -> &'a [T] {
+    if ptr.is_null() || len == 0 {
+        &[]
+    } else {
+        slice::from_raw_parts(ptr, len)
+    }
+}
 
 // ============================================================================
 // SkDraw / SkDraw_atlas / SkDraw_text / SkDraw_vertices
@@ -52,11 +61,16 @@ pub unsafe extern "C" fn skia_rs_canvas_draw_hairline_paint_plan(
     supports_coverage_as_alpha: bool,
     matrix: *const Matrix,
 ) -> HairlinePaintPlan {
-    let m = match matrix.as_ref() {
-        Some(m) => m,
-        None => return HairlinePaintPlan { modify: false, set_alpha: false, new_alpha: alpha },
-    };
-    draw::hairline_paint_plan(style, stroke_width, is_aa, alpha, supports_coverage_as_alpha, m)
+    match matrix.as_ref() {
+        Some(m) => {
+            draw::hairline_paint_plan(style, stroke_width, is_aa, alpha, supports_coverage_as_alpha, m)
+        }
+        None => HairlinePaintPlan {
+            modify: false,
+            set_alpha: false,
+            new_alpha: alpha,
+        },
+    }
 }
 
 #[no_mangle]
@@ -69,7 +83,7 @@ pub unsafe extern "C" fn skia_rs_canvas_draw_compute_rect_type(
     has_path_effect: bool,
     has_mask_filter: bool,
     matrix: *const Matrix,
-    out_stroke_size: *mut Point,
+    out_stroke_size: *mut SkiaRsPoint,
 ) -> i32 {
     let Some(m) = matrix.as_ref() else {
         return draw::DrawRectType::Path as i32;
@@ -85,7 +99,7 @@ pub unsafe extern "C" fn skia_rs_canvas_draw_compute_rect_type(
         m,
     );
     if !out_stroke_size.is_null() {
-        *out_stroke_size = sz;
+        *out_stroke_size = sz.into();
     }
     rtype as i32
 }
@@ -107,7 +121,7 @@ pub unsafe extern "C" fn skia_rs_canvas_draw_compute_rect_plan(
             action: 0,
             rect_type: draw::DrawRectType::Path as i32,
             dev_rect: Rect::default(),
-            stroke_size: Point::default(),
+            stroke_size: SkiaRsPoint::default(),
             bbox_ir: IRect::default(),
         };
     };
@@ -164,8 +178,11 @@ pub unsafe extern "C" fn skia_rs_canvas_draw_pt_proc_choose(
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_canvas_draw_make_square_rad(center: Point, radius: f32) -> Rect {
-    draw::make_square_rad(center, radius)
+pub unsafe extern "C" fn skia_rs_canvas_draw_make_square_rad(
+    center: SkiaRsPoint,
+    radius: f32,
+) -> Rect {
+    draw::make_square_rad(center.into(), radius)
 }
 
 #[no_mangle]
@@ -222,14 +239,14 @@ pub unsafe extern "C" fn skia_rs_canvas_draw_transformed_bitmap_mask(
     dst_bounds: IRect,
     rc_bounds: IRect,
 ) -> TransformedMaskGeometry {
-    let Some(m) = ctm.as_ref() else {
-        return TransformedMaskGeometry {
+    match ctm.as_ref() {
+        Some(m) => draw::compute_transformed_bitmap_mask(bm_width, bm_height, m, dst_bounds, rc_bounds),
+        None => TransformedMaskGeometry {
             valid: false,
             bounds: IRect::default(),
             row_bytes: 0,
-        };
-    };
-    draw::compute_transformed_bitmap_mask(bm_width, bm_height, m, dst_bounds, rc_bounds)
+        },
+    }
 }
 
 #[no_mangle]
@@ -259,14 +276,14 @@ pub unsafe extern "C" fn skia_rs_canvas_draw_atlas_quad_matrix(
     tex: Rect,
     ctm: *const Matrix,
 ) -> AtlasQuadMatrix {
-    let Some(m) = ctm.as_ref() else {
-        return AtlasQuadMatrix {
+    match ctm.as_ref() {
+        Some(m) => draw::draw_atlas_quad_matrix(xform, tex, m),
+        None => AtlasQuadMatrix {
             invertible: false,
             mx: Matrix::identity(),
             inv: Matrix::identity(),
-        };
-    };
-    draw::draw_atlas_quad_matrix(xform, tex, m)
+        },
+    }
 }
 
 #[no_mangle]
@@ -287,8 +304,8 @@ pub unsafe extern "C" fn skia_rs_canvas_draw_load_uniform_color(
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_canvas_draw_check_glyph_position(pos: Point) -> bool {
-    draw::check_glyph_position(pos)
+pub unsafe extern "C" fn skia_rs_canvas_draw_check_glyph_position(pos: SkiaRsPoint) -> bool {
+    draw::check_glyph_position(pos.into())
 }
 
 #[no_mangle]
@@ -299,8 +316,7 @@ pub unsafe extern "C" fn skia_rs_canvas_draw_compute_is_opaque_colors(
     if colors.is_null() || count <= 0 {
         return true;
     }
-    let s = slice::from_raw_parts(colors, count as usize);
-    draw::compute_is_opaque_colors(s)
+    draw::compute_is_opaque_colors(slice::from_raw_parts(colors, count as usize))
 }
 
 #[no_mangle]
@@ -314,16 +330,16 @@ pub unsafe extern "C" fn skia_rs_canvas_draw_clip_triangle_3d(
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_canvas_draw_texture_to_matrix(
-    src: *const Point,
-    dst: *const Point,
+    src: *const SkiaRsPoint,
+    dst: *const SkiaRsPoint,
     out_matrix: *mut Matrix,
 ) -> bool {
     if src.is_null() || dst.is_null() || out_matrix.is_null() {
         return false;
     }
-    let s = slice::from_raw_parts(src, 3);
-    let d = slice::from_raw_parts(dst, 3);
-    if let Some(m) = draw::texture_to_matrix_3pts(&[s[0], s[1], s[2]], &[d[0], d[1], d[2]]) {
+    let s = &*(src as *const [Point; 3]);
+    let d = &*(dst as *const [Point; 3]);
+    if let Some(m) = draw::texture_to_matrix_3pts(s, d) {
         *out_matrix = m;
         true
     } else {
@@ -360,30 +376,34 @@ pub unsafe extern "C" fn skia_rs_canvas_device_set_coord_system(
     local_to_device: *const M44,
     buffer_origin_x: i32,
     buffer_origin_y: i32,
-    out: *mut DeviceCoordSystem,
-) {
-    let (Some(d2g), Some(g2d), Some(l2d), Some(o)) = (
+) -> DeviceCoordSystem {
+    let (Some(d2g), Some(g2d), Some(l2d)) = (
         device_to_global.as_ref(),
         global_to_device.as_ref(),
         local_to_device.as_ref(),
-        out.as_mut(),
     ) else {
-        return;
+        return DeviceCoordSystem {
+            device_to_global: M44::identity(),
+            global_to_device: M44::identity(),
+            local_to_device: M44::identity(),
+            local_to_device_33: Matrix::identity(),
+        };
     };
-    *o = device::set_device_coordinate_system(*d2g, *g2d, *l2d, buffer_origin_x, buffer_origin_y);
+    device::set_device_coordinate_system(*d2g, *g2d, *l2d, buffer_origin_x, buffer_origin_y)
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_canvas_device_set_global_ctm(
     ctm: *const M44,
     global_to_device: *const M44,
-    out: *mut DeviceGlobalCtmResult,
-) {
-    let (Some(c), Some(g2d), Some(o)) = (ctm.as_ref(), global_to_device.as_ref(), out.as_mut())
-    else {
-        return;
+) -> DeviceGlobalCtmResult {
+    let (Some(c), Some(g2d)) = (ctm.as_ref(), global_to_device.as_ref()) else {
+        return DeviceGlobalCtmResult {
+            local_to_device: M44::identity(),
+            local_to_device_33: Matrix::identity(),
+        };
     };
-    *o = device::set_global_ctm(*c, g2d);
+    device::set_global_ctm(*c, g2d)
 }
 
 #[no_mangle]
@@ -409,14 +429,13 @@ pub unsafe extern "C" fn skia_rs_canvas_device_get_relative_transform(
     dst_global_to_device: *const M44,
     out: *mut M44,
 ) {
-    let (Some(s), Some(d), Some(o)) = (
+    if let (Some(s), Some(d), Some(o)) = (
         src_device_to_global.as_ref(),
         dst_global_to_device.as_ref(),
         out.as_mut(),
-    ) else {
-        return;
-    };
-    *o = device::get_relative_transform(s, d);
+    ) {
+        *o = device::get_relative_transform(s, d);
+    }
 }
 
 #[no_mangle]
@@ -452,16 +471,14 @@ pub unsafe extern "C" fn skia_rs_canvas_device_lattice_modulate_color(
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_canvas_device_quad_to_tris(
-    quad: *const Point,
-    tris_out: *mut Point,
+    quad: *const SkiaRsPoint,
+    tris_out: *mut SkiaRsPoint,
 ) {
-    if quad.is_null() || tris_out.is_null() {
-        return;
+    if !quad.is_null() && !tris_out.is_null() {
+        let q = &*(quad as *const [Point; 4]);
+        let tris = device::quad_to_tris(*q);
+        std::ptr::copy_nonoverlapping(tris.as_ptr(), tris_out as *mut Point, 6);
     }
-    let q = slice::from_raw_parts(quad, 4);
-    let tris = device::quad_to_tris([q[0], q[1], q[2], q[3]]);
-    let out = slice::from_raw_parts_mut(tris_out, 6);
-    out.copy_from_slice(&tris);
 }
 
 #[no_mangle]
@@ -481,10 +498,10 @@ pub unsafe extern "C" fn skia_rs_canvas_no_pixels_clip_op(
     is_aa: bool,
     fills_bounds: bool,
 ) -> NoPixelsClipState {
-    let Some(t) = transform.as_ref() else {
-        return state;
-    };
-    device::no_pixels_clip_state_op(state, op, t, bounds, is_aa, fills_bounds)
+    match transform.as_ref() {
+        Some(t) => device::no_pixels_clip_state_op(state, op, t, bounds, is_aa, fills_bounds),
+        None => state,
+    }
 }
 
 #[no_mangle]
@@ -493,10 +510,10 @@ pub unsafe extern "C" fn skia_rs_canvas_no_pixels_replace_clip(
     rect: IRect,
     device_bounds: IRect,
 ) -> IRect {
-    let Some(g2d) = global_to_device.as_ref() else {
-        return IRect::default();
-    };
-    device::no_pixels_replace_clip_bounds(g2d, rect, device_bounds)
+    match global_to_device.as_ref() {
+        Some(g2d) => device::no_pixels_replace_clip_bounds(g2d, rect, device_bounds),
+        None => IRect::default(),
+    }
 }
 
 #[no_mangle]
@@ -510,15 +527,15 @@ pub unsafe extern "C" fn skia_rs_canvas_draw_tiler_init(
     local_to_device: *const Matrix,
     bounds: *const Rect,
 ) -> DrawTilerInit {
-    let Some(m) = local_to_device.as_ref() else {
-        return DrawTilerInit {
+    match local_to_device.as_ref() {
+        Some(m) => device::draw_tiler_init(clip_r, m, bounds.as_ref().copied()),
+        None => DrawTilerInit {
             needs_tiling: false,
             done: true,
             src_bounds: IRect::default(),
             origin: IPoint::default(),
-        };
-    };
-    device::draw_tiler_init(clip_r, m, bounds.as_ref().copied())
+        },
+    }
 }
 
 #[no_mangle]
@@ -526,12 +543,16 @@ pub unsafe extern "C" fn skia_rs_canvas_draw_tiler_step(
     origin: IPoint,
     src_bounds: IRect,
     local_to_device: *const Matrix,
-    out: *mut DrawTilerStep,
-) {
-    let (Some(m), Some(o)) = (local_to_device.as_ref(), out.as_mut()) else {
-        return;
-    };
-    *o = device::draw_tiler_step(origin, src_bounds, m);
+) -> DrawTilerStep {
+    match local_to_device.as_ref() {
+        Some(m) => device::draw_tiler_step(origin, src_bounds, m),
+        None => DrawTilerStep {
+            done: true,
+            origin,
+            tile_bounds: IRect::default(),
+            tile_matrix: Matrix::identity(),
+        },
+    }
 }
 
 #[no_mangle]
@@ -562,19 +583,15 @@ pub unsafe extern "C" fn skia_rs_canvas_bitmap_image_rect_plan(
     dst: Rect,
     is_fast_constraint: bool,
     is_default_sampling: bool,
-    out: *mut BitmapImageRectPlan,
-) {
-    let Some(o) = out.as_mut() else {
-        return;
-    };
-    *o = device::bitmap_device_image_rect_plan(
+) -> BitmapImageRectPlan {
+    device::bitmap_device_image_rect_plan(
         bm_width,
         bm_height,
         src.as_ref().copied(),
         dst,
         is_fast_constraint,
         is_default_sampling,
-    );
+    )
 }
 
 #[no_mangle]
@@ -604,12 +621,10 @@ pub unsafe extern "C" fn skia_rs_canvas_tiled_image_bitmap_keys(
     pixel_ref_origin: IPoint,
     out_keys: *mut u32,
 ) {
-    if out_keys.is_null() {
-        return;
+    if !out_keys.is_null() {
+        let keys = device::tiled_image_bitmap_key_values(gen_id, image_bounds, pixel_ref_origin);
+        slice::from_raw_parts_mut(out_keys, 6).copy_from_slice(&keys);
     }
-    let keys = device::tiled_image_bitmap_key_values(gen_id, image_bounds, pixel_ref_origin);
-    let out = slice::from_raw_parts_mut(out_keys, 6);
-    out.copy_from_slice(&keys);
 }
 
 #[no_mangle]
@@ -617,12 +632,10 @@ pub unsafe extern "C" fn skia_rs_canvas_tiled_image_unique_id_keys(
     unique_id: u32,
     out_keys: *mut u32,
 ) {
-    if out_keys.is_null() {
-        return;
+    if !out_keys.is_null() {
+        let keys = device::tiled_image_unique_id_key_values(unique_id);
+        slice::from_raw_parts_mut(out_keys, 6).copy_from_slice(&keys);
     }
-    let keys = device::tiled_image_unique_id_key_values(unique_id);
-    let out = slice::from_raw_parts_mut(out_keys, 6);
-    out.copy_from_slice(&keys);
 }
 
 // ============================================================================
@@ -634,11 +647,14 @@ pub unsafe extern "C" fn skia_rs_canvas_decomposition_center(
     dst_to_local: *const M44,
     content_bounds: *const Rect,
     target_output: IRect,
-) -> Point {
-    let Some(m) = dst_to_local.as_ref() else {
-        return Point::default();
-    };
-    canvas::compute_decomposition_center(m, content_bounds.as_ref().copied(), target_output)
+) -> SkiaRsPoint {
+    match dst_to_local.as_ref() {
+        Some(m) => {
+            canvas::compute_decomposition_center(m, content_bounds.as_ref().copied(), target_output)
+                .into()
+        }
+        None => SkiaRsPoint::default(),
+    }
 }
 
 #[no_mangle]
@@ -676,21 +692,20 @@ pub unsafe extern "C" fn skia_rs_canvas_would_overwrite_check(
     has_path_effect: bool,
     has_image_filter: bool,
 ) -> bool {
-    let Some(m) = total_matrix.as_ref() else {
-        return false;
-    };
-    canvas::would_overwrite_check_geometry_and_paint(
-        base_size,
-        is_root_device,
-        root_clip_wide_open,
-        rect.as_ref().copied(),
-        m,
-        has_paint,
-        paint_style,
-        has_mask_filter,
-        has_path_effect,
-        has_image_filter,
-    )
+    total_matrix.as_ref().is_some_and(|m| {
+        canvas::would_overwrite_check_geometry_and_paint(
+            base_size,
+            is_root_device,
+            root_clip_wide_open,
+            rect.as_ref().copied(),
+            m,
+            has_paint,
+            paint_style,
+            has_mask_filter,
+            has_path_effect,
+            has_image_filter,
+        )
+    })
 }
 
 #[no_mangle]
@@ -710,10 +725,12 @@ pub unsafe extern "C" fn skia_rs_canvas_compute_device_clip_bounds(
     dev_clip_bounds: IRect,
     outset_for_aa: bool,
 ) -> Rect {
-    let Some(d2g) = device_to_global.as_ref() else {
-        return Rect::default();
-    };
-    canvas::compute_device_clip_bounds(clip_empty, d2g, dev_clip_bounds, outset_for_aa)
+    match device_to_global.as_ref() {
+        Some(d2g) => {
+            canvas::compute_device_clip_bounds(clip_empty, d2g, dev_clip_bounds, outset_for_aa)
+        }
+        None => Rect::default(),
+    }
 }
 
 #[no_mangle]
@@ -721,10 +738,10 @@ pub unsafe extern "C" fn skia_rs_canvas_compute_local_clip_bounds(
     device_clip_bounds: IRect,
     ctm: *const M44,
 ) -> Rect {
-    let Some(m) = ctm.as_ref() else {
-        return Rect::default();
-    };
-    canvas::compute_local_clip_bounds(device_clip_bounds, m)
+    match ctm.as_ref() {
+        Some(m) => canvas::compute_local_clip_bounds(device_clip_bounds, m),
+        None => Rect::default(),
+    }
 }
 
 #[no_mangle]
@@ -846,18 +863,18 @@ pub unsafe extern "C" fn skia_rs_canvas_dst_clip_and_matrix_counts(
             total_matrix_count: 0,
         };
     }
-    let hc = slice::from_raw_parts(has_clips, count as usize);
-    let mi = slice::from_raw_parts(matrix_indices, count as usize);
-    canvas::get_dst_clip_and_matrix_counts(hc, mi)
+    canvas::get_dst_clip_and_matrix_counts(
+        slice::from_raw_parts(has_clips, count as usize),
+        slice::from_raw_parts(matrix_indices, count as usize),
+    )
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_canvas_overdraw_alpha_matrix(out20: *mut f32) {
-    if out20.is_null() {
-        return;
+    if !out20.is_null() {
+        slice::from_raw_parts_mut(out20, 20)
+            .copy_from_slice(&canvas::overdraw_alpha_increment_matrix());
     }
-    let mat = canvas::overdraw_alpha_increment_matrix();
-    slice::from_raw_parts_mut(out20, 20).copy_from_slice(&mat);
 }
 
 #[no_mangle]
@@ -914,15 +931,12 @@ pub unsafe extern "C" fn skia_rs_canvas_context_select_recorder(
 }
 
 // ============================================================================
-// SkMesh / SkDocument
+// SkMesh / SkDocument (preserved signatures for SkCoreMisc_rust.cpp)
 // ============================================================================
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_canvas_mesh_check_name(name: *const u8, len: usize) -> bool {
-    if name.is_null() || len == 0 {
-        return false;
-    }
-    mesh_doc::check_mesh_var_name(slice::from_raw_parts(name, len))
+    !name.is_null() && len != 0 && mesh_doc::check_mesh_var_name(slice::from_raw_parts(name, len))
 }
 
 #[no_mangle]
@@ -936,12 +950,7 @@ pub unsafe extern "C" fn skia_rs_canvas_mesh_check_layout(
     count: usize,
     stride: usize,
 ) -> i32 {
-    let s = if attrs.is_null() || count == 0 {
-        &[]
-    } else {
-        slice::from_raw_parts(attrs, count)
-    };
-    mesh_doc::check_vertex_offsets_and_stride(s, stride) as i32
+    mesh_doc::check_vertex_offsets_and_stride(slice_from(attrs, count), stride) as i32
 }
 
 #[no_mangle]
@@ -965,22 +974,14 @@ pub unsafe extern "C" fn skia_rs_canvas_mesh_spec_hash(
     cs_hash: u64,
     alpha_type: u32,
 ) -> u32 {
-    let vs_s = if vs.is_null() || vs_len == 0 {
-        &[]
-    } else {
-        slice::from_raw_parts(vs, vs_len)
-    };
-    let fs_s = if fs.is_null() || fs_len == 0 {
-        &[]
-    } else {
-        slice::from_raw_parts(fs, fs_len)
-    };
-    let attr_s = if attrs.is_null() || attr_count == 0 {
-        &[]
-    } else {
-        slice::from_raw_parts(attrs, attr_count)
-    };
-    mesh_doc::mesh_spec_compute_hash(vs_s, fs_s, attr_s, stride, cs_hash, alpha_type)
+    mesh_doc::mesh_spec_compute_hash(
+        slice_from(vs, vs_len),
+        slice_from(fs, fs_len),
+        slice_from(attrs, attr_count),
+        stride,
+        cs_hash,
+        alpha_type,
+    )
 }
 
 #[no_mangle]
@@ -1061,10 +1062,9 @@ pub unsafe extern "C" fn skia_rs_canvas_stack_layer_matrix(
     mx: *const M44,
     out: *mut M44,
 ) {
-    let (Some(m), Some(o)) = (mx.as_ref(), out.as_mut()) else {
-        return;
-    };
-    *o = canvas_utils::canvas_stack_layer_matrix(origin, m);
+    if let (Some(m), Some(o)) = (mx.as_ref(), out.as_mut()) {
+        *o = canvas_utils::canvas_stack_layer_matrix(origin, m);
+    }
 }
 
 #[no_mangle]
@@ -1085,13 +1085,16 @@ pub unsafe extern "C" fn skia_rs_canvas_state_raster_config_to_color(
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_canvas_state_union_clip_rects(
-    rects: *const StateClipRect,
+    rects: *const IRect,
     count: i32,
 ) -> IRect {
     if rects.is_null() || count <= 0 {
         return IRect::default();
     }
-    canvas_utils::canvas_state_union_clip_rects(slice::from_raw_parts(rects, count as usize))
+    canvas_utils::canvas_state_union_clip_rects(slice::from_raw_parts(
+        rects as *const StateClipRect,
+        count as usize,
+    ))
 }
 
 #[no_mangle]

@@ -18,18 +18,20 @@
 #include "src/core/SkRectMemcpy.h"
 #include "src/core/SkYUVAInfoLocation.h"
 #include "src/core/SkYUVMath.h"
+#include "src/rust_bridge/gen/skia_rs_color.h"
 
 #include <algorithm>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <tuple>
 #include <utility>
 
-static_assert(sizeof(SkISize) == 8);
+static_assert(sizeof(SkISize) == sizeof(ISize));
 static_assert(sizeof(SkYUVAInfo::YUVALocation) == 8);
 static_assert(sizeof(SkYUVAInfo) == 32);
 
-struct SkiaRsValidatedYuvaPixmapInfo {
+struct ValidatedYuvaPixmapInfo {
     int32_t num_planes;
     int32_t data_type;
     SkISize plane_dims[SkYUVAInfo::kMaxPlanes];
@@ -37,40 +39,13 @@ struct SkiaRsValidatedYuvaPixmapInfo {
     size_t row_bytes[SkYUVAInfo::kMaxPlanes];
 };
 
-extern "C" {
-// SkYUVMath
-void skia_rs_yuv_color_matrix_rgb2yuv(int cs, float* m, bool high_precision);
-void skia_rs_yuv_color_matrix_yuv2rgb(int cs, float* m, bool high_precision);
-bool skia_rs_yuv_color_space_is_limited_range(int cs);
-
-// SkYUVAInfo
-void skia_rs_yuva_subsampling_factors(int subsampling, int* out_x, int* out_y);
-void skia_rs_yuva_plane_subsampling_factors(int plane_config, int subsampling, int plane_idx,
-                                            int* out_x, int* out_y);
-int skia_rs_yuva_plane_dimensions(SkISize dims, int plane_config, int subsampling, int origin,
-                                  SkISize* out_dims);
-void skia_rs_yuva_get_locations(int plane_config, const uint32_t* plane_channel_flags,
-                                SkYUVAInfo::YUVALocation* out_locs);
-bool skia_rs_yuva_has_alpha(int plane_config);
-void skia_rs_yuva_info_init(SkISize dims, int plane_config, int subsampling, int yuv_cs,
-                            int origin, int siting_x, int siting_y, SkYUVAInfo* out);
-size_t skia_rs_yuva_info_compute_total_bytes(const SkYUVAInfo* info, const size_t* row_bytes,
-                                             size_t* plane_sizes);
-bool skia_rs_yuva_info_equals(const SkYUVAInfo* a, const SkYUVAInfo* b);
-
-// SkYUVAPixmaps
-int skia_rs_yuva_supported_data_type_bit_index(int data_type, int num_channels);
-void skia_rs_yuva_num_channels_and_data_type(int ct, int* out_channels, int* out_dt);
-bool skia_rs_yuva_validate_pixmap_info(const SkYUVAInfo* info, const int* color_types,
-                                       const size_t* row_bytes,
-                                       SkiaRsValidatedYuvaPixmapInfo* out);
-bool skia_rs_yuva_validate_pixmap_info_from_dt(const SkYUVAInfo* info, int data_type,
-                                               const size_t* row_bytes, bool default_red,
-                                               SkiaRsValidatedYuvaPixmapInfo* out);
-bool skia_rs_yuva_compute_plane_offsets(const SkYUVAInfo* info, const size_t* row_bytes,
-                                        size_t* out_offsets, int* out_num_planes);
-int skia_rs_yuva_recommended_rgba_color_type(int data_type);
-}  // extern "C"
+namespace {
+inline ISize rs(SkISize s) { return std::bit_cast<ISize>(s); }
+inline ISize* rs(SkISize* s) { return reinterpret_cast<ISize*>(s); }
+inline YuvaLocation* rs(SkYUVAInfo::YUVALocation* l) { return reinterpret_cast<YuvaLocation*>(l); }
+inline YuvaInfo* rs(SkYUVAInfo* i) { return reinterpret_cast<YuvaInfo*>(i); }
+inline const YuvaInfo* rs(const SkYUVAInfo* i) { return reinterpret_cast<const YuvaInfo*>(i); }
+}  // namespace
 
 // ============================================================================
 // SkYUVMath.cpp
@@ -179,17 +154,17 @@ int SkYUVAInfo::PlaneDimensions(SkISize imageDimensions,
                                 Subsampling subsampling,
                                 SkEncodedOrigin origin,
                                 SkISize planeDimensions[SkYUVAInfo::kMaxPlanes]) {
-    return skia_rs_yuva_plane_dimensions(imageDimensions,
+    return skia_rs_yuva_plane_dimensions(rs(imageDimensions),
                                          static_cast<int>(planeConfig),
                                          static_cast<int>(subsampling),
                                          static_cast<int>(origin),
-                                         planeDimensions);
+                                         rs(planeDimensions));
 }
 
 SkYUVAInfo::YUVALocations SkYUVAInfo::GetYUVALocations(PlaneConfig config,
                                                        const uint32_t* planeChannelFlags) {
     YUVALocations locs;
-    skia_rs_yuva_get_locations(static_cast<int>(config), planeChannelFlags, locs.data());
+    skia_rs_yuva_get_locations(static_cast<int>(config), planeChannelFlags, rs(locs.data()));
     return locs;
 }
 
@@ -204,19 +179,19 @@ SkYUVAInfo::SkYUVAInfo(SkISize dimensions,
                        SkEncodedOrigin origin,
                        Siting sitingX,
                        Siting sitingY) {
-    skia_rs_yuva_info_init(dimensions,
+    skia_rs_yuva_info_init(rs(dimensions),
                            static_cast<int>(planeConfig),
                            static_cast<int>(subsampling),
                            static_cast<int>(yuvColorSpace),
                            static_cast<int>(origin),
                            static_cast<int>(sitingX),
                            static_cast<int>(sitingY),
-                           this);
+                           rs(this));
 }
 
 size_t SkYUVAInfo::computeTotalBytes(const size_t rowBytes[kMaxPlanes],
                                      size_t planeSizes[kMaxPlanes]) const {
-    return skia_rs_yuva_info_compute_total_bytes(this, rowBytes, planeSizes);
+    return skia_rs_yuva_info_compute_total_bytes(rs(this), rowBytes, planeSizes);
 }
 
 SkYUVAInfo::YUVALocations SkYUVAInfo::toYUVALocations(const uint32_t* channelFlags) const {
@@ -232,7 +207,7 @@ SkYUVAInfo SkYUVAInfo::makeDimensions(SkISize dimensions) const {
 }
 
 bool SkYUVAInfo::operator==(const SkYUVAInfo& that) const {
-    return skia_rs_yuva_info_equals(this, &that);
+    return skia_rs_yuva_info_equals(rs(this), rs(&that));
 }
 
 // ============================================================================
@@ -241,42 +216,43 @@ bool SkYUVAInfo::operator==(const SkYUVAInfo& that) const {
 
 void SkYUVAPixmapInfo::SupportedDataTypes::enableDataType(DataType type, int numChannels) {
     int idx = skia_rs_yuva_supported_data_type_bit_index(static_cast<int>(type), numChannels);
-    if (idx >= 0) {
-        fDataTypeSupport[static_cast<size_t>(idx)] = true;
-    }
+    if (idx >= 0) { fDataTypeSupport[static_cast<size_t>(idx)] = true; }
 }
 
 std::tuple<int, SkYUVAPixmapInfo::DataType> SkYUVAPixmapInfo::NumChannelsAndDataType(
         SkColorType ct) {
-    int numChannels = 0;
-    int dt = 0;
+    int numChannels = 0, dt = 0;
     skia_rs_yuva_num_channels_and_data_type(static_cast<int>(ct), &numChannels, &dt);
     return {numChannels, static_cast<DataType>(dt)};
+}
+
+static void finish_yuva_pixmap_info(const SkYUVAInfo& yuvaInfo,
+                                    const ValidatedYuvaPixmapInfo& validated,
+                                    SkYUVAInfo& outInfo,
+                                    SkYUVAPixmapInfo::DataType& outDT,
+                                    std::array<size_t, SkYUVAInfo::kMaxPlanes>& outRowBytes,
+                                    std::array<SkImageInfo, SkYUVAInfo::kMaxPlanes>& outPlanes) {
+    outInfo = yuvaInfo;
+    outDT = static_cast<SkYUVAPixmapInfo::DataType>(validated.data_type);
+    for (int i = 0; i < validated.num_planes; ++i) {
+        outRowBytes[i] = validated.row_bytes[i];
+        outPlanes[i] = SkImageInfo::Make(validated.plane_dims[i],
+                                         static_cast<SkColorType>(validated.color_types[i]),
+                                         kUnpremul_SkAlphaType);
+    }
 }
 
 SkYUVAPixmapInfo::SkYUVAPixmapInfo(const SkYUVAInfo& yuvaInfo,
                                    const SkColorType colorTypes[kMaxPlanes],
                                    const size_t rowBytes[kMaxPlanes]) {
     int cts[kMaxPlanes] = {};
-    int numPlanes = yuvaInfo.numPlanes();
-    for (int i = 0; i < numPlanes; ++i) {
-        cts[i] = static_cast<int>(colorTypes[i]);
-    }
-    SkiaRsValidatedYuvaPixmapInfo validated = {};
-    if (!skia_rs_yuva_validate_pixmap_info(&yuvaInfo, cts, rowBytes, &validated)) {
+    for (int i = 0; i < yuvaInfo.numPlanes(); ++i) { cts[i] = static_cast<int>(colorTypes[i]); }
+    ValidatedYuvaPixmapInfo validated = {};
+    if (!skia_rs_yuva_validate_pixmap_info(rs(&yuvaInfo), cts, rowBytes, &validated)) {
         *this = {};
-        SkASSERT(!this->isValid());
         return;
     }
-    fYUVAInfo = yuvaInfo;
-    fDataType = static_cast<DataType>(validated.data_type);
-    for (int i = 0; i < validated.num_planes; ++i) {
-        fRowBytes[i] = validated.row_bytes[i];
-        fPlaneInfos[i] = SkImageInfo::Make(validated.plane_dims[i],
-                                           static_cast<SkColorType>(validated.color_types[i]),
-                                           kUnpremul_SkAlphaType);
-    }
-    SkASSERT(this->isValid());
+    finish_yuva_pixmap_info(yuvaInfo, validated, fYUVAInfo, fDataType, fRowBytes, fPlaneInfos);
 }
 
 SkYUVAPixmapInfo::SkYUVAPixmapInfo(const SkYUVAInfo& yuvaInfo,
@@ -287,22 +263,13 @@ SkYUVAPixmapInfo::SkYUVAPixmapInfo(const SkYUVAInfo& yuvaInfo,
 #else
     constexpr bool kDefaultRed = false;
 #endif
-    SkiaRsValidatedYuvaPixmapInfo validated = {};
+    ValidatedYuvaPixmapInfo validated = {};
     if (!skia_rs_yuva_validate_pixmap_info_from_dt(
-                &yuvaInfo, static_cast<int>(dataType), rowBytes, kDefaultRed, &validated)) {
+                rs(&yuvaInfo), static_cast<int>(dataType), rowBytes, kDefaultRed, &validated)) {
         *this = {};
-        SkASSERT(!this->isValid());
         return;
     }
-    fYUVAInfo = yuvaInfo;
-    fDataType = static_cast<DataType>(validated.data_type);
-    for (int i = 0; i < validated.num_planes; ++i) {
-        fRowBytes[i] = validated.row_bytes[i];
-        fPlaneInfos[i] = SkImageInfo::Make(validated.plane_dims[i],
-                                           static_cast<SkColorType>(validated.color_types[i]),
-                                           kUnpremul_SkAlphaType);
-    }
-    SkASSERT(this->isValid());
+    finish_yuva_pixmap_info(yuvaInfo, validated, fYUVAInfo, fDataType, fRowBytes, fPlaneInfos);
 }
 
 bool SkYUVAPixmapInfo::operator==(const SkYUVAPixmapInfo& that) const {
@@ -330,7 +297,7 @@ bool SkYUVAPixmapInfo::initPixmapsFromSingleAllocation(void* memory,
     SkASSERT(pixmaps);
     size_t offsets[kMaxPlanes] = {};
     int n = 0;
-    if (!skia_rs_yuva_compute_plane_offsets(&fYUVAInfo, fRowBytes.data(), offsets, &n)) {
+    if (!skia_rs_yuva_compute_plane_offsets(rs(&fYUVAInfo), fRowBytes.data(), offsets, &n)) {
         return false;
     }
     char* base = static_cast<char*>(memory);

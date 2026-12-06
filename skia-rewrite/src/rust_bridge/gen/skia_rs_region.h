@@ -72,10 +72,6 @@ typedef struct RegionBuilder RegionBuilder;
 #define SKIA_RS_FWD_RegionRunsBuf_DEFINED
 typedef struct RegionRunsBuf RegionRunsBuf;
 #endif
-#ifndef SKIA_RS_FWD_RunBoundsInfo_DEFINED
-#define SKIA_RS_FWD_RunBoundsInfo_DEFINED
-typedef struct RunBoundsInfo RunBoundsInfo;
-#endif
 #ifndef SKIA_RS_FWD_YOffset_DEFINED
 #define SKIA_RS_FWD_YOffset_DEFINED
 typedef struct YOffset YOffset;
@@ -121,7 +117,6 @@ bool skia_rs_region_complex_contains_rect(const int32_t* runs, size_t run_count,
 bool skia_rs_region_complex_intersects_rect(const int32_t* runs, size_t run_count, const IRect* sect);
 int32_t skia_rs_region_pin_offset_s32(int32_t min, int32_t max, int32_t offset);
 void skia_rs_region_translate_runs(const int32_t* src, int32_t* dst, size_t run_count, int32_t dx, int32_t dy);
-void skia_rs_region_compute_run_bounds(const int32_t* runs, size_t run_count, RunBoundsInfo* out_info);
 bool skia_rs_region_validate_runs(const int32_t* runs, size_t run_count, const IRect* given_bounds, int32_t y_span_count, int32_t interval_count);
 int32_t skia_rs_region_normalize_runs(int32_t* runs, size_t count, IRect* out_bounds, int32_t* out_y_spans, int32_t* out_intervals, RegionRunsBuf**out_buf);
 int32_t skia_rs_region_operate_runs(const int32_t* a_runs, size_t a_len, const int32_t* b_runs, size_t b_len, int32_t op, bool want_result, IRect* out_bounds, int32_t* out_y_spans, int32_t* out_intervals, RegionRunsBuf**out_buf);

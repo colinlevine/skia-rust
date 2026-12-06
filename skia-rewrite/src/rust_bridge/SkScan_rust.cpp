@@ -5,7 +5,9 @@
  * (Phase 1 Layer 3.2: skia-rs-scan)
  */
 
+#include "include/core/SkImageInfo.h"
 #include "include/core/SkPath.h"
+#include "include/core/SkPixmap.h"
 #include "include/core/SkPoint.h"
 #include "include/core/SkRect.h"
 #include "include/core/SkRegion.h"
@@ -21,83 +23,49 @@
 #include "src/core/SkRasterClip.h"
 #include "src/core/SkScan.h"
 #include "src/core/SkScanPriv.h"
+#include "src/rust_bridge/gen/skia_rs_geometry.h"
+#include "src/rust_bridge/gen/skia_rs_scan.h"
 
 #include <cstddef>
 #include <cstdint>
 
-extern "C" {
-
-struct SkiaRsPathRawView {
-    const SkPoint* points;
-    size_t point_count;
-    const uint8_t* verbs;
-    size_t verb_count;
-    const float* conics;
-    size_t conic_count;
-    SkRect bounds;
-    uint8_t fill_type;
-    uint8_t convexity;
-    uint8_t segment_mask;
-    uint8_t _pad[5];
-};
-static_assert(sizeof(SkiaRsPathRawView) == 6 * sizeof(void*) + 24);
-
-struct SkiaRsBlitterVTable {
-    void* ctx;
-    void (*blit_h)(void*, int32_t, int32_t, int32_t);
-    void (*blit_anti_h)(void*, int32_t, int32_t, uint8_t*, int16_t*);
-    void (*blit_v)(void*, int32_t, int32_t, int32_t, uint8_t);
-    void (*blit_rect)(void*, int32_t, int32_t, int32_t, int32_t);
-    void (*blit_anti_rect)(void*, int32_t, int32_t, int32_t, int32_t, uint8_t, uint8_t);
-    void (*blit_anti_h2)(void*, int32_t, int32_t, uint8_t, uint8_t);
-    void (*blit_anti_v2)(void*, int32_t, int32_t, uint8_t, uint8_t);
-    void (*blit_mask_a8)(void*, const uint8_t*, const SkIRect*, uint32_t, const SkIRect*);
-    void (*blit_fat_anti_rect)(void*, const SkRect*);
-    int32_t (*request_rows_preserved)(void*);
-    void (*blit_hori_line)(void*, int32_t, int32_t, int32_t, int32_t);
-    void (*blit_vert_line)(void*, int32_t, int32_t, int32_t, int32_t);
-};
-static_assert(sizeof(SkiaRsBlitterVTable) == 13 * sizeof(void*));
-
-struct SkiaRsRegionClipVTable {
-    const void* ctx;
-    SkIRect bounds;
-    bool is_empty;
-    bool is_rect;
-    uint8_t _pad[6];
-    bool (*quick_contains)(const void*, const SkIRect*);
-    void (*for_each_clip_rect)(
-            const void*, const SkIRect*, void (*)(void*, const SkIRect*), void*);
-};
-static_assert(sizeof(SkiaRsRegionClipVTable) == 3 * sizeof(void*) + 24);
-
-void skia_rs_scan_fill_irect(
-        const SkIRect* r, const SkiaRsRegionClipVTable* clip, const SkiaRsBlitterVTable* blitter);
-void skia_rs_scan_fill_xrect(
-        const SkXRect* xr, const SkiaRsRegionClipVTable* clip, const SkiaRsBlitterVTable* blitter);
-void skia_rs_scan_fill_rect(
-        const SkRect* r, const SkiaRsRegionClipVTable* clip, const SkiaRsBlitterVTable* blitter);
-bool skia_rs_scan_path_requires_tiling(const SkIRect* bounds);
-void skia_rs_scan_clip_limit_rect(SkIRect* out);
-void skia_rs_scan_compute_fill_path_bounds(
-        const SkRect* raw_bounds, SkIRect* out_ir, bool* out_pre_clipped);
-void skia_rs_scan_conservative_round_to_int(const SkRect* src, SkIRect* out_ir);
-void skia_rs_scan_fill_path_clipped(
-        const SkiaRsPathRawView* raw,
-        const SkIRect* clip_rect,
-        const SkiaRsBlitterVTable* blitter,
-        int32_t start_y,
-        int32_t stop_y,
-        bool path_contained_in_clip);
-void skia_rs_scan_fill_triangle_clipped(
-        const SkPoint* pts,
-        const SkIRect* clip_rect,
-        const SkiaRsBlitterVTable* blitter,
-        const SkIRect* ir);
-
-}  // extern "C"
+static_assert(sizeof(SkPoint) == sizeof(SkiaRsPoint));
+static_assert(sizeof(SkIRect) == sizeof(IRect));
+static_assert(sizeof(SkRect) == sizeof(Rect));
 
 namespace {
+inline const IRect* rs(const SkIRect* r) { return reinterpret_cast<const IRect*>(r); }
+inline const Rect* rs(const SkRect* r) { return reinterpret_cast<const Rect*>(r); }
+inline const SkiaRsPoint* rs(const SkPoint* p) { return reinterpret_cast<const SkiaRsPoint*>(p); }
+inline SkIRect from_rs(const IRect& r) { return {r.left, r.top, r.right, r.bottom}; }
+inline IRect to_rs(const SkIRect& r) { return {r.fLeft, r.fTop, r.fRight, r.fBottom}; }
+inline Rect to_rs(const SkRect& r) { return {r.fLeft, r.fTop, r.fRight, r.fBottom}; }
+
+template <bool Hori>
+void direct_or_blit_line(void* ctx, int32_t a, int32_t stop, int32_t fb, int32_t db) {
+    auto* blitter = static_cast<SkBlitter*>(ctx);
+    auto step_px = [&](auto writer) {
+        do {
+            if constexpr (Hori) { writer(a, fb >> 16); } else { writer(fb >> 16, a); }
+            fb += db;
+        } while (++a < stop);
+    };
+    if (auto direct = blitter->canDirectBlit()) {
+        const auto pm = direct->pm;
+        const auto v = direct->value;
+        switch (pm.info().bytesPerPixel()) {
+            case 1: step_px([&](int x, int y) { *pm.writable_addr8(x, y) = v; }); break;
+            case 2: step_px([&](int x, int y) { *pm.writable_addr16(x, y) = v; }); break;
+            case 4: step_px([&](int x, int y) { *pm.writable_addr32(x, y) = v; }); break;
+            case 8: step_px([&](int x, int y) { *pm.writable_addr64(x, y) = v; }); break;
+        }
+    } else {
+        step_px([&](int x, int y) { blitter->blitH(x, y, 1); });
+    }
+}
+}  // namespace
+
+namespace skia_rs_scan_bridge {
 
 SkiaRsBlitterVTable make_blitter_vtable(SkBlitter* blitter) {
     return {
@@ -123,79 +91,65 @@ SkiaRsBlitterVTable make_blitter_vtable(SkBlitter* blitter) {
         +[](void* ctx, int32_t x, int32_t y, uint8_t a0, uint8_t a1) {
             static_cast<SkBlitter*>(ctx)->blitAntiV2(x, y, a0, a1);
         },
-        +[](void* ctx,
-            const uint8_t* img,
-            const SkIRect* bounds,
-            uint32_t rb,
-            const SkIRect* clip) {
-            SkMask mask(img, *bounds, rb, SkMask::kA8_Format);
-            static_cast<SkBlitter*>(ctx)->blitMask(mask, *clip);
+        +[](void* ctx, const uint8_t* img, const IRect* bounds, uint32_t rb, const IRect* clip) {
+            SkMask mask(img, from_rs(*bounds), rb, SkMask::kA8_Format);
+            static_cast<SkBlitter*>(ctx)->blitMask(mask, from_rs(*clip));
         },
-        +[](void* ctx, const SkRect* r) {
-            static_cast<SkBlitter*>(ctx)->blitFatAntiRect(*r);
+        +[](void* ctx, const Rect* r) {
+            static_cast<SkBlitter*>(ctx)->blitFatAntiRect({r->left, r->top, r->right, r->bottom});
         },
         +[](void* ctx) -> int32_t {
             return static_cast<SkBlitter*>(ctx)->requestRowsPreserved();
         },
-        +[](void* ctx, int32_t x, int32_t stopx, int32_t fy, int32_t dy) {
-            auto* b = static_cast<SkBlitter*>(ctx);
-            do {
-                b->blitH(x, fy >> 16, 1);
-                fy += dy;
-            } while (++x < stopx);
-        },
-        +[](void* ctx, int32_t y, int32_t stopy, int32_t fx, int32_t dx) {
-            auto* b = static_cast<SkBlitter*>(ctx);
-            do {
-                b->blitH(fx >> 16, y, 1);
-                fx += dx;
-            } while (++y < stopy);
-        },
+        direct_or_blit_line<true>,
+        direct_or_blit_line<false>,
     };
 }
 
 SkiaRsRegionClipVTable make_region_vtable(const SkRegion* clip) {
     return {
         clip,
-        clip->getBounds(),
+        to_rs(clip->getBounds()),
         clip->isEmpty(),
         clip->isRect(),
         {0, 0, 0, 0, 0, 0},
-        +[](const void* ctx, const SkIRect* r) -> bool {
-            return static_cast<const SkRegion*>(ctx)->quickContains(*r);
+        +[](const void* ctx, const IRect* r) -> bool {
+            return static_cast<const SkRegion*>(ctx)->quickContains(from_rs(*r));
         },
-        +[](const void* ctx,
-            const SkIRect* query,
-            void (*cb)(void*, const SkIRect*),
-            void* cb_ctx) {
-            SkRegion::Cliperator cliper(*static_cast<const SkRegion*>(ctx), *query);
-            while (!cliper.done()) {
-                const SkIRect& rr = cliper.rect();
+        +[](const void* ctx, const IRect* query, void (*cb)(void*, const IRect*), void* cb_ctx) {
+            for (SkRegion::Cliperator cliper(*static_cast<const SkRegion*>(ctx), from_rs(*query));
+                 !cliper.done();
+                 cliper.next()) {
+                IRect rr = to_rs(cliper.rect());
                 cb(cb_ctx, &rr);
-                cliper.next();
             }
         },
     };
 }
 
 SkiaRsPathRawView to_path_raw_view(const SkPathRaw& raw) {
-    SkiaRsPathRawView v{};
-    v.points = raw.fPoints.data();
-    v.point_count = raw.fPoints.size();
-    v.verbs = reinterpret_cast<const uint8_t*>(raw.fVerbs.data());
-    v.verb_count = raw.fVerbs.size();
-    v.conics = raw.fConics.data();
-    v.conic_count = raw.fConics.size();
-    v.bounds = raw.fBounds;
-    v.fill_type = static_cast<uint8_t>(raw.fFillType);
-    v.convexity = static_cast<uint8_t>(raw.fConvexity);
-    v.segment_mask = raw.fSegmentMask;
-    return v;
+    return {
+        rs(raw.fPoints.data()),
+        raw.fPoints.size(),
+        reinterpret_cast<const uint8_t*>(raw.fVerbs.data()),
+        raw.fVerbs.size(),
+        raw.fConics.data(),
+        raw.fConics.size(),
+        to_rs(raw.fBounds),
+        static_cast<uint8_t>(raw.fFillType),
+        static_cast<uint8_t>(raw.fConvexity),
+        raw.fSegmentMask,
+        {0, 0, 0, 0, 0},
+    };
 }
 
+}  // namespace skia_rs_scan_bridge
+
+using namespace skia_rs_scan_bridge;
+
+namespace {
 bool clip_to_limit(const SkRegion& orig, SkRegion* reduced) {
-    SkIRect limitR;
-    skia_rs_scan_clip_limit_rect(&limitR);
+    SkIRect limitR = from_rs(skia_rs_scan_clip_limit_rect());
     if (limitR.contains(orig.getBounds())) {
         return false;
     }
@@ -203,6 +157,29 @@ bool clip_to_limit(const SkRegion& orig, SkRegion* reduced) {
     return true;
 }
 
+template <typename RectT, typename Fn>
+void fill_rect_rgn(const RectT& r, const SkRegion* clip, SkBlitter* blitter, Fn fn) {
+    SkiaRsBlitterVTable bvt = make_blitter_vtable(blitter);
+    if (clip) {
+        SkiaRsRegionClipVTable rvt = make_region_vtable(clip);
+        fn(rs(&r), &rvt, &bvt);
+    } else {
+        fn(rs(&r), nullptr, &bvt);
+    }
+}
+
+template <typename RectT, typename Fn>
+void fill_rect_rclip(const RectT& r, const SkRasterClip& clip, SkBlitter* blitter, Fn fn) {
+    if (clip.isEmpty() || r.isEmpty()) {
+        return;
+    }
+    if (clip.isBW()) {
+        fn(r, &clip.bwRgn(), blitter);
+        return;
+    }
+    SkAAClipBlitterWrapper wrapper(clip, blitter);
+    fn(r, &wrapper.getRgn(), wrapper.getBlitter());
+}
 }  // namespace
 
 // ============================================================================
@@ -210,69 +187,26 @@ bool clip_to_limit(const SkRegion& orig, SkRegion* reduced) {
 // ============================================================================
 
 void SkScan::FillIRect(const SkIRect& r, const SkRegion* clip, SkBlitter* blitter) {
-    SkiaRsBlitterVTable bvt = make_blitter_vtable(blitter);
-    if (clip) {
-        SkiaRsRegionClipVTable rvt = make_region_vtable(clip);
-        skia_rs_scan_fill_irect(&r, &rvt, &bvt);
-    } else {
-        skia_rs_scan_fill_irect(&r, nullptr, &bvt);
-    }
+    fill_rect_rgn(r, clip, blitter, skia_rs_scan_fill_irect);
 }
-
 void SkScan::FillXRect(const SkXRect& xr, const SkRegion* clip, SkBlitter* blitter) {
-    SkiaRsBlitterVTable bvt = make_blitter_vtable(blitter);
-    if (clip) {
-        SkiaRsRegionClipVTable rvt = make_region_vtable(clip);
-        skia_rs_scan_fill_xrect(&xr, &rvt, &bvt);
-    } else {
-        skia_rs_scan_fill_xrect(&xr, nullptr, &bvt);
-    }
+    fill_rect_rgn(xr, clip, blitter, skia_rs_scan_fill_xrect);
 }
-
 void SkScan::FillRect(const SkRect& r, const SkRegion* clip, SkBlitter* blitter) {
-    SkiaRsBlitterVTable bvt = make_blitter_vtable(blitter);
-    if (clip) {
-        SkiaRsRegionClipVTable rvt = make_region_vtable(clip);
-        skia_rs_scan_fill_rect(&r, &rvt, &bvt);
-    } else {
-        skia_rs_scan_fill_rect(&r, nullptr, &bvt);
-    }
+    fill_rect_rgn(r, clip, blitter, skia_rs_scan_fill_rect);
 }
 
 void SkScan::FillIRect(const SkIRect& r, const SkRasterClip& clip, SkBlitter* blitter) {
-    if (clip.isEmpty() || r.isEmpty()) {
-        return;
-    }
-    if (clip.isBW()) {
-        FillIRect(r, &clip.bwRgn(), blitter);
-        return;
-    }
-    SkAAClipBlitterWrapper wrapper(clip, blitter);
-    FillIRect(r, &wrapper.getRgn(), wrapper.getBlitter());
+    fill_rect_rclip(r, clip, blitter,
+                    static_cast<void (*)(const SkIRect&, const SkRegion*, SkBlitter*)>(FillIRect));
 }
-
 void SkScan::FillXRect(const SkXRect& xr, const SkRasterClip& clip, SkBlitter* blitter) {
-    if (clip.isEmpty() || xr.isEmpty()) {
-        return;
-    }
-    if (clip.isBW()) {
-        FillXRect(xr, &clip.bwRgn(), blitter);
-        return;
-    }
-    SkAAClipBlitterWrapper wrapper(clip, blitter);
-    FillXRect(xr, &wrapper.getRgn(), wrapper.getBlitter());
+    fill_rect_rclip(xr, clip, blitter,
+                    static_cast<void (*)(const SkXRect&, const SkRegion*, SkBlitter*)>(FillXRect));
 }
-
 void SkScan::FillRect(const SkRect& r, const SkRasterClip& clip, SkBlitter* blitter) {
-    if (clip.isEmpty() || r.isEmpty()) {
-        return;
-    }
-    if (clip.isBW()) {
-        FillRect(r, &clip.bwRgn(), blitter);
-        return;
-    }
-    SkAAClipBlitterWrapper wrapper(clip, blitter);
-    FillRect(r, &wrapper.getRgn(), wrapper.getBlitter());
+    fill_rect_rclip(r, clip, blitter,
+                    static_cast<void (*)(const SkRect&, const SkRegion*, SkBlitter*)>(FillRect));
 }
 
 // ============================================================================
@@ -281,11 +215,7 @@ void SkScan::FillRect(const SkRect& r, const SkRasterClip& clip, SkBlitter* blit
 
 void sk_blit_above(SkBlitter* blitter, const SkIRect& ir, const SkRegion& clip) {
     const SkIRect& cr = clip.getBounds();
-    SkIRect tmp;
-    tmp.fLeft = cr.fLeft;
-    tmp.fRight = cr.fRight;
-    tmp.fTop = cr.fTop;
-    tmp.fBottom = ir.fTop;
+    SkIRect tmp{cr.fLeft, cr.fTop, cr.fRight, ir.fTop};
     if (!tmp.isEmpty()) {
         blitter->blitRectRegion(tmp, clip);
     }
@@ -293,11 +223,7 @@ void sk_blit_above(SkBlitter* blitter, const SkIRect& ir, const SkRegion& clip) 
 
 void sk_blit_below(SkBlitter* blitter, const SkIRect& ir, const SkRegion& clip) {
     const SkIRect& cr = clip.getBounds();
-    SkIRect tmp;
-    tmp.fLeft = cr.fLeft;
-    tmp.fRight = cr.fRight;
-    tmp.fTop = ir.fBottom;
-    tmp.fBottom = cr.fBottom;
+    SkIRect tmp{cr.fLeft, ir.fBottom, cr.fRight, cr.fBottom};
     if (!tmp.isEmpty()) {
         blitter->blitRectRegion(tmp, clip);
     }
@@ -316,7 +242,6 @@ SkScanClipper::SkScanClipper(SkBlitter* blitter,
         if (!skipRejectTest && !SkIRect::Intersects(*fClipRect, ir)) {
             return;
         }
-
         if (clip->isRect()) {
             if (!irPreClipped && fClipRect->contains(ir)) {
 #ifdef SK_DEBUG
@@ -324,17 +249,15 @@ SkScanClipper::SkScanClipper(SkBlitter* blitter,
                 blitter = &fRectClipCheckBlitter;
 #endif
                 fClipRect = nullptr;
+            } else if (irPreClipped ||
+                       fClipRect->fLeft > ir.fLeft || fClipRect->fRight < ir.fRight) {
+                fRectBlitter.init(blitter, *fClipRect);
+                blitter = &fRectBlitter;
             } else {
-                if (irPreClipped ||
-                    fClipRect->fLeft > ir.fLeft || fClipRect->fRight < ir.fRight) {
-                    fRectBlitter.init(blitter, *fClipRect);
-                    blitter = &fRectBlitter;
-                } else {
 #ifdef SK_DEBUG
-                    fRectClipCheckBlitter.init(blitter, *fClipRect);
-                    blitter = &fRectClipCheckBlitter;
+                fRectClipCheckBlitter.init(blitter, *fClipRect);
+                blitter = &fRectClipCheckBlitter;
 #endif
-                }
             }
         } else {
             fRgnBlitter.init(blitter, clip);
@@ -348,7 +271,6 @@ void SkScan::FillPath(const SkPathRaw& raw, const SkRegion& origClip, SkBlitter*
     if (origClip.isEmpty()) {
         return;
     }
-
     const SkRegion* clipPtr = &origClip;
     SkRegion finiteClip;
     if (clip_to_limit(origClip, &finiteClip)) {
@@ -359,9 +281,10 @@ void SkScan::FillPath(const SkPathRaw& raw, const SkRegion& origClip, SkBlitter*
     }
 
     SkRect rawBounds = raw.bounds();
-    SkIRect ir;
+    IRect rawIr;
     bool irPreClipped = false;
-    skia_rs_scan_compute_fill_path_bounds(&rawBounds, &ir, &irPreClipped);
+    skia_rs_scan_compute_fill_path_bounds(rs(&rawBounds), &rawIr, &irPreClipped);
+    SkIRect ir = from_rs(rawIr);
     if (ir.isEmpty()) {
         if (raw.isInverseFillType()) {
             blitter->blitRegion(*clipPtr);
@@ -379,9 +302,8 @@ void SkScan::FillPath(const SkPathRaw& raw, const SkRegion& origClip, SkBlitter*
                  *clipper.getClipRect() == clipPtr->getBounds());
         SkiaRsPathRawView view = to_path_raw_view(raw);
         SkiaRsBlitterVTable bvt = make_blitter_vtable(blitter);
-        const SkIRect& clipBounds = clipPtr->getBounds();
-        skia_rs_scan_fill_path_clipped(
-                &view, &clipBounds, &bvt, ir.fTop, ir.fBottom, clipper.getClipRect() == nullptr);
+        skia_rs_scan_fill_path_clipped(&view, rs(&clipPtr->getBounds()), &bvt,
+                                       ir.fTop, ir.fBottom, clipper.getClipRect() == nullptr);
         if (raw.isInverseFillType()) {
             sk_blit_below(blitter, ir, *clipPtr);
         }
@@ -389,19 +311,17 @@ void SkScan::FillPath(const SkPathRaw& raw, const SkRegion& origClip, SkBlitter*
 }
 
 bool SkScan::PathRequiresTiling(const SkIRect& bounds) {
-    return skia_rs_scan_path_requires_tiling(&bounds);
+    return skia_rs_scan_path_requires_tiling(rs(&bounds));
 }
 
 void SkScan::FillTriangle(const SkPoint pts[], const SkRasterClip& clip, SkBlitter* blitter) {
     if (clip.isEmpty()) {
         return;
     }
-
     const auto r = SkRect::Bounds({pts, 3});
     if (!r) {
         return;
     }
-
     const SkScalar limit = SK_MaxS16 >> 1;
     if (!SkRect::MakeLTRB(-limit, -limit, limit, limit).contains(*r)) {
         SkPathRawShapes::Triangle tri({pts, 3}, *r);
@@ -409,8 +329,7 @@ void SkScan::FillTriangle(const SkPoint pts[], const SkRasterClip& clip, SkBlitt
         return;
     }
 
-    SkIRect ir;
-    skia_rs_scan_conservative_round_to_int(&*r, &ir);
+    SkIRect ir = from_rs(skia_rs_scan_conservative_round_to_int(rs(&*r)));
     if (ir.isEmpty() || !SkIRect::Intersects(ir, clip.getBounds())) {
         return;
     }
@@ -426,10 +345,9 @@ void SkScan::FillTriangle(const SkPoint pts[], const SkRasterClip& clip, SkBlitt
     }
 
     SkScanClipper clipper(blitter, clipRgn, ir);
-    blitter = clipper.getBlitter();
-    if (blitter) {
+    if ((blitter = clipper.getBlitter())) {
         SkiaRsBlitterVTable bvt = make_blitter_vtable(blitter);
-        skia_rs_scan_fill_triangle_clipped(pts, clipper.getClipRect(), &bvt, &ir);
+        skia_rs_scan_fill_triangle_clipped(rs(pts), rs(clipper.getClipRect()), &bvt, rs(&ir));
     }
 }
 

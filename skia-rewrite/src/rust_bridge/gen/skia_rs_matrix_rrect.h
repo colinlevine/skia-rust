@@ -20,10 +20,6 @@ typedef struct ISize ISize;
 #define SKIA_RS_FWD_Matrix_DEFINED
 typedef struct Matrix Matrix;
 #endif
-#ifndef SKIA_RS_FWD_Point_DEFINED
-#define SKIA_RS_FWD_Point_DEFINED
-typedef struct Point Point;
-#endif
 #ifndef SKIA_RS_FWD_Point3_DEFINED
 #define SKIA_RS_FWD_Point3_DEFINED
 typedef struct Point3 Point3;
@@ -44,20 +40,16 @@ typedef struct Rect Rect;
 #define SKIA_RS_FWD_Size_DEFINED
 typedef struct Size Size;
 #endif
+#ifndef SKIA_RS_FWD_SkiaRsPoint_DEFINED
+#define SKIA_RS_FWD_SkiaRsPoint_DEFINED
+typedef struct SkiaRsPoint SkiaRsPoint;
+#endif
 
 #ifndef SKIA_RS_TYPE_ISize_DEFINED
 #define SKIA_RS_TYPE_ISize_DEFINED
 struct ISize {
     int32_t width;
     int32_t height;
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_Point_DEFINED
-#define SKIA_RS_TYPE_Point_DEFINED
-struct Point {
-    int32_t x;
-    int32_t y;
 };
 #endif
 
@@ -68,6 +60,14 @@ struct Rect {
     float top;
     float right;
     float bottom;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsPoint_DEFINED
+#define SKIA_RS_TYPE_SkiaRsPoint_DEFINED
+struct SkiaRsPoint {
+    float x;
+    float y;
 };
 #endif
 
@@ -114,38 +114,38 @@ void skia_rs_matrix_post_concat(Matrix* dst, const Matrix* m);
 bool skia_rs_matrix_as_affine(const Matrix* m, float* affine);
 void skia_rs_matrix_compute_inv(float* dst, const float* src, double inv_det, bool is_persp);
 bool skia_rs_matrix_invert(const Matrix* m, Matrix* out);
-Point skia_rs_matrix_map_point_perspective(const Matrix* m, Point pt);
-void skia_rs_matrix_map_pts_proc(int32_t proc_kind, const Matrix* m, Point* dst, const Point* src, int32_t count);
+SkiaRsPoint skia_rs_matrix_map_point_perspective(const Matrix* m, SkiaRsPoint pt);
+void skia_rs_matrix_map_pts_proc(int32_t proc_kind, const Matrix* m, SkiaRsPoint* dst, const SkiaRsPoint* src, int32_t count);
 void skia_rs_matrix_map_homogeneous_with_stride(const Matrix* m, uint8_t* dst, size_t dst_stride, const uint8_t* src, size_t src_stride, int32_t count);
-void skia_rs_matrix_map_points_to_homogeneous(const Matrix* m, Point3* dst, const Point* src, size_t count);
-void skia_rs_matrix_map_vectors(const Matrix* m, Point* dst, const Point* src, size_t count);
+void skia_rs_matrix_map_points_to_homogeneous(const Matrix* m, Point3* dst, const SkiaRsPoint* src, size_t count);
+void skia_rs_matrix_map_vectors(const Matrix* m, SkiaRsPoint* dst, const SkiaRsPoint* src, size_t count);
 void skia_rs_matrix_map_rect_scale_translate(const Matrix* m, Rect* dst, const Rect* src);
 bool skia_rs_matrix_map_rect_non_perspective(const Matrix* m, Rect* dst, const Rect* src, bool* rect_stays_rect_out);
 float skia_rs_matrix_map_radius(const Matrix* m, float radius);
-bool skia_rs_matrix_poly_to_poly(const Point* src, size_t src_len, const Point* dst, size_t dst_len, Matrix* out);
+bool skia_rs_matrix_poly_to_poly(const SkiaRsPoint* src, size_t src_len, const SkiaRsPoint* dst, size_t dst_len, Matrix* out);
 float skia_rs_matrix_get_min_scale(const Matrix* m);
 float skia_rs_matrix_get_max_scale(const Matrix* m);
 bool skia_rs_matrix_get_min_max_scales(const Matrix* m, float* out);
 bool skia_rs_matrix_decompose_scale(const Matrix* m, Size* scale_out, Matrix* remaining_out);
-bool skia_rs_matrix_decompose_upper_2x2(const Matrix* m, Point* rot1, Point* scale, Point* rot2);
+bool skia_rs_matrix_decompose_upper_2x2(const Matrix* m, SkiaRsPoint* rot1, SkiaRsPoint* scale, SkiaRsPoint* rot2);
 bool skia_rs_matrix_treat_as_sprite(const Matrix* m, ISize size, bool no_change_with_identity, bool is_linear_filter, bool is_anti_alias);
-float skia_rs_matrix_differential_area_scale(const Matrix* m, Point p);
+float skia_rs_matrix_differential_area_scale(const Matrix* m, SkiaRsPoint p);
 bool skia_rs_matrix_nearly_affine(const Matrix* m, const Rect* bounds, float tolerance);
 float skia_rs_matrix_compute_res_scale_for_stroking(const Matrix* m);
 bool skia_rs_rrect_initialize_rect(RRect* rr, const Rect* rect);
 void skia_rs_rrect_set_oval(RRect* rr, const Rect* oval);
 void skia_rs_rrect_set_rect_xy(RRect* rr, const Rect* rect, float x_rad, float y_rad);
 void skia_rs_rrect_set_nine_patch(RRect* rr, const Rect* rect, float left_rad, float top_rad, float right_rad, float bottom_rad);
-void skia_rs_rrect_set_rect_radii(RRect* rr, const Rect* rect, const Point* radii);
+void skia_rs_rrect_set_rect_radii(RRect* rr, const Rect* rect, const SkiaRsPoint* radii);
 bool skia_rs_rrect_scale_radii(RRect* rr);
 void skia_rs_rrect_compute_type(RRect* rr);
 bool skia_rs_rrect_check_corner_containment(const RRect* rr, float x, float y);
-bool skia_rs_rrect_contains_point(const RRect* rr, Point pt);
+bool skia_rs_rrect_contains_point(const RRect* rr, SkiaRsPoint pt);
 bool skia_rs_rrect_contains_rect(const RRect* rr, const Rect* rect);
 void skia_rs_rrect_inset(const RRect* rr, float dx, float dy, RRect* dst);
 void skia_rs_rrect_offset(RRect* rr, float dx, float dy);
 bool skia_rs_rrect_is_valid(const RRect* rr);
-bool skia_rs_rrect_are_rect_and_radii_valid(const Rect* rect, const Point* radii);
+bool skia_rs_rrect_are_rect_and_radii_valid(const Rect* rect, const SkiaRsPoint* radii);
 bool skia_rs_rrect_is_nearly_simple_circular(const RRect* rr, float tolerance);
 bool skia_rs_rrect_all_corners_circular(const RRect* rr, float tolerance);
 bool skia_rs_rrect_is_relatively_circular(float rx, float ry, float tolerance);

@@ -11,6 +11,29 @@ pub struct Point {
     pub y: f32,
 }
 
+/// Unambiguous FFI-safe float point (`{ float x, y; }`), ABI-identical to `SkPoint` and `Point`.
+/// Avoids header-generator name collision with integer `Point` types in other crates.
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Default, PartialEq)]
+pub struct SkiaRsPoint {
+    pub x: f32,
+    pub y: f32,
+}
+
+impl From<Point> for SkiaRsPoint {
+    #[inline]
+    fn from(p: Point) -> Self {
+        Self { x: p.x, y: p.y }
+    }
+}
+
+impl From<SkiaRsPoint> for Point {
+    #[inline]
+    fn from(p: SkiaRsPoint) -> Self {
+        Self { x: p.x, y: p.y }
+    }
+}
+
 pub type Vector = Point;
 
 /// Matches `SkIPoint` (`{ int32_t fX, fY; }`).

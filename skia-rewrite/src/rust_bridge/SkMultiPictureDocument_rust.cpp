@@ -21,8 +21,10 @@
 #include "include/private/SkTemplates.h"
 #include "include/private/SkTo.h"
 #include "include/utils/SkNWayCanvas.h"
+#include "src/rust_bridge/gen/skia_rs_picture.h"
 #include "src/utils/SkMultiPictureDocumentPriv.h"
 
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -30,21 +32,13 @@
 
 using namespace skia_private;
 
-static_assert(sizeof(SkSize) == 8);
-
-extern "C" {
-SkSize skia_rs_mpd_join_page_sizes(const SkSize* sizes, size_t count);
-size_t skia_rs_mpd_encode_header(
-        const SkSize* sizes, size_t count, uint8_t* out_buf, size_t out_cap);
-int32_t skia_rs_mpd_parse_header_prefix(const uint8_t* header, size_t len);
-bool skia_rs_mpd_validate_page_count_and_length(
-        int32_t page_count, int32_t dst_array_count, bool has_length, size_t stream_length);
-bool skia_rs_mpd_is_valid_page_size(SkSize size);
-const char* skia_rs_mpd_end_page_key();
-bool skia_rs_mpd_is_end_page_annotation(const char* key);
-}  // extern "C"
+static_assert(sizeof(SkSize) == sizeof(::Size));
 
 namespace {
+
+inline const ::Size* as_sz(const SkSize* s) { return reinterpret_cast<const ::Size*>(s); }
+inline ::Size to_sz(SkSize s) { return std::bit_cast<::Size>(s); }
+inline SkSize from_sz(::Size s) { return std::bit_cast<SkSize>(s); }
 
 static constexpr size_t kMpdHeaderPrefixSize = 32;
 
@@ -83,13 +77,14 @@ struct MultiPictureDocument final : public SkDocument {
         SkASSERT(wStream);
         SkASSERT(wStream->bytesWritten() == 0);
         const size_t headerSize = skia_rs_mpd_encode_header(
-                fSizes.begin(), SkToSizeT(fSizes.size()), nullptr, 0);
+                as_sz(fSizes.begin()), SkToSizeT(fSizes.size()), nullptr, 0);
         AutoSTMalloc<128, uint8_t> headerBuf(headerSize);
         skia_rs_mpd_encode_header(
-                fSizes.begin(), SkToSizeT(fSizes.size()), headerBuf.get(), headerSize);
+                as_sz(fSizes.begin()), SkToSizeT(fSizes.size()), headerBuf.get(), headerSize);
         wStream->write(headerBuf.get(), headerSize);
 
-        SkSize bigsize = skia_rs_mpd_join_page_sizes(fSizes.begin(), SkToSizeT(fSizes.size()));
+        SkSize bigsize = from_sz(
+                skia_rs_mpd_join_page_sizes(as_sz(fSizes.begin()), SkToSizeT(fSizes.size())));
         SkCanvas* c = fPictureRecorder.beginRecording(SkRect::MakeSize(bigsize));
         const char* endPageKey = skia_rs_mpd_end_page_key();
         for (const sk_sp<SkPicture>& page : fPages) {
@@ -182,7 +177,7 @@ bool ReadPageSizes(SkStreamSeekable* src, SkDocumentPage* dstArray, int dstArray
         if (sizeof(s) != src->read(&s, sizeof(s))) {
             return false;
         }
-        if (!skia_rs_mpd_is_valid_page_size(s)) {
+        if (!skia_rs_mpd_is_valid_page_size(to_sz(s))) {
             return false;
         }
     }
@@ -200,7 +195,7 @@ bool Read(SkStreamSeekable* src,
     for (int i = 0; i < dstArrayCount; ++i) {
         sizes[i] = dstArray[i].fSize;
     }
-    SkSize joined = skia_rs_mpd_join_page_sizes(sizes.get(), SkToSizeT(dstArrayCount));
+    SkSize joined = from_sz(skia_rs_mpd_join_page_sizes(as_sz(sizes.get()), SkToSizeT(dstArrayCount)));
 
     auto picture = SkPicture::MakeFromStream(src, procs);
     if (!picture) {

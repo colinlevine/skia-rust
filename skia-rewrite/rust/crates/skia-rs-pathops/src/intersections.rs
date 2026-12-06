@@ -20,6 +20,7 @@ use crate::types::{
     zero_or_one, DPoint, BUMP_EPSILON, SK_SCALAR_MAX,
 };
 
+#[repr(C)]
 #[derive(Clone, Debug)]
 pub struct Intersections {
     pub pt: [DPoint; 13],

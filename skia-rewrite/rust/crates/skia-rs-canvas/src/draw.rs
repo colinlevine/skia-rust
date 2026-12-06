@@ -7,7 +7,7 @@
 use skia_rs_core_types::align4;
 use skia_rs_geometry::{
     float_midpoint, scalar_nearly_zero, scalar_round_to_int, IRect, Matrix, Point, Point3, RSXform,
-    Rect, Vector, SK_SCALAR_NEARLY_ZERO,
+    Rect, SkiaRsPoint, Vector, SK_SCALAR_NEARLY_ZERO,
 };
 
 use crate::{
@@ -35,7 +35,7 @@ pub struct DrawRectPlan {
     pub action: i32,
     pub rect_type: i32,
     pub dev_rect: Rect,
-    pub stroke_size: Point,
+    pub stroke_size: SkiaRsPoint,
     pub bbox_ir: IRect,
 }
 
@@ -115,7 +115,7 @@ pub struct UniformColorRgba {
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub struct ClippedTriangle2D {
     pub count: i32,
-    pub pts: [Point; 4],
+    pub pts: [SkiaRsPoint; 4],
 }
 
 /// Result of vertex blend-mode simplification in `Draw::drawFixedVertices`.
@@ -311,7 +311,7 @@ pub fn compute_rect_draw_plan(
             action: 1,
             rect_type: rtype as i32,
             dev_rect: Rect::default(),
-            stroke_size,
+            stroke_size: stroke_size.into(),
             bbox_ir: IRect::default(),
         };
     }
@@ -350,7 +350,7 @@ pub fn compute_rect_draw_plan(
             action: 0,
             rect_type: rtype as i32,
             dev_rect,
-            stroke_size,
+            stroke_size: stroke_size.into(),
             bbox_ir: IRect::default(),
         };
     }
@@ -360,7 +360,7 @@ pub fn compute_rect_draw_plan(
             action: 1,
             rect_type: rtype as i32,
             dev_rect,
-            stroke_size,
+            stroke_size: stroke_size.into(),
             bbox_ir: IRect::default(),
         };
     }
@@ -370,7 +370,7 @@ pub fn compute_rect_draw_plan(
         action: 2,
         rect_type: rtype as i32,
         dev_rect,
-        stroke_size,
+        stroke_size: stroke_size.into(),
         bbox_ir,
     }
 }
@@ -686,10 +686,10 @@ pub fn clip_triangle_3d(p0: Point3, p1: Point3, p2: Point3) -> ClippedTriangle2D
         }
     }
 
-    let mut out2 = [Point::default(); 4];
+    let mut out2 = [SkiaRsPoint::default(); 4];
     for i in 0..count {
         let scale = ieee_float_divide(1.0_f32, out3[i].z);
-        out2[i] = Point {
+        out2[i] = SkiaRsPoint {
             x: out3[i].x * scale,
             y: out3[i].y * scale,
         };
@@ -811,7 +811,7 @@ mod tests {
         let p2 = Point3 { x: 0.0, y: 10.0, z: 1.0 };
         let res = clip_triangle_3d(p0, p1, p2);
         assert_eq!(res.count, 3);
-        assert_eq!(res.pts[1], Point { x: 10.0, y: 0.0 });
+        assert_eq!(res.pts[1], SkiaRsPoint { x: 10.0, y: 0.0 });
 
         // One vertex behind near plane => quad (4 vertices)
         let q = clip_triangle_3d(

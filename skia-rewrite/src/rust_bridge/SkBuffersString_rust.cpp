@@ -50,6 +50,7 @@
 #include "src/core/SkWriteBuffer.h"
 #include "src/core/SkWriter32.h"
 #include "src/image/SkImage_Base.h"
+#include "src/rust_bridge/gen/skia_rs_core_types.h"
 
 #include <algorithm>
 #include <cstdarg>
@@ -64,67 +65,6 @@
 #include <utility>
 
 using namespace skia_private;
-
-extern "C" {
-
-// SkBuffer
-bool skia_rs_rbuffer_skip(bool valid, size_t available, size_t size, size_t* out_advance);
-bool skia_rs_rbuffer_skip_to_align4(uintptr_t pos_addr, bool valid, size_t available,
-                                    size_t* out_advance);
-size_t skia_rs_wbuffer_pad_align4(size_t pos);
-
-// SkReadBuffer / SkWriteBuffer / SkWriter32
-bool skia_rs_read_buffer_validate_memory(uintptr_t addr, size_t size);
-bool skia_rs_read_buffer_skip(bool already_error, uintptr_t curr_addr, size_t available,
-                              size_t size, size_t* out_inc);
-bool skia_rs_read_buffer_skip_mul(bool already_error, uintptr_t curr_addr, size_t available,
-                                  size_t count, size_t size, size_t* out_inc);
-bool skia_rs_read_buffer_validate_bool(uint32_t value, bool* out_valid);
-int32_t skia_rs_read_buffer_check_int(int32_t value, int32_t min, int32_t max, bool* out_valid);
-size_t skia_rs_negate_to_size_t(int32_t value);
-uint32_t skia_rs_encode_flattenable_dict_index(uint32_t index);
-uint32_t skia_rs_decode_flattenable_dict_index(uint32_t word);
-size_t skia_rs_writer32_string_size(size_t len);
-size_t skia_rs_writer32_grow_capacity(size_t current_capacity, size_t needed_size);
-size_t skia_rs_writer32_format_string(const uint8_t* src, size_t src_len,
-                                      uint8_t* dst, size_t dst_cap);
-size_t skia_rs_writer32_encode_sampling(int32_t max_aniso, bool use_cubic,
-                                        float cubic_b, float cubic_c,
-                                        uint32_t filter, uint32_t mipmap,
-                                        uint32_t out_words[4]);
-
-// SkString & SkStringUtils
-bool skia_rs_str_ends_with(const uint8_t* s, size_t s_len,
-                           const uint8_t* suffix, size_t suffix_len);
-bool skia_rs_str_ends_with_char(const uint8_t* s, size_t s_len, uint8_t suffix_char);
-int32_t skia_rs_str_starts_with_one_of(const uint8_t* s, size_t s_len, const uint8_t* prefixes);
-size_t skia_rs_str_append_u32(uint8_t* out, uint32_t dec);
-size_t skia_rs_str_append_s32(uint8_t* out, int32_t dec);
-size_t skia_rs_str_append_u64(uint8_t* out, uint64_t dec, int32_t min_digits);
-size_t skia_rs_str_append_s64(uint8_t* out, int64_t dec, int32_t min_digits);
-size_t skia_rs_str_append_scalar(uint8_t* out, float value);
-size_t skia_rs_string_format_hex_u32(uint32_t hex, int32_t min_digits, uint8_t out[8]);
-size_t skia_rs_string_format_append_scalar(float value, bool as_hex, uint8_t* out, size_t out_cap);
-uint32_t skia_rs_trim_size_t_to_u32(size_t value);
-size_t skia_rs_check_add32(size_t base, size_t extra);
-bool skia_rs_string_rec_alloc_size(size_t rec_header_size, size_t len,
-                                   uint32_t* out_string_len, size_t* out_alloc_size);
-bool skia_rs_string_can_reuse_rec_for_resize(bool is_unique, uint32_t current_len, uint32_t new_len);
-bool skia_rs_string_can_insert_in_place(bool is_unique, size_t current_len, size_t insert_len);
-void skia_rs_string_clamp_remove_range(size_t size, size_t offset, size_t length,
-                                       size_t* out_actual_len, size_t* out_tail);
-void skia_rs_string_tab_string(const uint8_t* input, size_t input_len, int32_t tab_cnt,
-                               void (*cb)(const uint8_t*, size_t, void*), void* ctx);
-size_t skia_rs_string_utf16_to_utf8_clamped_len(const uint16_t* src, size_t count,
-                                                size_t* out_units_used);
-size_t skia_rs_string_utf16_to_utf8_write(const uint16_t* src, size_t units_used,
-                                          uint8_t* dst, size_t dst_len);
-void skia_rs_string_split_ranges(const uint8_t* input, size_t input_len,
-                                 const uint8_t* delims, size_t delims_len,
-                                 bool strict,
-                                 void (*cb)(size_t, size_t, void*), void* ctx);
-
-}  // extern "C"
 
 // ============================================================================
 // SkBuffer (SkRBuffer & SkWBuffer)

@@ -4,25 +4,10 @@
  */
 
 #include "src/core/SkDistanceFieldGen.h"
-
 #include "include/private/SkAssert.h"
-
-#include <cstddef>
-#include <cstdint>
+#include "src/rust_bridge/gen/skia_rs_scan.h"
 
 #if !defined(SK_DISABLE_SDF_TEXT)
-
-extern "C" {
-
-size_t skia_rs_compute_distance_field_size(int32_t w, int32_t h);
-bool skia_rs_generate_distance_field_a8(
-        uint8_t* distance_field, const uint8_t* image, int32_t w, int32_t h, size_t row_bytes);
-bool skia_rs_generate_distance_field_lcd16(
-        uint8_t* distance_field, const uint8_t* image, int32_t w, int32_t h, size_t row_bytes);
-bool skia_rs_generate_distance_field_bw(
-        uint8_t* distance_field, const uint8_t* image, int32_t w, int32_t h, size_t row_bytes);
-
-}  // extern "C"
 
 size_t SkComputeDistanceFieldSize(int w, int h) {
     return skia_rs_compute_distance_field_size(w, h);

@@ -11,7 +11,7 @@
 
 use std::ffi::{c_char, c_void, CStr};
 
-use skia_rs_geometry::{IRect, M44, Matrix, Point, Rect, Size};
+use skia_rs_geometry::{IRect, M44, Matrix, Point, Rect, Size, SkiaRsPoint};
 use skia_rs_picture::{
     drawable,
     lattice::{self, LatticeNextOut, LatticePlan},
@@ -300,8 +300,8 @@ pub unsafe extern "C" fn skia_rs_annotation_key_link_named_dest() -> *const c_ch
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_annotate_named_dest_rect(point: Point) -> Rect {
-    drawable::annotate_named_dest_rect(point)
+pub unsafe extern "C" fn skia_rs_annotate_named_dest_rect(point: SkiaRsPoint) -> Rect {
+    drawable::annotate_named_dest_rect(point.into())
 }
 
 #[no_mangle]
@@ -680,7 +680,7 @@ pub unsafe extern "C" fn skia_rs_fill_bounds_record_rect_draw(
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_fill_bounds_record_points_draw(
     fb: *mut FillBoundsState,
-    pts: *const Point,
+    pts: *const SkiaRsPoint,
     count: usize,
     stroke_width: f32,
     paint_token: usize,
@@ -691,7 +691,7 @@ pub unsafe extern "C" fn skia_rs_fill_bounds_record_points_draw(
         return;
     }
     let slice = if count > 0 && !pts.is_null() {
-        std::slice::from_raw_parts(pts, count)
+        std::slice::from_raw_parts(pts as *const Point, count)
     } else {
         &[]
     };
@@ -751,7 +751,7 @@ pub unsafe extern "C" fn skia_rs_fill_bounds_record_text_blob_draw(
 pub unsafe extern "C" fn skia_rs_fill_bounds_record_edge_aa_quad_draw(
     fb: *mut FillBoundsState,
     rect: Rect,
-    clip_quad: *const Point,
+    clip_quad: *const SkiaRsPoint,
     adjust_fn: Option<AdjustPaintCb>,
     ctx: *mut c_void,
 ) {
@@ -759,7 +759,7 @@ pub unsafe extern "C" fn skia_rs_fill_bounds_record_edge_aa_quad_draw(
         return;
     }
     let quad_opt = if !clip_quad.is_null() {
-        let s = std::slice::from_raw_parts(clip_quad, 4);
+        let s = std::slice::from_raw_parts(clip_quad as *const Point, 4);
         Some([s[0], s[1], s[2], s[3]])
     } else {
         None
@@ -778,7 +778,7 @@ pub unsafe extern "C" fn skia_rs_fill_bounds_record_edge_aa_image_set_draw(
     fb: *mut FillBoundsState,
     entries: *const EdgeAAImageSetEntryInfo,
     entry_count: usize,
-    dst_clips: *const Point,
+    dst_clips: *const SkiaRsPoint,
     clip_count: usize,
     pre_view_matrices: *const Matrix,
     matrix_count: usize,
@@ -794,7 +794,7 @@ pub unsafe extern "C" fn skia_rs_fill_bounds_record_edge_aa_image_set_draw(
         &[]
     };
     let c = if clip_count > 0 && !dst_clips.is_null() {
-        std::slice::from_raw_parts(dst_clips, clip_count)
+        std::slice::from_raw_parts(dst_clips as *const Point, clip_count)
     } else {
         &[]
     };

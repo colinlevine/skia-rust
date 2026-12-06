@@ -13,7 +13,7 @@ use skia_rs_region::{
         PushDecision,
     },
     raster_clip,
-    region::{self, NormalizedRuns, Region, RegionOp, RunBoundsInfo, RECT_REGION_RUNS},
+    region::{self, NormalizedRuns, Region, RegionOp, RECT_REGION_RUNS},
     region_path::{self, PathCmd, PathTileGrid, RegionBuilder},
     rtree::{self, RTree, RTreeBranch, RTreeNode, MAX_CHILDREN},
     ClipOp,
@@ -250,16 +250,6 @@ pub unsafe extern "C" fn skia_rs_region_translate_runs(
         let d = core::slice::from_raw_parts_mut(dst, run_count);
         region::translate_runs(s, d, dx, dy);
     }
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn skia_rs_region_compute_run_bounds(
-    runs: *const i32,
-    run_count: usize,
-    out_info: *mut RunBoundsInfo,
-) {
-    let slice = slice_from_raw(runs, run_count);
-    *out_info = region::compute_run_bounds(slice);
 }
 
 #[no_mangle]

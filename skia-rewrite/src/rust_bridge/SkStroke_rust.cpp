@@ -22,102 +22,46 @@
 #include "src/core/SkPathPriv.h"
 #include "src/core/SkStroke.h"
 #include "src/core/SkStrokerPriv.h"
+#include "src/rust_bridge/gen/skia_rs_path.h"
 
 #include <array>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
 
-struct SkiaRsPathBuf;
-
-struct SkiaRsPathBufMeta {
-    uint8_t fill_type;
-    uint8_t convexity;
-    uint8_t segment_mask;
-    uint8_t is_a_type;
-    uint8_t is_a_dir;
-    uint8_t is_a_start_index;
-    bool is_volatile;
-    uint8_t _pad;
-    int32_t last_move_index;
-};
-
-extern "C" {
-const SkPoint* skia_rs_path_buf_points(const SkiaRsPathBuf* buf, size_t* out_len);
-const uint8_t* skia_rs_path_buf_verbs(const SkiaRsPathBuf* buf, size_t* out_len);
-const float* skia_rs_path_buf_conics(const SkiaRsPathBuf* buf, size_t* out_len);
-SkiaRsPathBufMeta skia_rs_path_buf_meta(const SkiaRsPathBuf* buf);
-void skia_rs_path_buf_free(SkiaRsPathBuf* buf);
-
-float skia_rs_stroke_rec_inflation_radius(
-        uint8_t join, float miter_limit, uint8_t cap, float stroke_width);
-
-SkiaRsPathBuf* skia_rs_stroke_path(
-        float width, float miter_limit, float res_scale,
-        uint8_t cap, uint8_t join, bool do_fill,
-        const SkPoint* pts, size_t pt_count,
-        const uint8_t* vbs, size_t vb_count,
-        const float* conics, size_t conic_count,
-        SkRect bounds, uint8_t fill_type, uint8_t convexity, uint8_t segment_mask);
-
-SkiaRsPathBuf* skia_rs_stroke_rect(
-        float width, float miter_limit, float res_scale,
-        uint8_t cap, uint8_t join, bool do_fill,
-        SkRect rect, uint8_t dir);
-
-SkiaRsPathBuf* skia_rs_stroker_apply_cap(
-        uint8_t cap,
-        const SkPoint* pts, size_t pt_count,
-        const uint8_t* vbs, size_t vb_count,
-        const float* conics, size_t conic_count,
-        uint8_t fill_type, uint8_t convexity, uint8_t segment_mask, int32_t last_move_index,
-        uint8_t is_a_type, uint8_t is_a_dir, uint8_t is_a_start_index, bool is_volatile,
-        SkPoint pivot, SkVector normal, SkPoint stop, bool extend_last_pt);
-
-void skia_rs_stroker_apply_join(
-        uint8_t join,
-        const SkPoint* outer_pts, size_t outer_pt_count,
-        const uint8_t* outer_vbs, size_t outer_vb_count,
-        const float* outer_conics, size_t outer_conic_count,
-        uint8_t outer_fill_type, uint8_t outer_convexity, uint8_t outer_seg_mask,
-        int32_t outer_last_move, uint8_t outer_is_a_type, uint8_t outer_is_a_dir,
-        uint8_t outer_is_a_start, bool outer_is_volatile,
-        const SkPoint* inner_pts, size_t inner_pt_count,
-        const uint8_t* inner_vbs, size_t inner_vb_count,
-        const float* inner_conics, size_t inner_conic_count,
-        uint8_t inner_fill_type, uint8_t inner_convexity, uint8_t inner_seg_mask,
-        int32_t inner_last_move, uint8_t inner_is_a_type, uint8_t inner_is_a_dir,
-        uint8_t inner_is_a_start, bool inner_is_volatile,
-        SkVector before_unit_normal, SkPoint pivot, SkVector after_unit_normal,
-        float radius, float inv_miter_limit, bool prev_is_line, bool curr_is_line,
-        SkiaRsPathBuf** out_outer, SkiaRsPathBuf** out_inner);
-}  // extern "C"
+static_assert(sizeof(SkPoint) == sizeof(SkiaRsPoint));
+static_assert(sizeof(SkRect) == sizeof(Rect));
 
 // Friend of SkPathBuilder (declared in include/core/SkPathBuilder.h)
 class SkPathStroker {
 public:
-    static void ApplyRustBuf(SkPathBuilder* dst, SkiaRsPathBuf* buf) {
-        if (!buf) {
-            return;
-        }
+    static FfiPathBuilder PackBuilder(const SkPathBuilder* b) {
+        return FfiPathBuilder{
+            reinterpret_cast<const SkiaRsPoint*>(b->fPts.data()), static_cast<size_t>(b->fPts.size()),
+            reinterpret_cast<const uint8_t*>(b->fVerbs.data()), static_cast<size_t>(b->fVerbs.size()),
+            b->fConicWeights.data(), static_cast<size_t>(b->fConicWeights.size()),
+            static_cast<uint8_t>(b->fFillType), static_cast<uint8_t>(b->fConvexity),
+            static_cast<uint8_t>(b->fSegmentMask), static_cast<uint8_t>(b->fType),
+            static_cast<uint8_t>(b->fIsA.fDirection), b->fIsA.fStartIndex,
+            b->fIsVolatile, 0, b->fLastMoveIndex,
+        };
+    }
+
+    static void ApplyRustBuf(SkPathBuilder* dst, PathDataBuf* buf) {
+        if (!buf) { return; }
         size_t npts = 0, nvbs = 0, ncns = 0;
-        const SkPoint* pts = skia_rs_path_buf_points(buf, &npts);
+        const SkiaRsPoint* pts = skia_rs_path_buf_points(buf, &npts);
         const uint8_t* vbs = skia_rs_path_buf_verbs(buf, &nvbs);
         const float* cns = skia_rs_path_buf_conics(buf, &ncns);
         auto meta = skia_rs_path_buf_meta(buf);
 
         dst->fPts.clear();
-        if (npts > 0) {
-            memcpy(dst->fPts.push_back_n(npts), pts, npts * sizeof(SkPoint));
-        }
+        if (npts > 0) { memcpy(dst->fPts.push_back_n(npts), pts, npts * sizeof(SkPoint)); }
         dst->fVerbs.clear();
-        if (nvbs > 0) {
-            memcpy(dst->fVerbs.push_back_n(nvbs), vbs, nvbs * sizeof(SkPathVerb));
-        }
+        if (nvbs > 0) { memcpy(dst->fVerbs.push_back_n(nvbs), vbs, nvbs * sizeof(SkPathVerb)); }
         dst->fConicWeights.clear();
-        if (ncns > 0) {
-            memcpy(dst->fConicWeights.push_back_n(ncns), cns, ncns * sizeof(float));
-        }
+        if (ncns > 0) { memcpy(dst->fConicWeights.push_back_n(ncns), cns, ncns * sizeof(float)); }
         dst->fFillType = static_cast<SkPathFillType>(meta.fill_type);
         dst->fIsVolatile = meta.is_volatile;
         dst->fConvexity = static_cast<SkPathConvexity>(meta.convexity);
@@ -126,63 +70,29 @@ public:
         dst->fType = static_cast<SkPathIsAType>(meta.is_a_type);
         dst->fIsA.fDirection = static_cast<SkPathDirection>(meta.is_a_dir);
         dst->fIsA.fStartIndex = meta.is_a_start_index;
-
         skia_rs_path_buf_free(buf);
     }
 
     static void RunCap(SkPaint::Cap cap, SkPathBuilder* sink,
                        const SkPoint& pivot, const SkVector& normal,
                        const SkPoint& stop, bool extendLastPt) {
-        auto* buf = skia_rs_stroker_apply_cap(
-                static_cast<uint8_t>(cap),
-                sink->fPts.data(), sink->fPts.size(),
-                reinterpret_cast<const uint8_t*>(sink->fVerbs.data()), sink->fVerbs.size(),
-                sink->fConicWeights.data(), sink->fConicWeights.size(),
-                static_cast<uint8_t>(sink->fFillType),
-                static_cast<uint8_t>(sink->fConvexity),
-                static_cast<uint8_t>(sink->fSegmentMask),
-                sink->fLastMoveIndex,
-                static_cast<uint8_t>(sink->fType),
-                static_cast<uint8_t>(sink->fIsA.fDirection),
-                sink->fIsA.fStartIndex,
-                sink->fIsVolatile,
-                pivot, normal, stop, extendLastPt);
-        ApplyRustBuf(sink, buf);
+        FfiPathBuilder in = PackBuilder(sink);
+        ApplyRustBuf(sink, skia_rs_stroker_apply_cap(
+                static_cast<uint8_t>(cap), &in, std::bit_cast<SkiaRsPoint>(pivot),
+                std::bit_cast<SkiaRsPoint>(normal), std::bit_cast<SkiaRsPoint>(stop), extendLastPt));
     }
 
     static void RunJoin(SkPaint::Join join, SkPathBuilder* outer, SkPathBuilder* inner,
                         const SkVector& beforeUnitNormal, const SkPoint& pivot,
                         const SkVector& afterUnitNormal, SkScalar radius,
                         SkScalar invMiterLimit, bool prevIsLine, bool currIsLine) {
-        SkiaRsPathBuf* outOuter = nullptr;
-        SkiaRsPathBuf* outInner = nullptr;
+        FfiPathBuilder outerIn = PackBuilder(outer), innerIn = PackBuilder(inner);
+        PathDataBuf *outOuter = nullptr, *outInner = nullptr;
         skia_rs_stroker_apply_join(
-                static_cast<uint8_t>(join),
-                outer->fPts.data(), outer->fPts.size(),
-                reinterpret_cast<const uint8_t*>(outer->fVerbs.data()), outer->fVerbs.size(),
-                outer->fConicWeights.data(), outer->fConicWeights.size(),
-                static_cast<uint8_t>(outer->fFillType),
-                static_cast<uint8_t>(outer->fConvexity),
-                static_cast<uint8_t>(outer->fSegmentMask),
-                outer->fLastMoveIndex,
-                static_cast<uint8_t>(outer->fType),
-                static_cast<uint8_t>(outer->fIsA.fDirection),
-                outer->fIsA.fStartIndex,
-                outer->fIsVolatile,
-                inner->fPts.data(), inner->fPts.size(),
-                reinterpret_cast<const uint8_t*>(inner->fVerbs.data()), inner->fVerbs.size(),
-                inner->fConicWeights.data(), inner->fConicWeights.size(),
-                static_cast<uint8_t>(inner->fFillType),
-                static_cast<uint8_t>(inner->fConvexity),
-                static_cast<uint8_t>(inner->fSegmentMask),
-                inner->fLastMoveIndex,
-                static_cast<uint8_t>(inner->fType),
-                static_cast<uint8_t>(inner->fIsA.fDirection),
-                inner->fIsA.fStartIndex,
-                inner->fIsVolatile,
-                beforeUnitNormal, pivot, afterUnitNormal,
-                radius, invMiterLimit, prevIsLine, currIsLine,
-                &outOuter, &outInner);
+                static_cast<uint8_t>(join), &outerIn, &innerIn,
+                std::bit_cast<SkiaRsPoint>(beforeUnitNormal), std::bit_cast<SkiaRsPoint>(pivot),
+                std::bit_cast<SkiaRsPoint>(afterUnitNormal), radius, invMiterLimit,
+                prevIsLine, currIsLine, &outOuter, &outInner);
         ApplyRustBuf(outer, outOuter);
         ApplyRustBuf(inner, outInner);
     }
@@ -308,24 +218,22 @@ void SkStroke::strokePath(const SkPath& src, SkPathBuilder* dst) const {
     if (!raw) {
         return;
     }
-    auto* buf = skia_rs_stroke_path(
-            fWidth, fMiterLimit, fResScale, fCap, fJoin, fDoFill,
-            raw->fPoints.data(), raw->fPoints.size(),
-            reinterpret_cast<const uint8_t*>(raw->fVerbs.data()), raw->fVerbs.size(),
-            raw->fConics.data(), raw->fConics.size(),
-            raw->fBounds,
-            static_cast<uint8_t>(raw->fFillType),
-            static_cast<uint8_t>(raw->fConvexity),
-            raw->fSegmentMask);
-    SkPathStroker::ApplyRustBuf(dst, buf);
+    FfiPathRaw rawIn{
+        reinterpret_cast<const SkiaRsPoint*>(raw->fPoints.data()), raw->fPoints.size(),
+        reinterpret_cast<const uint8_t*>(raw->fVerbs.data()), raw->fVerbs.size(),
+        raw->fConics.data(), raw->fConics.size(),
+        std::bit_cast<Rect>(raw->fBounds), static_cast<uint8_t>(raw->fFillType),
+        static_cast<uint8_t>(raw->fConvexity), raw->fSegmentMask, 0,
+    };
+    SkPathStroker::ApplyRustBuf(dst, skia_rs_stroke_path(
+            fWidth, fMiterLimit, fResScale, fCap, fJoin, fDoFill, &rawIn));
 }
 
 void SkStroke::strokeRect(const SkRect& origRect, SkPathBuilder* dst, SkPathDirection dir) const {
     SkASSERT(dst != nullptr);
-    auto* buf = skia_rs_stroke_rect(
+    SkPathStroker::ApplyRustBuf(dst, skia_rs_stroke_rect(
             fWidth, fMiterLimit, fResScale, fCap, fJoin, fDoFill,
-            origRect, static_cast<uint8_t>(dir));
-    SkPathStroker::ApplyRustBuf(dst, buf);
+            std::bit_cast<Rect>(origRect), static_cast<uint8_t>(dir)));
 }
 
 // ============================================================================

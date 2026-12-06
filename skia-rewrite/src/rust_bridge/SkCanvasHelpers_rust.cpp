@@ -42,6 +42,7 @@
 #include "src/core/SkTypefaceCache.h"
 #include "src/core/SkWritePixelsRec.h"
 #include "src/cpu/Recorder.h"
+#include "src/rust_bridge/gen/skia_rs_canvas.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -49,33 +50,6 @@
 #include <utility>
 
 namespace {
-
-struct SkiaRsPixelsRecTrimResult {
-    bool valid;
-    size_t byte_offset;
-    int32_t new_width;
-    int32_t new_height;
-    int32_t new_x;
-    int32_t new_y;
-};
-
-static_assert(sizeof(SkiaRsPixelsRecTrimResult) == 32);
-
-extern "C" {
-SkiaRsPixelsRecTrimResult skia_rs_canvas_trim_pixels_rec(
-        bool has_pixels,
-        int32_t info_width,
-        int32_t info_height,
-        size_t min_row_bytes,
-        size_t bytes_per_pixel,
-        size_t row_bytes,
-        int32_t x,
-        int32_t y,
-        int32_t bound_width,
-        int32_t bound_height);
-uint32_t skia_rs_canvas_next_pixel_storage_id();
-int32_t skia_rs_canvas_context_select_recorder(int32_t backend, bool has_gpu_context);
-}
 
 void init_globals_if_needed() {
     static SkOnce once;
@@ -315,48 +289,28 @@ sk_sp<SkData> SkAutoPixmapStorage::detachPixelsAsData() {
 // SkReadPixelsRec.cpp & SkWritePixelsRec.cpp
 // ============================================================================
 
-bool SkReadPixelsRec::trim(int srcWidth, int srcHeight) {
-    SkiaRsPixelsRecTrimResult res = skia_rs_canvas_trim_pixels_rec(
-            fPixels != nullptr,
-            fInfo.width(),
-            fInfo.height(),
-            fInfo.minRowBytes(),
-            static_cast<size_t>(fInfo.bytesPerPixel()),
-            fRowBytes,
-            fX,
-            fY,
-            srcWidth,
-            srcHeight);
+template <typename PixelPtr, typename Rec>
+static bool trim_pixels_rec_common(Rec& rec, int boundW, int boundH) {
+    PixelsRecTrimResult res = skia_rs_canvas_trim_pixels_rec(
+            rec.fPixels != nullptr, rec.fInfo.width(), rec.fInfo.height(),
+            rec.fInfo.minRowBytes(), static_cast<size_t>(rec.fInfo.bytesPerPixel()),
+            rec.fRowBytes, rec.fX, rec.fY, boundW, boundH);
     if (!res.valid) {
         return false;
     }
-    fPixels = static_cast<char*>(fPixels) + res.byte_offset;
-    fInfo = fInfo.makeDimensions(SkISize::Make(res.new_width, res.new_height));
-    fX = res.new_x;
-    fY = res.new_y;
+    rec.fPixels = static_cast<PixelPtr>(rec.fPixels) + res.byte_offset;
+    rec.fInfo = rec.fInfo.makeDimensions(SkISize::Make(res.new_width, res.new_height));
+    rec.fX = res.new_x;
+    rec.fY = res.new_y;
     return true;
 }
 
+bool SkReadPixelsRec::trim(int srcWidth, int srcHeight) {
+    return trim_pixels_rec_common<char*>(*this, srcWidth, srcHeight);
+}
+
 bool SkWritePixelsRec::trim(int dstWidth, int dstHeight) {
-    SkiaRsPixelsRecTrimResult res = skia_rs_canvas_trim_pixels_rec(
-            fPixels != nullptr,
-            fInfo.width(),
-            fInfo.height(),
-            fInfo.minRowBytes(),
-            static_cast<size_t>(fInfo.bytesPerPixel()),
-            fRowBytes,
-            fX,
-            fY,
-            dstWidth,
-            dstHeight);
-    if (!res.valid) {
-        return false;
-    }
-    fPixels = static_cast<const char*>(fPixels) + res.byte_offset;
-    fInfo = fInfo.makeDimensions(SkISize::Make(res.new_width, res.new_height));
-    fX = res.new_x;
-    fY = res.new_y;
-    return true;
+    return trim_pixels_rec_common<const char*>(*this, dstWidth, dstHeight);
 }
 
 // ============================================================================

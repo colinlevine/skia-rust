@@ -12,45 +12,13 @@
 extern "C" {
 #endif
 
-#ifndef SKIA_RS_FWD_AttribSetPlan_DEFINED
-#define SKIA_RS_FWD_AttribSetPlan_DEFINED
-typedef struct AttribSetPlan AttribSetPlan;
-#endif
-#ifndef SKIA_RS_FWD_BeginCommandBufferPlan_DEFINED
-#define SKIA_RS_FWD_BeginCommandBufferPlan_DEFINED
-typedef struct BeginCommandBufferPlan BeginCommandBufferPlan;
-#endif
 #ifndef SKIA_RS_FWD_BindBuffersPlan_DEFINED
 #define SKIA_RS_FWD_BindBuffersPlan_DEFINED
 typedef struct BindBuffersPlan BindBuffersPlan;
 #endif
-#ifndef SKIA_RS_FWD_BindTextureParamsPlan_DEFINED
-#define SKIA_RS_FWD_BindTextureParamsPlan_DEFINED
-typedef struct BindTextureParamsPlan BindTextureParamsPlan;
-#endif
-#ifndef SKIA_RS_FWD_BlendFlushPlan_DEFINED
-#define SKIA_RS_FWD_BlendFlushPlan_DEFINED
-typedef struct BlendFlushPlan BlendFlushPlan;
-#endif
-#ifndef SKIA_RS_FWD_BufferMapPlan_DEFINED
-#define SKIA_RS_FWD_BufferMapPlan_DEFINED
-typedef struct BufferMapPlan BufferMapPlan;
-#endif
 #ifndef SKIA_RS_FWD_CachedAttribSlot_DEFINED
 #define SKIA_RS_FWD_CachedAttribSlot_DEFINED
 typedef struct CachedAttribSlot CachedAttribSlot;
-#endif
-#ifndef SKIA_RS_FWD_CachedBlendState_DEFINED
-#define SKIA_RS_FWD_CachedBlendState_DEFINED
-typedef struct CachedBlendState CachedBlendState;
-#endif
-#ifndef SKIA_RS_FWD_ClearColorPlan_DEFINED
-#define SKIA_RS_FWD_ClearColorPlan_DEFINED
-typedef struct ClearColorPlan ClearColorPlan;
-#endif
-#ifndef SKIA_RS_FWD_ClearStencilClipPlan_DEFINED
-#define SKIA_RS_FWD_ClearStencilClipPlan_DEFINED
-typedef struct ClearStencilClipPlan ClearStencilClipPlan;
 #endif
 #ifndef SKIA_RS_FWD_CopyAsDrawXforms_DEFINED
 #define SKIA_RS_FWD_CopyAsDrawXforms_DEFINED
@@ -59,10 +27,6 @@ typedef struct CopyAsDrawXforms CopyAsDrawXforms;
 #ifndef SKIA_RS_FWD_CopySurfacePlan_DEFINED
 #define SKIA_RS_FWD_CopySurfacePlan_DEFINED
 typedef struct CopySurfacePlan CopySurfacePlan;
-#endif
-#ifndef SKIA_RS_FWD_DeleteFboWorkaroundPlan_DEFINED
-#define SKIA_RS_FWD_DeleteFboWorkaroundPlan_DEFINED
-typedef struct DeleteFboWorkaroundPlan DeleteFboWorkaroundPlan;
 #endif
 #ifndef SKIA_RS_FWD_DrawIndexedIndirectCommand_DEFINED
 #define SKIA_RS_FWD_DrawIndexedIndirectCommand_DEFINED
@@ -80,17 +44,21 @@ typedef struct DrawIndirectCommand DrawIndirectCommand;
 #define SKIA_RS_FWD_DrawInstancedFlags_DEFINED
 typedef struct DrawInstancedFlags DrawInstancedFlags;
 #endif
-#ifndef SKIA_RS_FWD_EnableVertexArraysPlan_DEFINED
-#define SKIA_RS_FWD_EnableVertexArraysPlan_DEFINED
-typedef struct EnableVertexArraysPlan EnableVertexArraysPlan;
-#endif
-#ifndef SKIA_RS_FWD_EndCommandBufferPlan_DEFINED
-#define SKIA_RS_FWD_EndCommandBufferPlan_DEFINED
-typedef struct EndCommandBufferPlan EndCommandBufferPlan;
-#endif
 #ifndef SKIA_RS_FWD_FinishCallbackCleanupPlan_DEFINED
 #define SKIA_RS_FWD_FinishCallbackCleanupPlan_DEFINED
 typedef struct FinishCallbackCleanupPlan FinishCallbackCleanupPlan;
+#endif
+#ifndef SKIA_RS_FWD_GlGpuCapsConfig_DEFINED
+#define SKIA_RS_FWD_GlGpuCapsConfig_DEFINED
+typedef struct GlGpuCapsConfig GlGpuCapsConfig;
+#endif
+#ifndef SKIA_RS_FWD_GlStencilDesc_DEFINED
+#define SKIA_RS_FWD_GlStencilDesc_DEFINED
+typedef struct GlStencilDesc GlStencilDesc;
+#endif
+#ifndef SKIA_RS_FWD_GlStencilFaceDesc_DEFINED
+#define SKIA_RS_FWD_GlStencilFaceDesc_DEFINED
+typedef struct GlStencilFaceDesc GlStencilFaceDesc;
 #endif
 #ifndef SKIA_RS_FWD_IRect_DEFINED
 #define SKIA_RS_FWD_IRect_DEFINED
@@ -104,37 +72,13 @@ typedef struct ManualMipmapPostLevels ManualMipmapPostLevels;
 #define SKIA_RS_FWD_NativeRect_DEFINED
 typedef struct NativeRect NativeRect;
 #endif
-#ifndef SKIA_RS_FWD_NativeRectUpdatePlan_DEFINED
-#define SKIA_RS_FWD_NativeRectUpdatePlan_DEFINED
-typedef struct NativeRectUpdatePlan NativeRectUpdatePlan;
-#endif
 #ifndef SKIA_RS_FWD_NonsamplerStateData_DEFINED
 #define SKIA_RS_FWD_NonsamplerStateData_DEFINED
 typedef struct NonsamplerStateData NonsamplerStateData;
 #endif
-#ifndef SKIA_RS_FWD_PrepareToDrawPlan_DEFINED
-#define SKIA_RS_FWD_PrepareToDrawPlan_DEFINED
-typedef struct PrepareToDrawPlan PrepareToDrawPlan;
-#endif
 #ifndef SKIA_RS_FWD_RebaseVertexPlan_DEFINED
 #define SKIA_RS_FWD_RebaseVertexPlan_DEFINED
 typedef struct RebaseVertexPlan RebaseVertexPlan;
-#endif
-#ifndef SKIA_RS_FWD_ResetContextPlan_DEFINED
-#define SKIA_RS_FWD_ResetContextPlan_DEFINED
-typedef struct ResetContextPlan ResetContextPlan;
-#endif
-#ifndef SKIA_RS_FWD_ResolveFboPlan_DEFINED
-#define SKIA_RS_FWD_ResolveFboPlan_DEFINED
-typedef struct ResolveFboPlan ResolveFboPlan;
-#endif
-#ifndef SKIA_RS_FWD_RtBindPlan_DEFINED
-#define SKIA_RS_FWD_RtBindPlan_DEFINED
-typedef struct RtBindPlan RtBindPlan;
-#endif
-#ifndef SKIA_RS_FWD_RtReleasePlan_DEFINED
-#define SKIA_RS_FWD_RtReleasePlan_DEFINED
-typedef struct RtReleasePlan RtReleasePlan;
 #endif
 #ifndef SKIA_RS_FWD_RtResolveBindPlan_DEFINED
 #define SKIA_RS_FWD_RtResolveBindPlan_DEFINED
@@ -148,38 +92,17 @@ typedef struct RtStateUpdatePlan RtStateUpdatePlan;
 #define SKIA_RS_FWD_SamplerOverriddenStateData_DEFINED
 typedef struct SamplerOverriddenStateData SamplerOverriddenStateData;
 #endif
+#ifndef SKIA_RS_FWD_SkiaRsGlExecutor_DEFINED
+#define SKIA_RS_FWD_SkiaRsGlExecutor_DEFINED
+typedef struct SkiaRsGlExecutor SkiaRsGlExecutor;
+#endif
+#ifndef SKIA_RS_FWD_SkiaRsGlProcs_DEFINED
+#define SKIA_RS_FWD_SkiaRsGlProcs_DEFINED
+typedef struct SkiaRsGlProcs SkiaRsGlProcs;
+#endif
 #ifndef SKIA_RS_FWD_SubmitToGpuPlan_DEFINED
 #define SKIA_RS_FWD_SubmitToGpuPlan_DEFINED
 typedef struct SubmitToGpuPlan SubmitToGpuPlan;
-#endif
-#ifndef SKIA_RS_FWD_TriStateTogglePlan_DEFINED
-#define SKIA_RS_FWD_TriStateTogglePlan_DEFINED
-typedef struct TriStateTogglePlan TriStateTogglePlan;
-#endif
-#ifndef SKIA_RS_FWD_UploadRowLengthPlan_DEFINED
-#define SKIA_RS_FWD_UploadRowLengthPlan_DEFINED
-typedef struct UploadRowLengthPlan UploadRowLengthPlan;
-#endif
-
-#ifndef SKIA_RS_TYPE_BufferInvalidateKind_DEFINED
-#define SKIA_RS_TYPE_BufferInvalidateKind_DEFINED
-typedef uint32_t BufferInvalidateKind;
-enum {
-    BufferInvalidateKind_None = 0,
-    BufferInvalidateKind_NullBufferData = 1,
-    BufferInvalidateKind_InvalidateBufferData = 2,
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_BufferMapMethod_DEFINED
-#define SKIA_RS_TYPE_BufferMapMethod_DEFINED
-typedef uint32_t BufferMapMethod;
-enum {
-    BufferMapMethod_None = 0,
-    BufferMapMethod_MapBuffer = 1,
-    BufferMapMethod_MapBufferRange = 2,
-    BufferMapMethod_MapBufferSubData = 3,
-};
 #endif
 
 #ifndef SKIA_RS_TYPE_CopySurfaceMethod_DEFINED
@@ -203,58 +126,6 @@ enum {
 };
 #endif
 
-#ifndef SKIA_RS_TYPE_InvalidateFbType_DEFINED
-#define SKIA_RS_TYPE_InvalidateFbType_DEFINED
-typedef uint32_t InvalidateFbType;
-enum {
-    InvalidateFbType_None = 0,
-    InvalidateFbType_Discard = 1,
-    InvalidateFbType_Invalidate = 2,
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_PrimitiveRestartAction_DEFINED
-#define SKIA_RS_TYPE_PrimitiveRestartAction_DEFINED
-typedef uint32_t PrimitiveRestartAction;
-enum {
-    PrimitiveRestartAction_NoChange = 0,
-    PrimitiveRestartAction_Enable = 1,
-    PrimitiveRestartAction_Disable = 2,
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_TriState_DEFINED
-#define SKIA_RS_TYPE_TriState_DEFINED
-typedef uint8_t TriState;
-enum {
-    TriState_No = 0,
-    TriState_Yes = 1,
-    TriState_Unknown = 2,
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_NativeRect_DEFINED
-#define SKIA_RS_TYPE_NativeRect_DEFINED
-struct NativeRect {
-    int32_t x;
-    int32_t y;
-    int32_t width;
-    int32_t height;
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_BeginCommandBufferPlan_DEFINED
-#define SKIA_RS_TYPE_BeginCommandBufferPlan_DEFINED
-struct BeginCommandBufferPlan {
-    bool start_tiling;
-    NativeRect tiling_bounds;
-    uint32_t tiling_preserve_mask;
-    bool clear_color;
-    bool clear_stencil;
-    uint32_t clear_mask;
-};
-#endif
-
 #ifndef SKIA_RS_TYPE_BindBuffersPlan_DEFINED
 #define SKIA_RS_TYPE_BindBuffersPlan_DEFINED
 struct BindBuffersPlan {
@@ -263,57 +134,16 @@ struct BindBuffersPlan {
 };
 #endif
 
-#ifndef SKIA_RS_TYPE_CachedBlendState_DEFINED
-#define SKIA_RS_TYPE_CachedBlendState_DEFINED
-struct CachedBlendState {
-    uint8_t equation;
-    uint8_t src_coeff;
-    uint8_t dst_coeff;
-    float const_color[4];
-    bool const_color_valid;
-    TriState enabled;
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_BlendFlushPlan_DEFINED
-#define SKIA_RS_TYPE_BlendFlushPlan_DEFINED
-struct BlendFlushPlan {
-    bool call_disable_blend;
-    bool call_enable_blend;
-    bool call_blend_equation;
-    uint32_t gl_blend_equation;
-    bool call_blend_func;
-    uint32_t gl_src_coeff;
-    uint32_t gl_dst_coeff;
-    bool call_blend_color;
-    float blend_color[4];
-    bool write_color;
-    CachedBlendState next_state;
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_BufferMapPlan_DEFINED
-#define SKIA_RS_TYPE_BufferMapPlan_DEFINED
-struct BufferMapPlan {
-    BufferMapMethod method;
-    BufferInvalidateKind invalidate_kind;
-    uint32_t access_flags;
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_ClearColorPlan_DEFINED
-#define SKIA_RS_TYPE_ClearColorPlan_DEFINED
-struct ClearColorPlan {
-    bool need_update;
-    float rgba[4];
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_ClearStencilClipPlan_DEFINED
-#define SKIA_RS_TYPE_ClearStencilClipPlan_DEFINED
-struct ClearStencilClipPlan {
-    uint32_t stencil_mask;
-    int32_t clear_value;
+#ifndef SKIA_RS_TYPE_CachedAttribSlot_DEFINED
+#define SKIA_RS_TYPE_CachedAttribSlot_DEFINED
+struct CachedAttribSlot {
+    uint32_t vertex_buffer_unique_id;
+    bool using_cpu_buffer;
+    uint32_t cpu_type;
+    int32_t gpu_type;
+    int32_t stride;
+    size_t offset;
+    int32_t divisor;
 };
 #endif
 
@@ -333,13 +163,14 @@ struct CopySurfacePlan {
 };
 #endif
 
-#ifndef SKIA_RS_TYPE_DeleteFboWorkaroundPlan_DEFINED
-#define SKIA_RS_TYPE_DeleteFboWorkaroundPlan_DEFINED
-struct DeleteFboWorkaroundPlan {
-    bool flush_queries;
-    bool unbind_attachments;
-    bool rebind_zero_first;
-    bool clear_bound_draw_fbo;
+#ifndef SKIA_RS_TYPE_DrawIndexedIndirectCommand_DEFINED
+#define SKIA_RS_TYPE_DrawIndexedIndirectCommand_DEFINED
+struct DrawIndexedIndirectCommand {
+    uint32_t index_count;
+    uint32_t instance_count;
+    uint32_t base_index;
+    int32_t base_vertex;
+    uint32_t base_instance;
 };
 #endif
 
@@ -348,6 +179,16 @@ struct DeleteFboWorkaroundPlan {
 struct DrawIndexedPlan {
     bool rebind_vertex_buffer;
     DrawIndexedMethod method;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_DrawIndirectCommand_DEFINED
+#define SKIA_RS_TYPE_DrawIndirectCommand_DEFINED
+struct DrawIndirectCommand {
+    uint32_t vertex_count;
+    uint32_t instance_count;
+    int32_t base_vertex;
+    uint32_t base_instance;
 };
 #endif
 
@@ -360,35 +201,112 @@ struct DrawInstancedFlags {
 };
 #endif
 
-#ifndef SKIA_RS_TYPE_EnableVertexArraysPlan_DEFINED
-#define SKIA_RS_TYPE_EnableVertexArraysPlan_DEFINED
-struct EnableVertexArraysPlan {
-    int32_t enable_start;
-    int32_t enable_end;
-    int32_t disable_start;
-    int32_t disable_end;
-    PrimitiveRestartAction primitive_restart_action;
-    int32_t new_num_enabled;
-    bool new_primitive_restart_enabled;
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_EndCommandBufferPlan_DEFINED
-#define SKIA_RS_TYPE_EndCommandBufferPlan_DEFINED
-struct EndCommandBufferPlan {
-    InvalidateFbType invalidate_fb_type;
-    int32_t discard_count;
-    uint32_t discard_attachments[2];
-    bool end_tiling;
-    uint32_t tiling_preserve_mask;
-};
-#endif
-
 #ifndef SKIA_RS_TYPE_FinishCallbackCleanupPlan_DEFINED
 #define SKIA_RS_TYPE_FinishCallbackCleanupPlan_DEFINED
 struct FinishCallbackCleanupPlan {
     bool delete_sync;
     bool query_timer;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_GlGpuCapsConfig_DEFINED
+#define SKIA_RS_TYPE_GlGpuCapsConfig_DEFINED
+struct GlGpuCapsConfig {
+    uint32_t gl_standard;
+    uint32_t vendor;
+    int32_t num_texture_units;
+    int32_t max_vertex_attributes;
+    int32_t max_window_rectangles;
+    float max_texture_max_anisotropy;
+    uint32_t ms_fbo_type;
+    uint32_t invalidate_fb_type;
+    uint32_t invalidate_buffer_type;
+    uint32_t map_buffer_type;
+    uint32_t transfer_buffer_type;
+    uint32_t fence_type;
+    uint32_t timer_query_type;
+    uint32_t multi_draw_type;
+    uint32_t regenerate_mipmap_type;
+    int32_t max_instances_per_draw_without_crashing;
+    bool is_debug;
+    bool is_tsan;
+    bool is_core_profile;
+    bool imaging_support;
+    bool vertex_array_object_support;
+    bool debug_support;
+    bool fb_fetch_requires_enable_per_sample;
+    bool client_can_disable_multisample;
+    bool write_pixels_row_bytes_support;
+    bool transfer_pixels_to_row_bytes_support;
+    bool read_pixels_row_bytes_support;
+    bool pack_flip_y_support;
+    bool mipmap_support;
+    bool mipmap_level_control_support;
+    bool mipmap_lod_control_support;
+    bool clamp_to_border_support;
+    bool aniso_support;
+    bool texture_swizzle_support;
+    bool use_sampler_objects;
+    bool tiled_rendering_support;
+    bool srgb_write_control;
+    bool conservative_raster_support;
+    bool wireframe_support;
+    bool wireframe_mode;
+    bool skip_error_checks;
+    bool draw_instanced_support;
+    bool draw_range_elements_support;
+    bool base_vertex_base_instance_support;
+    bool use_primitive_restart;
+    bool texture_usage_support;
+    bool supports_protected_content;
+    bool clear_texture_support;
+    bool perform_color_clears_as_draws;
+    bool fence_sync_support;
+    bool rgba8_renderable;
+    bool bind_frag_data_location_support;
+    bool bind_uniform_location_support;
+    bool program_binary_support;
+    bool program_parameter_support;
+    bool uses_implicit_msaa_resolve;
+    bool uses_msaa_render_buffers;
+    bool framebuffer_resolves_must_be_full_size;
+    bool can_resolve_single_to_msaa;
+    bool clear_to_boundary_values_is_broken;
+    bool draw_arrays_base_vertex_is_broken;
+    bool requires_cull_face_toggle;
+    bool dont_set_base_or_max_level_for_external_textures;
+    bool never_disable_color_writes;
+    bool must_set_any_tex_param_to_enable_mipmapping;
+    bool must_reset_blend_func_between_dual_source_and_disable;
+    bool bind_texture0_when_changing_texture_fbo_multisample_count;
+    bool rebind_color_attachment_after_check_framebuffer_status;
+    bool bind_default_framebuffer_on_present;
+    bool flush_before_write_pixels;
+    bool flush_queries_before_deleting_or_unbinding_fbo;
+    bool unbind_attachments_on_bound_render_fbo_delete;
+    bool ensure_previous_framebuffer_not_deleted;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_GlStencilFaceDesc_DEFINED
+#define SKIA_RS_TYPE_GlStencilFaceDesc_DEFINED
+struct GlStencilFaceDesc {
+    uint16_t test;
+    uint8_t fail_op;
+    uint8_t pass_op;
+    int32_t ref_val;
+    uint32_t test_mask;
+    uint32_t write_mask;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_GlStencilDesc_DEFINED
+#define SKIA_RS_TYPE_GlStencilDesc_DEFINED
+struct GlStencilDesc {
+    bool disabled;
+    bool two_sided;
+    GlStencilFaceDesc front;
+    GlStencilFaceDesc back;
 };
 #endif
 
@@ -411,19 +329,22 @@ struct ManualMipmapPostLevels {
 };
 #endif
 
-#ifndef SKIA_RS_TYPE_NativeRectUpdatePlan_DEFINED
-#define SKIA_RS_TYPE_NativeRectUpdatePlan_DEFINED
-struct NativeRectUpdatePlan {
-    bool need_call;
-    NativeRect native_rect;
+#ifndef SKIA_RS_TYPE_NativeRect_DEFINED
+#define SKIA_RS_TYPE_NativeRect_DEFINED
+struct NativeRect {
+    int32_t x;
+    int32_t y;
+    int32_t width;
+    int32_t height;
 };
 #endif
 
-#ifndef SKIA_RS_TYPE_PrepareToDrawPlan_DEFINED
-#define SKIA_RS_TYPE_PrepareToDrawPlan_DEFINED
-struct PrepareToDrawPlan {
-    bool toggle_cull_face;
-    uint32_t gl_primitive_type;
+#ifndef SKIA_RS_TYPE_NonsamplerStateData_DEFINED
+#define SKIA_RS_TYPE_NonsamplerStateData_DEFINED
+struct NonsamplerStateData {
+    int32_t base_mipmap_level;
+    int32_t max_mipmap_level;
+    bool swizzle_is_rgba;
 };
 #endif
 
@@ -432,65 +353,6 @@ struct PrepareToDrawPlan {
 struct RebaseVertexPlan {
     bool need_rebind;
     int32_t effective_base_vertex;
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_ResetContextPlan_DEFINED
-#define SKIA_RS_TYPE_ResetContextPlan_DEFINED
-struct ResetContextPlan {
-    bool reset_misc;
-    bool disable_desktop_legacy_state;
-    bool disable_color_table;
-    bool disable_polygon_offset_fill;
-    bool enable_vertex_program_point_size;
-    bool enable_fetch_per_sample;
-    bool enable_multisample;
-    bool reset_msaa_state;
-    bool reset_texture_bindings;
-    bool reset_blend;
-    bool reset_view;
-    bool reset_stencil;
-    bool reset_vertex;
-    bool reset_render_target;
-    bool create_complete_fbo;
-    bool reset_unpack_row_length;
-    bool reset_pack_row_length;
-    bool reset_pack_reverse_row_order;
-    bool reset_program;
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_ResolveFboPlan_DEFINED
-#define SKIA_RS_TYPE_ResolveFboPlan_DEFINED
-struct ResolveFboPlan {
-    bool use_apple_resolve;
-    bool invalidate_read_buffer;
-    bool read_buffer_is_msaa;
-    InvalidateFbType invalidate_fb_type;
-    uint32_t discard_attachment;
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_RtBindPlan_DEFINED
-#define SKIA_RS_TYPE_RtBindPlan_DEFINED
-struct RtBindPlan {
-    uint32_t fbo_id;
-    bool reconfigure_dmsaa_tex_attachment;
-    bool bind_texture0_first;
-    bool attach_tex_multisample;
-    int32_t tex_sample_count;
-    bool new_dmsaa_is_multisample;
-    bool bind_stencil;
-    bool attach_packed_depth;
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_RtReleasePlan_DEFINED
-#define SKIA_RS_TYPE_RtReleasePlan_DEFINED
-struct RtReleasePlan {
-    bool delete_single_fbo;
-    bool delete_multisample_fbo;
-    bool delete_ms_color_rb;
 };
 #endif
 
@@ -511,6 +373,307 @@ struct RtStateUpdatePlan {
 };
 #endif
 
+#ifndef SKIA_RS_TYPE_SamplerOverriddenStateData_DEFINED
+#define SKIA_RS_TYPE_SamplerOverriddenStateData_DEFINED
+struct SamplerOverriddenStateData {
+    uint32_t min_filter;
+    uint32_t mag_filter;
+    uint32_t wrap_s;
+    uint32_t wrap_t;
+    float min_lod;
+    float max_lod;
+    float max_aniso;
+    bool border_color_invalid;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsGlBindBuffersPlan_DEFINED
+#define SKIA_RS_TYPE_SkiaRsGlBindBuffersPlan_DEFINED
+typedef BindBuffersPlan SkiaRsGlBindBuffersPlan;
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsGlCStr_DEFINED
+#define SKIA_RS_TYPE_SkiaRsGlCStr_DEFINED
+typedef const char* SkiaRsGlCStr;
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsGlCachedAttribSlot_DEFINED
+#define SKIA_RS_TYPE_SkiaRsGlCachedAttribSlot_DEFINED
+typedef CachedAttribSlot SkiaRsGlCachedAttribSlot;
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsGlCapsConfig_DEFINED
+#define SKIA_RS_TYPE_SkiaRsGlCapsConfig_DEFINED
+typedef GlGpuCapsConfig SkiaRsGlCapsConfig;
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsGlCheckIfaceOomCb_DEFINED
+#define SKIA_RS_TYPE_SkiaRsGlCheckIfaceOomCb_DEFINED
+typedef bool (*SkiaRsGlCheckIfaceOomCb)(const void*);
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsGlCompileErrCb_DEFINED
+#define SKIA_RS_TYPE_SkiaRsGlCompileErrCb_DEFINED
+typedef void (*SkiaRsGlCompileErrCb)(void*, const char*, const char*);
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsGlCopyAsDrawXforms_DEFINED
+#define SKIA_RS_TYPE_SkiaRsGlCopyAsDrawXforms_DEFINED
+typedef CopyAsDrawXforms SkiaRsGlCopyAsDrawXforms;
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsGlCopySurfacePlan_DEFINED
+#define SKIA_RS_TYPE_SkiaRsGlCopySurfacePlan_DEFINED
+typedef CopySurfacePlan SkiaRsGlCopySurfacePlan;
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsGlDrawIndexedIndirectCmd_DEFINED
+#define SKIA_RS_TYPE_SkiaRsGlDrawIndexedIndirectCmd_DEFINED
+typedef DrawIndexedIndirectCommand SkiaRsGlDrawIndexedIndirectCmd;
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsGlDrawIndexedPlan_DEFINED
+#define SKIA_RS_TYPE_SkiaRsGlDrawIndexedPlan_DEFINED
+typedef DrawIndexedPlan SkiaRsGlDrawIndexedPlan;
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsGlDrawIndirectCmd_DEFINED
+#define SKIA_RS_TYPE_SkiaRsGlDrawIndirectCmd_DEFINED
+typedef DrawIndirectCommand SkiaRsGlDrawIndirectCmd;
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsGlDrawInstancedFlags_DEFINED
+#define SKIA_RS_TYPE_SkiaRsGlDrawInstancedFlags_DEFINED
+typedef DrawInstancedFlags SkiaRsGlDrawInstancedFlags;
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsGlFinishCbCleanupPlan_DEFINED
+#define SKIA_RS_TYPE_SkiaRsGlFinishCbCleanupPlan_DEFINED
+typedef FinishCallbackCleanupPlan SkiaRsGlFinishCbCleanupPlan;
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsGlIRect_DEFINED
+#define SKIA_RS_TYPE_SkiaRsGlIRect_DEFINED
+typedef IRect SkiaRsGlIRect;
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsGlManualMipmapPostLevels_DEFINED
+#define SKIA_RS_TYPE_SkiaRsGlManualMipmapPostLevels_DEFINED
+typedef ManualMipmapPostLevels SkiaRsGlManualMipmapPostLevels;
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsGlNativeRect_DEFINED
+#define SKIA_RS_TYPE_SkiaRsGlNativeRect_DEFINED
+typedef NativeRect SkiaRsGlNativeRect;
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsGlNonsamplerState_DEFINED
+#define SKIA_RS_TYPE_SkiaRsGlNonsamplerState_DEFINED
+typedef NonsamplerStateData SkiaRsGlNonsamplerState;
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsGlOnOomCb_DEFINED
+#define SKIA_RS_TYPE_SkiaRsGlOnOomCb_DEFINED
+typedef void (*SkiaRsGlOnOomCb)(void*);
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsGlProcs_DEFINED
+#define SKIA_RS_TYPE_SkiaRsGlProcs_DEFINED
+struct SkiaRsGlProcs {
+    void (*active_texture)(const void*, uint32_t);
+    void (*bind_texture)(const void*, uint32_t, uint32_t);
+    void (*tex_parameteri)(const void*, uint32_t, uint32_t, int32_t);
+    void (*tex_parameterf)(const void*, uint32_t, uint32_t, float);
+    void (*tex_parameterfv)(const void*, uint32_t, uint32_t, const float*);
+    void (*tex_parameteriv)(const void*, uint32_t, uint32_t, const int32_t*);
+    void (*tex_image_2d)(const void*, uint32_t, int32_t, int32_t, int32_t, int32_t, int32_t, uint32_t, uint32_t, const void*);
+    void (*tex_image_2d_noerr)(const void*, uint32_t, int32_t, int32_t, int32_t, int32_t, int32_t, uint32_t, uint32_t, const void*);
+    void (*tex_storage_2d)(const void*, uint32_t, int32_t, uint32_t, int32_t, int32_t);
+    void (*tex_storage_2d_noerr)(const void*, uint32_t, int32_t, uint32_t, int32_t, int32_t);
+    void (*tex_sub_image_2d)(const void*, uint32_t, int32_t, int32_t, int32_t, int32_t, int32_t, uint32_t, uint32_t, const void*);
+    void (*compressed_tex_image_2d)(const void*, uint32_t, int32_t, uint32_t, int32_t, int32_t, int32_t, int32_t, const void*);
+    void (*compressed_tex_image_2d_noerr)(const void*, uint32_t, int32_t, uint32_t, int32_t, int32_t, int32_t, int32_t, const void*);
+    void (*compressed_tex_sub_image_2d)(const void*, uint32_t, int32_t, int32_t, int32_t, int32_t, int32_t, uint32_t, int32_t, const void*);
+    void (*compressed_tex_sub_image_2d_noerr)(const void*, uint32_t, int32_t, int32_t, int32_t, int32_t, int32_t, uint32_t, int32_t, const void*);
+    void (*copy_tex_sub_image_2d)(const void*, uint32_t, int32_t, int32_t, int32_t, int32_t, int32_t, int32_t, int32_t);
+    void (*clear_tex_image)(const void*, uint32_t, int32_t, uint32_t, uint32_t, const void*);
+    void (*generate_mipmap)(const void*, uint32_t);
+    void (*gen_textures)(const void*, int32_t, uint32_t*);
+    void (*delete_textures)(const void*, int32_t, const uint32_t*);
+    uint8_t (*is_texture)(const void*, uint32_t);
+    void (*pixel_storei)(const void*, uint32_t, int32_t);
+    void (*read_pixels)(const void*, int32_t, int32_t, int32_t, int32_t, uint32_t, uint32_t, void*);
+    void (*viewport)(const void*, int32_t, int32_t, int32_t, int32_t);
+    void (*scissor)(const void*, int32_t, int32_t, int32_t, int32_t);
+    void (*window_rectangles)(const void*, uint32_t, int32_t, const int32_t*);
+    void (*enable)(const void*, uint32_t);
+    void (*disable)(const void*, uint32_t);
+    void (*blend_equation)(const void*, uint32_t);
+    void (*blend_func)(const void*, uint32_t, uint32_t);
+    void (*blend_color)(const void*, float, float, float, float);
+    void (*color_mask)(const void*, uint8_t, uint8_t, uint8_t, uint8_t);
+    void (*depth_mask)(const void*, uint8_t);
+    void (*front_face)(const void*, uint32_t);
+    void (*line_width)(const void*, float);
+    void (*polygon_mode)(const void*, uint32_t, uint32_t);
+    void (*stencil_func)(const void*, uint32_t, int32_t, uint32_t);
+    void (*stencil_func_separate)(const void*, uint32_t, uint32_t, int32_t, uint32_t);
+    void (*stencil_mask)(const void*, uint32_t);
+    void (*stencil_mask_separate)(const void*, uint32_t, uint32_t);
+    void (*stencil_op)(const void*, uint32_t, uint32_t, uint32_t);
+    void (*stencil_op_separate)(const void*, uint32_t, uint32_t, uint32_t, uint32_t);
+    void (*gen_framebuffers)(const void*, int32_t, uint32_t*);
+    void (*delete_framebuffers)(const void*, int32_t, const uint32_t*);
+    void (*bind_framebuffer)(const void*, uint32_t, uint32_t);
+    void (*framebuffer_texture_2d)(const void*, uint32_t, uint32_t, uint32_t, uint32_t, int32_t);
+    void (*framebuffer_texture_2d_multisample)(const void*, uint32_t, uint32_t, uint32_t, uint32_t, int32_t, int32_t);
+    void (*framebuffer_renderbuffer)(const void*, uint32_t, uint32_t, uint32_t, uint32_t);
+    uint32_t (*check_framebuffer_status)(const void*, uint32_t);
+    void (*blit_framebuffer)(const void*, int32_t, int32_t, int32_t, int32_t, int32_t, int32_t, int32_t, int32_t, uint32_t, uint32_t);
+    void (*resolve_multisample_framebuffer)(const void*);
+    void (*invalidate_framebuffer)(const void*, uint32_t, int32_t, const uint32_t*);
+    void (*discard_framebuffer)(const void*, uint32_t, int32_t, const uint32_t*);
+    void (*start_tiling)(const void*, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t);
+    void (*end_tiling)(const void*, uint32_t);
+    void (*clear)(const void*, uint32_t);
+    void (*clear_color)(const void*, float, float, float, float);
+    void (*clear_stencil)(const void*, int32_t);
+    void (*gen_renderbuffers)(const void*, int32_t, uint32_t*);
+    void (*delete_renderbuffers)(const void*, int32_t, const uint32_t*);
+    void (*bind_renderbuffer)(const void*, uint32_t, uint32_t);
+    void (*renderbuffer_storage)(const void*, uint32_t, uint32_t, int32_t, int32_t);
+    void (*renderbuffer_storage_noerr)(const void*, uint32_t, uint32_t, int32_t, int32_t);
+    void (*renderbuffer_storage_msaa)(const void*, uint32_t, int32_t, uint32_t, int32_t, int32_t);
+    void (*renderbuffer_storage_msaa_noerr)(const void*, uint32_t, int32_t, uint32_t, int32_t, int32_t);
+    void (*renderbuffer_storage_msaa_apple)(const void*, uint32_t, int32_t, uint32_t, int32_t, int32_t);
+    void (*renderbuffer_storage_msaa_apple_noerr)(const void*, uint32_t, int32_t, uint32_t, int32_t, int32_t);
+    void (*renderbuffer_storage_msaa_ext)(const void*, uint32_t, int32_t, uint32_t, int32_t, int32_t);
+    void (*renderbuffer_storage_msaa_ext_noerr)(const void*, uint32_t, int32_t, uint32_t, int32_t, int32_t);
+    void (*gen_buffers)(const void*, int32_t, uint32_t*);
+    void (*delete_buffers)(const void*, int32_t, const uint32_t*);
+    void (*bind_buffer)(const void*, uint32_t, uint32_t);
+    void (*buffer_data)(const void*, uint32_t, ptrdiff_t, const void*, uint32_t);
+    void (*buffer_data_noerr)(const void*, uint32_t, ptrdiff_t, const void*, uint32_t);
+    void (*buffer_sub_data)(const void*, uint32_t, ptrdiff_t, ptrdiff_t, const void*);
+    void (*copy_buffer_sub_data)(const void*, uint32_t, uint32_t, ptrdiff_t, ptrdiff_t, ptrdiff_t);
+    void (*invalidate_buffer_data)(const void*, uint32_t);
+    void* (*map_buffer)(const void*, uint32_t, uint32_t);
+    void* (*map_buffer_range)(const void*, uint32_t, ptrdiff_t, ptrdiff_t, uint32_t);
+    void* (*map_buffer_sub_data)(const void*, uint32_t, ptrdiff_t, ptrdiff_t, uint32_t);
+    uint8_t (*unmap_buffer)(const void*, uint32_t);
+    void (*unmap_buffer_sub_data)(const void*, const void*);
+    void (*enable_vertex_attrib_array)(const void*, uint32_t);
+    void (*disable_vertex_attrib_array)(const void*, uint32_t);
+    void (*vertex_attrib_pointer)(const void*, uint32_t, int32_t, uint32_t, uint8_t, int32_t, const void*);
+    void (*vertex_attrib_i_pointer)(const void*, uint32_t, int32_t, uint32_t, int32_t, const void*);
+    void (*vertex_attrib_divisor)(const void*, uint32_t, uint32_t);
+    void (*draw_arrays)(const void*, uint32_t, int32_t, int32_t);
+    void (*draw_elements)(const void*, uint32_t, int32_t, uint32_t, const void*);
+    void (*draw_range_elements)(const void*, uint32_t, uint32_t, uint32_t, int32_t, uint32_t, const void*);
+    void (*draw_arrays_instanced)(const void*, uint32_t, int32_t, int32_t, int32_t);
+    void (*draw_elements_instanced)(const void*, uint32_t, int32_t, uint32_t, const void*, int32_t);
+    void (*draw_arrays_instanced_base_instance)(const void*, uint32_t, int32_t, int32_t, int32_t, uint32_t);
+    void (*draw_elements_instanced_base_vertex_base_instance)(const void*, uint32_t, int32_t, uint32_t, const void*, int32_t, int32_t, uint32_t);
+    void (*draw_arrays_indirect)(const void*, uint32_t, const void*);
+    void (*draw_elements_indirect)(const void*, uint32_t, uint32_t, const void*);
+    void (*multi_draw_arrays_indirect)(const void*, uint32_t, const void*, int32_t, int32_t);
+    void (*multi_draw_elements_indirect)(const void*, uint32_t, uint32_t, const void*, int32_t, int32_t);
+    void (*multi_draw_arrays_instanced_base_instance)(const void*, uint32_t, const int32_t*, const int32_t*, const int32_t*, const uint32_t*, int32_t);
+    void (*multi_draw_elements_instanced_base_vertex_base_instance)(const void*, uint32_t, const int32_t*, uint32_t, const void*, const int32_t*, const int32_t*, const uint32_t*, int32_t);
+    void (*use_program)(const void*, uint32_t);
+    uint32_t (*create_program)(const void*);
+    void (*delete_program)(const void*, uint32_t);
+    void (*link_program)(const void*, uint32_t);
+    void (*get_programiv)(const void*, uint32_t, uint32_t, int32_t*);
+    void (*get_program_info_log)(const void*, uint32_t, int32_t, int32_t*, char*);
+    void (*get_program_binary)(const void*, uint32_t, int32_t, int32_t*, uint32_t*, void*);
+    void (*program_binary)(const void*, uint32_t, uint32_t, void*, int32_t);
+    void (*program_parameteri)(const void*, uint32_t, uint32_t, int32_t);
+    void (*bind_attrib_location)(const void*, uint32_t, uint32_t, const char*);
+    void (*bind_frag_data_location)(const void*, uint32_t, uint32_t, const char*);
+    void (*bind_frag_data_location_indexed)(const void*, uint32_t, uint32_t, uint32_t, const char*);
+    void (*bind_uniform_location)(const void*, uint32_t, int32_t, const char*);
+    int32_t (*get_uniform_location)(const void*, uint32_t, const char*);
+    uint32_t (*create_shader)(const void*, uint32_t);
+    void (*shader_source)(const void*, uint32_t, int32_t, const void*, const int32_t*);
+    void (*compile_shader)(const void*, uint32_t);
+    void (*get_shaderiv)(const void*, uint32_t, uint32_t, int32_t*);
+    void (*get_shader_info_log)(const void*, uint32_t, int32_t, int32_t*, char*);
+    void (*attach_shader)(const void*, uint32_t, uint32_t);
+    void (*delete_shader)(const void*, uint32_t);
+    void (*uniform1i)(const void*, int32_t, int32_t);
+    void (*uniform1iv)(const void*, int32_t, int32_t, const int32_t*);
+    void (*uniform1f)(const void*, int32_t, float);
+    void (*uniform1fv)(const void*, int32_t, int32_t, const float*);
+    void (*uniform2i)(const void*, int32_t, int32_t, int32_t);
+    void (*uniform2iv)(const void*, int32_t, int32_t, const int32_t*);
+    void (*uniform2f)(const void*, int32_t, float, float);
+    void (*uniform2fv)(const void*, int32_t, int32_t, const float*);
+    void (*uniform3i)(const void*, int32_t, int32_t, int32_t, int32_t);
+    void (*uniform3iv)(const void*, int32_t, int32_t, const int32_t*);
+    void (*uniform3f)(const void*, int32_t, float, float, float);
+    void (*uniform3fv)(const void*, int32_t, int32_t, const float*);
+    void (*uniform4i)(const void*, int32_t, int32_t, int32_t, int32_t, int32_t);
+    void (*uniform4iv)(const void*, int32_t, int32_t, const int32_t*);
+    void (*uniform4f)(const void*, int32_t, float, float, float, float);
+    void (*uniform4fv)(const void*, int32_t, int32_t, const float*);
+    void (*uniform_matrix2fv)(const void*, int32_t, int32_t, uint8_t, const float*);
+    void (*uniform_matrix3fv)(const void*, int32_t, int32_t, uint8_t, const float*);
+    void (*uniform_matrix4fv)(const void*, int32_t, int32_t, uint8_t, const float*);
+    void (*gen_samplers)(const void*, int32_t, uint32_t*);
+    void (*delete_samplers)(const void*, int32_t, const uint32_t*);
+    void (*bind_sampler)(const void*, uint32_t, uint32_t);
+    void (*sampler_parameteri)(const void*, uint32_t, uint32_t, int32_t);
+    void (*sampler_parameterf)(const void*, uint32_t, uint32_t, float);
+    void (*texture_barrier)(const void*);
+    void (*blend_barrier)(const void*);
+    void (*flush)(const void*);
+    void (*finish)(const void*);
+    uint32_t (*get_error)(const void*);
+    void (*get_integerv)(const void*, uint32_t, int32_t*);
+    void* (*fence_sync)(const void*, uint32_t, uint32_t);
+    uint32_t (*client_wait_sync)(const void*, void*, uint32_t, uint64_t);
+    void (*wait_sync)(const void*, void*, uint32_t, uint64_t);
+    void (*delete_sync)(const void*, void*);
+    void (*gen_fences)(const void*, int32_t, uint32_t*);
+    void (*set_fence)(const void*, uint32_t, uint32_t);
+    uint8_t (*test_fence)(const void*, uint32_t);
+    void (*delete_fences)(const void*, int32_t, const uint32_t*);
+    void (*gen_queries)(const void*, int32_t, uint32_t*);
+    void (*delete_queries)(const void*, int32_t, const uint32_t*);
+    void (*begin_query)(const void*, uint32_t, uint32_t);
+    void (*end_query)(const void*, uint32_t);
+    void (*get_query_object_uiv)(const void*, uint32_t, uint32_t, uint32_t*);
+    void (*get_query_object_ui64v)(const void*, uint32_t, uint32_t, uint64_t*);
+    void (*object_label)(const void*, uint32_t, uint32_t, int32_t, const char*);
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsGlRebaseVertexPlan_DEFINED
+#define SKIA_RS_TYPE_SkiaRsGlRebaseVertexPlan_DEFINED
+typedef RebaseVertexPlan SkiaRsGlRebaseVertexPlan;
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsGlRtResolveBindPlan_DEFINED
+#define SKIA_RS_TYPE_SkiaRsGlRtResolveBindPlan_DEFINED
+typedef RtResolveBindPlan SkiaRsGlRtResolveBindPlan;
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsGlRtStateUpdatePlan_DEFINED
+#define SKIA_RS_TYPE_SkiaRsGlRtStateUpdatePlan_DEFINED
+typedef RtStateUpdatePlan SkiaRsGlRtStateUpdatePlan;
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsGlSamplerState_DEFINED
+#define SKIA_RS_TYPE_SkiaRsGlSamplerState_DEFINED
+typedef SamplerOverriddenStateData SkiaRsGlSamplerState;
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsGlStencilDesc_DEFINED
+#define SKIA_RS_TYPE_SkiaRsGlStencilDesc_DEFINED
+typedef GlStencilDesc SkiaRsGlStencilDesc;
+#endif
+
 #ifndef SKIA_RS_TYPE_SubmitToGpuPlan_DEFINED
 #define SKIA_RS_TYPE_SubmitToGpuPlan_DEFINED
 struct SubmitToGpuPlan {
@@ -520,119 +683,174 @@ struct SubmitToGpuPlan {
 };
 #endif
 
-#ifndef SKIA_RS_TYPE_TriStateTogglePlan_DEFINED
-#define SKIA_RS_TYPE_TriStateTogglePlan_DEFINED
-struct TriStateTogglePlan {
-    bool need_call;
-    bool enable;
-    TriState next_state;
-};
+#ifndef SKIA_RS_TYPE_SkiaRsGlSubmitToGpuPlan_DEFINED
+#define SKIA_RS_TYPE_SkiaRsGlSubmitToGpuPlan_DEFINED
+typedef SubmitToGpuPlan SkiaRsGlSubmitToGpuPlan;
 #endif
 
-#ifndef SKIA_RS_TYPE_UploadRowLengthPlan_DEFINED
-#define SKIA_RS_TYPE_UploadRowLengthPlan_DEFINED
-struct UploadRowLengthPlan {
-    bool set_unpack_row_length;
-    int32_t row_length;
-};
-#endif
-
-uint32_t skia_rs_ganesh_gl_gpu_plan_msaa_rb_storage(uint32_t ms_fbo_type);
-uint32_t skia_rs_ganesh_gl_gpu_plan_stencil_rb_storage(int32_t sample_cnt, uint32_t ms_fbo_type);
-bool skia_rs_ganesh_gl_gpu_can_create_buffer(uint32_t transfer_buffer_type, uint32_t intended_type);
-uint32_t skia_rs_ganesh_gl_gpu_buffer_usage_enum(uint32_t buffer_type, uint32_t access_pattern, uint32_t transfer_buffer_type);
-uint32_t skia_rs_ganesh_gl_gpu_buffer_target_enum(uint32_t buffer_type, uint32_t transfer_buffer_type);
-BufferMapPlan skia_rs_ganesh_gl_gpu_plan_buffer_map(uint32_t map_buffer_type, uint32_t invalidate_buffer_type, uint32_t map_type);
-uint32_t skia_rs_ganesh_gl_gpu_plan_buffer_unmap(uint32_t map_buffer_type);
-uint32_t skia_rs_ganesh_gl_gpu_plan_buffer_update_invalidate(bool preserve, uint32_t invalidate_buffer_type);
-int32_t skia_rs_ganesh_gl_gpu_texture_type_from_target(uint32_t target);
-uint32_t skia_rs_ganesh_gl_gpu_target_from_texture_type(uint32_t texture_type);
-bool skia_rs_ganesh_gl_gpu_should_delete_texture_on_release(uint32_t tex_id, bool is_borrowed);
-uint32_t skia_rs_ganesh_gl_gpu_stencil_bits_to_format(int32_t stencil_bits);
-bool skia_rs_ganesh_gl_gpu_rt_is_fbo0_flag(uint32_t multisample_fbo_id, uint32_t single_sample_fbo_id);
-bool skia_rs_ganesh_gl_gpu_rt_can_attempt_stencil(bool is_owned, int32_t num_samples, bool use_multisample_fbo);
-int32_t skia_rs_ganesh_gl_gpu_rt_samples_not_in_texture(int32_t total_memory_samples_per_pixel, bool has_texture);
-uint32_t skia_rs_ganesh_gl_gpu_plan_ensure_dynamic_msaa(uint32_t multisample_fbo_id, int32_t internal_sample_count, bool msaa_resolves_automatically, bool has_texture);
-RtBindPlan skia_rs_ganesh_gl_gpu_plan_rt_bind_internal(uint32_t single_sample_fbo_id, uint32_t multisample_fbo_id, bool use_multisample_fbo, bool dmsaa_r2t_is_multisample, bool bind_texture0_when_changing_msaa, int32_t rt_num_samples, int32_t internal_msaa_count, bool needs_stencil_bind, bool has_stencil_attachment, bool stencil_is_packed_depth_stencil);
-RtResolveBindPlan skia_rs_ganesh_gl_gpu_plan_rt_bind_for_resolve(uint8_t direction);
-RtReleasePlan skia_rs_ganesh_gl_gpu_plan_rt_release(bool is_borrowed, uint32_t single_sample_fbo_id, uint32_t multisample_fbo_id, uint32_t ms_color_rb_id);
-bool skia_rs_ganesh_gl_gpu_should_delete_semaphore_sync(bool has_sync, bool is_owned);
-FinishCallbackCleanupPlan skia_rs_ganesh_gl_gpu_plan_finish_cb_check_cleanup(bool has_sync, int32_t timer_query);
-FinishCallbackCleanupPlan skia_rs_ganesh_gl_gpu_plan_finish_cb_call_all_cleanup(bool do_delete, bool has_sync, int32_t timer_query);
-bool skia_rs_ganesh_gl_gpu_plan_attrib_set(const CachedAttribSlot* current, bool is_cpu_buffer, size_t cpu_data_addr, uint32_t gpu_buffer_unique_id, uint32_t cpu_type, int32_t gpu_type, bool gpu_type_is_float, int32_t stride, size_t offset_in_bytes, int32_t divisor, bool draw_instanced_support, AttribSetPlan* out_plan);
-EnableVertexArraysPlan skia_rs_ganesh_gl_gpu_plan_enable_vertex_arrays(bool enable_state_is_valid, int32_t cur_num_enabled, int32_t total_attrib_count, int32_t desired_enabled_count, bool use_primitive_restart_cap, bool cur_primitive_restart_enabled, bool desired_primitive_restart);
-uint32_t skia_rs_ganesh_gl_gpu_plan_vao_bind_index_buffer(bool is_cpu_buffer, uint32_t current_index_buffer_uid, uint32_t new_gpu_buffer_uid, uint32_t* out_new_uid);
+SkiaRsGlExecutor* skia_rs_gl_executor_new(const void* iface, const SkiaRsGlProcs* procs, const SkiaRsGlCapsConfig* caps, void* gpu_ctx, SkiaRsGlOnOomCb on_oom, SkiaRsGlCheckIfaceOomCb check_iface_oom);
+void skia_rs_gl_executor_destroy(SkiaRsGlExecutor* h);
+void skia_rs_gl_cleanup_or_abandon(SkiaRsGlExecutor* h, bool cleanup);
+void skia_rs_gl_reset_context(SkiaRsGlExecutor* h, uint32_t reset_bits);
+uint64_t skia_rs_gl_reset_timestamp(const SkiaRsGlExecutor* h);
+void skia_rs_gl_flush_program_id(SkiaRsGlExecutor* h, uint32_t id);
+void skia_rs_gl_flush_color_write(SkiaRsGlExecutor* h, bool write_color);
+bool skia_rs_gl_is_writing_to_color(const SkiaRsGlExecutor* h);
+void skia_rs_gl_flush_clear_color(SkiaRsGlExecutor* h, const float* rgba);
+void skia_rs_gl_flush_scissor_test(SkiaRsGlExecutor* h, bool enabled);
+void skia_rs_gl_flush_scissor_rect(SkiaRsGlExecutor* h, SkiaRsGlIRect rect, int32_t rt_h, int32_t origin);
+void skia_rs_gl_flush_viewport(SkiaRsGlExecutor* h, SkiaRsGlIRect rect, int32_t rt_h, int32_t origin);
+void skia_rs_gl_flush_window_rectangles(SkiaRsGlExecutor* h, int32_t origin, int32_t rt_w, int32_t rt_h, bool is_exclusive, const SkiaRsGlIRect* rects, size_t count);
+void skia_rs_gl_disable_window_rectangles(SkiaRsGlExecutor* h);
+void skia_rs_gl_flush_framebuffer_srgb(SkiaRsGlExecutor* h, bool enable);
+void skia_rs_gl_flush_conservative_raster(SkiaRsGlExecutor* h, bool enable);
+void skia_rs_gl_flush_wireframe(SkiaRsGlExecutor* h, bool enable);
+void skia_rs_gl_flush_stencil(SkiaRsGlExecutor* h, const SkiaRsGlStencilDesc* desc, int32_t origin);
+void skia_rs_gl_disable_stencil(SkiaRsGlExecutor* h);
+void skia_rs_gl_flush_blend_and_color_write(SkiaRsGlExecutor* h, uint8_t eq, uint8_t src, uint8_t dst, const float* bc, bool writes_color, uint16_t swizzle_key);
+void skia_rs_gl_set_texture_unit(SkiaRsGlExecutor* h, int32_t unit);
+void skia_rs_gl_bind_texture_to_scratch_unit(SkiaRsGlExecutor* h, uint32_t target, uint32_t tex_id);
+void skia_rs_gl_reset_texture_bindings(SkiaRsGlExecutor* h);
+void skia_rs_gl_bind_texture(SkiaRsGlExecutor* h, int32_t unit, uint32_t target, uint32_t tex_gl_id, uint32_t tex_uid, uint32_t filter, uint32_t mipmap_mode, uint32_t wrap_x, uint32_t wrap_y, int32_t max_aniso, bool tex_has_mipmaps, int32_t tex_max_mipmap_level, bool tex_is_external, uint64_t* param_reset_ts, SkiaRsGlSamplerState* sampler_state, SkiaRsGlNonsamplerState* nonsampler_state);
+uint32_t skia_rs_gl_bind_buffer(SkiaRsGlExecutor* h, uint32_t buf_type, bool is_cpu, uint32_t gl_id, uint32_t uid);
+void skia_rs_gl_unbind_xfer_buffer(SkiaRsGlExecutor* h, uint32_t buf_type);
+uint32_t skia_rs_gl_create_buffer(SkiaRsGlExecutor* h, size_t size, uint32_t intended_type, uint32_t access_pattern, uint32_t uid, uint32_t* out_usage);
+void skia_rs_gl_delete_buffer(SkiaRsGlExecutor* h, uint32_t id);
+void* skia_rs_gl_map_buffer(SkiaRsGlExecutor* h, uint32_t intended_type, uint32_t buf_id, uint32_t uid, uint32_t usage, size_t size, uint32_t map_type);
+void skia_rs_gl_unmap_buffer(SkiaRsGlExecutor* h, uint32_t intended_type, uint32_t buf_id, uint32_t uid, const void* map_ptr);
+bool skia_rs_gl_update_buffer_data(SkiaRsGlExecutor* h, uint32_t intended_type, uint32_t buf_id, uint32_t uid, uint32_t usage, size_t buf_size, const void* src, size_t offset, size_t size, bool preserve);
+void skia_rs_gl_copy_buffer_sub_data(SkiaRsGlExecutor* h, uint32_t src_id, uint32_t src_uid, size_t src_off, uint32_t dst_id, uint32_t dst_uid, size_t dst_off, size_t size);
+void skia_rs_gl_invalidate_bound_rt(SkiaRsGlExecutor* h);
+void skia_rs_gl_set_bound_rt(SkiaRsGlExecutor* h, uint32_t uid, bool is_msaa);
+bool skia_rs_gl_is_rt_bound(const SkiaRsGlExecutor* h, uint32_t uid, bool is_msaa);
+void skia_rs_gl_bind_framebuffer(SkiaRsGlExecutor* h, uint32_t target, uint32_t fboid);
+void skia_rs_gl_delete_framebuffer(SkiaRsGlExecutor* h, uint32_t fboid);
+void skia_rs_gl_bind_temp_fbo_for_tex(SkiaRsGlExecutor* h, bool is_src, uint32_t fbo_target, uint32_t tex_target, uint32_t tex_id, int32_t mip_level);
+void skia_rs_gl_unbind_temp_fbo(SkiaRsGlExecutor* h, uint32_t fbo_target, uint32_t tex_target);
+uint32_t skia_rs_gl_ensure_temp_dst_fbo(SkiaRsGlExecutor* h);
+void skia_rs_gl_rt_bind_internal(SkiaRsGlExecutor* h, uint32_t fbo_target, uint32_t single_fbo, uint32_t msaa_fbo, bool use_msaa, bool* dmsaa_is_msaa, int32_t rt_num_samples, int32_t internal_msaa_cnt, uint32_t tex_target, uint32_t tex_id, bool* needs_stencil_bind, bool has_stencil, uint32_t stencil_rb_id, bool stencil_is_packed);
+void skia_rs_gl_rt_release(SkiaRsGlExecutor* h, bool is_borrowed, uint32_t single_fbo, uint32_t msaa_fbo, uint32_t ms_color_rb);
+uint32_t skia_rs_gl_gen_and_bind_fbo(SkiaRsGlExecutor* h);
+void skia_rs_gl_fbo_attach_rb(SkiaRsGlExecutor* h, uint32_t attachment, uint32_t rb_id);
+void skia_rs_gl_fbo_attach_tex2d(SkiaRsGlExecutor* h, uint32_t tex_target, uint32_t tex_id, int32_t level, int32_t samples);
+uint32_t skia_rs_gl_check_fbo_status(SkiaRsGlExecutor* h, uint32_t target);
+uint32_t skia_rs_gl_create_attachment_rb(SkiaRsGlExecutor* h, bool is_stencil, int32_t sample_cnt, uint32_t gl_fmt, int32_t w, int32_t h_px);
+void skia_rs_gl_delete_renderbuffer(SkiaRsGlExecutor* h, uint32_t id);
+bool skia_rs_gl_renderbuffer_storage_msaa(SkiaRsGlExecutor* h, int32_t sample_cnt, uint32_t fmt, int32_t w, int32_t h_px);
+bool skia_rs_gl_create_rt_objects(SkiaRsGlExecutor* h, uint32_t gl_format, uint32_t tex_target, uint32_t tex_id, int32_t w, int32_t h_px, int32_t sample_count, uint32_t color_rb_format, uint32_t* out_single_fbo, uint32_t* out_msaa_fbo, uint32_t* out_ms_color_rb, int32_t* out_total_samples);
+int32_t skia_rs_gl_probe_compatible_stencil_index(SkiaRsGlExecutor* h, uint32_t color_id, const uint32_t* stencil_enums, const bool* stencil_packed, size_t count);
+uint32_t skia_rs_gl_create_texture(SkiaRsGlExecutor* h, int32_t w, int32_t h_px, uint32_t target, bool is_renderable, int32_t mip_levels, bool is_protected, uint32_t internal_format, bool use_tex_storage, uint32_t external_format, uint32_t external_type, const uint8_t* label_ptr, size_t label_len, SkiaRsGlSamplerState* out_initial_state);
+uint32_t skia_rs_gl_create_compressed_texture_2d(SkiaRsGlExecutor* h, bool is_protected, SkiaRsGlSamplerState* out_initial_state);
+void skia_rs_gl_upload_tex_data(SkiaRsGlExecutor* h, uint32_t target, SkiaRsGlIRect dst_rect, uint32_t external_format, uint32_t external_type, size_t bpp, const size_t* pixel_addrs, const size_t* row_bytes, size_t mip_level_count);
+bool skia_rs_gl_upload_compressed_tex_data(SkiaRsGlExecutor* h, uint32_t target, uint32_t internal_format, bool use_tex_storage, int32_t w, int32_t h_px, const void* data, const size_t* level_sizes, size_t num_levels);
+void skia_rs_gl_transfer_pixels_to(SkiaRsGlExecutor* h, uint32_t target, uint32_t tex_id, uint32_t buf_id, uint32_t buf_uid, SkiaRsGlIRect rect, size_t offset, size_t row_bytes, size_t bpp, uint32_t external_format, uint32_t external_type);
+void skia_rs_gl_clear_tex_image_levels(SkiaRsGlExecutor* h, uint32_t tex_id, int32_t mip_count, uint32_t level_mask, uint32_t ext_fmt, uint32_t ext_ty);
+void skia_rs_gl_delete_texture(SkiaRsGlExecutor* h, uint32_t id);
+bool skia_rs_gl_is_texture(SkiaRsGlExecutor* h, uint32_t id);
+void skia_rs_gl_generate_mipmap(SkiaRsGlExecutor* h, uint32_t target, uint32_t tex_id);
+void skia_rs_gl_tex_parameteri(SkiaRsGlExecutor* h, uint32_t target, uint32_t pname, int32_t param);
+void skia_rs_gl_copy_tex_sub_image_2d(SkiaRsGlExecutor* h, uint32_t dst_target, uint32_t dst_tex_id, int32_t dst_x, int32_t dst_y, SkiaRsGlIRect src_rect);
+void skia_rs_gl_blit_framebuffer_copy(SkiaRsGlExecutor* h, SkiaRsGlIRect src_rect, SkiaRsGlIRect dst_rect, uint32_t filter);
+void skia_rs_gl_read_pixels_exec(SkiaRsGlExecutor* h, SkiaRsGlIRect rect, int32_t row_width_px, uint32_t ext_fmt, uint32_t ext_ty, void* dst);
+void skia_rs_gl_object_label(SkiaRsGlExecutor* h, uint32_t identifier, uint32_t name, const uint8_t* label_ptr, size_t label_len);
+bool skia_rs_gl_begin_command_buffer(SkiaRsGlExecutor* h, int32_t origin, int32_t rt_h, SkiaRsGlIRect bounds, uint32_t color_load_op, const float* clear_color, uint32_t stencil_load_op, uint32_t stencil_store_op);
+bool skia_rs_gl_end_command_buffer(SkiaRsGlExecutor* h, uint32_t rt_uid, bool use_msaa, bool is_fbo0, uint32_t color_store_op, uint32_t stencil_load_op, uint32_t stencil_store_op);
+void skia_rs_gl_clear_color_pass(SkiaRsGlExecutor* h, bool scissor_enabled, SkiaRsGlIRect scissor_rect, int32_t rt_h, int32_t origin, const float* color);
+void skia_rs_gl_clear_color_only(SkiaRsGlExecutor* h);
+void skia_rs_gl_clear_stencil_clip(SkiaRsGlExecutor* h, bool scissor_enabled, SkiaRsGlIRect scissor_rect, int32_t rt_h, int32_t origin, int32_t stencil_bits, bool inside_mask);
+bool skia_rs_gl_resolve_render_fbos(SkiaRsGlExecutor* h, SkiaRsGlIRect resolve_rect, int32_t rt_h, uint8_t direction, bool invalidate_read, bool read_is_fbo0, bool* out_read_is_msaa, uint32_t* out_discard_att);
+void skia_rs_gl_discard_framebuffer_single(SkiaRsGlExecutor* h, uint32_t attachment);
+uint32_t skia_rs_gl_prepare_to_draw(SkiaRsGlExecutor* h, uint8_t prim_type);
+bool skia_rs_gl_attrib_set(SkiaRsGlExecutor* h, SkiaRsGlCachedAttribSlot* slot, uint32_t index, bool is_cpu, size_t cpu_addr, uint32_t gpu_buf_gl_id, uint32_t gpu_buf_uid, uint32_t cpu_type, int32_t gpu_type, bool gpu_type_is_float, int32_t stride, size_t offset_in_bytes, int32_t divisor);
+void skia_rs_gl_enable_vertex_arrays(SkiaRsGlExecutor* h, bool* enable_state_valid, int32_t* cur_num_enabled, int32_t total_attrib_count, int32_t desired_enabled, bool* cur_prim_restart, bool desired_prim_restart);
+void skia_rs_gl_vao_bind_index_buffer(SkiaRsGlExecutor* h, bool is_cpu, uint32_t* cur_idx_uid, uint32_t new_gpu_uid, uint32_t new_gpu_gl_id);
+void skia_rs_gl_draw_arrays(SkiaRsGlExecutor* h, uint8_t prim_type, int32_t base_vertex, int32_t count);
+void skia_rs_gl_draw_arrays_raw(SkiaRsGlExecutor* h, uint32_t gl_mode, int32_t first, int32_t count);
+void skia_rs_gl_draw_indexed(SkiaRsGlExecutor* h, uint8_t prim_type, uint32_t method, int32_t index_count, uint16_t min_idx, uint16_t max_idx, int32_t base_vertex, size_t index_addr);
+void skia_rs_gl_draw_arrays_instanced(SkiaRsGlExecutor* h, uint8_t prim_type, int32_t base_vertex, int32_t vertex_count, int32_t instance_count, uint32_t base_instance, bool use_base_instance);
+void skia_rs_gl_draw_elements_instanced(SkiaRsGlExecutor* h, uint8_t prim_type, int32_t index_count, size_t index_addr, int32_t instance_count, int32_t base_vertex, uint32_t base_instance, bool use_base_instance);
+int32_t skia_rs_gl_draw_indirect(SkiaRsGlExecutor* h, uint8_t prim_type, bool indexed, bool is_cpu, uint32_t buf_gl_id, uint32_t buf_uid, size_t cpu_addr, size_t offset, int32_t draw_count, const SkiaRsGlDrawIndirectCmd* cmds_arrays, const SkiaRsGlDrawIndexedIndirectCmd* cmds_indexed, bool has_idx_buf, bool idx_is_cpu, size_t cpu_idx_addr);
+void skia_rs_gl_flush(SkiaRsGlExecutor* h, bool force);
+void skia_rs_gl_finish(SkiaRsGlExecutor* h);
+void skia_rs_gl_xfer_barrier(SkiaRsGlExecutor* h, bool is_blend);
+void* skia_rs_gl_insert_sync(SkiaRsGlExecutor* h);
+bool skia_rs_gl_test_sync(SkiaRsGlExecutor* h, void* sync);
+void skia_rs_gl_delete_sync(SkiaRsGlExecutor* h, void* sync);
+void* skia_rs_gl_insert_semaphore(SkiaRsGlExecutor* h);
+void skia_rs_gl_wait_semaphore(SkiaRsGlExecutor* h, void* sync);
+uint32_t skia_rs_gl_start_timer_query(SkiaRsGlExecutor* h);
+void skia_rs_gl_end_timer_query(SkiaRsGlExecutor* h);
+uint64_t skia_rs_gl_get_timer_query_result(SkiaRsGlExecutor* h, uint32_t q);
+void skia_rs_gl_clear_errors_and_check_oom(SkiaRsGlExecutor* h);
+uint32_t skia_rs_gl_get_error_and_check_oom(SkiaRsGlExecutor* h);
+void skia_rs_gl_query_impl_color_read(SkiaRsGlExecutor* h, int32_t* out_fmt, int32_t* out_ty);
+void skia_rs_gl_set_uniform_i(SkiaRsGlExecutor* h, int32_t loc, uint8_t n, int32_t v0, int32_t v1, int32_t v2, int32_t v3);
+void skia_rs_gl_set_uniform_iv(SkiaRsGlExecutor* h, int32_t loc, uint8_t n, int32_t count, const int32_t* v);
+void skia_rs_gl_set_uniform_f(SkiaRsGlExecutor* h, int32_t loc, uint8_t n, float v0, float v1, float v2, float v3);
+void skia_rs_gl_set_uniform_fv(SkiaRsGlExecutor* h, int32_t loc, uint8_t n, int32_t count, const float* v);
+void skia_rs_gl_set_uniform_matrix_fv(SkiaRsGlExecutor* h, int32_t loc, uint8_t dim, int32_t count, const float* m);
+uint32_t skia_rs_gl_compile_and_attach_shader(const void* iface, const SkiaRsGlProcs* procs, uint32_t program_id, uint32_t shader_type, const char* glsl_src, int32_t glsl_len, SkiaRsGlCompileErrCb err_cb, void* err_ctx);
+bool skia_rs_gl_check_link_status(SkiaRsGlExecutor* h, uint32_t program_id, bool is_debug, const char* sksl_vs, const char* sksl_fs, const char* glsl_vs, const char* glsl_fs, SkiaRsGlCompileErrCb err_cb, void* err_ctx);
+uint32_t skia_rs_gl_program_create(SkiaRsGlExecutor* h, bool has_persistent_cache, bool has_precompiled);
+void skia_rs_gl_program_delete(SkiaRsGlExecutor* h, uint32_t id);
+void skia_rs_gl_cleanup_shaders(SkiaRsGlExecutor* h, const uint32_t* ids, size_t count);
+void skia_rs_gl_program_link(SkiaRsGlExecutor* h, uint32_t id);
+void skia_rs_gl_program_bind_attrib(SkiaRsGlExecutor* h, uint32_t prog, uint32_t idx, const char* name);
+void skia_rs_gl_program_bind_frag_data(SkiaRsGlExecutor* h, uint32_t prog, const char* primary, const char* secondary);
+void skia_rs_gl_program_bind_uniforms(SkiaRsGlExecutor* h, uint32_t prog, const SkiaRsGlCStr* names, int32_t* out_locs, size_t count);
+void skia_rs_gl_program_get_uniforms(SkiaRsGlExecutor* h, uint32_t prog, bool force, const SkiaRsGlCStr* names, int32_t* out_locs, size_t count);
+int32_t skia_rs_gl_program_get_uniform_loc(SkiaRsGlExecutor* h, uint32_t prog, const char* name);
+int32_t skia_rs_gl_program_get_binary_length(SkiaRsGlExecutor* h, uint32_t prog);
+void skia_rs_gl_program_get_binary(SkiaRsGlExecutor* h, uint32_t prog, int32_t buf_size, int32_t* out_len, uint32_t* out_fmt, void* out_bin);
+void skia_rs_gl_program_load_binary(SkiaRsGlExecutor* h, uint32_t prog, uint32_t fmt, const void* bin, int32_t len);
+bool skia_rs_ganesh_gl_gpu_can_create_buffer(uint32_t xfer, uint32_t ty);
+int32_t skia_rs_ganesh_gl_gpu_texture_type_from_target(uint32_t t);
+uint32_t skia_rs_ganesh_gl_gpu_target_from_texture_type(uint32_t ty);
+bool skia_rs_ganesh_gl_gpu_should_delete_texture_on_release(uint32_t id, bool borrowed);
+uint32_t skia_rs_ganesh_gl_gpu_stencil_bits_to_format(int32_t bits);
+bool skia_rs_ganesh_gl_gpu_rt_is_fbo0_flag(uint32_t ms, uint32_t ss);
+bool skia_rs_ganesh_gl_gpu_rt_can_attempt_stencil(bool owned, int32_t samples, bool msaa);
+int32_t skia_rs_ganesh_gl_gpu_rt_samples_not_in_texture(int32_t total, bool has_tex);
+uint32_t skia_rs_ganesh_gl_gpu_plan_ensure_dynamic_msaa(uint32_t fbo, int32_t cnt, bool auto_res, bool has_tex);
+SkiaRsGlRtResolveBindPlan skia_rs_ganesh_gl_gpu_plan_rt_bind_for_resolve(uint8_t dir);
+bool skia_rs_ganesh_gl_gpu_should_delete_semaphore_sync(bool has, bool owned);
+SkiaRsGlFinishCbCleanupPlan skia_rs_ganesh_gl_gpu_plan_finish_cb_check_cleanup(bool has, int32_t tq);
+SkiaRsGlFinishCbCleanupPlan skia_rs_ganesh_gl_gpu_plan_finish_cb_call_all_cleanup(bool del, bool has, int32_t tq);
 bool skia_rs_ganesh_gl_gpu_valid_uniform_name(const char* name);
 uint8_t skia_rs_ganesh_gl_gpu_uniform_name_prefix(const char* name);
-bool skia_rs_ganesh_gl_gpu_should_bind_uniform_locations(bool bind_uniform_location_support);
-bool skia_rs_ganesh_gl_gpu_should_get_uniform_locations(bool bind_uniform_location_support, bool force);
-bool skia_rs_ganesh_gl_gpu_uniform_location_is_active(int32_t location);
-int32_t skia_rs_ganesh_gl_gpu_sampler_unit_for_index(int32_t index, int32_t start_unit);
-RtStateUpdatePlan skia_rs_ganesh_gl_gpu_plan_rt_state_update(int32_t cached_origin, int32_t cached_width, int32_t cached_height, int32_t new_origin, int32_t new_width, int32_t new_height);
-uint32_t skia_rs_ganesh_gl_gpu_plan_program_cache_lookup(bool entry_exists, bool has_compiled_program);
-bool skia_rs_ganesh_gl_gpu_should_add_rt_flip_uniform(uint8_t rt_flip_uniform, bool can_use_frag_coord);
-bool skia_rs_ganesh_gl_gpu_should_set_binary_retrievable_hint(bool program_binary_support, bool program_parameter_support, bool has_persistent_cache, bool has_precompiled_program);
+SkiaRsGlRtStateUpdatePlan skia_rs_ganesh_gl_gpu_plan_rt_state_update(int32_t co, int32_t cw, int32_t ch, int32_t no, int32_t nw, int32_t nh);
+uint32_t skia_rs_ganesh_gl_gpu_plan_program_cache_lookup(bool exists, bool has_prog);
+bool skia_rs_ganesh_gl_gpu_should_add_rt_flip_uniform(uint8_t rtf, bool can_fc);
 uint32_t skia_rs_ganesh_gl_gpu_classify_persistent_cache_tag(uint32_t tag);
-bool skia_rs_ganesh_gl_gpu_can_load_program_binary(bool program_binary_support, bool reader_valid, int32_t length, bool format_is_valid);
-bool skia_rs_ganesh_gl_gpu_should_store_in_persistent_cache(bool was_cached, bool has_precompiled_program, bool has_persistent_cache);
-uint32_t skia_rs_ganesh_gl_gpu_plan_cache_store_kind(bool has_persistent_cache, bool program_binary_support, bool is_sksl);
+bool skia_rs_ganesh_gl_gpu_can_load_program_binary(bool pb, bool ok, int32_t len, bool fmt_ok);
+bool skia_rs_ganesh_gl_gpu_should_store_in_persistent_cache(bool c, bool pre, bool has_pc);
+uint32_t skia_rs_ganesh_gl_gpu_plan_cache_store_kind(bool has_pc, bool pb, bool is_sksl);
 bool skia_rs_ganesh_gl_gpu_precompile_accepts_tag(uint32_t tag);
-size_t skia_rs_ganesh_gl_gpu_format_link_error_shaders(bool is_debug, const char* sksl_vs, const char* sksl_fs, const char* glsl_vs, const char* glsl_fs, uint8_t* out_buf, size_t out_cap);
-NativeRect skia_rs_ganesh_gl_gpu_dmsaa_load_store_bounds(int32_t origin, int32_t rt_width, int32_t rt_height, IRect content_bounds, bool resolves_must_be_full_size);
-uint32_t skia_rs_ganesh_gl_gpu_plan_begin_dmsaa_load(bool use_multisample_fbo, uint32_t color_load_op, bool has_dynamic_msaa_attachment, bool can_resolve_single_to_msaa);
-bool skia_rs_ganesh_gl_gpu_should_end_dmsaa_resolve(bool use_multisample_fbo, uint32_t color_store_op, bool has_dynamic_msaa_attachment);
-IRect skia_rs_ganesh_gl_gpu_compute_pipeline_bounds(int32_t rt_width, int32_t rt_height, bool has_dst_read_bounds, IRect dst_read_bounds);
-BindBuffersPlan skia_rs_ganesh_gl_gpu_plan_bind_buffers(bool base_vertex_base_instance_support, bool draw_arrays_base_vertex_is_broken, bool has_index_buffer, bool has_instance_buffer, bool instance_buffer_is_cpu, bool has_vertex_buffer, bool vertex_buffer_is_cpu);
-RebaseVertexPlan skia_rs_ganesh_gl_gpu_plan_rebase_vertex_for_draw_arrays(bool has_vertex_buffer, bool vertex_buffer_is_cpu, bool draw_arrays_base_vertex_is_broken, int32_t base_vertex);
-size_t skia_rs_ganesh_gl_gpu_compute_index_buffer_address(bool has_index_buffer, bool index_buffer_is_cpu, size_t cpu_data_addr, int32_t base_index);
-size_t skia_rs_ganesh_gl_gpu_compute_indirect_buffer_address(bool is_cpu_buffer, size_t cpu_data_addr, size_t offset);
-DrawIndexedPlan skia_rs_ganesh_gl_gpu_plan_draw_indexed(bool base_vertex_base_instance_support, bool has_vertex_buffer, bool vertex_buffer_is_cpu, int32_t base_vertex, bool draw_range_elements_support);
-DrawInstancedFlags skia_rs_ganesh_gl_gpu_plan_draw_instanced_flags(bool base_vertex_base_instance_support, bool has_vertex_buffer, bool vertex_buffer_is_cpu, bool has_instance_buffer, bool instance_buffer_is_cpu, int32_t base_vertex);
-uint32_t skia_rs_ganesh_gl_gpu_plan_indirect_draw_strategy(uint32_t multi_draw_type, int32_t draw_count);
-size_t skia_rs_ganesh_gl_gpu_unpack_indirect_arrays_batch(const DrawIndirectCommand* cmds, size_t count, int32_t* firsts, int32_t* counts, int32_t* instance_counts, uint32_t* base_instances);
-size_t skia_rs_ganesh_gl_gpu_unpack_indexed_indirect_batch(const DrawIndexedIndirectCommand* cmds, size_t count, bool has_index_buffer, bool index_buffer_is_cpu, size_t cpu_index_addr, int32_t* counts, size_t* indices_addrs, int32_t* instance_counts, int32_t* base_vertices, uint32_t* base_instances);
-uint32_t skia_rs_ganesh_gl_gpu_random_oom_filter_error(uint32_t current_error, uint32_t rand_u32);
-int32_t skia_rs_ganesh_gl_gpu_target_to_binding_index(uint32_t target);
-uint32_t skia_rs_ganesh_gl_gpu_filter_to_gl_mag_filter(uint32_t filter);
-uint32_t skia_rs_ganesh_gl_gpu_filter_to_gl_min_filter(uint32_t filter, uint32_t mm);
-uint32_t skia_rs_ganesh_gl_gpu_wrap_mode_to_gl_wrap(uint32_t wrap);
-uint32_t skia_rs_ganesh_gl_gpu_stencil_op_to_gl(uint8_t op);
-ResetContextPlan skia_rs_ganesh_gl_gpu_plan_reset_context(uint32_t reset_bits, uint32_t gl_standard, bool is_core_profile, bool imaging_support, bool fb_fetch_requires_enable_per_sample, bool client_can_disable_multisample, bool ensure_prev_fbo_not_deleted, bool tried_create_complete_fbo, bool write_pixels_row_bytes_support, bool transfer_pixels_to_row_bytes_support, bool read_pixels_row_bytes_support, bool pack_flip_y_support);
-BlendFlushPlan skia_rs_ganesh_gl_gpu_plan_blend_and_color_write(const CachedBlendState* current, uint8_t equation, uint8_t src_coeff, uint8_t dst_coeff, const float* blend_constant, bool writes_color, uint16_t write_swizzle_key, bool never_disable_color_writes, uint32_t vendor, bool must_reset_blend_func_between_dual_source_and_disable);
-ClearColorPlan skia_rs_ganesh_gl_gpu_plan_clear_color(const float* cached, const float* desired, bool clear_to_boundary_values_is_broken);
-TriStateTogglePlan skia_rs_ganesh_gl_gpu_plan_tri_state_toggle(uint8_t current, bool desired_enable);
-NativeRectUpdatePlan skia_rs_ganesh_gl_gpu_plan_native_rect_update(NativeRect cached, IRect rect, int32_t rt_height, int32_t origin);
-size_t skia_rs_ganesh_gl_gpu_convert_window_rects(int32_t origin, int32_t rt_height, const IRect* rects, size_t count, NativeRect* out_native);
-uint32_t skia_rs_ganesh_gl_gpu_window_rects_mode_to_gl(bool is_exclusive);
-bool skia_rs_ganesh_gl_gpu_plan_bind_texture_params(uint32_t filter, uint32_t mipmap_mode, uint32_t wrap_x, uint32_t wrap_y, int32_t requested_max_aniso, bool mipmap_support, bool tex_has_mipmaps, int32_t tex_max_mipmap_level, bool tex_is_external, uint64_t param_reset_timestamp, uint64_t gpu_reset_timestamp, bool use_sampler_objects, bool must_set_any_tex_param_to_enable_mipmapping, bool mipmap_lod_control_support, bool clamp_to_border_support, bool aniso_support, float max_texture_max_anisotropy, bool texture_swizzle_support, uint32_t gl_standard, bool mipmap_level_control_support, bool dont_set_base_or_max_level_for_external, const SamplerOverriddenStateData* old_sampler, const NonsamplerStateData* old_nonsampler, BindTextureParamsPlan* out_plan);
-BeginCommandBufferPlan skia_rs_ganesh_gl_gpu_plan_begin_command_buffer(bool tiled_rendering_support, int32_t origin, int32_t rt_height, IRect bounds, uint32_t color_load_op, uint32_t stencil_load_op, uint32_t stencil_store_op);
-EndCommandBufferPlan skia_rs_ganesh_gl_gpu_plan_end_command_buffer(uint32_t invalidate_fb_type, bool tiled_rendering_support, bool is_fbo0, uint32_t color_store_op, uint32_t stencil_load_op, uint32_t stencil_store_op);
-ClearStencilClipPlan skia_rs_ganesh_gl_gpu_plan_clear_stencil_clip(int32_t stencil_bit_count, bool inside_stencil_mask);
-ResolveFboPlan skia_rs_ganesh_gl_gpu_plan_resolve_render_fbos(uint32_t ms_fbo_type, uint32_t invalidate_fb_type, uint8_t resolve_direction, bool invalidate_read_buffer_after_blit, bool read_fbo_is_fbo0);
-PrepareToDrawPlan skia_rs_ganesh_gl_gpu_plan_prepare_to_draw(uint8_t prim_type, bool last_prim_valid, uint8_t last_prim_type, bool requires_cull_face_toggle);
-CopySurfacePlan skia_rs_ganesh_gl_gpu_plan_copy_surface(bool dst_is_rt, bool scaling_copy, bool can_copy_as_draw, bool can_copy_tex_sub_image, bool can_blit_framebuffer);
-bool skia_rs_ganesh_gl_gpu_rt_has_msaa_render_buffer(int32_t num_samples, bool uses_msaa_render_buffers, bool is_msaa_fbo0);
-CopyAsDrawXforms skia_rs_ganesh_gl_gpu_compute_copy_as_draw_xforms(int32_t dst_w, int32_t dst_h, IRect dst_rect, int32_t src_w, int32_t src_h, IRect src_rect, bool src_is_rectangle_tex);
-int32_t skia_rs_ganesh_gl_gpu_texture_to_copy_program_idx(uint32_t texture_type);
-void skia_rs_ganesh_gl_gpu_compute_mipmap_texcoord_xform(int32_t width, int32_t height, float* out_xform);
-void skia_rs_ganesh_gl_gpu_copy_program_sksl_body(bool is_fragment, const uint8_t**out_ptr, size_t* out_len);
-void skia_rs_ganesh_gl_gpu_mipmap_program_sksl_body(int32_t prog_idx, bool is_fragment, const uint8_t**out_ptr, size_t* out_len);
-int32_t skia_rs_ganesh_gl_gpu_mipmap_program_num_taps(int32_t prog_idx);
-bool skia_rs_ganesh_gl_gpu_validate_backend_texture(bool has_info, uint32_t tex_id, uint32_t raw_format, uint32_t gl_format, uint32_t target, bool is_protected, bool supports_protected, bool external_texture_support, bool rectangle_texture_support, bool skip_rect_support_check, bool compressed_only);
-uint32_t skia_rs_ganesh_gl_gpu_plan_create_texture_target(uint32_t texture_type, int32_t mip_level_count, bool rectangle_texture_support);
-uint32_t skia_rs_ganesh_gl_gpu_plan_create_texture_clear_strategy(uint32_t level_clear_mask, bool clear_texture_support, bool can_format_be_fbo_color_attachment, bool perform_color_clears_as_draws);
-uint32_t skia_rs_ganesh_gl_gpu_plan_create_rt_msaa_mode(uint32_t gl_format, int32_t sample_count, uint32_t ms_fbo_type, bool uses_implicit_msaa_resolve);
-UploadRowLengthPlan skia_rs_ganesh_gl_gpu_plan_upload_tex_row_length(bool write_pixels_row_bytes_support, size_t row_bytes, size_t trim_row_bytes, size_t bpp, bool restore_gl_row_length);
-int32_t skia_rs_ganesh_gl_gpu_compute_read_pixels_row_width(int32_t rect_width, size_t row_bytes, size_t bpp);
-bool skia_rs_ganesh_gl_gpu_should_unbind_xfer_buffer(uint32_t transfer_buffer_type, bool buffer_zero_known_bound);
-uint32_t skia_rs_ganesh_gl_gpu_complete_fbo_rb_format(bool rgba8_renderable);
-DeleteFboWorkaroundPlan skia_rs_ganesh_gl_gpu_plan_delete_fbo_workarounds(uint32_t fbo_id, uint32_t bound_draw_fbo, bool has_unflushed_queries, bool flush_queries_before_delete, bool unbind_attachments_on_bound_delete, bool ensure_prev_fbo_not_deleted);
-SubmitToGpuPlan skia_rs_ganesh_gl_gpu_plan_submit_to_gpu(bool sync_cpu, bool has_finish_callbacks, bool fence_sync_support, bool skip_error_checks);
-bool skia_rs_ganesh_gl_gpu_sync_object_wait_signaled(uint32_t wait_result);
-bool skia_rs_ganesh_gl_gpu_should_read_timer_query_result(uint32_t available, uint32_t timer_query_type, int32_t disjoint);
-bool skia_rs_ganesh_gl_gpu_should_use_sync_for_query_flush(uint32_t fence_type);
-uint32_t skia_rs_ganesh_gl_gpu_plan_testing_rt_storage(int32_t sample_cnt, bool uses_msaa_render_buffers, uint32_t format, uint32_t bgra8_rb_internal_format);
-ManualMipmapPostLevels skia_rs_ganesh_gl_gpu_plan_manual_mipmap_post_levels(int32_t level_count, uint32_t regen_type);
+SkiaRsGlNativeRect skia_rs_ganesh_gl_gpu_dmsaa_load_store_bounds(int32_t o, int32_t w, int32_t h, SkiaRsGlIRect b, bool full);
+uint32_t skia_rs_ganesh_gl_gpu_plan_begin_dmsaa_load(bool ms, uint32_t op, bool dmsaa, bool s2m);
+bool skia_rs_ganesh_gl_gpu_should_end_dmsaa_resolve(bool ms, uint32_t op, bool dmsaa);
+SkiaRsGlIRect skia_rs_ganesh_gl_gpu_compute_pipeline_bounds(int32_t w, int32_t h, bool has, SkiaRsGlIRect b);
+SkiaRsGlBindBuffersPlan skia_rs_ganesh_gl_gpu_plan_bind_buffers(bool bvbi, bool broken, bool hi, bool hins, bool icpu, bool hv, bool vcpu);
+SkiaRsGlRebaseVertexPlan skia_rs_ganesh_gl_gpu_plan_rebase_vertex_for_draw_arrays(bool hv, bool vcpu, bool broken, int32_t bv);
+size_t skia_rs_ganesh_gl_gpu_compute_index_buffer_address(bool hi, bool icpu, size_t addr, int32_t bi);
+SkiaRsGlDrawIndexedPlan skia_rs_ganesh_gl_gpu_plan_draw_indexed(bool bvbi, bool hv, bool vcpu, int32_t bv, bool dre);
+SkiaRsGlDrawInstancedFlags skia_rs_ganesh_gl_gpu_plan_draw_instanced_flags(bool bvbi, bool hv, bool vcpu, bool hins, bool icpu, int32_t bv);
+uint32_t skia_rs_ganesh_gl_gpu_random_oom_filter_error(uint32_t err, uint32_t r);
+SkiaRsGlCopySurfacePlan skia_rs_ganesh_gl_gpu_plan_copy_surface(bool drt, bool sc, bool cd, bool cts, bool cb);
+bool skia_rs_ganesh_gl_gpu_rt_has_msaa_render_buffer(int32_t ns, bool mrb, bool f0);
+SkiaRsGlCopyAsDrawXforms skia_rs_ganesh_gl_gpu_compute_copy_as_draw_xforms(int32_t dw, int32_t dh, SkiaRsGlIRect dr, int32_t sw, int32_t sh, SkiaRsGlIRect sr, bool rect);
+int32_t skia_rs_ganesh_gl_gpu_texture_to_copy_program_idx(uint32_t ty);
+void skia_rs_ganesh_gl_gpu_compute_mipmap_texcoord_xform(int32_t w, int32_t h, float* out);
+void skia_rs_ganesh_gl_gpu_copy_program_sksl_body(bool is_fs, const uint8_t**p, size_t* l);
+void skia_rs_ganesh_gl_gpu_mipmap_program_sksl_body(int32_t idx, bool is_fs, const uint8_t**p, size_t* l);
+int32_t skia_rs_ganesh_gl_gpu_mipmap_program_num_taps(int32_t idx);
+bool skia_rs_ganesh_gl_gpu_validate_backend_texture(bool hi, uint32_t id, uint32_t rf, uint32_t gf, uint32_t t, bool prot, bool sp, bool ext, bool rect, bool skip_r, bool comp);
+uint32_t skia_rs_ganesh_gl_gpu_plan_create_texture_target(uint32_t ty, int32_t mips, bool rect);
+uint32_t skia_rs_ganesh_gl_gpu_plan_create_texture_clear_strategy(uint32_t mask, bool ct, bool fbo, bool draw);
+int32_t skia_rs_ganesh_gl_gpu_compute_read_pixels_row_width(int32_t w, size_t rb, size_t bpp);
+SkiaRsGlSubmitToGpuPlan skia_rs_ganesh_gl_gpu_plan_submit_to_gpu(bool sc, bool hfc, bool fs, bool se);
+uint32_t skia_rs_ganesh_gl_gpu_plan_testing_rt_storage(int32_t sc, bool mrb, uint32_t fmt, uint32_t bgra);
+SkiaRsGlManualMipmapPostLevels skia_rs_ganesh_gl_gpu_plan_manual_mipmap_post_levels(int32_t lc, uint32_t rt);
 
 #ifdef __cplusplus
 }  // extern "C"

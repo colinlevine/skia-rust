@@ -16,14 +16,16 @@
 #include "src/core/SkColorSpaceXformSteps.h"
 #include "src/core/SkRasterPipeline.h"
 #include "src/core/SkRasterPipelineOpList.h"
+#include "src/rust_bridge/gen/skia_rs_color.h"
 
+#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
 
 static_assert(sizeof(skcms_TransferFunction) == 28);
-static_assert(sizeof(skcms_Matrix3x3) == 36);
+static_assert(sizeof(skcms_Matrix3x3) == sizeof(Matrix3x3));
 static_assert(sizeof(SkColorSpacePrimaries) == 32);
 static_assert(sizeof(SkColorSpaceXformSteps::Flags) == 7);
 static_assert(sizeof(SkColorSpaceXformSteps) == 132);
@@ -33,14 +35,13 @@ static_assert(offsetof(SkColorSpaceXformSteps, fSrcToDstMatrix) == 64);
 static_assert(offsetof(SkColorSpaceXformSteps, fSrcOotf) == 100);
 static_assert(offsetof(SkColorSpaceXformSteps, fDstOotf) == 116);
 
-struct SkiaRsXformStepsInput {
+struct XformStepsInput {
     skcms_TransferFunction src_tf;
     skcms_Matrix3x3 src_to_xyzd50;
     uint32_t src_tf_hash;
     uint32_t src_xyz_hash;
     int32_t src_tf_type;
     int32_t src_at;
-
     skcms_TransferFunction dst_tf;
     skcms_TransferFunction dst_tf_inv;
     skcms_Matrix3x3 dst_to_xyzd50;
@@ -51,38 +52,15 @@ struct SkiaRsXformStepsInput {
     int32_t dst_at;
 };
 
-extern "C" {
-bool skia_rs_color_space_get_cicp_primaries(uint8_t primaries, skcms_Matrix3x3* out_m);
-bool skia_rs_color_space_get_cicp_from_matrix(const skcms_Matrix3x3* m, uint8_t* out_primaries);
-bool skia_rs_color_space_get_cicp_transfer_fn(uint8_t transfer_characteristics,
-                                              skcms_TransferFunction* out_tf);
-bool skia_rs_color_space_primaries_to_xyzd50(const SkColorSpacePrimaries* p,
-                                             skcms_Matrix3x3* out_m);
-uint32_t skia_rs_color_space_hash_tf(const skcms_TransferFunction* tf);
-uint32_t skia_rs_color_space_hash_xyz(const skcms_Matrix3x3* m);
-int32_t skia_rs_color_space_canonicalize_rgb(const skcms_TransferFunction* tf,
-                                             const skcms_Matrix3x3* to_xyz,
-                                             skcms_TransferFunction* out_tf);
-bool skia_rs_matrix3x3_invert(const skcms_Matrix3x3* src, skcms_Matrix3x3* dst);
-skcms_Matrix3x3 skia_rs_matrix3x3_concat(const skcms_Matrix3x3* a, const skcms_Matrix3x3* b);
-skcms_Matrix3x3 skia_rs_color_space_spin_matrix(const skcms_Matrix3x3* to_xyz);
-bool skia_rs_color_space_is_srgb_tf(const skcms_TransferFunction* tf);
-bool skia_rs_color_space_is_linear_tf(const skcms_TransferFunction* tf);
-size_t skia_rs_color_space_serialize(const skcms_TransferFunction* tf,
-                                     const skcms_Matrix3x3* to_xyz,
-                                     uint8_t* out);
-bool skia_rs_color_space_deserialize(const uint8_t* data, size_t len,
-                                     skcms_TransferFunction* out_tf,
-                                     skcms_Matrix3x3* out_xyz);
-
-void skia_rs_color_space_xform_steps_build(const SkiaRsXformStepsInput* input,
-                                           SkColorSpaceXformSteps* out);
-void skia_rs_color_space_xform_steps_apply_unpremul(const SkColorSpaceXformSteps* steps,
-                                                    float* rgba);
-void skia_rs_color_space_xform_steps_apply_mid(const SkColorSpaceXformSteps* steps, float* rgba);
-void skia_rs_color_space_xform_steps_apply_premul(const SkColorSpaceXformSteps* steps,
-                                                  float* rgba);
-}  // extern "C"
+namespace {
+inline Matrix3x3* rs(skcms_Matrix3x3* m) { return reinterpret_cast<Matrix3x3*>(m); }
+inline const Matrix3x3* rs(const skcms_Matrix3x3* m) { return reinterpret_cast<const Matrix3x3*>(m); }
+inline TransferFunction* rs(skcms_TransferFunction* tf) { return reinterpret_cast<TransferFunction*>(tf); }
+inline const TransferFunction* rs(const skcms_TransferFunction* tf) { return reinterpret_cast<const TransferFunction*>(tf); }
+inline const ColorSpacePrimaries* rs(const SkColorSpacePrimaries* p) { return reinterpret_cast<const ColorSpacePrimaries*>(p); }
+inline ColorSpaceXformSteps* rs(SkColorSpaceXformSteps* s) { return reinterpret_cast<ColorSpaceXformSteps*>(s); }
+inline const ColorSpaceXformSteps* rs(const SkColorSpaceXformSteps* s) { return reinterpret_cast<const ColorSpaceXformSteps*>(s); }
+}  // namespace
 
 // ============================================================================
 // SkColorSpace.cpp
@@ -93,14 +71,12 @@ namespace SkNamedPrimaries {
 constexpr uint8_t kCicpIdApplicationDefined = 2;
 
 bool GetCicp(CicpId primaries, skcms_Matrix3x3& toXYZD50) {
-    return skia_rs_color_space_get_cicp_primaries(static_cast<uint8_t>(primaries), &toXYZD50);
+    return skia_rs_color_space_get_cicp_primaries(static_cast<uint8_t>(primaries), rs(&toXYZD50));
 }
 
 bool GetCicpFromMatrix(const skcms_Matrix3x3& m, CicpId& primaries) {
     uint8_t id = 0;
-    if (!skia_rs_color_space_get_cicp_from_matrix(&m, &id)) {
-        return false;
-    }
+    if (!skia_rs_color_space_get_cicp_from_matrix(rs(&m), &id)) { return false; }
     primaries = static_cast<CicpId>(id);
     return true;
 }
@@ -113,36 +89,29 @@ constexpr uint8_t kCicpIdApplicationDefined = 2;
 
 bool GetCicp(SkNamedTransferFn::CicpId transfer_characteristics, skcms_TransferFunction& trfn) {
     return skia_rs_color_space_get_cicp_transfer_fn(
-            static_cast<uint8_t>(transfer_characteristics), &trfn);
+            static_cast<uint8_t>(transfer_characteristics), rs(&trfn));
 }
 
 }  // namespace SkNamedTransferFn
 
 bool SkColorSpacePrimaries::toXYZD50(skcms_Matrix3x3* toXYZ_D50) const {
-    return skia_rs_color_space_primaries_to_xyzd50(this, toXYZ_D50);
+    return skia_rs_color_space_primaries_to_xyzd50(rs(this), rs(toXYZ_D50));
 }
 
 SkColorSpace::SkColorSpace(const skcms_TransferFunction& transferFn,
                            const skcms_Matrix3x3& toXYZD50)
         : fTransferFn(transferFn), fToXYZD50(toXYZD50) {
-    fTransferFnHash = skia_rs_color_space_hash_tf(&fTransferFn);
-    fToXYZD50Hash = skia_rs_color_space_hash_xyz(&fToXYZD50);
+    fTransferFnHash = skia_rs_color_space_hash_tf(rs(&fTransferFn));
+    fToXYZD50Hash = skia_rs_color_space_hash_xyz(rs(&fToXYZD50));
 }
 
 sk_sp<SkColorSpace> SkColorSpace::MakeRGB(const skcms_TransferFunction& transferFn,
                                           const skcms_Matrix3x3& toXYZ) {
-    if (skcms_TransferFunction_getType(&transferFn) == skcms_TFType_Invalid) {
-        return nullptr;
-    }
-
+    if (skcms_TransferFunction_getType(&transferFn) == skcms_TFType_Invalid) { return nullptr; }
     skcms_TransferFunction canonicalTf;
-    int32_t kind = skia_rs_color_space_canonicalize_rgb(&transferFn, &toXYZ, &canonicalTf);
-    if (kind == 1) {
-        return SkColorSpace::MakeSRGB();
-    }
-    if (kind == 2) {
-        return SkColorSpace::MakeSRGBLinear();
-    }
+    int32_t kind = skia_rs_color_space_canonicalize_rgb(rs(&transferFn), rs(&toXYZ), rs(&canonicalTf));
+    if (kind == 1) { return SkColorSpace::MakeSRGB(); }
+    if (kind == 2) { return SkColorSpace::MakeSRGBLinear(); }
     return sk_sp<SkColorSpace>(new SkColorSpace(canonicalTf, toXYZ));
 }
 
@@ -191,13 +160,10 @@ sk_sp<SkColorSpace> SkColorSpace::MakeSRGBLinear() {
 
 void SkColorSpace::computeLazyDstFields() const {
     fLazyDstFieldsOnce([this] {
-        // Invert 3x3 gamut, defaulting to sRGB if we can't.
-        if (!skia_rs_matrix3x3_invert(&fToXYZD50, &fFromXYZD50)) {
+        if (!skia_rs_matrix3x3_invert(rs(&fToXYZD50), rs(&fFromXYZD50))) {
             SkAssertResult(
-                    skia_rs_matrix3x3_invert(&skcms_sRGB_profile()->toXYZD50, &fFromXYZD50));
+                    skia_rs_matrix3x3_invert(rs(&skcms_sRGB_profile()->toXYZD50), rs(&fFromXYZD50)));
         }
-
-        // Invert transfer function, defaulting to sRGB if we can't.
         if (!skcms_TransferFunction_invert(&fTransferFn, &fInvTransferFn)) {
             fInvTransferFn = *skcms_sRGB_Inverse_TransferFunction();
         }
@@ -229,38 +195,27 @@ bool SkColorSpace::toXYZD50(skcms_Matrix3x3* toXYZD50) const {
 
 void SkColorSpace::gamutTransformTo(const SkColorSpace* dst, skcms_Matrix3x3* src_to_dst) const {
     dst->computeLazyDstFields();
-    *src_to_dst = skia_rs_matrix3x3_concat(&dst->fFromXYZD50, &fToXYZD50);
+    *src_to_dst = std::bit_cast<skcms_Matrix3x3>(
+            skia_rs_matrix3x3_concat(rs(&dst->fFromXYZD50), rs(&fToXYZD50)));
 }
 
-bool SkColorSpace::isSRGB() const {
-    return sk_srgb_singleton() == this;
-}
-
-bool SkColorSpace::gammaCloseToSRGB() const {
-    return skia_rs_color_space_is_srgb_tf(&fTransferFn);
-}
-
-bool SkColorSpace::gammaIsLinear() const {
-    return skia_rs_color_space_is_linear_tf(&fTransferFn);
-}
+bool SkColorSpace::isSRGB() const { return sk_srgb_singleton() == this; }
+bool SkColorSpace::gammaCloseToSRGB() const { return skia_rs_color_space_is_srgb_tf(rs(&fTransferFn)); }
+bool SkColorSpace::gammaIsLinear() const { return skia_rs_color_space_is_linear_tf(rs(&fTransferFn)); }
 
 sk_sp<SkColorSpace> SkColorSpace::makeLinearGamma() const {
-    if (this->gammaIsLinear()) {
-        return sk_ref_sp(const_cast<SkColorSpace*>(this));
-    }
-    return SkColorSpace::MakeRGB(SkNamedTransferFn::kLinear, fToXYZD50);
+    return this->gammaIsLinear() ? sk_ref_sp(const_cast<SkColorSpace*>(this))
+                                 : SkColorSpace::MakeRGB(SkNamedTransferFn::kLinear, fToXYZD50);
 }
 
 sk_sp<SkColorSpace> SkColorSpace::makeSRGBGamma() const {
-    if (this->gammaCloseToSRGB()) {
-        return sk_ref_sp(const_cast<SkColorSpace*>(this));
-    }
-    return SkColorSpace::MakeRGB(SkNamedTransferFn::kSRGB, fToXYZD50);
+    return this->gammaCloseToSRGB() ? sk_ref_sp(const_cast<SkColorSpace*>(this))
+                                    : SkColorSpace::MakeRGB(SkNamedTransferFn::kSRGB, fToXYZD50);
 }
 
 sk_sp<SkColorSpace> SkColorSpace::makeColorSpin() const {
-    skcms_Matrix3x3 spun = skia_rs_color_space_spin_matrix(&fToXYZD50);
-    return sk_sp<SkColorSpace>(new SkColorSpace(fTransferFn, spun));
+    return sk_sp<SkColorSpace>(new SkColorSpace(
+            fTransferFn, std::bit_cast<skcms_Matrix3x3>(skia_rs_color_space_spin_matrix(rs(&fToXYZD50)))));
 }
 
 void SkColorSpace::toProfile(skcms_ICCProfile* profile) const {
@@ -323,7 +278,7 @@ sk_sp<SkColorSpace> SkColorSpace::Make(const skcms_ICCProfile& profile) {
     if (profile.has_toXYZD50 && !hasSetToXYZD50) {
         skcms_Matrix3x3 inv;
         toXYZD50 = profile.toXYZD50;
-        if (skia_rs_matrix3x3_invert(&toXYZD50, &inv)) {
+        if (skia_rs_matrix3x3_invert(rs(&toXYZD50), rs(&inv))) {
             hasSetToXYZD50 = true;
         }
     }
@@ -364,7 +319,7 @@ sk_sp<SkColorSpace> SkColorSpace::Make(const skcms_ICCProfile& profile) {
 }
 
 size_t SkColorSpace::writeToMemory(void* memory) const {
-    return skia_rs_color_space_serialize(&fTransferFn, &fToXYZD50, static_cast<uint8_t*>(memory));
+    return skia_rs_color_space_serialize(rs(&fTransferFn), rs(&fToXYZD50), static_cast<uint8_t*>(memory));
 }
 
 sk_sp<SkData> SkColorSpace::serialize() const {
@@ -377,7 +332,7 @@ sk_sp<SkColorSpace> SkColorSpace::Deserialize(const void* data, size_t length) {
     skcms_TransferFunction transferFn;
     skcms_Matrix3x3 toXYZ;
     if (!skia_rs_color_space_deserialize(
-                static_cast<const uint8_t*>(data), length, &transferFn, &toXYZ)) {
+                static_cast<const uint8_t*>(data), length, rs(&transferFn), rs(&toXYZ))) {
         return nullptr;
     }
     return SkColorSpace::MakeRGB(transferFn, toXYZ);
@@ -433,20 +388,19 @@ SkColorSpaceXformSteps::SkColorSpaceXformSteps(const SkColorSpace* src, SkAlphaT
         return;
     }
 
-    SkiaRsXformStepsInput input = {};
+    XformStepsInput input = {};
     src->transferFn(&input.src_tf);
     src->toXYZD50(&input.src_to_xyzd50);
     input.src_tf_hash = src->transferFnHash();
     input.src_xyz_hash = src->toXYZD50Hash();
-    skcms_TFType srcTfType = skcms_TransferFunction_getType(&input.src_tf);
-    input.src_tf_type = static_cast<int32_t>(srcTfType);
+    input.src_tf_type = static_cast<int32_t>(skcms_TransferFunction_getType(&input.src_tf));
     input.src_at = static_cast<int32_t>(srcAT);
 
     dst->transferFn(&input.dst_tf);
     dst->toXYZD50(&input.dst_to_xyzd50);
-    if (!skia_rs_matrix3x3_invert(&input.dst_to_xyzd50, &input.dst_from_xyzd50)) {
-        SkAssertResult(skia_rs_matrix3x3_invert(&skcms_sRGB_profile()->toXYZD50,
-                                                &input.dst_from_xyzd50));
+    if (!skia_rs_matrix3x3_invert(rs(&input.dst_to_xyzd50), rs(&input.dst_from_xyzd50))) {
+        SkAssertResult(skia_rs_matrix3x3_invert(rs(&skcms_sRGB_profile()->toXYZD50),
+                                                rs(&input.dst_from_xyzd50)));
     }
     input.dst_tf_hash = dst->transferFnHash();
     input.dst_xyz_hash = dst->toXYZD50Hash();
@@ -472,29 +426,25 @@ SkColorSpaceXformSteps::SkColorSpaceXformSteps(const SkColorSpace* src, SkAlphaT
             skcms_TransferFunction_invert(&input.dst_tf_inv, &input.dst_tf_inv);
             break;
         default:
-            if (!skia_rs_color_space_is_linear_tf(&input.dst_tf)) {
+            if (!skia_rs_color_space_is_linear_tf(rs(&input.dst_tf))) {
                 dst->invTransferFn(&input.dst_tf_inv);
             }
             break;
     }
 
-    skia_rs_color_space_xform_steps_build(&input, this);
+    skia_rs_color_space_xform_steps_build(&input, rs(this));
 }
 
 void SkColorSpaceXformSteps::apply(float* rgba) const {
-    skia_rs_color_space_xform_steps_apply_unpremul(this, rgba);
+    skia_rs_color_space_xform_steps_apply_unpremul(rs(this), rgba);
     if (this->fFlags.linearize) {
-        rgba[0] = skcms_TransferFunction_eval(&fSrcTF, rgba[0]);
-        rgba[1] = skcms_TransferFunction_eval(&fSrcTF, rgba[1]);
-        rgba[2] = skcms_TransferFunction_eval(&fSrcTF, rgba[2]);
+        for (int i = 0; i < 3; ++i) { rgba[i] = skcms_TransferFunction_eval(&fSrcTF, rgba[i]); }
     }
-    skia_rs_color_space_xform_steps_apply_mid(this, rgba);
+    skia_rs_color_space_xform_steps_apply_mid(rs(this), rgba);
     if (this->fFlags.encode) {
-        rgba[0] = skcms_TransferFunction_eval(&fDstTFInv, rgba[0]);
-        rgba[1] = skcms_TransferFunction_eval(&fDstTFInv, rgba[1]);
-        rgba[2] = skcms_TransferFunction_eval(&fDstTFInv, rgba[2]);
+        for (int i = 0; i < 3; ++i) { rgba[i] = skcms_TransferFunction_eval(&fDstTFInv, rgba[i]); }
     }
-    skia_rs_color_space_xform_steps_apply_premul(this, rgba);
+    skia_rs_color_space_xform_steps_apply_premul(rs(this), rgba);
 }
 
 void SkColorSpaceXformSteps::apply(SkRasterPipeline* p) const {

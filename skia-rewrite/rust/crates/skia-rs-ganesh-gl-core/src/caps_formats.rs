@@ -73,7 +73,7 @@ pub struct ColorTypeInfoSpec {
     pub read_swizzle_key: u16,
     pub write_swizzle_key: u16,
     pub external_io_format_count: u8,
-    pub external_io_formats: [ExternalIoFormatSpec; MAX_EXTERNAL_IO_FORMATS_PER_CT],
+    pub external_io_formats: [ExternalIoFormatSpec; 2],
 }
 
 impl Default for ColorTypeInfoSpec {
@@ -102,7 +102,7 @@ pub struct FormatInfoSpec {
     pub default_external_type: u32,
     pub default_color_type: u32,
     pub color_type_info_count: u8,
-    pub color_type_infos: [ColorTypeInfoSpec; MAX_COLOR_TYPE_INFOS_PER_FORMAT],
+    pub color_type_infos: [ColorTypeInfoSpec; 4],
 }
 
 impl FormatInfoSpec {

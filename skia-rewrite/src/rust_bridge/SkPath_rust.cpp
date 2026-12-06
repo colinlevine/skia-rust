@@ -36,10 +36,12 @@
 #include "src/core/SkPathRawShapes.h"
 #include "src/core/SkSafeMath.h"
 #include "src/core/SkSpanPriv.h"
+#include "src/rust_bridge/gen/skia_rs_path.h"
 
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -49,278 +51,45 @@
 #include <utility>
 #include <vector>
 
-static_assert(sizeof(SkPoint) == 8);
-static_assert(sizeof(SkRect) == 16);
-static_assert(sizeof(SkRRect) == 52);
+static_assert(sizeof(SkPoint) == sizeof(SkiaRsPoint));
+static_assert(sizeof(SkRect) == sizeof(Rect));
+static_assert(sizeof(SkRRect) == sizeof(FfiRRect));
 static_assert(sizeof(SkMatrix) == 40);
 static_assert(sizeof(SkPathVerb) == 1);
-
-struct SkiaRsPathBuf;
-struct SkiaRsString;
-
-struct SkiaRsPathBufMeta {
-    uint8_t fill_type;
-    uint8_t convexity;
-    uint8_t segment_mask;
-    uint8_t is_a_type;
-    uint8_t is_a_dir;
-    uint8_t is_a_start_index;
-    bool is_volatile;
-    uint8_t _pad;
-    int32_t last_move_index;
-};
-
-struct SkiaRsPathIterStep {
-    bool has_rec;
-    uint8_t verb;
-    bool is_close_storage;
-    uint8_t pt_len;
-    size_t pt_offset;
-    float conic_weight;
-};
-
-struct SkiaRsRRectShapeResult {
-    uint8_t kind;
-    uint8_t point_count;
-    uint8_t convexity;
-    uint8_t segment_mask;
-};
-
-struct SkiaRsRectContour {
-    bool found;
-    bool is_closed;
-    uint8_t direction;
-    uint8_t _pad;
-    SkRect rect;
-    size_t points_consumed;
-    size_t verbs_consumed;
-};
-
-struct SkiaRsPathRectInfo {
-    bool found;
-    uint8_t direction;
-    uint8_t start_index;
-    uint8_t _pad;
-    SkRect rect;
-};
-
-struct SkiaRsReadPathResult {
-    uint8_t kind;
-    uint8_t fill_type;
-    uint8_t rrect_dir;
-    uint8_t _pad;
-    uint32_t rrect_start;
-    size_t bytes_read;
-    SkRRect rrect;
-    SkiaRsPathBuf* general_buf;
-};
-
-extern "C" {
-const SkPoint* skia_rs_path_buf_points(const SkiaRsPathBuf* buf, size_t* out_len);
-const uint8_t* skia_rs_path_buf_verbs(const SkiaRsPathBuf* buf, size_t* out_len);
-const float* skia_rs_path_buf_conics(const SkiaRsPathBuf* buf, size_t* out_len);
-SkiaRsPathBufMeta skia_rs_path_buf_meta(const SkiaRsPathBuf* buf);
-void skia_rs_path_buf_free(SkiaRsPathBuf* buf);
-
-const uint8_t* skia_rs_string_data(const SkiaRsString* s, size_t* out_len);
-void skia_rs_string_free(SkiaRsString* s);
-
-bool skia_rs_path_valid_data(const SkPoint* pts, size_t pt_count,
-                             const uint8_t* vbs, size_t vb_count,
-                             const float* conics, size_t conic_count);
-uint8_t skia_rs_path_compute_segment_mask(const uint8_t* vbs, size_t vb_count);
-bool skia_rs_path_trimmed_bounds(const SkPoint* pts, size_t pt_count,
-                                 const uint8_t* vbs, size_t vb_count,
-                                 SkRect* out_rect);
-int32_t skia_rs_path_find_last_move_to_index(const uint8_t* vbs, size_t vb_count, size_t pt_count);
-bool skia_rs_path_is_axis_aligned(const SkPoint* pts, size_t pt_count);
-bool skia_rs_path_is_line_degenerate(SkPoint p1, SkPoint p2, bool exact);
-bool skia_rs_path_is_quad_degenerate(SkPoint p1, SkPoint p2, SkPoint p3, bool exact);
-bool skia_rs_path_is_cubic_degenerate(SkPoint p1, SkPoint p2, SkPoint p3, SkPoint p4, bool exact);
-bool skia_rs_path_is_zero_length_since_point(const SkPoint* pts, size_t pt_count, size_t start_idx);
-
-SkiaRsPathIterStep skia_rs_path_iter_step(
-        const SkPoint* pts, size_t pt_count,
-        const uint8_t* vbs, size_t vb_count,
-        const float* conics, size_t conic_count,
-        size_t* p_index, size_t* v_index, size_t* c_index,
-        SkPoint close_storage[2]);
-bool skia_rs_contour_iter_next_counts(const uint8_t* vbs, size_t vb_count,
-                                      size_t* out_npts, size_t* out_nvbs, size_t* out_nws);
-bool skia_rs_legacy_iter_is_closed_contour(const uint8_t* vbs, size_t vb_count, bool force_close);
-
-void skia_rs_shape_fill_rect_points(SkRect r, uint8_t dir, uint32_t index, SkPoint out_pts[4]);
-void skia_rs_shape_fill_oval_points(SkRect r, uint8_t dir, uint32_t index, SkPoint out_pts[9]);
-SkiaRsRRectShapeResult skia_rs_shape_build_rrect(
-        const SkRRect* rrect, uint8_t dir, uint32_t index, SkPoint out_pts[13]);
-uint8_t skia_rs_shape_tri_to_convexity(const SkPoint pts[3]);
-
-SkiaRsRectContour skia_rs_path_is_rect_contour(
-        const SkPoint* pts, size_t pt_count,
-        const uint8_t* vbs, size_t vb_count,
-        uint32_t segment_mask, bool allow_partial);
-bool skia_rs_path_is_nested_fill_rects(
-        const SkPoint* pts, size_t pt_count,
-        const uint8_t* vbs, size_t vb_count,
-        const float* conics, size_t conic_count,
-        SkRect bounds, uint8_t fill_type, uint8_t convexity, uint8_t segment_mask,
-        SkRect out_rects[2], uint8_t out_dirs[2]);
-SkiaRsPathRectInfo skia_rs_path_is_simple_rect(
-        const SkPoint* pts, size_t pt_count,
-        const uint8_t* vbs, size_t vb_count,
-        const float* conics, size_t conic_count,
-        uint32_t segment_mask, bool is_finite, bool is_simple_fill);
-void skia_rs_path_transform_dir_and_start(
-        const SkMatrix* matrix, bool is_rrect, uint8_t dir, uint32_t start,
-        uint8_t* out_dir, uint32_t* out_start);
-void skia_rs_path_deduce_rrect_from_contour(
-        SkRect bounds, const SkPoint* pts, size_t pt_count,
-        const uint8_t* vbs, size_t vb_count, SkRRect* out_rrect);
-
-uint8_t skia_rs_path_compute_convexity(
-        const SkPoint* pts, size_t pt_count,
-        const uint8_t* vbs, size_t vb_count,
-        const float* conics, size_t conic_count);
-uint8_t skia_rs_path_transform_convexity(
-        const SkMatrix* matrix, const SkPoint* pts, size_t pt_count, uint8_t convexity);
-uint8_t skia_rs_path_compute_first_direction(
-        const SkPoint* pts, size_t pt_count,
-        const uint8_t* vbs, size_t vb_count,
-        const float* conics, size_t conic_count,
-        SkRect bounds, uint8_t fill_type, uint8_t convexity, uint8_t segment_mask);
-SkRect skia_rs_path_compute_tight_bounds(
-        const SkPoint* pts, size_t pt_count,
-        const uint8_t* vbs, size_t vb_count,
-        const float* conics, size_t conic_count);
-bool skia_rs_path_contains(
-        const SkPoint* pts, size_t pt_count,
-        const uint8_t* vbs, size_t vb_count,
-        const float* conics, size_t conic_count,
-        SkRect bounds, uint8_t fill_type, uint8_t convexity, uint8_t segment_mask,
-        SkPoint p);
-bool skia_rs_path_conservatively_contains_rect(
-        const SkPoint* pts, size_t pt_count,
-        const uint8_t* vbs, size_t vb_count,
-        const float* conics, size_t conic_count,
-        uint8_t convexity, bool is_finite, SkRect rect);
-SkiaRsPathBuf* skia_rs_path_perspective_clip(
-        const SkPoint* pts, size_t pt_count,
-        const uint8_t* vbs, size_t vb_count,
-        const float* conics, size_t conic_count,
-        SkRect bounds, uint8_t fill_type, uint8_t convexity, uint8_t segment_mask,
-        const SkMatrix* matrix);
-
-bool skia_rs_path_draw_arc_is_convex(float sweep_angle, uint8_t arc_type, bool is_fill_no_pe);
-SkiaRsPathBuf* skia_rs_path_create_draw_arc(
-        SkRect oval, float start_angle, float sweep_angle, uint8_t arc_type, bool is_fill_no_pe);
-bool skia_rs_path_can_interpolate(
-        size_t from_pts_len, const uint8_t* from_vbs, size_t from_vb_len,
-        const float* from_conics, size_t from_conic_len,
-        size_t to_pts_len, const uint8_t* to_vbs, size_t to_vb_len,
-        const float* to_conics, size_t to_conic_len);
-void skia_rs_path_interpolate_points(
-        const SkPoint* from_pts, const SkPoint* to_pts, size_t count, float t, SkPoint* out_pts);
-
-SkiaRsPathBuf* skia_rs_builder_arc_to_oval(
-        const SkPoint* pts, size_t pt_count,
-        const uint8_t* vbs, size_t vb_count,
-        const float* conics, size_t conic_count,
-        uint8_t fill_type, uint8_t convexity, uint8_t segment_mask, int32_t last_move_index,
-        uint8_t is_a_type, uint8_t is_a_dir, uint8_t is_a_start_index, bool is_volatile,
-        SkRect oval, float start_angle, float sweep_angle, bool force_move_to);
-SkiaRsPathBuf* skia_rs_builder_add_arc(
-        const SkPoint* pts, size_t pt_count,
-        const uint8_t* vbs, size_t vb_count,
-        const float* conics, size_t conic_count,
-        uint8_t fill_type, uint8_t convexity, uint8_t segment_mask, int32_t last_move_index,
-        uint8_t is_a_type, uint8_t is_a_dir, uint8_t is_a_start_index, bool is_volatile,
-        SkRect oval, float start_angle, float sweep_angle);
-SkiaRsPathBuf* skia_rs_builder_arc_to_tangent(
-        const SkPoint* pts, size_t pt_count,
-        const uint8_t* vbs, size_t vb_count,
-        const float* conics, size_t conic_count,
-        uint8_t fill_type, uint8_t convexity, uint8_t segment_mask, int32_t last_move_index,
-        uint8_t is_a_type, uint8_t is_a_dir, uint8_t is_a_start_index, bool is_volatile,
-        SkPoint p1, SkPoint p2, float radius);
-SkiaRsPathBuf* skia_rs_builder_arc_to_svg(
-        const SkPoint* pts, size_t pt_count,
-        const uint8_t* vbs, size_t vb_count,
-        const float* conics, size_t conic_count,
-        uint8_t fill_type, uint8_t convexity, uint8_t segment_mask, int32_t last_move_index,
-        uint8_t is_a_type, uint8_t is_a_dir, uint8_t is_a_start_index, bool is_volatile,
-        SkPoint rad, float angle, uint8_t arc_large, uint8_t sweep, SkPoint end_pt);
-SkiaRsPathBuf* skia_rs_builder_transform(
-        const SkPoint* pts, size_t pt_count,
-        const uint8_t* vbs, size_t vb_count,
-        const float* conics, size_t conic_count,
-        uint8_t fill_type, uint8_t convexity, uint8_t segment_mask, int32_t last_move_index,
-        uint8_t is_a_type, uint8_t is_a_dir, uint8_t is_a_start_index, bool is_volatile,
-        const SkMatrix* matrix);
-SkiaRsPathBuf* skia_rs_builder_reverse_path_to(
-        const SkPoint* pts, size_t pt_count,
-        const uint8_t* vbs, size_t vb_count,
-        const float* conics, size_t conic_count,
-        uint8_t fill_type, uint8_t convexity, uint8_t segment_mask, int32_t last_move_index,
-        uint8_t is_a_type, uint8_t is_a_dir, uint8_t is_a_start_index, bool is_volatile,
-        const SkPoint* src_pts, size_t src_pt_count,
-        const uint8_t* src_vbs, size_t src_vb_count,
-        const float* src_conics, size_t src_conic_count);
-SkiaRsPathBuf* skia_rs_builder_reverse_add_path(
-        const SkPoint* pts, size_t pt_count,
-        const uint8_t* vbs, size_t vb_count,
-        const float* conics, size_t conic_count,
-        uint8_t fill_type, uint8_t convexity, uint8_t segment_mask, int32_t last_move_index,
-        uint8_t is_a_type, uint8_t is_a_dir, uint8_t is_a_start_index, bool is_volatile,
-        const SkPoint* src_pts, size_t src_pt_count,
-        const uint8_t* src_vbs, size_t src_vb_count,
-        const float* src_conics, size_t src_conic_count);
-SkiaRsPathBuf* skia_rs_builder_add_path(
-        const SkPoint* pts, size_t pt_count,
-        const uint8_t* vbs, size_t vb_count,
-        const float* conics, size_t conic_count,
-        uint8_t fill_type, uint8_t convexity, uint8_t segment_mask, int32_t last_move_index,
-        uint8_t is_a_type, uint8_t is_a_dir, uint8_t is_a_start_index, bool is_volatile,
-        const SkPoint* src_pts, size_t src_pt_count,
-        const uint8_t* src_vbs, size_t src_vb_count,
-        const float* src_conics, size_t src_conic_count,
-        uint8_t src_seg_mask, bool src_is_finite,
-        uint8_t src_is_a_type, uint8_t src_is_a_dir, uint8_t src_is_a_start,
-        uint8_t src_convexity, bool src_is_volatile,
-        const SkMatrix* matrix, uint8_t mode);
-
-size_t skia_rs_path_write_to_memory_as_rrect(
-        uint8_t fill_type, bool has_rrect, const SkRRect* rrect,
-        uint8_t direction, uint32_t start_index, uint8_t* dst, size_t dst_cap);
-size_t skia_rs_path_write_to_memory(
-        uint8_t fill_type,
-        const SkPoint* pts, size_t pt_count,
-        const uint8_t* vbs, size_t vb_count,
-        const float* conics, size_t conic_count,
-        bool has_rrect, const SkRRect* rrect, uint8_t rrect_dir, uint32_t rrect_start,
-        uint8_t* dst, size_t dst_cap);
-SkiaRsReadPathResult skia_rs_path_read_from_memory(const uint8_t* src, size_t len);
-SkiaRsString* skia_rs_path_dump_to_string(
-        uint8_t fill_type,
-        const SkPoint* pts, size_t pt_count,
-        const uint8_t* vbs, size_t vb_count,
-        const float* conics, size_t conic_count,
-        bool dump_as_hex, bool is_builder);
-}  // extern "C"
 
 namespace {
 
 inline const uint8_t* verbs_u8(SkSpan<const SkPathVerb> vbs) {
     return reinterpret_cast<const uint8_t*>(vbs.data());
 }
+inline SkiaRsPoint rs(SkPoint p) { return std::bit_cast<SkiaRsPoint>(p); }
+inline SkiaRsPoint* rs(SkPoint* p) { return reinterpret_cast<SkiaRsPoint*>(p); }
+inline const SkiaRsPoint* rs(const SkPoint* p) { return reinterpret_cast<const SkiaRsPoint*>(p); }
+inline Rect rs(SkRect r) { return std::bit_cast<Rect>(r); }
+inline Rect* rs(SkRect* r) { return reinterpret_cast<Rect*>(r); }
+inline SkRect sk(Rect r) { return std::bit_cast<SkRect>(r); }
+inline const Matrix* rs(const SkMatrix* m) { return reinterpret_cast<const Matrix*>(m); }
+inline RRect* rs(SkRRect* r) { return reinterpret_cast<RRect*>(r); }
+inline const RRect* rs(const SkRRect* r) { return reinterpret_cast<const RRect*>(r); }
 
-SkString take_rust_string(SkiaRsString* rs) {
-    if (!rs) {
-        return SkString();
-    }
+inline FfiPathRaw pack_raw(const SkPathRaw& raw) {
+    return FfiPathRaw{
+        rs(raw.fPoints.data()), raw.fPoints.size(),
+        verbs_u8(raw.fVerbs), raw.fVerbs.size(),
+        raw.fConics.data(), raw.fConics.size(),
+        rs(raw.fBounds),
+        static_cast<uint8_t>(raw.fFillType),
+        static_cast<uint8_t>(raw.fConvexity),
+        raw.fSegmentMask, 0,
+    };
+}
+
+SkString take_rust_string(String* s) {
+    if (!s) { return SkString(); }
     size_t len = 0;
-    const uint8_t* data = skia_rs_string_data(rs, &len);
+    const uint8_t* data = skia_rs_string_data(s, &len);
     SkString out(reinterpret_cast<const char*>(data), len);
-    skia_rs_string_free(rs);
+    skia_rs_string_free(s);
     return out;
 }
 
@@ -361,11 +130,11 @@ uint64_t next_pathdata_unique_id() {
 
 std::optional<SkPathIter::Rec> SkPathIter::next() {
     auto step = skia_rs_path_iter_step(
-            fPoints.data(), fPoints.size(),
+            rs(fPoints.data()), fPoints.size(),
             verbs_u8(fVerbs), fVerbs.size(),
             fConics.data(), fConics.size(),
             &pIndex, &vIndex, &cIndex,
-            fClosePointStorage.data());
+            rs(fClosePointStorage.data()));
     if (!step.has_rec) {
         return {};
     }
@@ -460,7 +229,7 @@ static constexpr SkPathVerb gTriangleVerbs[] = {
 };
 
 SkPathRawShapes::Rect::Rect(const SkRect& r, SkPathDirection dir, unsigned index) {
-    skia_rs_shape_fill_rect_points(r, static_cast<uint8_t>(dir), index, fStorage);
+    skia_rs_shape_fill_rect_points(rs(r), static_cast<uint8_t>(dir), index, rs(fStorage));
     fPoints = {fStorage, 4};
     fVerbs = gRectVerbs;
     fConics = {};
@@ -471,7 +240,7 @@ SkPathRawShapes::Rect::Rect(const SkRect& r, SkPathDirection dir, unsigned index
 }
 
 SkPathRawShapes::Oval::Oval(const SkRect& r, SkPathDirection dir, unsigned index) {
-    skia_rs_shape_fill_oval_points(r, static_cast<uint8_t>(dir), index, fStorage);
+    skia_rs_shape_fill_oval_points(rs(r), static_cast<uint8_t>(dir), index, rs(fStorage));
     fPoints = {fStorage, 9};
     fVerbs = gOvalVerbs;
     fConics = gFourQuarterCircleConics;
@@ -482,25 +251,13 @@ SkPathRawShapes::Oval::Oval(const SkRect& r, SkPathDirection dir, unsigned index
 }
 
 SkPathRawShapes::RRect::RRect(const SkRRect& rrect, SkPathDirection dir, unsigned index) {
-    auto res = skia_rs_shape_build_rrect(&rrect, static_cast<uint8_t>(dir), index, fStorage);
+    auto res = skia_rs_shape_build_rrect(rs(&rrect), static_cast<uint8_t>(dir), index, rs(fStorage));
     fPoints = {fStorage, res.point_count};
     switch (res.kind) {
-        case 0:
-            fVerbs = gRectVerbs;
-            fConics = {};
-            break;
-        case 1:
-            fVerbs = gOvalVerbs;
-            fConics = gFourQuarterCircleConics;
-            break;
-        case 2:
-            fVerbs = gRRectVerbs_LineStart;
-            fConics = gFourQuarterCircleConics;
-            break;
-        default:
-            fVerbs = gRRectVerbs_ConicStart;
-            fConics = gFourQuarterCircleConics;
-            break;
+        case 0: fVerbs = gRectVerbs; fConics = {}; break;
+        case 1: fVerbs = gOvalVerbs; fConics = gFourQuarterCircleConics; break;
+        case 2: fVerbs = gRRectVerbs_LineStart; fConics = gFourQuarterCircleConics; break;
+        default: fVerbs = gRRectVerbs_ConicStart; fConics = gFourQuarterCircleConics; break;
     }
     fBounds = rrect.getBounds();
     fFillType = SkPathFillType::kWinding;
@@ -509,12 +266,8 @@ SkPathRawShapes::RRect::RRect(const SkRRect& rrect, SkPathDirection dir, unsigne
 }
 
 SkPathRawShapes::Triangle::Triangle(SkSpan<const SkPoint> threePoints, const SkRect& bounds)
-    : SkPathRaw{threePoints,
-                gTriangleVerbs,
-                {},
-                bounds,
-                SkPathFillType::kDefault,
-                static_cast<SkPathConvexity>(skia_rs_shape_tri_to_convexity(threePoints.data())),
+    : SkPathRaw{threePoints, gTriangleVerbs, {}, bounds, SkPathFillType::kDefault,
+                static_cast<SkPathConvexity>(skia_rs_shape_tri_to_convexity(rs(threePoints.data()))),
                 kLine_SkPathSegmentMask} {
     SkASSERT(threePoints.size() == 3);
 }
@@ -582,7 +335,7 @@ bool SkPathData::finishInit(std::optional<SkRect> bounds, std::optional<uint8_t>
     } else {
         SkRect r;
         if (skia_rs_path_trimmed_bounds(
-                    fPoints.data(), fPoints.size(), verbs_u8(fVerbs), fVerbs.size(), &r)) {
+                    rs(fPoints.data()), fPoints.size(), verbs_u8(fVerbs), fVerbs.size(), rs(&r))) {
             fBounds = r;
         } else {
             return false;
@@ -812,7 +565,7 @@ sk_sp<SkPathData> SkPathData::Make(SkSpan<const SkPoint> pts,
                                    SkSpan<const SkPathVerb> vbs,
                                    SkSpan<const float> conics) {
     if (!skia_rs_path_valid_data(
-                pts.data(), pts.size(), verbs_u8(vbs), vbs.size(), conics.data(), conics.size())) {
+                rs(pts.data()), pts.size(), verbs_u8(vbs), vbs.size(), conics.data(), conics.size())) {
         return nullptr;
     }
     return MakeNoCheck(pts, vbs, conics, {}, {});
@@ -836,34 +589,20 @@ std::optional<SkPathPriv::RectContour> SkPathPriv::IsRectContour(
         uint32_t segmentMask,
         bool allowPartial) {
     auto res = skia_rs_path_is_rect_contour(
-            ptSpan.data(), ptSpan.size(),
-            verbs_u8(verbSpan), verbSpan.size(),
-            segmentMask, allowPartial);
-    if (!res.found) {
-        return {};
-    }
+            rs(ptSpan.data()), ptSpan.size(),
+            verbs_u8(verbSpan), verbSpan.size(), segmentMask, allowPartial);
+    if (!res.found) { return {}; }
     return RectContour{
-        res.rect,
-        res.is_closed,
-        static_cast<SkPathDirection>(res.direction),
-        res.points_consumed,
-        res.verbs_consumed,
+        sk(res.rect), res.is_closed, static_cast<SkPathDirection>(res.direction),
+        res.points_consumed, res.verbs_consumed,
     };
 }
 
 bool SkPathPriv::IsNestedFillRects(
         const SkPathRaw& raw, SkRect rects[2], SkPathDirection dirs[2]) {
     uint8_t rawDirs[2] = {0, 0};
-    bool ok = skia_rs_path_is_nested_fill_rects(
-            raw.fPoints.data(), raw.fPoints.size(),
-            verbs_u8(raw.fVerbs), raw.fVerbs.size(),
-            raw.fConics.data(), raw.fConics.size(),
-            raw.fBounds,
-            static_cast<uint8_t>(raw.fFillType),
-            static_cast<uint8_t>(raw.fConvexity),
-            raw.fSegmentMask,
-            rects,
-            dirs ? rawDirs : nullptr);
+    FfiPathRaw rawIn = pack_raw(raw);
+    bool ok = skia_rs_path_is_nested_fill_rects(&rawIn, rs(rects), dirs ? rawDirs : nullptr);
     if (ok && dirs) {
         dirs[0] = static_cast<SkPathDirection>(rawDirs[0]);
         dirs[1] = static_cast<SkPathDirection>(rawDirs[1]);
@@ -873,25 +612,18 @@ bool SkPathPriv::IsNestedFillRects(
 
 bool SkPathPriv::DrawArcIsConvex(
         SkScalar sweepAngle, SkArc::Type arcType, bool isFillNoPathEffect) {
-    return skia_rs_path_draw_arc_is_convex(
-            sweepAngle, static_cast<uint8_t>(arcType), isFillNoPathEffect);
+    return skia_rs_path_draw_arc_is_convex(sweepAngle, static_cast<uint8_t>(arcType), isFillNoPathEffect);
 }
 
-static SkPath path_from_rust_buf(SkiaRsPathBuf* buf) {
-    if (!buf) {
-        return SkPath();
-    }
+static SkPath path_from_rust_buf(PathDataBuf* buf) {
+    if (!buf) { return SkPath(); }
     size_t npts = 0, nvbs = 0, ncns = 0;
-    const SkPoint* pts = skia_rs_path_buf_points(buf, &npts);
+    const SkPoint* pts = reinterpret_cast<const SkPoint*>(skia_rs_path_buf_points(buf, &npts));
     const uint8_t* vbs = skia_rs_path_buf_verbs(buf, &nvbs);
     const float* cns = skia_rs_path_buf_conics(buf, &ncns);
     auto meta = skia_rs_path_buf_meta(buf);
-    SkPath path = SkPath::Raw(
-            {pts, npts},
-            {reinterpret_cast<const SkPathVerb*>(vbs), nvbs},
-            {cns, ncns},
-            static_cast<SkPathFillType>(meta.fill_type),
-            meta.is_volatile);
+    SkPath path = SkPath::Raw({pts, npts}, {reinterpret_cast<const SkPathVerb*>(vbs), nvbs},
+                              {cns, ncns}, static_cast<SkPathFillType>(meta.fill_type), meta.is_volatile);
     if (meta.convexity != static_cast<uint8_t>(SkPathConvexity::kUnknown)) {
         SkPathPriv::SetConvexity(path, static_cast<SkPathConvexity>(meta.convexity));
     }
@@ -900,10 +632,9 @@ static SkPath path_from_rust_buf(SkiaRsPathBuf* buf) {
 }
 
 SkPath SkPathPriv::CreateDrawArcPath(const SkArc& arc, bool isFillNoPathEffect) {
-    auto* buf = skia_rs_path_create_draw_arc(
-            arc.oval(), arc.startAngle(), arc.sweepAngle(),
-            arc.isWedge() ? 1 : 0, isFillNoPathEffect);
-    return path_from_rust_buf(buf);
+    return path_from_rust_buf(skia_rs_path_create_draw_arc(
+            rs(arc.oval()), arc.startAngle(), arc.sweepAngle(),
+            arc.isWedge() ? 1 : 0, isFillNoPathEffect));
 }
 
 SkPathConvexity SkPathPriv::ComputeConvexity(
@@ -911,52 +642,37 @@ SkPathConvexity SkPathPriv::ComputeConvexity(
         SkSpan<const SkPathVerb> verbs,
         SkSpan<const float> conicWeights) {
     return static_cast<SkPathConvexity>(skia_rs_path_compute_convexity(
-            points.data(), points.size(),
-            verbs_u8(verbs), verbs.size(),
+            rs(points.data()), points.size(), verbs_u8(verbs), verbs.size(),
             conicWeights.data(), conicWeights.size()));
 }
 
 SkPathFirstDirection SkPathPriv::ComputeFirstDirection(const SkPathRaw& raw) {
-    return static_cast<SkPathFirstDirection>(skia_rs_path_compute_first_direction(
-            raw.fPoints.data(), raw.fPoints.size(),
-            verbs_u8(raw.fVerbs), raw.fVerbs.size(),
-            raw.fConics.data(), raw.fConics.size(),
-            raw.fBounds,
-            static_cast<uint8_t>(raw.fFillType),
-            static_cast<uint8_t>(raw.fConvexity),
-            raw.fSegmentMask));
+    FfiPathRaw rawIn = pack_raw(raw);
+    return static_cast<SkPathFirstDirection>(skia_rs_path_compute_first_direction(&rawIn));
 }
 
 bool SkPathPriv::Contains(const SkPathRaw& raw, SkPoint p) {
-    return skia_rs_path_contains(
-            raw.fPoints.data(), raw.fPoints.size(),
-            verbs_u8(raw.fVerbs), raw.fVerbs.size(),
-            raw.fConics.data(), raw.fConics.size(),
-            raw.fBounds,
-            static_cast<uint8_t>(raw.fFillType),
-            static_cast<uint8_t>(raw.fConvexity),
-            raw.fSegmentMask,
-            p);
+    FfiPathRaw rawIn = pack_raw(raw);
+    return skia_rs_path_contains(&rawIn, rs(p));
 }
 
 bool SkPathPriv::IsAxisAligned(SkSpan<const SkPoint> pts) {
-    return skia_rs_path_is_axis_aligned(pts.data(), pts.size());
+    return skia_rs_path_is_axis_aligned(rs(pts.data()), pts.size());
 }
 
 SkPathConvexity SkPathPriv::TransformConvexity(
         const SkMatrix& matrix, SkSpan<const SkPoint> pts, SkPathConvexity convexity) {
     return static_cast<SkPathConvexity>(skia_rs_path_transform_convexity(
-            &matrix, pts.data(), pts.size(), static_cast<uint8_t>(convexity)));
+            rs(&matrix), rs(pts.data()), pts.size(), static_cast<uint8_t>(convexity)));
 }
 
 SkRect SkPathPriv::ComputeTightBounds(
         SkSpan<const SkPoint> points,
         SkSpan<const SkPathVerb> verbs,
         SkSpan<const float> conicWeights) {
-    return skia_rs_path_compute_tight_bounds(
-            points.data(), points.size(),
-            verbs_u8(verbs), verbs.size(),
-            conicWeights.data(), conicWeights.size());
+    return sk(skia_rs_path_compute_tight_bounds(
+            rs(points.data()), points.size(), verbs_u8(verbs), verbs.size(),
+            conicWeights.data(), conicWeights.size()));
 }
 
 int SkPathPriv::FindLastMoveToIndex(SkSpan<const SkPathVerb> verbs, const size_t ptCount) {
@@ -968,7 +684,7 @@ std::pair<SkPathDirection, unsigned> SkPathPriv::TransformDirAndStart(
     uint8_t outDir = 0;
     uint32_t outStart = 0;
     skia_rs_path_transform_dir_and_start(
-            &matrix, isRRect, static_cast<uint8_t>(dir), start, &outDir, &outStart);
+            rs(&matrix), isRRect, static_cast<uint8_t>(dir), start, &outDir, &outStart);
     return {static_cast<SkPathDirection>(outDir), outStart};
 }
 
@@ -976,7 +692,7 @@ SkRRect SkPathPriv::DeduceRRectFromContour(
         const SkRect& bounds, SkSpan<const SkPoint> pts, SkSpan<const SkPathVerb> vbs) {
     SkRRect out;
     skia_rs_path_deduce_rrect_from_contour(
-            bounds, pts.data(), pts.size(), verbs_u8(vbs), vbs.size(), &out);
+            rs(bounds), rs(pts.data()), pts.size(), verbs_u8(vbs), vbs.size(), rs(&out));
     return out;
 }
 
@@ -1104,12 +820,8 @@ bool SkPath::conservativelyContainsRect(const SkRect& rect) const {
     auto vbs = this->verbs();
     auto cns = this->conicWeights();
     return skia_rs_path_conservatively_contains_rect(
-            pts.data(), pts.size(),
-            verbs_u8(vbs), vbs.size(),
-            cns.data(), cns.size(),
-            static_cast<uint8_t>(convexity),
-            this->isFinite(),
-            rect);
+            rs(pts.data()), pts.size(), verbs_u8(vbs), vbs.size(),
+            cns.data(), cns.size(), static_cast<uint8_t>(convexity), this->isFinite(), rs(rect));
 }
 
 bool SkPath::isLastContourClosed() const {
@@ -1464,16 +1176,16 @@ SkRect SkPath::computeTightBounds() const {
 }
 
 bool SkPath::IsLineDegenerate(const SkPoint& p1, const SkPoint& p2, bool exact) {
-    return skia_rs_path_is_line_degenerate(p1, p2, exact);
+    return skia_rs_path_is_line_degenerate(rs(p1), rs(p2), exact);
 }
 
 bool SkPath::IsQuadDegenerate(const SkPoint& p1, const SkPoint& p2, const SkPoint& p3, bool exact) {
-    return skia_rs_path_is_quad_degenerate(p1, p2, p3, exact);
+    return skia_rs_path_is_quad_degenerate(rs(p1), rs(p2), rs(p3), exact);
 }
 
 bool SkPath::IsCubicDegenerate(const SkPoint& p1, const SkPoint& p2,
                                const SkPoint& p3, const SkPoint& p4, bool exact) {
-    return skia_rs_path_is_cubic_degenerate(p1, p2, p3, p4, exact);
+    return skia_rs_path_is_cubic_degenerate(rs(p1), rs(p2), rs(p3), rs(p4), exact);
 }
 
 SkPath SkPath::RRect(const SkRRect& rr, SkPathDirection dir) {
@@ -1527,18 +1239,9 @@ bool SkPathPriv::PerspectiveClip(const SkPath& path, const SkMatrix& matrix, SkP
         *clippedPath = SkPath();
         return true;
     }
-    auto* buf = skia_rs_path_perspective_clip(
-            raw->fPoints.data(), raw->fPoints.size(),
-            verbs_u8(raw->fVerbs), raw->fVerbs.size(),
-            raw->fConics.data(), raw->fConics.size(),
-            raw->fBounds,
-            static_cast<uint8_t>(raw->fFillType),
-            static_cast<uint8_t>(raw->fConvexity),
-            raw->fSegmentMask,
-            &matrix);
-    if (!buf) {
-        return false;
-    }
+    FfiPathRaw rawIn = pack_raw(*raw);
+    auto* buf = skia_rs_path_perspective_clip(&rawIn, rs(&matrix));
+    if (!buf) { return false; }
     *clippedPath = path_from_rust_buf(buf);
     return true;
 }
@@ -1548,20 +1251,10 @@ std::optional<SkPathRectInfo> SkPathPriv::IsSimpleRect(const SkPath& path, bool 
     auto vbs = path.verbs();
     auto cns = path.conicWeights();
     auto res = skia_rs_path_is_simple_rect(
-            pts.data(), pts.size(),
-            verbs_u8(vbs), vbs.size(),
-            cns.data(), cns.size(),
-            path.getSegmentMasks(),
-            path.isFinite(),
-            isSimpleFill);
-    if (!res.found) {
-        return {};
-    }
-    return SkPathRectInfo{
-        res.rect,
-        static_cast<SkPathDirection>(res.direction),
-        res.start_index,
-    };
+            rs(pts.data()), pts.size(), verbs_u8(vbs), vbs.size(),
+            cns.data(), cns.size(), path.getSegmentMasks(), path.isFinite(), isSimpleFill);
+    if (!res.found) { return {}; }
+    return SkPathRectInfo{sk(res.rect), static_cast<SkPathDirection>(res.direction), res.start_index};
 }
 
 SkPathEdgeIter::SkPathEdgeIter(const SkPathRaw& raw) {
@@ -1585,40 +1278,39 @@ SkPathEdgeIter::SkPathEdgeIter(const SkPath& path)
 // ============================================================================
 
 template <typename PtsArr, typename VbsArr, typename CnsArr>
-static void apply_rust_buf_to_builder(SkPathBuilder& pb,
-                                      SkiaRsPathBuf* buf,
-                                      PtsArr& ptsArr,
-                                      VbsArr& vbsArr,
-                                      CnsArr& cnsArr,
-                                      SkPathFillType& fillType,
-                                      bool& isVolatile,
-                                      SkPathConvexity& convexity,
-                                      unsigned& segMask,
-                                      int& lastMoveIdx,
-                                      SkPathIsAType& isAType,
+static FfiPathBuilder pack_builder_fields(const PtsArr& ptsArr, const VbsArr& vbsArr, const CnsArr& cnsArr,
+                                          SkPathFillType fillType, bool isVolatile, SkPathConvexity convexity,
+                                          unsigned segMask, int lastMoveIdx, SkPathIsAType isAType,
+                                          const SkPathIsAData& isAData) {
+    return FfiPathBuilder{
+        rs(ptsArr.data()), static_cast<size_t>(ptsArr.size()),
+        verbs_u8(vbsArr), static_cast<size_t>(vbsArr.size()),
+        cnsArr.data(), static_cast<size_t>(cnsArr.size()), static_cast<uint8_t>(fillType), static_cast<uint8_t>(convexity),
+        static_cast<uint8_t>(segMask), static_cast<uint8_t>(isAType),
+        static_cast<uint8_t>(isAData.fDirection), isAData.fStartIndex, isVolatile, 0, lastMoveIdx,
+    };
+}
+
+template <typename PtsArr, typename VbsArr, typename CnsArr>
+static void apply_rust_buf_to_builder(PathDataBuf* buf,
+                                      PtsArr& ptsArr, VbsArr& vbsArr, CnsArr& cnsArr,
+                                      SkPathFillType& fillType, bool& isVolatile,
+                                      SkPathConvexity& convexity, unsigned& segMask,
+                                      int& lastMoveIdx, SkPathIsAType& isAType,
                                       SkPathIsAData& isAData) {
-    (void)pb;
-    if (!buf) {
-        return;
-    }
+    if (!buf) { return; }
     size_t npts = 0, nvbs = 0, ncns = 0;
-    const SkPoint* pts = skia_rs_path_buf_points(buf, &npts);
+    const SkiaRsPoint* pts = skia_rs_path_buf_points(buf, &npts);
     const uint8_t* vbs = skia_rs_path_buf_verbs(buf, &nvbs);
     const float* cns = skia_rs_path_buf_conics(buf, &ncns);
     auto meta = skia_rs_path_buf_meta(buf);
 
     ptsArr.clear();
-    if (npts > 0) {
-        memcpy(ptsArr.push_back_n(npts), pts, npts * sizeof(SkPoint));
-    }
+    if (npts > 0) { memcpy(ptsArr.push_back_n(npts), pts, npts * sizeof(SkPoint)); }
     vbsArr.clear();
-    if (nvbs > 0) {
-        memcpy(vbsArr.push_back_n(nvbs), vbs, nvbs * sizeof(SkPathVerb));
-    }
+    if (nvbs > 0) { memcpy(vbsArr.push_back_n(nvbs), vbs, nvbs * sizeof(SkPathVerb)); }
     cnsArr.clear();
-    if (ncns > 0) {
-        memcpy(cnsArr.push_back_n(ncns), cns, ncns * sizeof(float));
-    }
+    if (ncns > 0) { memcpy(cnsArr.push_back_n(ncns), cns, ncns * sizeof(float)); }
 
     fillType = static_cast<SkPathFillType>(meta.fill_type);
     isVolatile = meta.is_volatile;
@@ -1628,9 +1320,15 @@ static void apply_rust_buf_to_builder(SkPathBuilder& pb,
     isAType = static_cast<SkPathIsAType>(meta.is_a_type);
     isAData.fDirection = static_cast<SkPathDirection>(meta.is_a_dir);
     isAData.fStartIndex = meta.is_a_start_index;
-
     skia_rs_path_buf_free(buf);
 }
+
+#define PACK_THIS_BUILDER() \
+    pack_builder_fields(fPts, fVerbs, fConicWeights, fFillType, fIsVolatile, \
+                        fConvexity, fSegmentMask, fLastMoveIndex, fType, fIsA)
+#define APPLY_THIS_BUILDER(buf) \
+    apply_rust_buf_to_builder((buf), fPts, fVerbs, fConicWeights, fFillType, fIsVolatile, \
+                              fConvexity, fSegmentMask, fLastMoveIndex, fType, fIsA)
 
 SkPathBuilder::SkPathBuilder() { this->reset(); }
 SkPathBuilder::SkPathBuilder(const SkPathBuilder&) = default;
@@ -1866,17 +1564,8 @@ sk_sp<SkPathData> SkPathBuilder::detachData() {
 
 SkPathBuilder& SkPathBuilder::arcTo(const SkRect& oval, SkScalar startAngle, SkScalar sweepAngle,
                                     bool forceMoveTo) {
-    auto* buf = skia_rs_builder_arc_to_oval(
-            fPts.data(), fPts.size(),
-            verbs_u8(fVerbs), fVerbs.size(),
-            fConicWeights.data(), fConicWeights.size(),
-            static_cast<uint8_t>(fFillType), static_cast<uint8_t>(fConvexity),
-            static_cast<uint8_t>(fSegmentMask), fLastMoveIndex,
-            static_cast<uint8_t>(fType), static_cast<uint8_t>(fIsA.fDirection),
-            fIsA.fStartIndex, fIsVolatile,
-            oval, startAngle, sweepAngle, forceMoveTo);
-    apply_rust_buf_to_builder(*this, buf, fPts, fVerbs, fConicWeights, fFillType, fIsVolatile,
-                              fConvexity, fSegmentMask, fLastMoveIndex, fType, fIsA);
+    FfiPathBuilder in = PACK_THIS_BUILDER();
+    APPLY_THIS_BUILDER(skia_rs_builder_arc_to_oval(&in, rs(oval), startAngle, sweepAngle, forceMoveTo));
     return *this;
 }
 
@@ -1887,48 +1576,22 @@ SkPathBuilder& SkPathBuilder::rArcTo(SkPoint r, SkScalar xAxisRotate, ArcSize la
 }
 
 SkPathBuilder& SkPathBuilder::addArc(const SkRect& oval, SkScalar startAngle, SkScalar sweepAngle) {
-    auto* buf = skia_rs_builder_add_arc(
-            fPts.data(), fPts.size(),
-            verbs_u8(fVerbs), fVerbs.size(),
-            fConicWeights.data(), fConicWeights.size(),
-            static_cast<uint8_t>(fFillType), static_cast<uint8_t>(fConvexity),
-            static_cast<uint8_t>(fSegmentMask), fLastMoveIndex,
-            static_cast<uint8_t>(fType), static_cast<uint8_t>(fIsA.fDirection),
-            fIsA.fStartIndex, fIsVolatile,
-            oval, startAngle, sweepAngle);
-    apply_rust_buf_to_builder(*this, buf, fPts, fVerbs, fConicWeights, fFillType, fIsVolatile,
-                              fConvexity, fSegmentMask, fLastMoveIndex, fType, fIsA);
+    FfiPathBuilder in = PACK_THIS_BUILDER();
+    APPLY_THIS_BUILDER(skia_rs_builder_add_arc(&in, rs(oval), startAngle, sweepAngle));
     return *this;
 }
 
 SkPathBuilder& SkPathBuilder::arcTo(SkPoint p1, SkPoint p2, SkScalar radius) {
-    auto* buf = skia_rs_builder_arc_to_tangent(
-            fPts.data(), fPts.size(),
-            verbs_u8(fVerbs), fVerbs.size(),
-            fConicWeights.data(), fConicWeights.size(),
-            static_cast<uint8_t>(fFillType), static_cast<uint8_t>(fConvexity),
-            static_cast<uint8_t>(fSegmentMask), fLastMoveIndex,
-            static_cast<uint8_t>(fType), static_cast<uint8_t>(fIsA.fDirection),
-            fIsA.fStartIndex, fIsVolatile,
-            p1, p2, radius);
-    apply_rust_buf_to_builder(*this, buf, fPts, fVerbs, fConicWeights, fFillType, fIsVolatile,
-                              fConvexity, fSegmentMask, fLastMoveIndex, fType, fIsA);
+    FfiPathBuilder in = PACK_THIS_BUILDER();
+    APPLY_THIS_BUILDER(skia_rs_builder_arc_to_tangent(&in, rs(p1), rs(p2), radius));
     return *this;
 }
 
 SkPathBuilder& SkPathBuilder::arcTo(SkPoint rad, SkScalar angle, ArcSize arcLarge,
                                     SkPathDirection sweep, SkPoint endPt) {
-    auto* buf = skia_rs_builder_arc_to_svg(
-            fPts.data(), fPts.size(),
-            verbs_u8(fVerbs), fVerbs.size(),
-            fConicWeights.data(), fConicWeights.size(),
-            static_cast<uint8_t>(fFillType), static_cast<uint8_t>(fConvexity),
-            static_cast<uint8_t>(fSegmentMask), fLastMoveIndex,
-            static_cast<uint8_t>(fType), static_cast<uint8_t>(fIsA.fDirection),
-            fIsA.fStartIndex, fIsVolatile,
-            rad, angle, static_cast<uint8_t>(arcLarge), static_cast<uint8_t>(sweep), endPt);
-    apply_rust_buf_to_builder(*this, buf, fPts, fVerbs, fConicWeights, fFillType, fIsVolatile,
-                              fConvexity, fSegmentMask, fLastMoveIndex, fType, fIsA);
+    FfiPathBuilder in = PACK_THIS_BUILDER();
+    APPLY_THIS_BUILDER(skia_rs_builder_arc_to_svg(
+            &in, rs(rad), angle, static_cast<uint8_t>(arcLarge), static_cast<uint8_t>(sweep), rs(endPt)));
     return *this;
 }
 
@@ -2058,80 +1721,40 @@ SkPathBuilder& SkPathBuilder::addPath(const SkPath& path, SkScalar dx, SkScalar 
 
 SkPathBuilder& SkPathBuilder::addPath(const SkPath& src, const SkMatrix& matrix,
                                       SkPath::AddPathMode mode) {
-    if (src.isEmpty()) {
-        return *this;
-    }
+    if (src.isEmpty()) { return *this; }
     auto sp = src.points();
     auto sv = src.verbs();
     auto sc = src.conicWeights();
-    auto* buf = skia_rs_builder_add_path(
-            fPts.data(), fPts.size(),
-            verbs_u8(fVerbs), fVerbs.size(),
-            fConicWeights.data(), fConicWeights.size(),
-            static_cast<uint8_t>(fFillType), static_cast<uint8_t>(fConvexity),
-            static_cast<uint8_t>(fSegmentMask), fLastMoveIndex,
-            static_cast<uint8_t>(fType), static_cast<uint8_t>(fIsA.fDirection),
-            fIsA.fStartIndex, fIsVolatile,
-            sp.data(), sp.size(),
-            verbs_u8(sv), sv.size(),
-            sc.data(), sc.size(),
-            static_cast<uint8_t>(src.getSegmentMasks()),
-            src.isFinite(),
+    FfiPathBuilder in = PACK_THIS_BUILDER();
+    APPLY_THIS_BUILDER(skia_rs_builder_add_path(
+            &in, rs(sp.data()), sp.size(), verbs_u8(sv), sv.size(), sc.data(), sc.size(),
+            static_cast<uint8_t>(src.getSegmentMasks()), src.isFinite(),
             static_cast<uint8_t>(src.fPathData->fType),
             static_cast<uint8_t>(src.fPathData->fIsA.fDirection),
-            src.fPathData->fIsA.fStartIndex,
-            static_cast<uint8_t>(src.getConvexityOrUnknown()),
-            src.isVolatile(),
-            &matrix,
-            static_cast<uint8_t>(mode));
-    apply_rust_buf_to_builder(*this, buf, fPts, fVerbs, fConicWeights, fFillType, fIsVolatile,
-                              fConvexity, fSegmentMask, fLastMoveIndex, fType, fIsA);
+            src.fPathData->fIsA.fStartIndex, static_cast<uint8_t>(src.getConvexityOrUnknown()),
+            src.isVolatile(), rs(&matrix), static_cast<uint8_t>(mode)));
     return *this;
 }
 
 SkPathBuilder& SkPathBuilder::privateReversePathTo(const SkPath& path) {
-    if (path.verbs().empty()) {
-        return *this;
-    }
+    if (path.verbs().empty()) { return *this; }
     auto sp = path.points();
     auto sv = path.verbs();
     auto sc = path.conicWeights();
-    auto* buf = skia_rs_builder_reverse_path_to(
-            fPts.data(), fPts.size(),
-            verbs_u8(fVerbs), fVerbs.size(),
-            fConicWeights.data(), fConicWeights.size(),
-            static_cast<uint8_t>(fFillType), static_cast<uint8_t>(fConvexity),
-            static_cast<uint8_t>(fSegmentMask), fLastMoveIndex,
-            static_cast<uint8_t>(fType), static_cast<uint8_t>(fIsA.fDirection),
-            fIsA.fStartIndex, fIsVolatile,
-            sp.data(), sp.size(),
-            verbs_u8(sv), sv.size(),
-            sc.data(), sc.size());
-    apply_rust_buf_to_builder(*this, buf, fPts, fVerbs, fConicWeights, fFillType, fIsVolatile,
-                              fConvexity, fSegmentMask, fLastMoveIndex, fType, fIsA);
+    FfiPathBuilder in = PACK_THIS_BUILDER();
+    APPLY_THIS_BUILDER(skia_rs_builder_reverse_path_to(
+            &in, rs(sp.data()), sp.size(), verbs_u8(sv), sv.size(), sc.data(), sc.size()));
     return *this;
 }
 
 SkPathBuilder& SkPathBuilder::privateReverseAddPath(const SkPath& src) {
-    if (src.verbs().empty()) {
-        return *this;
-    }
+    if (src.verbs().empty()) { return *this; }
     auto sp = src.points();
     auto sv = src.verbs();
     auto sc = src.conicWeights();
-    auto* buf = skia_rs_builder_reverse_add_path(
-            fPts.data(), fPts.size(),
-            verbs_u8(fVerbs), fVerbs.size(),
-            fConicWeights.data(), fConicWeights.size(),
-            static_cast<uint8_t>(fFillType), static_cast<uint8_t>(fConvexity),
-            static_cast<uint8_t>(fSegmentMask), fLastMoveIndex,
-            static_cast<uint8_t>(fType), static_cast<uint8_t>(fIsA.fDirection),
-            fIsA.fStartIndex, fIsVolatile,
-            sp.data(), sp.size(),
-            verbs_u8(sv), sv.size(),
-            sc.data(), sc.size());
-    apply_rust_buf_to_builder(*this, buf, fPts, fVerbs, fConicWeights, fFillType, fIsVolatile,
-                              fConvexity, fSegmentMask, fLastMoveIndex, fType, fIsA);
+    FfiPathBuilder in = PACK_THIS_BUILDER();
+    APPLY_THIS_BUILDER(skia_rs_builder_reverse_add_path(
+            &in, rs(sp.data()), sp.size(), verbs_u8(sv), sv.size(), sc.data(), sc.size()));
     return *this;
 }
 
@@ -2161,51 +1784,36 @@ void SkPathBuilder::setPoint(size_t index, SkPoint p) {
 }
 
 SkPathBuilder& SkPathBuilder::transform(const SkMatrix& matrix) {
-    if (matrix.isIdentity() || this->isEmpty()) {
-        return *this;
-    }
-    auto* buf = skia_rs_builder_transform(
-            fPts.data(), fPts.size(),
-            verbs_u8(fVerbs), fVerbs.size(),
-            fConicWeights.data(), fConicWeights.size(),
-            static_cast<uint8_t>(fFillType), static_cast<uint8_t>(fConvexity),
-            static_cast<uint8_t>(fSegmentMask), fLastMoveIndex,
-            static_cast<uint8_t>(fType), static_cast<uint8_t>(fIsA.fDirection),
-            fIsA.fStartIndex, fIsVolatile,
-            &matrix);
-    apply_rust_buf_to_builder(*this, buf, fPts, fVerbs, fConicWeights, fFillType, fIsVolatile,
-                              fConvexity, fSegmentMask, fLastMoveIndex, fType, fIsA);
+    if (matrix.isIdentity() || this->isEmpty()) { return *this; }
+    FfiPathBuilder in = PACK_THIS_BUILDER();
+    APPLY_THIS_BUILDER(skia_rs_builder_transform(&in, rs(&matrix)));
     return *this;
 }
 
 std::optional<SkRect> SkPathBuilder::computeFiniteBounds() const {
     SkRect r;
     if (skia_rs_path_trimmed_bounds(
-                fPts.data(), fPts.size(), verbs_u8(fVerbs), fVerbs.size(), &r)) {
+                rs(fPts.data()), fPts.size(), verbs_u8(fVerbs), fVerbs.size(), rs(&r))) {
         return r;
     }
     return {};
 }
 
 std::optional<SkRect> SkPathBuilder::computeTightBounds() const {
-    if (!this->isFinite()) {
-        return {};
-    }
+    if (!this->isFinite()) { return {}; }
     return SkPathPriv::ComputeTightBounds(this->points(), this->verbs(), this->conicWeights());
 }
 
 bool SkPathBuilder::isFinite() const {
     for (auto p : fPts) {
-        if (!p.isFinite()) {
-            return false;
-        }
+        if (!p.isFinite()) { return false; }
     }
     return true;
 }
 
 bool SkPathBuilder::isZeroLengthSincePoint(int startPtIndex) const {
     return skia_rs_path_is_zero_length_since_point(
-            fPts.data(), fPts.size(), startPtIndex < 0 ? 0 : static_cast<size_t>(startPtIndex));
+            rs(fPts.data()), fPts.size(), startPtIndex < 0 ? 0 : static_cast<size_t>(startPtIndex));
 }
 
 bool SkPathBuilder::contains(SkPoint p) const {
@@ -2223,15 +1831,10 @@ void SkPath::dump(SkWStream* wStream, bool dumpAsHex) const {
     auto cns = this->conicWeights();
     SkString str = take_rust_string(skia_rs_path_dump_to_string(
             static_cast<uint8_t>(this->getFillType()),
-            pts.data(), pts.size(),
-            verbs_u8(vbs), vbs.size(),
-            cns.data(), cns.size(),
-            dumpAsHex, false));
-    if (wStream) {
-        wStream->writeText(str.c_str());
-    } else if (!str.isEmpty()) {
-        SkDebugf("%s", str.c_str());
-    }
+            rs(pts.data()), pts.size(), verbs_u8(vbs), vbs.size(),
+            cns.data(), cns.size(), dumpAsHex, false));
+    if (wStream) { wStream->writeText(str.c_str()); }
+    else if (!str.isEmpty()) { SkDebugf("%s", str.c_str()); }
 }
 
 SkString SkPathBuilder::dumpToString(DumpFormat format) const {
@@ -2240,10 +1843,8 @@ SkString SkPathBuilder::dumpToString(DumpFormat format) const {
     auto cns = this->conicWeights();
     return take_rust_string(skia_rs_path_dump_to_string(
             static_cast<uint8_t>(this->fillType()),
-            pts.data(), pts.size(),
-            verbs_u8(vbs), vbs.size(),
-            cns.data(), cns.size(),
-            format == DumpFormat::kHex, true));
+            rs(pts.data()), pts.size(), verbs_u8(vbs), vbs.size(),
+            cns.data(), cns.size(), format == DumpFormat::kHex, true));
 }
 
 void SkPathBuilder::dump(DumpFormat format) const {
@@ -2255,10 +1856,8 @@ void SkPathBuilder::dump(DumpFormat format) const {
 // ============================================================================
 
 bool SkPath::isInterpolatable(const SkPath& compare) const {
-    auto fv = this->verbs();
-    auto fc = this->conicWeights();
-    auto tv = compare.verbs();
-    auto tc = compare.conicWeights();
+    auto fv = this->verbs(), tv = compare.verbs();
+    auto fc = this->conicWeights(), tc = compare.conicWeights();
     return skia_rs_path_can_interpolate(
             this->points().size(), verbs_u8(fv), fv.size(), fc.data(), fc.size(),
             compare.points().size(), verbs_u8(tv), tv.size(), tc.data(), tc.size());
@@ -2266,23 +1865,16 @@ bool SkPath::isInterpolatable(const SkPath& compare) const {
 
 SkPath SkPath::makeInterpolate(const SkPath& ending, SkScalar weight) const {
     SkPath out;
-    if (this->interpolate(ending, weight, &out)) {
-        return out;
-    }
-    return SkPath();
+    return this->interpolate(ending, weight, &out) ? out : SkPath();
 }
 
 bool SkPath::interpolate(const SkPath& ending, SkScalar weight, SkPath* out) const {
-    if (!this->isInterpolatable(ending)) {
-        return false;
-    }
-    auto fromPts = this->points();
-    auto toPts = ending.points();
+    if (!this->isInterpolatable(ending)) { return false; }
+    auto fromPts = this->points(), toPts = ending.points();
     std::vector<SkPoint> dst(fromPts.size());
     skia_rs_path_interpolate_points(
-            fromPts.data(), toPts.data(), fromPts.size(), 1.0f - weight, dst.data());
-    *out = SkPath::Raw({dst.data(), dst.size()}, this->verbs(), this->conicWeights(),
-                       this->getFillType());
+            rs(fromPts.data()), rs(toPts.data()), fromPts.size(), 1.0f - weight, rs(dst.data()));
+    *out = SkPath::Raw({dst.data(), dst.size()}, this->verbs(), this->conicWeights(), this->getFillType());
     return true;
 }
 
@@ -2290,10 +1882,7 @@ bool SkPath::interpolate(const SkPath& ending, SkScalar weight, SkPath* out) con
 // SkPath_serial.cpp
 // ============================================================================
 
-static bool extract_rrect_serial_info(const SkPath& path,
-                                      SkRRect* outRR,
-                                      uint8_t* outDir,
-                                      uint32_t* outStart) {
+static bool extract_rrect_serial_info(const SkPath& path, SkRRect* outRR, uint8_t* outDir, uint32_t* outStart) {
     if (auto oinfo = SkPathPriv::IsOval(path)) {
         outRR->setOval(oinfo->fBounds);
         *outDir = static_cast<uint8_t>(oinfo->fDirection);
@@ -2310,48 +1899,29 @@ static bool extract_rrect_serial_info(const SkPath& path,
 }
 
 size_t SkPath::writeToMemoryAsRRect(void* storage) const {
-    SkRRect rr;
-    uint8_t dir = 0;
-    uint32_t start = 0;
-    if (!extract_rrect_serial_info(*this, &rr, &dir, &start)) {
-        return 0;
-    }
+    SkRRect rr; uint8_t dir = 0; uint32_t start = 0;
+    if (!extract_rrect_serial_info(*this, &rr, &dir, &start)) { return 0; }
     size_t needed = skia_rs_path_write_to_memory_as_rrect(
-            static_cast<uint8_t>(fFillType), true, &rr, dir, start, nullptr, 0);
-    if (!storage) {
-        return needed;
-    }
-    return skia_rs_path_write_to_memory_as_rrect(
-            static_cast<uint8_t>(fFillType), true, &rr, dir, start,
-            static_cast<uint8_t*>(storage), needed);
+            static_cast<uint8_t>(fFillType), true, rs(&rr), dir, start, nullptr, 0);
+    return storage ? skia_rs_path_write_to_memory_as_rrect(
+            static_cast<uint8_t>(fFillType), true, rs(&rr), dir, start, static_cast<uint8_t*>(storage), needed)
+                   : needed;
 }
 
 size_t SkPath::writeToMemory(void* storage) const {
     SkDEBUGCODE(this->validate();)
-    SkRRect rr;
-    uint8_t dir = 0;
-    uint32_t start = 0;
+    SkRRect rr; uint8_t dir = 0; uint32_t start = 0;
     bool hasRR = extract_rrect_serial_info(*this, &rr, &dir, &start);
-    auto pts = this->points();
-    auto vbs = this->verbs();
-    auto cns = this->conicWeights();
+    auto pts = this->points(); auto vbs = this->verbs(); auto cns = this->conicWeights();
     size_t needed = skia_rs_path_write_to_memory(
-            static_cast<uint8_t>(fFillType),
-            pts.data(), pts.size(),
-            verbs_u8(vbs), vbs.size(),
-            cns.data(), cns.size(),
-            hasRR, hasRR ? &rr : nullptr, dir, start,
-            nullptr, 0);
-    if (!storage || needed == 0) {
-        return needed;
-    }
+            static_cast<uint8_t>(fFillType), rs(pts.data()), pts.size(),
+            verbs_u8(vbs), vbs.size(), cns.data(), cns.size(),
+            hasRR, hasRR ? rs(&rr) : nullptr, dir, start, nullptr, 0);
+    if (!storage || needed == 0) { return needed; }
     return skia_rs_path_write_to_memory(
-            static_cast<uint8_t>(fFillType),
-            pts.data(), pts.size(),
-            verbs_u8(vbs), vbs.size(),
-            cns.data(), cns.size(),
-            hasRR, hasRR ? &rr : nullptr, dir, start,
-            static_cast<uint8_t*>(storage), needed);
+            static_cast<uint8_t>(fFillType), rs(pts.data()), pts.size(),
+            verbs_u8(vbs), vbs.size(), cns.data(), cns.size(),
+            hasRR, hasRR ? rs(&rr) : nullptr, dir, start, static_cast<uint8_t*>(storage), needed);
 }
 
 sk_sp<SkData> SkPath::serialize() const {
@@ -2361,21 +1931,15 @@ sk_sp<SkData> SkPath::serialize() const {
     return data;
 }
 
-std::optional<SkPath> SkPath::ReadFromMemory(const void* storage, size_t length,
-                                             size_t* bytesRead) {
+std::optional<SkPath> SkPath::ReadFromMemory(const void* storage, size_t length, size_t* bytesRead) {
     size_t localBytes = 0;
-    if (!bytesRead) {
-        bytesRead = &localBytes;
-    }
+    if (!bytesRead) { bytesRead = &localBytes; }
     auto res = skia_rs_path_read_from_memory(static_cast<const uint8_t*>(storage), length);
-    if (res.kind == 0) {
-        *bytesRead = 0;
-        return {};
-    }
+    if (res.kind == 0) { *bytesRead = 0; return {}; }
     *bytesRead = res.bytes_read;
     if (res.kind == 2) {
-        SkPath path = SkPath::RRect(res.rrect, static_cast<SkPathDirection>(res.rrect_dir),
-                                    res.rrect_start);
+        SkPath path = SkPath::RRect(std::bit_cast<SkRRect>(res.rrect),
+                                    static_cast<SkPathDirection>(res.rrect_dir), res.rrect_start);
         path.setFillType(static_cast<SkPathFillType>(res.fill_type));
         return path;
     }

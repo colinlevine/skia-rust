@@ -50,54 +50,32 @@
 #include "src/core/SkSamplingPriv.h"
 #include "src/core/SkWriteBuffer.h"
 #include "src/effects/colorfilters/SkColorFilterBase.h"
+#include "src/rust_bridge/gen/skia_rs_imagefilters.h"
 
 #include <array>
+#include <bit>
 #include <cstdint>
 #include <optional>
 #include <utility>
 
-static_assert(sizeof(SkRect) == 16);
-static_assert(sizeof(SkIRect) == 16);
-static_assert(sizeof(SkSize) == 8);
-static_assert(sizeof(SkISize) == 8);
+static_assert(sizeof(SkRect) == sizeof(Rect));
+static_assert(sizeof(SkIRect) == sizeof(IRect));
+static_assert(sizeof(SkSize) == sizeof(Size));
+static_assert(sizeof(SkISize) == sizeof(ISize));
 static_assert(sizeof(skif::Mapping) == 192);
 
-extern "C" {
-int32_t skia_rs_if_blend_classify_factory(int32_t mode);
-bool skia_rs_if_blend_affects_transparent_black(bool has_blend_mode, bool has_arith, float k3);
-int32_t skia_rs_if_blend_null_shader_action(
-        bool has_bg, bool has_fg, bool affects_transparent_black, bool has_blend_mode, int32_t mode);
-int32_t skia_rs_if_blend_classify_bounds_rule(
-        bool has_blend_mode, int32_t mode, bool has_arith, const float* arith_k, bool include_sc);
-bool skia_rs_if_blend_combine_output_bounds(
-        int32_t rule, bool has_fg, SkIRect fg, bool has_bg, SkIRect bg, SkIRect* out_rect);
-SkRect skia_rs_if_blend_combine_fast_bounds(int32_t rule, SkRect fg, SkRect bg);
-
-bool skia_rs_if_blur_validate(float sigma_x, float sigma_y);
-SkSize skia_rs_if_blur_map_sigma(const skif::Mapping* mapping, SkSize param_sigma);
-SkIRect skia_rs_if_blur_kernel_bounds(
-        const skif::Mapping* mapping, SkSize param_sigma, SkIRect bounds);
-SkRect skia_rs_if_blur_fast_bounds(SkRect child_bounds, SkSize param_sigma);
-
-bool skia_rs_if_crop_validate_rect(SkRect rect);
-SkIRect skia_rs_if_crop_layer_rect(
-        const skif::Mapping* mapping, SkRect param_crop, int32_t tile_mode);
-SkIRect skia_rs_if_crop_required_input(
-        const skif::Mapping* mapping, SkRect param_crop, int32_t tile_mode, SkIRect output_bounds);
-bool skia_rs_if_crop_output_bounds(
-        const skif::Mapping* mapping,
-        SkRect param_crop,
-        int32_t tile_mode,
-        bool has_child,
-        SkIRect child_output,
-        SkIRect* out_rect);
-SkRect skia_rs_if_crop_fast_bounds(SkRect input_bounds, SkRect param_crop, int32_t tile_mode);
-
-bool skia_rs_if_image_adjust_rects(
-        SkISize image_dims, SkRect src_rect, SkRect dst_rect, SkRect* out_src, SkRect* out_dst);
-bool skia_rs_if_picture_intersect_cull_rect(
-        SkRect pic_cull, SkRect target_rect, SkRect* out_rect);
-}  // extern "C"
+namespace {
+inline const Mapping* as_map(const skif::Mapping* m) { return reinterpret_cast<const Mapping*>(m); }
+inline Rect to_rect(SkRect r) { return std::bit_cast<Rect>(r); }
+inline SkRect from_rect(Rect r) { return std::bit_cast<SkRect>(r); }
+inline Rect* as_rect(SkRect* r) { return reinterpret_cast<Rect*>(r); }
+inline IRect to_irect(SkIRect r) { return std::bit_cast<IRect>(r); }
+inline SkIRect from_irect(IRect r) { return std::bit_cast<SkIRect>(r); }
+inline IRect* as_irect(SkIRect* r) { return reinterpret_cast<IRect*>(r); }
+inline Size to_size(SkSize s) { return std::bit_cast<Size>(s); }
+inline SkSize from_size(Size s) { return std::bit_cast<SkSize>(s); }
+inline ISize to_isize(SkISize s) { return std::bit_cast<ISize>(s); }
+}  // namespace
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////
 // 1. SkBlendImageFilter
@@ -399,10 +377,10 @@ std::optional<skif::LayerSpace<SkIRect>> SkBlendImageFilter::onGetOutputLayerBou
     if (skia_rs_if_blend_combine_output_bounds(
                 rule,
                 foregroundBounds.has_value(),
-                foregroundBounds ? SkIRect(*foregroundBounds) : SkIRect::MakeEmpty(),
+                to_irect(foregroundBounds ? SkIRect(*foregroundBounds) : SkIRect::MakeEmpty()),
                 backgroundBounds.has_value(),
-                backgroundBounds ? SkIRect(*backgroundBounds) : SkIRect::MakeEmpty(),
-                &outRect)) {
+                to_irect(backgroundBounds ? SkIRect(*backgroundBounds) : SkIRect::MakeEmpty()),
+                as_irect(&outRect))) {
         return skif::LayerSpace<SkIRect>(outRect);
     }
     return skif::LayerSpace<SkIRect>::Unbounded();
@@ -427,7 +405,8 @@ SkRect SkBlendImageFilter::computeFastBounds(const SkRect& bounds) const {
             this->getInput(kForeground)->computeFastBounds(bounds) : bounds;
     SkRect backgroundBounds = this->getInput(kBackground) ?
             this->getInput(kBackground)->computeFastBounds(bounds) : bounds;
-    return skia_rs_if_blend_combine_fast_bounds(rule, foregroundBounds, backgroundBounds);
+    return from_rect(skia_rs_if_blend_combine_fast_bounds(
+            rule, to_rect(foregroundBounds), to_rect(backgroundBounds)));
 }
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////
@@ -468,13 +447,13 @@ private:
             std::optional<skif::LayerSpace<SkIRect>> contentBounds) const override;
 
     skif::LayerSpace<SkSize> mapSigma(const skif::Mapping& mapping) const {
-        return skif::LayerSpace<SkSize>(skia_rs_if_blur_map_sigma(&mapping, SkSize(fSigma)));
+        return skif::LayerSpace<SkSize>(from_size(skia_rs_if_blur_map_sigma(as_map(&mapping), to_size(SkSize(fSigma)))));
     }
 
     skif::LayerSpace<SkIRect> kernelBounds(const skif::Mapping& mapping,
                                            skif::LayerSpace<SkIRect> bounds) const {
-        return skif::LayerSpace<SkIRect>(
-                skia_rs_if_blur_kernel_bounds(&mapping, SkSize(fSigma), SkIRect(bounds)));
+        return skif::LayerSpace<SkIRect>(from_irect(
+                skia_rs_if_blur_kernel_bounds(as_map(&mapping), to_size(SkSize(fSigma)), to_irect(SkIRect(bounds)))));
     }
 
     skif::ParameterSpace<SkSize> fSigma;
@@ -575,7 +554,7 @@ std::optional<skif::LayerSpace<SkIRect>> SkBlurImageFilter::onGetOutputLayerBoun
 
 SkRect SkBlurImageFilter::computeFastBounds(const SkRect& src) const {
     SkRect bounds = this->getInput(0) ? this->getInput(0)->computeFastBounds(src) : src;
-    return skia_rs_if_blur_fast_bounds(bounds, SkSize(fSigma));
+    return from_rect(skia_rs_if_blur_fast_bounds(to_rect(bounds), to_size(SkSize(fSigma))));
 }
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////
@@ -840,15 +819,15 @@ private:
             std::optional<skif::LayerSpace<SkIRect>> contentBounds) const override;
 
     skif::LayerSpace<SkIRect> cropRect(const skif::Mapping& mapping) const {
-        return skif::LayerSpace<SkIRect>(skia_rs_if_crop_layer_rect(
-                &mapping, SkRect(fCropRect), static_cast<int32_t>(fTileMode)));
+        return skif::LayerSpace<SkIRect>(from_irect(skia_rs_if_crop_layer_rect(
+                as_map(&mapping), to_rect(SkRect(fCropRect)), static_cast<int32_t>(fTileMode))));
     }
 
     skif::LayerSpace<SkIRect> requiredInput(const skif::Mapping& mapping,
                                             const skif::LayerSpace<SkIRect>& outputBounds) const {
-        return skif::LayerSpace<SkIRect>(skia_rs_if_crop_required_input(
-                &mapping, SkRect(fCropRect), static_cast<int32_t>(fTileMode),
-                SkIRect(outputBounds)));
+        return skif::LayerSpace<SkIRect>(from_irect(skia_rs_if_crop_required_input(
+                as_map(&mapping), to_rect(SkRect(fCropRect)), static_cast<int32_t>(fTileMode),
+                to_irect(SkIRect(outputBounds)))));
     }
 
     skif::ParameterSpace<SkRect> fCropRect;
@@ -860,7 +839,7 @@ private:
 sk_sp<SkImageFilter> SkImageFilters::Crop(const SkRect& rect,
                                           SkTileMode tileMode,
                                           sk_sp<SkImageFilter> input) {
-    if (!skia_rs_if_crop_validate_rect(rect)) {
+    if (!skia_rs_if_crop_validate_rect(to_rect(rect))) {
         return nullptr;
     }
     return sk_sp<SkImageFilter>(new SkCropImageFilter(rect, tileMode, std::move(input)));
@@ -895,7 +874,7 @@ sk_sp<SkFlattenable> SkCropImageFilter::LegacyTileCreateProc(SkReadBuffer& buffe
 sk_sp<SkFlattenable> SkCropImageFilter::CreateProc(SkReadBuffer& buffer) {
     SK_IMAGEFILTER_UNFLATTEN_COMMON(common, 1);
     SkRect cropRect = buffer.readRect();
-    if (!buffer.isValid() || !buffer.validate(skia_rs_if_crop_validate_rect(cropRect))) {
+    if (!buffer.isValid() || !buffer.validate(skia_rs_if_crop_validate_rect(to_rect(cropRect)))) {
         return nullptr;
     }
 
@@ -934,12 +913,12 @@ std::optional<skif::LayerSpace<SkIRect>> SkCropImageFilter::onGetOutputLayerBoun
     auto childOutput = this->getChildOutputLayerBounds(0, mapping, contentBounds);
     SkIRect outRect;
     if (skia_rs_if_crop_output_bounds(
-                &mapping,
-                SkRect(fCropRect),
+                as_map(&mapping),
+                to_rect(SkRect(fCropRect)),
                 static_cast<int32_t>(fTileMode),
                 childOutput.has_value(),
-                childOutput ? SkIRect(*childOutput) : SkIRect::MakeEmpty(),
-                &outRect)) {
+                to_irect(childOutput ? SkIRect(*childOutput) : SkIRect::MakeEmpty()),
+                as_irect(&outRect))) {
         return skif::LayerSpace<SkIRect>(outRect);
     }
     return skif::LayerSpace<SkIRect>::Unbounded();
@@ -947,8 +926,8 @@ std::optional<skif::LayerSpace<SkIRect>> SkCropImageFilter::onGetOutputLayerBoun
 
 SkRect SkCropImageFilter::computeFastBounds(const SkRect& bounds) const {
     SkRect inputBounds = this->getInput(0) ? this->getInput(0)->computeFastBounds(bounds) : bounds;
-    return skia_rs_if_crop_fast_bounds(
-            inputBounds, SkRect(fCropRect), static_cast<int32_t>(fTileMode));
+    return from_rect(skia_rs_if_crop_fast_bounds(
+            to_rect(inputBounds), to_rect(SkRect(fCropRect)), static_cast<int32_t>(fTileMode)));
 }
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////
@@ -1089,7 +1068,8 @@ sk_sp<SkImageFilter> SkImageFilters::Image(sk_sp<SkImage> image,
         return SkImageFilters::Empty();
     }
     SkRect adjSrc, adjDst;
-    if (!skia_rs_if_image_adjust_rects(image->dimensions(), srcRect, dstRect, &adjSrc, &adjDst)) {
+    if (!skia_rs_if_image_adjust_rects(to_isize(image->dimensions()), to_rect(srcRect),
+                                       to_rect(dstRect), as_rect(&adjSrc), as_rect(&adjDst))) {
         return SkImageFilters::Empty();
     }
     return sk_sp<SkImageFilter>(new SkImageImageFilter(
@@ -1276,7 +1256,7 @@ private:
 sk_sp<SkImageFilter> SkImageFilters::Picture(sk_sp<SkPicture> pic, const SkRect& targetRect) {
     if (pic) {
         SkRect cullRect;
-        if (skia_rs_if_picture_intersect_cull_rect(pic->cullRect(), targetRect, &cullRect)) {
+        if (skia_rs_if_picture_intersect_cull_rect(to_rect(pic->cullRect()), to_rect(targetRect), as_rect(&cullRect))) {
             return sk_sp<SkImageFilter>(new SkPictureImageFilter(std::move(pic), cullRect));
         }
     }

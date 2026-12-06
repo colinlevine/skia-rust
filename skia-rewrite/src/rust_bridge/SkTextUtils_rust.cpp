@@ -17,25 +17,19 @@
 #include "include/private/SkOnlyStackAllocatable.h"
 #include "include/private/SkTemplates.h"
 #include "src/core/SkFontPriv.h"
+#include "src/rust_bridge/gen/skia_rs_text.h"
 
 #include <cstdint>
 
 using namespace skia_private;
 
-namespace {
-extern "C" {
-float skia_rs_text_utils_align_x(float x, float width, int32_t align);
-}
-}  // namespace
-
 void SkTextUtils::Draw(SkCanvas* canvas, const void* text, size_t size, SkTextEncoding encoding,
                        SkScalar x, SkScalar y, const SkFont& font, const SkPaint& paint,
                        Align align) {
     if (align != kLeft_Align) {
-        SkScalar width = font.measureText(text, size, encoding);
-        x = skia_rs_text_utils_align_x(x, width, static_cast<int32_t>(align));
+        x = skia_rs_text_utils_align_x(
+                x, font.measureText(text, size, encoding), static_cast<int32_t>(align));
     }
-
     canvas->drawTextBlob(SkTextBlob::MakeFromText(text, size, font, encoding), x, y, paint);
 }
 
@@ -52,13 +46,13 @@ void SkTextUtils::GetPath(const void* text, size_t length, SkTextEncoding encodi
     } rec = {{}, pos.get()};
 
     font.getPaths(ag.glyphs(), [](const SkPath* src, const SkMatrix& mx, void* ctx) {
-        Rec* rec = (Rec*)ctx;
+        auto* r = static_cast<Rec*>(ctx);
         if (src) {
             SkMatrix m(mx);
-            m.postTranslate(rec->fPos->fX, rec->fPos->fY);
-            rec->fDst.addPath(*src, m);
+            m.postTranslate(r->fPos->fX, r->fPos->fY);
+            r->fDst.addPath(*src, m);
         }
-        rec->fPos += 1;
+        r->fPos += 1;
     }, &rec);
     *path = rec.fDst.detach();
 }

@@ -28,7 +28,7 @@ struct SkiaRsMd5 {
 
 void skia_rs_md5_init(SkiaRsMd5* out);
 void skia_rs_md5_update(SkiaRsMd5* raw, const uint8_t* data, size_t len);
-void skia_rs_md5_finish(SkiaRsMd5* raw, uint8_t (*digest_out)[16]);
+void skia_rs_md5_finish(SkiaRsMd5* raw, uint8_t* digest_out);
 
 #ifdef __cplusplus
 }  // extern "C"

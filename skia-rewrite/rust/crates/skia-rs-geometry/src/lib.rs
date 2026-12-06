@@ -19,7 +19,7 @@ pub mod vertices;
 
 pub use m44::{M44, V2, V3, V4};
 pub use matrix::Matrix;
-pub use point::{IPoint, ISize, Point, Size, Vector};
+pub use point::{IPoint, ISize, Point, Size, SkiaRsPoint, Vector};
 pub use point3::Point3;
 pub use rect::{IRect, Rect};
 pub use rrect::RRect;

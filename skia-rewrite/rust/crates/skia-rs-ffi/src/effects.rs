@@ -19,9 +19,16 @@ use skia_rs_effects::{
         LcgRandom, TrimMode, TrimSpanPlan,
     },
     shadow_info::{self, DrawShadowRec},
-    shadow_tessellator::{self, ShadowMesh, ShadowPolygonState, SpotFactoryParams},
+    shadow_tessellator::{self, ShadowMesh, ShadowPolygonState},
 };
-use skia_rs_geometry::{IPoint, IRect, ISize, Matrix, Point, Point3, Rect, Size, Vector, V2, V4};
+use skia_rs_geometry::{IPoint, IRect, ISize, Matrix, Point, Point3, Rect, Size, SkiaRsPoint, Vector, V2, V4};
+
+#[repr(C)]
+pub struct FfiSpotFactoryParams {
+    pub local_center: SkiaRsPoint,
+    pub offset: SkiaRsPoint,
+    pub occluder_type: i32,
+}
 
 // ============================================================================
 // Path Effects
@@ -45,15 +52,15 @@ pub unsafe extern "C" fn skia_rs_path_1d_initial_offset(advance: f32, phase: f32
 pub unsafe extern "C" fn skia_rs_path_1d_morph_point(
     sx: f32,
     sy: f32,
-    pos: Point,
-    tangent: Vector,
-) -> Point {
-    path_effects::path_1d_morph_point(sx, sy, pos, tangent)
+    pos: SkiaRsPoint,
+    tangent: SkiaRsPoint,
+) -> SkiaRsPoint {
+    path_effects::path_1d_morph_point(sx, sy, pos.into(), tangent.into()).into()
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_path_1d_line_midpoint(p0: Point, p1: Point) -> Point {
-    path_effects::path_1d_line_midpoint(p0, p1)
+pub unsafe extern "C" fn skia_rs_path_1d_line_midpoint(p0: SkiaRsPoint, p1: SkiaRsPoint) -> SkiaRsPoint {
+    path_effects::path_1d_line_midpoint(p0.into(), p1.into()).into()
 }
 
 #[no_mangle]
@@ -67,14 +74,14 @@ pub unsafe extern "C" fn skia_rs_line_2d_span_endpoints(
     v: i32,
     ucount: i32,
     mat: *const Matrix,
-    out_pts: *mut Point,
+    out_pts: *mut SkiaRsPoint,
 ) -> bool {
     if mat.is_null() || out_pts.is_null() {
         return false;
     }
     match path_effects::line_2d_span_endpoints(u, v, ucount, &*mat) {
         Some(pts) => {
-            let dst = std::slice::from_raw_parts_mut(out_pts, 2);
+            let dst = std::slice::from_raw_parts_mut(out_pts as *mut Point, 2);
             dst[0] = pts[0];
             dst[1] = pts[1];
             true
@@ -88,11 +95,11 @@ pub unsafe extern "C" fn skia_rs_path_2d_cell_location(
     x: i32,
     y: i32,
     mat: *const Matrix,
-) -> Point {
+) -> SkiaRsPoint {
     if mat.is_null() {
-        return Point::new(0.0, 0.0);
+        return SkiaRsPoint::default();
     }
-    path_effects::path_2d_cell_location(x, y, &*mat)
+    path_effects::path_2d_cell_location(x, y, &*mat).into()
 }
 
 #[no_mangle]
@@ -109,7 +116,7 @@ pub unsafe extern "C" fn skia_rs_corner_state_new(radius: f32) -> *mut CornerPat
 pub unsafe extern "C" fn skia_rs_corner_state_process(
     state: *mut CornerPathState,
     verb: u8,
-    pts: *const Point,
+    pts: *const SkiaRsPoint,
     pt_count: usize,
     conic_weight: f32,
     is_closed_contour: bool,
@@ -130,7 +137,7 @@ pub unsafe extern "C" fn skia_rs_corner_state_process(
     let mut pt_arr = [Point::new(0.0, 0.0); 4];
     if !pts.is_null() && pt_count > 0 {
         let n = pt_count.min(4);
-        let src = std::slice::from_raw_parts(pts, n);
+        let src = std::slice::from_raw_parts(pts as *const Point, n);
         pt_arr[..n].copy_from_slice(src);
     }
     let out_arr = &mut *(out_cmds as *mut [CornerOutCmd; 3]);
@@ -140,14 +147,14 @@ pub unsafe extern "C" fn skia_rs_corner_state_process(
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_corner_state_finish(
     state: *const CornerPathState,
-    out_pt: *mut Point,
+    out_pt: *mut SkiaRsPoint,
 ) -> bool {
     if state.is_null() || out_pt.is_null() {
         return false;
     }
     match (*state).finish() {
         Some(p) => {
-            *out_pt = p;
+            *out_pt = p.into();
             true
         }
         None => false,
@@ -168,7 +175,7 @@ pub unsafe extern "C" fn skia_rs_dash_as_points(
     initial_dash_length: f32,
     initial_dash_index: usize,
     interval_length: f32,
-    line_pts: *const Point,
+    line_pts: *const SkiaRsPoint,
     stroke_width: f32,
     cap: i32,
     is_miter_join: bool,
@@ -181,7 +188,7 @@ pub unsafe extern "C" fn skia_rs_dash_as_points(
         return std::ptr::null_mut();
     }
     let ivs = std::slice::from_raw_parts(intervals, interval_count);
-    let lp = std::slice::from_raw_parts(line_pts, 2);
+    let lp = std::slice::from_raw_parts(line_pts as *const Point, 2);
     let cull = if cull_rect.is_null() {
         None
     } else {
@@ -209,9 +216,9 @@ pub unsafe extern "C" fn skia_rs_dash_as_points(
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_dash_points_extract(
     res: *const DashPointsResult,
-    out_size: *mut Point,
+    out_size: *mut SkiaRsPoint,
     out_flags: *mut u32,
-    out_pts_ptr: *mut *const Point,
+    out_pts_ptr: *mut *const SkiaRsPoint,
     out_pts_len: *mut usize,
     out_has_first: *mut bool,
     out_first_rect: *mut Rect,
@@ -223,13 +230,13 @@ pub unsafe extern "C" fn skia_rs_dash_points_extract(
     }
     let r = &*res;
     if !out_size.is_null() {
-        *out_size = r.size;
+        *out_size = r.size.into();
     }
     if !out_flags.is_null() {
         *out_flags = r.flags;
     }
     if !out_pts_ptr.is_null() {
-        *out_pts_ptr = r.points.as_ptr();
+        *out_pts_ptr = r.points.as_ptr() as *const SkiaRsPoint;
     }
     if !out_pts_len.is_null() {
         *out_pts_len = r.points.len();
@@ -285,11 +292,11 @@ pub unsafe extern "C" fn skia_rs_discrete_rng_next(seed: *mut u32) -> f32 {
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_discrete_perturb(
-    p: Point,
-    tangent: Vector,
+    p: SkiaRsPoint,
+    tangent: SkiaRsPoint,
     scale: f32,
-) -> Point {
-    path_effects::discrete_perturb(p, tangent, scale)
+) -> SkiaRsPoint {
+    path_effects::discrete_perturb(p.into(), tangent.into(), scale).into()
 }
 
 #[no_mangle]
@@ -521,7 +528,7 @@ pub unsafe extern "C" fn skia_rs_blur_mf_rect_exceeds(r: Rect, v: f32) -> bool {
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_blur_mf_plan_rrect_nine_patch(
     rect: Rect,
-    radii: *const Vector,
+    radii: *const SkiaRsPoint,
     margin: IPoint,
 ) -> RRectNinePatchPlan {
     if radii.is_null() {
@@ -850,36 +857,36 @@ pub unsafe extern "C" fn skia_rs_shadow_ambient_inset_outset(
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_shadow_spot_clip_quad_mid(
-    p0: Point,
-    p1: Point,
-    p2: Point,
-) -> Point {
-    shadow_tessellator::spot_clip_quad_mid(p0, p1, p2)
+    p0: SkiaRsPoint,
+    p1: SkiaRsPoint,
+    p2: SkiaRsPoint,
+) -> SkiaRsPoint {
+    shadow_tessellator::spot_clip_quad_mid(p0.into(), p1.into(), p2.into()).into()
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_shadow_spot_clip_conic_mid(
-    p0: Point,
-    p1: Point,
-    p2: Point,
+    p0: SkiaRsPoint,
+    p1: SkiaRsPoint,
+    p2: SkiaRsPoint,
     w: f32,
-) -> Point {
-    shadow_tessellator::spot_clip_conic_mid(p0, p1, p2, w)
+) -> SkiaRsPoint {
+    shadow_tessellator::spot_clip_conic_mid(p0.into(), p1.into(), p2.into(), w).into()
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_shadow_spot_clip_cubic_mids(
-    p0: Point,
-    p1: Point,
-    p2: Point,
-    p3: Point,
-    out_mids: *mut Point,
+    p0: SkiaRsPoint,
+    p1: SkiaRsPoint,
+    p2: SkiaRsPoint,
+    p3: SkiaRsPoint,
+    out_mids: *mut SkiaRsPoint,
 ) {
     if out_mids.is_null() {
         return;
     }
-    let mids = shadow_tessellator::spot_clip_cubic_mids(p0, p1, p2, p3);
-    let dst = std::slice::from_raw_parts_mut(out_mids, 2);
+    let mids = shadow_tessellator::spot_clip_cubic_mids(p0.into(), p1.into(), p2.into(), p3.into());
+    let dst = std::slice::from_raw_parts_mut(out_mids as *mut Point, 2);
     dst[0] = mids[0];
     dst[1] = mids[1];
 }
@@ -892,20 +899,20 @@ pub unsafe extern "C" fn skia_rs_shadow_poly_state_new() -> *mut ShadowPolygonSt
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_shadow_poly_state_handle_line(
     state: *mut ShadowPolygonState,
-    p: Point,
+    p: SkiaRsPoint,
 ) {
     if !state.is_null() {
-        (*state).handle_line(p);
+        (*state).handle_line(p.into());
     }
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_shadow_poly_state_add_to_clip(
     state: *mut ShadowPolygonState,
-    p: Point,
+    p: SkiaRsPoint,
 ) {
     if !state.is_null() {
-        (*state).add_to_clip(p);
+        (*state).add_to_clip(p.into());
     }
 }
 
@@ -919,11 +926,11 @@ pub unsafe extern "C" fn skia_rs_shadow_poly_state_finish(state: *mut ShadowPoly
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_shadow_poly_state_info(
     state: *const ShadowPolygonState,
-    out_path_pts: *mut *const Point,
+    out_path_pts: *mut *const SkiaRsPoint,
     out_path_len: *mut usize,
-    out_clip_pts: *mut *const Point,
+    out_clip_pts: *mut *const SkiaRsPoint,
     out_clip_len: *mut usize,
-    out_centroid: *mut Point,
+    out_centroid: *mut SkiaRsPoint,
     out_area: *mut f32,
     out_is_convex: *mut bool,
     out_direction: *mut f32,
@@ -933,19 +940,19 @@ pub unsafe extern "C" fn skia_rs_shadow_poly_state_info(
     }
     let st = &*state;
     if !out_path_pts.is_null() {
-        *out_path_pts = st.path_polygon.as_ptr();
+        *out_path_pts = st.path_polygon.as_ptr() as *const SkiaRsPoint;
     }
     if !out_path_len.is_null() {
         *out_path_len = st.path_polygon.len();
     }
     if !out_clip_pts.is_null() {
-        *out_clip_pts = st.clip_polygon.as_ptr();
+        *out_clip_pts = st.clip_polygon.as_ptr() as *const SkiaRsPoint;
     }
     if !out_clip_len.is_null() {
         *out_clip_len = st.clip_polygon.len();
     }
     if !out_centroid.is_null() {
-        *out_centroid = st.centroid;
+        *out_centroid = st.centroid.into();
     }
     if !out_area.is_null() {
         *out_area = st.area;
@@ -967,9 +974,9 @@ pub unsafe extern "C" fn skia_rs_shadow_poly_state_free(state: *mut ShadowPolygo
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_shadow_convex_prepare_inset(
-    path_pts: *const Point,
+    path_pts: *const SkiaRsPoint,
     path_len: usize,
-    centroid: Point,
+    centroid: SkiaRsPoint,
     inset: f32,
     out_inset: *mut f32,
     out_umbra_color: *mut u32,
@@ -977,10 +984,10 @@ pub unsafe extern "C" fn skia_rs_shadow_convex_prepare_inset(
     let slice = if path_pts.is_null() || path_len == 0 {
         &[]
     } else {
-        std::slice::from_raw_parts(path_pts, path_len)
+        std::slice::from_raw_parts(path_pts as *const Point, path_len)
     };
     let (new_inset, umbra_color) =
-        shadow_tessellator::convex_prepare_inset_and_color(slice, centroid, inset);
+        shadow_tessellator::convex_prepare_inset_and_color(slice, centroid.into(), inset);
     if !out_inset.is_null() {
         *out_inset = new_inset;
     }
@@ -991,14 +998,14 @@ pub unsafe extern "C" fn skia_rs_shadow_convex_prepare_inset(
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_shadow_build_convex_mesh(
-    path_pts: *const Point,
+    path_pts: *const SkiaRsPoint,
     path_len: usize,
-    umbra_pts: *const Point,
+    umbra_pts: *const SkiaRsPoint,
     umbra_len: usize,
     valid_umbra: bool,
-    clip_pts: *const Point,
+    clip_pts: *const SkiaRsPoint,
     clip_len: usize,
-    centroid: Point,
+    centroid: SkiaRsPoint,
     direction: f32,
     outset: f32,
     umbra_color: u32,
@@ -1008,23 +1015,23 @@ pub unsafe extern "C" fn skia_rs_shadow_build_convex_mesh(
     if path_pts.is_null() || path_len < 3 {
         return std::ptr::null_mut();
     }
-    let path_slice = std::slice::from_raw_parts(path_pts, path_len);
+    let path_slice = std::slice::from_raw_parts(path_pts as *const Point, path_len);
     let umbra_slice = if umbra_pts.is_null() || umbra_len == 0 {
         &[]
     } else {
-        std::slice::from_raw_parts(umbra_pts, umbra_len)
+        std::slice::from_raw_parts(umbra_pts as *const Point, umbra_len)
     };
     let clip_slice = if clip_pts.is_null() || clip_len == 0 {
         &[]
     } else {
-        std::slice::from_raw_parts(clip_pts, clip_len)
+        std::slice::from_raw_parts(clip_pts as *const Point, clip_len)
     };
     match shadow_tessellator::build_convex_shadow_mesh(
         path_slice,
         umbra_slice,
         valid_umbra,
         clip_slice,
-        centroid,
+        centroid.into(),
         direction,
         outset,
         umbra_color,
@@ -1044,10 +1051,10 @@ pub unsafe extern "C" fn skia_rs_shadow_concave_clamp_inset(inset: f32, path_bou
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_shadow_stitch_concave_rings(
     path_poly_len: usize,
-    umbra_pts: *const Point,
+    umbra_pts: *const SkiaRsPoint,
     umbra_len: usize,
     umbra_indices: *mut i32,
-    penumbra_pts: *const Point,
+    penumbra_pts: *const SkiaRsPoint,
     penumbra_len: usize,
     penumbra_indices: *mut i32,
 ) -> *mut ShadowMesh {
@@ -1060,9 +1067,9 @@ pub unsafe extern "C" fn skia_rs_shadow_stitch_concave_rings(
     {
         return std::ptr::null_mut();
     }
-    let u_pts = std::slice::from_raw_parts(umbra_pts, umbra_len);
+    let u_pts = std::slice::from_raw_parts(umbra_pts as *const Point, umbra_len);
     let u_idx = std::slice::from_raw_parts_mut(umbra_indices, umbra_len);
-    let p_pts = std::slice::from_raw_parts(penumbra_pts, penumbra_len);
+    let p_pts = std::slice::from_raw_parts(penumbra_pts as *const Point, penumbra_len);
     let p_idx = std::slice::from_raw_parts_mut(penumbra_indices, penumbra_len);
     let mesh =
         shadow_tessellator::stitch_concave_rings(path_poly_len, u_pts, u_idx, p_pts, p_idx);
@@ -1072,7 +1079,7 @@ pub unsafe extern "C" fn skia_rs_shadow_stitch_concave_rings(
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_shadow_mesh_extract(
     mesh: *const ShadowMesh,
-    out_pos: *mut *const Point,
+    out_pos: *mut *const SkiaRsPoint,
     out_colors: *mut *const u32,
     out_vert_count: *mut usize,
     out_indices: *mut *const u16,
@@ -1085,7 +1092,7 @@ pub unsafe extern "C" fn skia_rs_shadow_mesh_extract(
     }
     let m = &*mesh;
     if !out_pos.is_null() {
-        *out_pos = m.positions.as_ptr();
+        *out_pos = m.positions.as_ptr() as *const SkiaRsPoint;
     }
     if !out_colors.is_null() {
         *out_colors = m.colors.as_ptr();
@@ -1199,15 +1206,15 @@ pub unsafe extern "C" fn skia_rs_shadow_compute_spot_factory_params(
     light_radius: f32,
     transparent: bool,
     directional: bool,
-) -> SpotFactoryParams {
+) -> FfiSpotFactoryParams {
     if view_matrix.is_null() {
-        return SpotFactoryParams {
-            local_center: Point::new(0.0, 0.0),
-            offset: Vector::new(0.0, 0.0),
+        return FfiSpotFactoryParams {
+            local_center: SkiaRsPoint::default(),
+            offset: SkiaRsPoint::default(),
             occluder_type: 0,
         };
     }
-    shadow_tessellator::compute_spot_factory_params(
+    let r = shadow_tessellator::compute_spot_factory_params(
         path_bounds,
         path_is_convex,
         &*view_matrix,
@@ -1216,5 +1223,10 @@ pub unsafe extern "C" fn skia_rs_shadow_compute_spot_factory_params(
         light_radius,
         transparent,
         directional,
-    )
+    );
+    FfiSpotFactoryParams {
+        local_center: r.local_center.into(),
+        offset: r.offset.into(),
+        occluder_type: r.occluder_type,
+    }
 }

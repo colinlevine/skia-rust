@@ -5,7 +5,7 @@
  * found in the LICENSE file.
  */
 
-// Thin C++ bridge shim for Phase 4A Module P4.16 (`skia-rs-ganesh-gl-core`):
+// Thin C++ bridge shim for `skia-rs-ganesh-gl-core`:
 //   - src/gpu/ganesh/gl/egl/GrGLMakeEGLInterface.cpp
 //   - src/gpu/ganesh/gl/egl/GrGLMakeNativeInterface_egl.cpp
 
@@ -15,6 +15,7 @@
 #include "include/private/SkAssert.h"
 #include "src/gpu/ganesh/gl/GrGLCoreFunctions.h"
 #include "src/gpu/ganesh/gl/GrGLUtil.h"
+#include "src/rust_bridge/gen/skia_rs_ganesh_gl_core.h"
 
 #include <EGL/egl.h>
 #ifndef GL_GLEXT_PROTOTYPES
@@ -26,10 +27,6 @@
 #include <iterator>
 
 namespace {
-
-extern "C" {
-int32_t skia_rs_ganesh_gl_core_egl_core_function_index(const char* name);
-}  // extern "C"
 
 GrGLFuncPtr egl_get_gl_proc(void* ctx, const char name[]) {
     SkASSERT(nullptr == ctx);

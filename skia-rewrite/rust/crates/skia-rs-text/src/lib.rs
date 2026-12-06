@@ -197,13 +197,15 @@ impl FontStyleSlant {
 /// - high 8 bits: `uint8_t slant`
 #[repr(C)]
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
-pub struct FontStyle {
+pub struct TextFontStyle {
     pub weight: i32,
     pub width: i32,
     pub slant: u8,
 }
 
-impl FontStyle {
+pub type FontStyle = TextFontStyle;
+
+impl TextFontStyle {
     pub const NORMAL_WIDTH: i32 = 5;
     pub const NORMAL_WEIGHT: i32 = 400;
     pub const SEMIBOLD_WEIGHT: i32 = 600;

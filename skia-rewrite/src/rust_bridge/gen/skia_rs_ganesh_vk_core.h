@@ -32,10 +32,6 @@ typedef struct CanCopySurfaceInput CanCopySurfaceInput;
 #define SKIA_RS_FWD_DescriptorAllocStep_DEFINED
 typedef struct DescriptorAllocStep DescriptorAllocStep;
 #endif
-#ifndef SKIA_RS_FWD_FramebufferAttachmentsPlan_DEFINED
-#define SKIA_RS_FWD_FramebufferAttachmentsPlan_DEFINED
-typedef struct FramebufferAttachmentsPlan FramebufferAttachmentsPlan;
-#endif
 #ifndef SKIA_RS_FWD_ImageLayoutTransitionPlan_DEFINED
 #define SKIA_RS_FWD_ImageLayoutTransitionPlan_DEFINED
 typedef struct ImageLayoutTransitionPlan ImageLayoutTransitionPlan;
@@ -43,10 +39,6 @@ typedef struct ImageLayoutTransitionPlan ImageLayoutTransitionPlan;
 #ifndef SKIA_RS_FWD_ImageViewsPlan_DEFINED
 #define SKIA_RS_FWD_ImageViewsPlan_DEFINED
 typedef struct ImageViewsPlan ImageViewsPlan;
-#endif
-#ifndef SKIA_RS_FWD_InitImageInfoPlan_DEFINED
-#define SKIA_RS_FWD_InitImageInfoPlan_DEFINED
-typedef struct InitImageInfoPlan InitImageInfoPlan;
 #endif
 #ifndef SKIA_RS_FWD_LoadStoreOps_DEFINED
 #define SKIA_RS_FWD_LoadStoreOps_DEFINED
@@ -56,45 +48,37 @@ typedef struct LoadStoreOps LoadStoreOps;
 #define SKIA_RS_FWD_MakeTexture2DResult_DEFINED
 typedef struct MakeTexture2DResult MakeTexture2DResult;
 #endif
-#ifndef SKIA_RS_FWD_PlannedVkAttachmentDescription_DEFINED
-#define SKIA_RS_FWD_PlannedVkAttachmentDescription_DEFINED
-typedef struct PlannedVkAttachmentDescription PlannedVkAttachmentDescription;
-#endif
 #ifndef SKIA_RS_FWD_ProgramDescRenderPassPlan_DEFINED
 #define SKIA_RS_FWD_ProgramDescRenderPassPlan_DEFINED
 typedef struct ProgramDescRenderPassPlan ProgramDescRenderPassPlan;
-#endif
-#ifndef SKIA_RS_FWD_RenderPassCreatePlan_DEFINED
-#define SKIA_RS_FWD_RenderPassCreatePlan_DEFINED
-typedef struct RenderPassCreatePlan RenderPassCreatePlan;
 #endif
 #ifndef SKIA_RS_FWD_RenderPassKeyWords_DEFINED
 #define SKIA_RS_FWD_RenderPassKeyWords_DEFINED
 typedef struct RenderPassKeyWords RenderPassKeyWords;
 #endif
-#ifndef SKIA_RS_FWD_SampleCountsResult_DEFINED
-#define SKIA_RS_FWD_SampleCountsResult_DEFINED
-typedef struct SampleCountsResult SampleCountsResult;
-#endif
 #ifndef SKIA_RS_FWD_SemaphoreWrapPlan_DEFINED
 #define SKIA_RS_FWD_SemaphoreWrapPlan_DEFINED
 typedef struct SemaphoreWrapPlan SemaphoreWrapPlan;
+#endif
+#ifndef SKIA_RS_FWD_SkiaRsVkDeviceCtx_DEFINED
+#define SKIA_RS_FWD_SkiaRsVkDeviceCtx_DEFINED
+typedef struct SkiaRsVkDeviceCtx SkiaRsVkDeviceCtx;
+#endif
+#ifndef SKIA_RS_FWD_SkiaRsVkFormatInitResult_DEFINED
+#define SKIA_RS_FWD_SkiaRsVkFormatInitResult_DEFINED
+typedef struct SkiaRsVkFormatInitResult SkiaRsVkFormatInitResult;
+#endif
+#ifndef SKIA_RS_FWD_SkiaRsVkTestingCombination_DEFINED
+#define SKIA_RS_FWD_SkiaRsVkTestingCombination_DEFINED
+typedef struct SkiaRsVkTestingCombination SkiaRsVkTestingCombination;
 #endif
 #ifndef SKIA_RS_FWD_SupportedTransferColorType_DEFINED
 #define SKIA_RS_FWD_SupportedTransferColorType_DEFINED
 typedef struct SupportedTransferColorType SupportedTransferColorType;
 #endif
-#ifndef SKIA_RS_FWD_TestingCombination_DEFINED
-#define SKIA_RS_FWD_TestingCombination_DEFINED
-typedef struct TestingCombination TestingCombination;
-#endif
 #ifndef SKIA_RS_FWD_TextureImageUsagePlan_DEFINED
 #define SKIA_RS_FWD_TextureImageUsagePlan_DEFINED
 typedef struct TextureImageUsagePlan TextureImageUsagePlan;
-#endif
-#ifndef SKIA_RS_FWD_VkBufferCreatePlan_DEFINED
-#define SKIA_RS_FWD_VkBufferCreatePlan_DEFINED
-typedef struct VkBufferCreatePlan VkBufferCreatePlan;
 #endif
 #ifndef SKIA_RS_FWD_VkCapsInitInput_DEFINED
 #define SKIA_RS_FWD_VkCapsInitInput_DEFINED
@@ -112,10 +96,6 @@ typedef struct VkColorTypeInfoSpec VkColorTypeInfoSpec;
 #define SKIA_RS_FWD_VkImageSpecFields_DEFINED
 typedef struct VkImageSpecFields VkImageSpecFields;
 #endif
-#ifndef SKIA_RS_FWD_VkSamplerCreatePlan_DEFINED
-#define SKIA_RS_FWD_VkSamplerCreatePlan_DEFINED
-typedef struct VkSamplerCreatePlan VkSamplerCreatePlan;
-#endif
 #ifndef SKIA_RS_FWD_VkSurfaceInfoFields_DEFINED
 #define SKIA_RS_FWD_VkSurfaceInfoFields_DEFINED
 typedef struct VkSurfaceInfoFields VkSurfaceInfoFields;
@@ -123,6 +103,29 @@ typedef struct VkSurfaceInfoFields VkSurfaceInfoFields;
 #ifndef SKIA_RS_FWD_YcbcrConversionKey_DEFINED
 #define SKIA_RS_FWD_YcbcrConversionKey_DEFINED
 typedef struct YcbcrConversionKey YcbcrConversionKey;
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsVkDestroyKind_DEFINED
+#define SKIA_RS_TYPE_SkiaRsVkDestroyKind_DEFINED
+typedef uint32_t SkiaRsVkDestroyKind;
+enum {
+    SkiaRsVkDestroyKind_Framebuffer = 0,
+    SkiaRsVkDestroyKind_RenderPass = 1,
+    SkiaRsVkDestroyKind_Sampler = 2,
+    SkiaRsVkDestroyKind_SamplerYcbcrConversion = 3,
+    SkiaRsVkDestroyKind_Semaphore = 4,
+    SkiaRsVkDestroyKind_DescriptorPool = 5,
+    SkiaRsVkDestroyKind_DescriptorSetLayout = 6,
+    SkiaRsVkDestroyKind_Buffer = 7,
+    SkiaRsVkDestroyKind_Image = 8,
+    SkiaRsVkDestroyKind_ImageView = 9,
+    SkiaRsVkDestroyKind_ShaderModule = 10,
+    SkiaRsVkDestroyKind_Pipeline = 11,
+    SkiaRsVkDestroyKind_PipelineLayout = 12,
+    SkiaRsVkDestroyKind_PipelineCache = 13,
+    SkiaRsVkDestroyKind_CommandPool = 14,
+    SkiaRsVkDestroyKind_Fence = 15,
+};
 #endif
 
 #ifndef SKIA_RS_TYPE_LoadStoreOps_DEFINED
@@ -160,6 +163,32 @@ struct BuiltAttachmentsDescriptor {
 };
 #endif
 
+#ifndef SKIA_RS_TYPE_CanCopySurfaceInput_DEFINED
+#define SKIA_RS_TYPE_CanCopySurfaceInput_DEFINED
+struct CanCopySurfaceInput {
+    bool dst_is_protected;
+    bool src_is_protected;
+    bool dst_is_rt;
+    bool dst_wraps_secondary_cb;
+    bool dst_is_texture;
+    bool dst_supports_vk_input_attachment;
+    int32_t dst_num_samples;
+    bool dst_has_ycbcr;
+    uint32_t dst_format;
+    bool dst_can_be_blit_dst;
+    bool src_is_rt;
+    bool src_wraps_secondary_cb;
+    bool src_is_texture;
+    bool src_supports_vk_input_attachment;
+    int32_t src_num_samples;
+    bool src_has_ycbcr;
+    uint32_t src_format;
+    bool src_can_be_blit_src;
+    bool copy_scales;
+    bool prefer_discardable_msaa_attachment;
+};
+#endif
+
 #ifndef SKIA_RS_TYPE_DescriptorAllocStep_DEFINED
 #define SKIA_RS_TYPE_DescriptorAllocStep_DEFINED
 struct DescriptorAllocStep {
@@ -167,15 +196,6 @@ struct DescriptorAllocStep {
     bool needs_new_pool;
     uint32_t next_max_descriptors;
     uint32_t next_current_count;
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_FramebufferAttachmentsPlan_DEFINED
-#define SKIA_RS_TYPE_FramebufferAttachmentsPlan_DEFINED
-struct FramebufferAttachmentsPlan {
-    uint32_t num_attachments;
-    int32_t resolve_slot;
-    int32_t stencil_slot;
 };
 #endif
 
@@ -197,18 +217,6 @@ struct ImageViewsPlan {
     bool is_stencil_view;
     bool create_framebuffer_view;
     bool create_texture_view;
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_InitImageInfoPlan_DEFINED
-#define SKIA_RS_TYPE_InitImageInfoPlan_DEFINED
-struct InitImageInfoPlan {
-    bool valid;
-    uint32_t initial_layout;
-    uint32_t vk_samples;
-    uint32_t create_flags;
-    bool use_lazy_allocation;
-    bool is_protected_result;
 };
 #endif
 
@@ -237,14 +245,6 @@ struct RenderPassKeyWords {
 };
 #endif
 
-#ifndef SKIA_RS_TYPE_SampleCountsResult_DEFINED
-#define SKIA_RS_TYPE_SampleCountsResult_DEFINED
-struct SampleCountsResult {
-    int32_t counts[5];
-    uint32_t len;
-};
-#endif
-
 #ifndef SKIA_RS_TYPE_SemaphoreWrapPlan_DEFINED
 #define SKIA_RS_TYPE_SemaphoreWrapPlan_DEFINED
 struct SemaphoreWrapPlan {
@@ -254,31 +254,204 @@ struct SemaphoreWrapPlan {
 };
 #endif
 
-#ifndef SKIA_RS_TYPE_SupportedTransferColorType_DEFINED
-#define SKIA_RS_TYPE_SupportedTransferColorType_DEFINED
-struct SupportedTransferColorType {
-    uint32_t color_type;
-    size_t offset_alignment;
-};
+#ifndef SKIA_RS_TYPE_SkiaRsVkAttachmentsDescriptor_DEFINED
+#define SKIA_RS_TYPE_SkiaRsVkAttachmentsDescriptor_DEFINED
+typedef AttachmentsDescriptor SkiaRsVkAttachmentsDescriptor;
 #endif
 
-#ifndef SKIA_RS_TYPE_TextureImageUsagePlan_DEFINED
-#define SKIA_RS_TYPE_TextureImageUsagePlan_DEFINED
-struct TextureImageUsagePlan {
-    uint8_t attachment_usages;
-    uint32_t vk_usage_flags;
-};
+#ifndef SKIA_RS_TYPE_SkiaRsVkBuiltAttachmentsDescriptor_DEFINED
+#define SKIA_RS_TYPE_SkiaRsVkBuiltAttachmentsDescriptor_DEFINED
+typedef BuiltAttachmentsDescriptor SkiaRsVkBuiltAttachmentsDescriptor;
 #endif
 
-#ifndef SKIA_RS_TYPE_VkBufferCreatePlan_DEFINED
-#define SKIA_RS_TYPE_VkBufferCreatePlan_DEFINED
-struct VkBufferCreatePlan {
+#ifndef SKIA_RS_TYPE_SkiaRsVkCanCopySurfaceInput_DEFINED
+#define SKIA_RS_TYPE_SkiaRsVkCanCopySurfaceInput_DEFINED
+typedef CanCopySurfaceInput SkiaRsVkCanCopySurfaceInput;
+#endif
+
+#ifndef SKIA_RS_TYPE_VkCapsInitInput_DEFINED
+#define SKIA_RS_TYPE_VkCapsInitInput_DEFINED
+struct VkCapsInitInput {
+    uint32_t vendor_id;
+    uint32_t device_id;
+    uint32_t driver_version;
+    uint32_t max_vertex_input_attributes;
+    bool standard_sample_locations;
+    uint32_t max_image_dimension_2d;
+    uint32_t max_push_constants_size;
+    uint64_t optimal_buffer_copy_row_pitch_alignment;
+    uint32_t max_descriptor_set_input_attachments;
+    float max_sampler_anisotropy;
+    uint32_t max_draw_indirect_count;
+    uint32_t max_per_stage_descriptor_sampled_images;
+    uint32_t max_per_stage_descriptor_samplers;
+    bool feature_dual_src_blend;
+    bool feature_draw_indirect_first_instance;
+    bool feature_multi_draw_indirect;
+    bool has_swapchain_ext;
+    bool has_android_ahb_ext;
+    bool has_ycbcr_conversion_feature;
+    bool has_drm_format_modifier_ext;
+    bool has_device_fault_feature;
+    bool has_frame_boundary_feature;
+    bool has_pipeline_cache_control_feature;
+    bool has_conservative_raster_ext;
+    bool has_blend_op_advanced_ext;
+    bool blend_op_advanced_all_operations;
+    bool blend_op_advanced_coherent_operations;
+    bool has_lazy_memory;
+    bool has_lazy_protected_memory;
     bool is_protected;
-    bool requires_mappable;
-    uint32_t alloc_usage;
-    uint32_t vk_create_flags;
-    uint32_t vk_usage_flags;
+    bool allow_msaa_on_imagination;
+    bool allow_discardable_msaa_on_imagination;
+    int32_t max_cached_vulkan_secondary_command_buffers;
+    bool disable_driver_correctness_workarounds;
+    bool is_win;
+    bool is_android;
+    bool is_unix;
+    int32_t android_api_version;
 };
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsVkCapsInitInput_DEFINED
+#define SKIA_RS_TYPE_SkiaRsVkCapsInitInput_DEFINED
+typedef VkCapsInitInput SkiaRsVkCapsInitInput;
+#endif
+
+#ifndef SKIA_RS_TYPE_VkCapsResolved_DEFINED
+#define SKIA_RS_TYPE_VkCapsResolved_DEFINED
+struct VkCapsResolved {
+    bool mipmap_support;
+    bool aniso_support;
+    bool npot_texture_tile_support;
+    bool reuse_scratch_textures;
+    bool reuse_scratch_buffers;
+    bool gpu_tracing_support;
+    bool oversized_stencil_support;
+    bool draw_instanced_support;
+    bool semaphore_support;
+    bool backend_semaphore_support;
+    bool finished_proc_async_callback_support;
+    bool cross_context_texture_support;
+    bool half_float_vertex_attribute_support;
+    bool read_pixels_row_bytes_support;
+    bool write_pixels_row_bytes_support;
+    bool transfer_from_buffer_to_texture_support;
+    bool transfer_from_surface_to_buffer_support;
+    bool transfer_from_buffer_to_buffer_support;
+    bool dynamic_state_array_gp_texture_support;
+    bool texture_barrier_support;
+    bool supports_ahardware_buffer_images;
+    bool supports_protected_content;
+    bool prefer_discardable_msaa_attachment;
+    bool prefer_fullscreen_clears;
+    bool discard_stencil_values_after_render_pass;
+    bool clears_are_faster_than_loads;
+    bool native_draw_indirect_support;
+    int32_t max_vertex_attributes;
+    bool sample_locations_support;
+    bool conservative_raster_support;
+    bool wireframe_support;
+    int32_t max_render_target_size;
+    int32_t max_texture_size;
+    int32_t max_preferred_render_target_size;
+    int32_t max_push_constants_size;
+    size_t transfer_buffer_row_bytes_alignment;
+    size_t buffer_map_threshold;
+    uint32_t map_buffer_flags;
+    uint32_t blend_equation_support;
+    bool should_collapse_src_over_to_src_when_able;
+    bool enforce_image_footprint_fits_in_32_bits;
+    bool avoid_write_pixels_fast_path;
+    bool shader_must_declare_fragment_front_facing;
+    bool shader_flat_interpolation_support;
+    bool shader_prefer_flat_interpolation;
+    bool shader_sample_mask_support;
+    bool shader_derivative_support;
+    bool shader_explicit_texture_lod_support;
+    bool shader_dual_source_blending_support;
+    bool shader_integer_support;
+    bool shader_nonsquare_matrix_support;
+    bool shader_inverse_hyperbolic_support;
+    bool shader_vertex_id_support;
+    bool shader_infinity_support;
+    bool shader_nonconstant_array_index_support;
+    bool shader_bit_manipulation_support;
+    bool shader_float_is_32_bits;
+    bool shader_half_is_32_bits;
+    int32_t shader_max_fragment_samplers;
+    uint32_t shader_adv_blend_eq_interaction;
+    bool shader_perlin_noise_rounding_fix;
+    bool shader_atan2_implemented_as_atan_y_over_x;
+    bool shader_rewrite_matrix_vector_multiply;
+    bool shader_cannot_use_relaxed_precision_on_image_sample;
+    bool must_sync_command_buffers_with_queue;
+    bool sleep_after_lost_device_wait;
+    bool should_always_use_dedicated_image_memory;
+    bool avoid_update_buffers;
+    bool supports_swapchain;
+    bool supports_android_hwb_external_memory;
+    bool supports_ycbcr_conversion;
+    bool supports_drm_format_modifiers;
+    bool supports_device_fault_info;
+    bool supports_frame_boundary;
+    bool supports_pipeline_creation_cache_control;
+    bool prefer_primary_over_secondary_command_buffers;
+    bool must_invalidate_primary_cmd_buffer_state_after_clear_attachments;
+    bool gpu_only_buffers_more_performant;
+    bool should_persistently_map_cpu_to_gpu_buffers;
+    int32_t max_per_pool_cached_secondary_command_buffers;
+    uint32_t max_input_attachment_descriptors;
+    float max_sampler_anisotropy;
+    bool must_load_full_image_with_discardable_msaa;
+    bool supports_discardable_msaa_for_dmsaa;
+    bool supports_memoryless_attachments;
+    bool must_leak_descriptor_pool_on_error;
+    uint32_t max_draw_indirect_draw_count;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsVkCapsResolved_DEFINED
+#define SKIA_RS_TYPE_SkiaRsVkCapsResolved_DEFINED
+typedef VkCapsResolved SkiaRsVkCapsResolved;
+#endif
+
+#ifndef SKIA_RS_TYPE_VkColorTypeInfoSpec_DEFINED
+#define SKIA_RS_TYPE_VkColorTypeInfoSpec_DEFINED
+struct VkColorTypeInfoSpec {
+    uint32_t color_type;
+    uint32_t transfer_color_type;
+    uint32_t flags;
+    uint16_t read_swizzle_key;
+    uint16_t write_swizzle_key;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsVkColorTypeInfoSpec_DEFINED
+#define SKIA_RS_TYPE_SkiaRsVkColorTypeInfoSpec_DEFINED
+typedef VkColorTypeInfoSpec SkiaRsVkColorTypeInfoSpec;
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsVkDescriptorAllocStep_DEFINED
+#define SKIA_RS_TYPE_SkiaRsVkDescriptorAllocStep_DEFINED
+typedef DescriptorAllocStep SkiaRsVkDescriptorAllocStep;
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsVkFormatInitResult_DEFINED
+#define SKIA_RS_TYPE_SkiaRsVkFormatInitResult_DEFINED
+struct SkiaRsVkFormatInitResult {
+    uint16_t optimal_flags;
+    uint16_t linear_flags;
+    int32_t sample_counts[5];
+    uint32_t sample_count_len;
+    SkiaRsVkColorTypeInfoSpec color_type_infos[4];
+    uint32_t color_type_info_len;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsVkImageLayoutTransitionPlan_DEFINED
+#define SKIA_RS_TYPE_SkiaRsVkImageLayoutTransitionPlan_DEFINED
+typedef ImageLayoutTransitionPlan SkiaRsVkImageLayoutTransitionPlan;
 #endif
 
 #ifndef SKIA_RS_TYPE_VkImageSpecFields_DEFINED
@@ -291,25 +464,52 @@ struct VkImageSpecFields {
 };
 #endif
 
-#ifndef SKIA_RS_TYPE_VkSamplerCreatePlan_DEFINED
-#define SKIA_RS_TYPE_VkSamplerCreatePlan_DEFINED
-struct VkSamplerCreatePlan {
-    uint32_t mag_filter;
-    uint32_t min_filter;
-    uint32_t mipmap_mode;
-    uint32_t address_mode_u;
-    uint32_t address_mode_v;
-    uint32_t address_mode_w;
-    float mip_lod_bias;
-    uint32_t anisotropy_enable;
-    float max_anisotropy;
-    uint32_t compare_enable;
-    uint32_t compare_op;
-    float min_lod;
-    float max_lod;
-    uint32_t border_color;
-    uint32_t unnormalized_coordinates;
+#ifndef SKIA_RS_TYPE_SkiaRsVkImageSpecFields_DEFINED
+#define SKIA_RS_TYPE_SkiaRsVkImageSpecFields_DEFINED
+typedef VkImageSpecFields SkiaRsVkImageSpecFields;
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsVkImageViewsPlan_DEFINED
+#define SKIA_RS_TYPE_SkiaRsVkImageViewsPlan_DEFINED
+typedef ImageViewsPlan SkiaRsVkImageViewsPlan;
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsVkLoadStoreOps_DEFINED
+#define SKIA_RS_TYPE_SkiaRsVkLoadStoreOps_DEFINED
+typedef LoadStoreOps SkiaRsVkLoadStoreOps;
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsVkMakeTexture2DResult_DEFINED
+#define SKIA_RS_TYPE_SkiaRsVkMakeTexture2DResult_DEFINED
+typedef MakeTexture2DResult SkiaRsVkMakeTexture2DResult;
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsVkProgramDescRenderPassPlan_DEFINED
+#define SKIA_RS_TYPE_SkiaRsVkProgramDescRenderPassPlan_DEFINED
+typedef ProgramDescRenderPassPlan SkiaRsVkProgramDescRenderPassPlan;
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsVkRenderPassKeyWords_DEFINED
+#define SKIA_RS_TYPE_SkiaRsVkRenderPassKeyWords_DEFINED
+typedef RenderPassKeyWords SkiaRsVkRenderPassKeyWords;
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsVkSemaphoreWrapPlan_DEFINED
+#define SKIA_RS_TYPE_SkiaRsVkSemaphoreWrapPlan_DEFINED
+typedef SemaphoreWrapPlan SkiaRsVkSemaphoreWrapPlan;
+#endif
+
+#ifndef SKIA_RS_TYPE_SupportedTransferColorType_DEFINED
+#define SKIA_RS_TYPE_SupportedTransferColorType_DEFINED
+struct SupportedTransferColorType {
+    uint32_t color_type;
+    size_t offset_alignment;
 };
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsVkSupportedTransferColorType_DEFINED
+#define SKIA_RS_TYPE_SkiaRsVkSupportedTransferColorType_DEFINED
+typedef SupportedTransferColorType SkiaRsVkSupportedTransferColorType;
 #endif
 
 #ifndef SKIA_RS_TYPE_VkSurfaceInfoFields_DEFINED
@@ -325,6 +525,32 @@ struct VkSurfaceInfoFields {
 };
 #endif
 
+#ifndef SKIA_RS_TYPE_SkiaRsVkSurfaceInfoFields_DEFINED
+#define SKIA_RS_TYPE_SkiaRsVkSurfaceInfoFields_DEFINED
+typedef VkSurfaceInfoFields SkiaRsVkSurfaceInfoFields;
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsVkTestingCombination_DEFINED
+#define SKIA_RS_TYPE_SkiaRsVkTestingCombination_DEFINED
+struct SkiaRsVkTestingCombination {
+    uint32_t color_type;
+    uint32_t vk_format;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_TextureImageUsagePlan_DEFINED
+#define SKIA_RS_TYPE_TextureImageUsagePlan_DEFINED
+struct TextureImageUsagePlan {
+    uint8_t attachment_usages;
+    uint32_t vk_usage_flags;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsVkTextureImageUsagePlan_DEFINED
+#define SKIA_RS_TYPE_SkiaRsVkTextureImageUsagePlan_DEFINED
+typedef TextureImageUsagePlan SkiaRsVkTextureImageUsagePlan;
+#endif
+
 #ifndef SKIA_RS_TYPE_YcbcrConversionKey_DEFINED
 #define SKIA_RS_TYPE_YcbcrConversionKey_DEFINED
 struct YcbcrConversionKey {
@@ -334,39 +560,36 @@ struct YcbcrConversionKey {
 };
 #endif
 
+#ifndef SKIA_RS_TYPE_SkiaRsVkYcbcrConversionKey_DEFINED
+#define SKIA_RS_TYPE_SkiaRsVkYcbcrConversionKey_DEFINED
+typedef YcbcrConversionKey SkiaRsVkYcbcrConversionKey;
+#endif
+
+void skia_rs_ganesh_vk_core_destroy_handle(const SkiaRsVkDeviceCtx* ctx, SkiaRsVkDestroyKind kind, uint64_t handle);
 bool skia_rs_ganesh_vk_core_format_is_supported(uint32_t vk_format);
 int8_t skia_rs_ganesh_vk_core_shader_stage_to_sksl_kind(uint32_t stage);
-size_t skia_rs_ganesh_vk_core_spirv_word_count_to_byte_size(size_t word_count);
-VkSurfaceInfoFields skia_rs_ganesh_vk_core_image_spec_to_surface_info(VkImageSpecFields spec, uint32_t sample_count, uint32_t level_count, bool is_protected);
+SkiaRsVkSurfaceInfoFields skia_rs_ganesh_vk_core_image_spec_to_surface_info(SkiaRsVkImageSpecFields spec, uint32_t sample_count, uint32_t level_count, bool is_protected);
+bool skia_rs_ganesh_vk_core_install_shader_module(const SkiaRsVkDeviceCtx* ctx, const uint32_t* spirv_words, size_t word_count, uint32_t stage, uint64_t* out_module, void* out_stage_info);
 uint32_t skia_rs_ganesh_vk_core_format_to_compression_type(uint32_t vk_format);
 uint32_t skia_rs_ganesh_vk_core_ycbcr_backend_format_texture_type(bool ycbcr_is_valid, bool ycbcr_has_external_format, bool will_use_drm_format_modifiers);
 uint32_t skia_rs_ganesh_vk_core_image_info_to_texture_type(bool ycbcr_is_valid, bool ycbcr_has_external_format, uint32_t image_tiling);
 uint32_t skia_rs_ganesh_vk_core_apply_default_tex_rt_usage_flags(uint32_t flags);
 uint32_t skia_rs_ganesh_vk_core_apply_default_rt_usage_flags(uint32_t flags);
-MakeTexture2DResult skia_rs_ganesh_vk_core_backend_format_make_texture_2d(uint32_t vk_format, bool ycbcr_is_valid);
+SkiaRsVkMakeTexture2DResult skia_rs_ganesh_vk_core_backend_format_make_texture_2d(uint32_t vk_format, bool ycbcr_is_valid);
 uint32_t skia_rs_ganesh_vk_core_backend_rt_sample_count(uint32_t sample_count);
 bool skia_rs_ganesh_vk_core_image_tiling_uses_drm_modifier(uint32_t image_tiling);
-size_t skia_rs_ganesh_vk_core_get_vk_formats(uint32_t* out_formats, size_t cap);
+void skia_rs_ganesh_vk_core_init_caps_all(const void* vk_fns, void* phys_dev, const void* features2_pnext, const uint32_t* mem_type_prop_flags, size_t mem_type_count, const SkiaRsVkCapsInitInput* base_input, bool allow_msaa_on_new_intel, SkiaRsVkCapsResolved* out_resolved, SkiaRsVkFormatInitResult* out_formats, size_t out_formats_cap, uint32_t* out_ct_table, size_t out_ct_table_cap, uint32_t* out_preferred_stencil_format);
 int32_t skia_rs_ganesh_vk_core_vk_format_table_index(uint32_t vk_format);
 uint32_t skia_rs_ganesh_vk_core_get_intel_gpu_type(uint32_t device_id);
-void skia_rs_ganesh_vk_core_scan_memory_type_lazy_support(const uint32_t* property_flags, size_t count, bool* out_has_lazy, bool* out_has_lazy_protected);
-void skia_rs_ganesh_vk_core_resolve_vk_caps(const VkCapsInitInput* input, VkCapsResolved* out);
-uint16_t skia_rs_ganesh_vk_core_init_format_flags(uint32_t vk_flags);
-SampleCountsResult skia_rs_ganesh_vk_core_filter_sample_counts(uint32_t vk_sample_count_flags, uint32_t vendor_id, uint32_t device_id, bool allow_msaa_on_imagination, bool allow_msaa_on_new_intel);
-bool skia_rs_ganesh_vk_core_stencil_format_features_supported(uint32_t optimal_tiling_features);
-uint32_t skia_rs_ganesh_vk_core_select_preferred_stencil_format(bool s8_supported, bool d24s8_supported);
 bool skia_rs_ganesh_vk_core_format_is_srgb(uint32_t vk_format);
-bool skia_rs_ganesh_vk_core_format_should_init(uint32_t vk_format, bool supports_ycbcr, bool supports_rgba10x6);
-size_t skia_rs_ganesh_vk_core_format_color_type_infos(uint32_t vk_format, VkColorTypeInfoSpec* out_infos, size_t cap);
-size_t skia_rs_ganesh_vk_core_build_color_type_to_format_table(const bool* format_is_texturable, size_t count, uint32_t* out_table, size_t out_cap);
 bool skia_rs_ganesh_vk_core_can_copy_image(uint32_t dst_format, int32_t dst_sample_cnt, bool dst_has_ycbcr, uint32_t src_format, int32_t src_sample_cnt, bool src_has_ycbcr);
 bool skia_rs_ganesh_vk_core_can_copy_as_blit(bool dst_can_be_blit_dst, bool src_can_be_blit_src, int32_t dst_sample_cnt, bool dst_has_ycbcr, int32_t src_sample_cnt, bool src_has_ycbcr);
 bool skia_rs_ganesh_vk_core_can_copy_as_resolve(uint32_t dst_format, int32_t dst_sample_cnt, bool dst_has_ycbcr, uint32_t src_format, int32_t src_sample_cnt, bool src_has_ycbcr);
-bool skia_rs_ganesh_vk_core_can_copy_surface(const CanCopySurfaceInput* input);
+bool skia_rs_ganesh_vk_core_can_copy_surface(const SkiaRsVkCanCopySurfaceInput* input);
 int32_t skia_rs_ganesh_vk_core_resolve_rt_sample_count(int32_t requested_count, const int32_t* counts, size_t len);
 int32_t skia_rs_ganesh_vk_core_max_rt_sample_count(const int32_t* counts, size_t len);
-SupportedTransferColorType skia_rs_ganesh_vk_core_supported_write_pixels_color_type(uint32_t surface_color_type, uint32_t vk_format, bool is_external, bool format_is_texturable);
-SupportedTransferColorType skia_rs_ganesh_vk_core_supported_read_pixels_color_type(uint32_t src_color_type, uint32_t vk_format, uint32_t compression, bool format_is_texturable);
+SkiaRsVkSupportedTransferColorType skia_rs_ganesh_vk_core_supported_write_pixels_color_type(uint32_t surface_color_type, uint32_t vk_format, bool is_external, bool format_is_texturable);
+SkiaRsVkSupportedTransferColorType skia_rs_ganesh_vk_core_supported_read_pixels_color_type(uint32_t src_color_type, uint32_t vk_format, uint32_t compression, bool format_is_texturable);
 uint32_t skia_rs_ganesh_vk_core_surface_supports_read_pixels(bool is_protected, bool is_texture, bool has_texture_image, bool tex_has_valid_ycbcr, uint32_t tex_vk_format, bool is_render_target, int32_t rt_num_samples);
 bool skia_rs_ganesh_vk_core_surface_supports_write_pixels(bool is_render_target, int32_t rt_num_samples, bool is_texture, bool has_texture_image, bool tex_has_valid_ycbcr);
 bool skia_rs_ganesh_vk_core_are_color_type_and_format_compatible(uint32_t color_type, uint32_t vk_format, bool ycbcr_is_valid, bool ycbcr_has_external_format, bool format_is_texturable);
@@ -375,51 +598,57 @@ uint32_t skia_rs_ganesh_vk_core_dst_sample_flags_for_proxy(int32_t num_samples, 
 bool skia_rs_ganesh_vk_core_supports_dynamic_msaa(bool supports_discardable_msaa_for_dmsaa, bool supports_vk_input_attachment, int32_t num_samples);
 bool skia_rs_ganesh_vk_core_rt_supports_discardable_msaa(bool has_resolve_attachment, bool resolve_supports_input_attachment, int32_t rt_num_samples, bool prefer_discardable_msaa, bool supports_discardable_msaa_for_dmsaa);
 bool skia_rs_ganesh_vk_core_program_info_uses_discardable_msaa(bool target_has_vk_resolve_with_input, int32_t program_num_samples, int32_t target_num_samples, bool prefer_discardable_msaa, bool supports_discardable_msaa_for_dmsaa);
-ProgramDescRenderPassPlan skia_rs_ganesh_vk_core_plan_program_desc_rp(uint32_t render_pass_barriers, bool target_has_vk_resolve_with_input, int32_t program_num_samples, int32_t target_num_samples, uint32_t color_load_op, uint32_t override_flags, bool prefer_discardable_msaa, bool supports_discardable_msaa_for_dmsaa);
+SkiaRsVkProgramDescRenderPassPlan skia_rs_ganesh_vk_core_plan_program_desc_rp(uint32_t render_pass_barriers, bool target_has_vk_resolve_with_input, int32_t program_num_samples, int32_t target_num_samples, uint32_t color_load_op, uint32_t override_flags, bool prefer_discardable_msaa, bool supports_discardable_msaa_for_dmsaa);
 int32_t skia_rs_ganesh_vk_core_fragment_uniform_binding(void);
 int32_t skia_rs_ganesh_vk_core_fragment_uniform_set(void);
 uint32_t skia_rs_ganesh_vk_core_push_constant_stage_flags(void);
-size_t skia_rs_ganesh_vk_core_testing_combinations(TestingCombination* out, size_t cap);
-VkBufferCreatePlan skia_rs_ganesh_vk_core_plan_buffer_create(uint32_t buffer_type, uint32_t access_pattern, bool protected_context, bool gpu_only_buffers_more_performant);
+size_t skia_rs_ganesh_vk_core_testing_combinations(SkiaRsVkTestingCombination* out, size_t cap);
+bool skia_rs_ganesh_vk_core_create_buffer(const SkiaRsVkDeviceCtx* ctx, uint64_t size, uint32_t buffer_type, uint32_t access_pattern, bool protected_context, bool gpu_only_buffers_more_performant, uint64_t* out_buffer, bool* out_is_protected, uint32_t* out_alloc_usage);
+bool skia_rs_ganesh_vk_core_bind_buffer_memory(const SkiaRsVkDeviceCtx* ctx, uint64_t buffer, uint64_t memory, uint64_t offset);
+void skia_rs_ganesh_vk_core_write_uniform_descriptor_set(const SkiaRsVkDeviceCtx* ctx, uint64_t dst_set, uint32_t dst_binding, uint64_t buffer, uint64_t size);
 bool skia_rs_ganesh_vk_core_can_use_cmd_update_buffer(size_t offset, size_t size, bool avoid_update_buffers);
 size_t skia_rs_ganesh_vk_core_buffer_map_read_size(bool is_read_map, size_t buffer_size);
 size_t skia_rs_ganesh_vk_core_buffer_unmap_flush_size(bool is_write_discard, size_t buffer_size);
 uint32_t skia_rs_ganesh_vk_core_stencil_image_usage_flags(void);
 uint32_t skia_rs_ganesh_vk_core_msaa_image_usage_flags(bool memoryless);
-TextureImageUsagePlan skia_rs_ganesh_vk_core_texture_image_usage_plan(bool renderable);
-ImageViewsPlan skia_rs_ganesh_vk_core_plan_image_views(uint8_t attachment_usages);
-uint32_t skia_rs_ganesh_vk_core_image_view_aspect_mask(bool is_stencil_type);
-InitImageInfoPlan skia_rs_ganesh_vk_core_plan_init_image_info(uint32_t width, uint32_t height, uint32_t samples, uint32_t image_tiling, uint32_t usage_flags, bool desc_is_protected, bool gpu_protected_context, bool caps_supports_protected_content);
+SkiaRsVkTextureImageUsagePlan skia_rs_ganesh_vk_core_texture_image_usage_plan(bool renderable);
+SkiaRsVkImageViewsPlan skia_rs_ganesh_vk_core_plan_image_views(uint8_t attachment_usages);
+bool skia_rs_ganesh_vk_core_create_image_view(const SkiaRsVkDeviceCtx* ctx, uint64_t image_handle, uint32_t format, bool is_stencil, uint32_t miplevels, uint64_t ycbcr_conversion, uint64_t* out_view);
+bool skia_rs_ganesh_vk_core_create_image(const SkiaRsVkDeviceCtx* ctx, uint32_t image_type, uint32_t format, uint32_t width, uint32_t height, uint32_t levels, uint32_t samples, uint32_t image_tiling, uint32_t usage_flags, bool desc_is_protected, bool gpu_protected_context, bool caps_supports_protected_content, uint64_t* out_image, uint32_t* out_initial_layout, bool* out_use_lazy_allocation, bool* out_is_protected);
+bool skia_rs_ganesh_vk_core_bind_image_memory(const SkiaRsVkDeviceCtx* ctx, uint64_t image_handle, uint64_t memory, uint64_t offset);
+void skia_rs_ganesh_vk_core_write_input_descriptor_set(const SkiaRsVkDeviceCtx* ctx, uint64_t dst_set, uint32_t dst_binding, uint64_t image_view, uint32_t image_layout);
 uint32_t skia_rs_ganesh_vk_core_layout_to_pipeline_src_stage_flags(uint32_t layout);
 uint32_t skia_rs_ganesh_vk_core_layout_to_src_access_mask(uint32_t layout);
 uint32_t skia_rs_ganesh_vk_core_vk_format_to_aspect_flags(uint32_t vk_format);
-ImageLayoutTransitionPlan skia_rs_ganesh_vk_core_solve_image_layout_transition(uint32_t sharing_mode, uint32_t gpu_queue_index, uint32_t current_layout, uint32_t new_layout, uint32_t current_queue_index, uint32_t new_queue_family_index, uint32_t vk_format);
+SkiaRsVkImageLayoutTransitionPlan skia_rs_ganesh_vk_core_solve_image_layout_transition(uint32_t sharing_mode, uint32_t gpu_queue_index, uint32_t current_layout, uint32_t new_layout, uint32_t current_queue_index, uint32_t new_queue_family_index, uint32_t vk_format);
 uint32_t skia_rs_ganesh_vk_core_prepare_for_present_layout(uint32_t current_layout, uint32_t initial_queue_family, bool supports_swapchain);
 int32_t skia_rs_ganesh_vk_core_renderpass_features_to_index(bool has_resolve, bool has_stencil, uint32_t self_dep_flags, uint32_t load_from_resolve);
 bool skia_rs_ganesh_vk_core_wrapped_rt_sample_count_valid(int32_t requested_sample_cnt, int32_t wrapped_sample_cnt);
 bool skia_rs_ganesh_vk_core_can_attempt_stencil_attachment(bool use_msaa_surface, int32_t rt_num_samples, bool supports_discardable_msaa_for_dmsaa, bool color_supports_input_attachment, bool wraps_secondary_cb);
-BuiltAttachmentsDescriptor skia_rs_ganesh_vk_core_build_attachments_descriptor(uint32_t color_format, int32_t color_samples, bool with_resolve, bool with_stencil, uint32_t stencil_format, int32_t stencil_samples);
+SkiaRsVkBuiltAttachmentsDescriptor skia_rs_ganesh_vk_core_build_attachments_descriptor(uint32_t color_format, int32_t color_samples, bool with_resolve, bool with_stencil, uint32_t stencil_format, int32_t stencil_samples);
 uint8_t skia_rs_ganesh_vk_core_wrapped_texture_rt_usage_flags(uint32_t vk_image_usage_flags);
-bool skia_rs_ganesh_vk_core_setup_vk_attachment_description(const AttachmentDesc* desc, uint32_t start_layout, uint32_t end_layout, PlannedVkAttachmentDescription* out);
-LoadStoreOps skia_rs_ganesh_vk_core_simple_rp_color_ops(uint32_t load_from_resolve);
-bool skia_rs_ganesh_vk_core_plan_render_pass_create(uint32_t attachment_flags, const AttachmentsDescriptor* desc, LoadStoreOps color_op, LoadStoreOps resolve_op, LoadStoreOps stencil_op, uint32_t self_dep_flags, uint32_t load_from_resolve, RenderPassCreatePlan* out);
+bool skia_rs_ganesh_vk_core_create_framebuffer(const SkiaRsVkDeviceCtx* ctx, uint64_t compatible_render_pass, uint64_t color_view, uint64_t resolve_view, uint64_t stencil_view, uint32_t width, uint32_t height, uint64_t* out_fb);
+SkiaRsVkLoadStoreOps skia_rs_ganesh_vk_core_simple_rp_color_ops(uint32_t load_from_resolve);
+bool skia_rs_ganesh_vk_core_create_render_pass(const SkiaRsVkDeviceCtx* ctx, uint32_t attachment_flags, SkiaRsVkAttachmentsDescriptor* desc_io, SkiaRsVkLoadStoreOps color_op, SkiaRsVkLoadStoreOps resolve_op, SkiaRsVkLoadStoreOps stencil_op, uint32_t self_dep_flags, uint32_t load_from_resolve, uint64_t* out_render_pass, uint32_t* out_granularity_w, uint32_t* out_granularity_h, uint32_t* out_clear_value_count);
 bool skia_rs_ganesh_vk_core_rp_color_attachment_index(uint32_t attachment_flags, uint32_t stored_color_attachment_index, uint32_t* out_index);
 bool skia_rs_ganesh_vk_core_rp_stencil_attachment_index(uint32_t attachment_flags, uint32_t* out_index);
-bool skia_rs_ganesh_vk_core_rp_is_compatible(const AttachmentsDescriptor* lhs_desc, uint32_t lhs_flags, uint32_t lhs_self_dep, uint32_t lhs_load_from_resolve, const AttachmentsDescriptor* rhs_desc, uint32_t rhs_flags, uint32_t rhs_self_dep, uint32_t rhs_load_from_resolve);
-bool skia_rs_ganesh_vk_core_rp_equal_load_store_ops(uint32_t attachment_flags, const AttachmentsDescriptor* desc, LoadStoreOps color_ops, LoadStoreOps resolve_ops, LoadStoreOps stencil_ops);
-RenderPassKeyWords skia_rs_ganesh_vk_core_rp_gen_key(uint32_t attachment_flags, const AttachmentsDescriptor* desc, uint32_t self_dep_flags, uint32_t load_from_resolve, uint64_t external_render_pass);
-FramebufferAttachmentsPlan skia_rs_ganesh_vk_core_plan_framebuffer_attachments(bool has_resolve, bool has_stencil);
-VkSamplerCreatePlan skia_rs_ganesh_vk_core_plan_sampler_create(uint32_t filter_mode, uint8_t mipmap_mode, uint8_t wrap_x, uint8_t wrap_y, bool is_aniso, int32_t max_aniso, float caps_max_sampler_anisotropy, bool use_mipmaps, bool has_ycbcr_conversion, bool has_required_ycbcr_filter, uint32_t required_ycbcr_filter);
-YcbcrConversionKey skia_rs_ganesh_vk_core_generate_ycbcr_conversion_key(uint32_t vk_format, uint64_t external_format, uint32_t model, uint32_t range, uint32_t x_chroma_offset, uint32_t y_chroma_offset, uint32_t chroma_filter, uint32_t force_explicit_reconstruction, uint32_t comp_r, uint32_t comp_g, uint32_t comp_b, uint32_t comp_a);
+bool skia_rs_ganesh_vk_core_rp_is_compatible(const SkiaRsVkAttachmentsDescriptor* lhs_desc, uint32_t lhs_flags, uint32_t lhs_self_dep, uint32_t lhs_load_from_resolve, const SkiaRsVkAttachmentsDescriptor* rhs_desc, uint32_t rhs_flags, uint32_t rhs_self_dep, uint32_t rhs_load_from_resolve);
+bool skia_rs_ganesh_vk_core_rp_equal_load_store_ops(uint32_t attachment_flags, const SkiaRsVkAttachmentsDescriptor* desc, SkiaRsVkLoadStoreOps color_ops, SkiaRsVkLoadStoreOps resolve_ops, SkiaRsVkLoadStoreOps stencil_ops);
+SkiaRsVkRenderPassKeyWords skia_rs_ganesh_vk_core_rp_gen_key(uint32_t attachment_flags, const SkiaRsVkAttachmentsDescriptor* desc, uint32_t self_dep_flags, uint32_t load_from_resolve, uint64_t external_render_pass);
+bool skia_rs_ganesh_vk_core_create_ycbcr_conversion(const SkiaRsVkDeviceCtx* ctx, const void* create_info, uint64_t* out_conversion);
+bool skia_rs_ganesh_vk_core_create_sampler(const SkiaRsVkDeviceCtx* ctx, uint32_t filter_mode, uint8_t mipmap_mode, uint8_t wrap_x, uint8_t wrap_y, bool is_aniso, int32_t max_aniso, float caps_max_sampler_anisotropy, bool use_mipmaps, uint64_t ycbcr_conversion, bool has_required_ycbcr_filter, uint32_t required_ycbcr_filter, uint64_t* out_sampler);
+SkiaRsVkYcbcrConversionKey skia_rs_ganesh_vk_core_generate_ycbcr_conversion_key(uint32_t vk_format, uint64_t external_format, uint32_t model, uint32_t range, uint32_t x_chroma_offset, uint32_t y_chroma_offset, uint32_t chroma_filter, uint32_t force_explicit_reconstruction, uint32_t comp_r, uint32_t comp_g, uint32_t comp_b, uint32_t comp_a);
 uint32_t skia_rs_ganesh_vk_core_next_sampler_unique_id(void);
-SemaphoreWrapPlan skia_rs_ganesh_vk_core_plan_semaphore_wrap(uint32_t wrap_type, uint32_t ownership);
+bool skia_rs_ganesh_vk_core_create_semaphore(const SkiaRsVkDeviceCtx* ctx, uint64_t* out_semaphore);
+SkiaRsVkSemaphoreWrapPlan skia_rs_ganesh_vk_core_plan_semaphore_wrap(uint32_t wrap_type, uint32_t ownership);
+bool skia_rs_ganesh_vk_core_create_descriptor_pool(const SkiaRsVkDeviceCtx* ctx, uint32_t desc_type, uint32_t count, uint64_t* out_pool);
 bool skia_rs_ganesh_vk_core_descriptor_pool_is_compatible(uint32_t pool_type, uint32_t pool_count, uint32_t req_type, uint32_t req_count);
-uint32_t skia_rs_ganesh_vk_core_visibility_to_vk_stage_flags(uint32_t visibility);
-uint32_t skia_rs_ganesh_vk_core_compute_descriptor_count_per_set(uint32_t descriptor_type, const bool* has_immutable_sampler, size_t count, uint32_t ycbcr_combined_image_sampler_descriptor_count);
-DescriptorAllocStep skia_rs_ganesh_vk_core_advance_descriptor_pool_count(uint32_t max_descriptors, uint32_t current_descriptor_count, uint32_t desc_count_per_set, bool has_pool);
-bool skia_rs_ganesh_vk_core_should_leak_descriptor_pool_on_error(bool must_leak_on_error, int32_t vk_result);
+bool skia_rs_ganesh_vk_core_create_descriptor_set_layout(const SkiaRsVkDeviceCtx* ctx, uint32_t desc_type, uint32_t uniform_binding, const uint32_t* visibilities, const uint64_t* immutable_sampler_handles, size_t count, uint32_t ycbcr_desc_count, uint64_t* out_layout, uint32_t* out_desc_count_per_set);
+bool skia_rs_ganesh_vk_core_allocate_descriptor_set(const SkiaRsVkDeviceCtx* ctx, uint64_t pool, uint64_t layout, bool must_leak_on_error, uint64_t* out_ds, bool* out_should_leak_pool);
+SkiaRsVkDescriptorAllocStep skia_rs_ganesh_vk_core_advance_descriptor_pool_count(uint32_t max_descriptors, uint32_t current_descriptor_count, uint32_t desc_count_per_set, bool has_pool);
 bool skia_rs_ganesh_vk_core_descriptor_manager_is_zero_sampler(uint32_t desc_type, size_t binding_visibilities_len);
 bool skia_rs_ganesh_vk_core_descriptor_manager_is_compatible(uint32_t manager_desc_type, uint32_t req_desc_type, const uint32_t* manager_visibilities, const size_t* manager_sampler_ptrs, size_t manager_len, const uint32_t* req_visibilities, const size_t* req_sampler_ptrs, size_t req_len);
+void skia_rs_ganesh_vk_core_get_phys_dev_props(const void* vk_fns, void* phys_dev, void* out_props, void* out_mem_props);
 
 #ifdef __cplusplus
 }  // extern "C"

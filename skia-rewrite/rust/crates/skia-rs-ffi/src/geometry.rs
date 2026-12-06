@@ -4,7 +4,7 @@ use skia_rs_geometry::{
     m44::{M44, V3, V4},
     matrix22::compute_givens_rotation_sin_cos,
     matrix_invert::{invert_2x2_matrix, invert_3x3_matrix, invert_4x4_matrix},
-    point::Point,
+    point::{Point, SkiaRsPoint},
     point3::Point3,
     rect::{IRect, Rect},
     rsxform::RSXform,
@@ -20,27 +20,27 @@ pub unsafe extern "C" fn skia_rs_point_length(dx: f32, dy: f32) -> f32 {
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_point_set_length(
-    pt: *mut Point,
+    pt: *mut SkiaRsPoint,
     x: f32,
     y: f32,
     length: f32,
 ) -> bool {
-    (*pt).set_length(x, y, length)
+    (*(pt as *mut Point)).set_length(x, y, length)
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_point_normalize_with_length(pt: *mut Point) -> f32 {
-    (*pt).normalize_with_length()
+pub unsafe extern "C" fn skia_rs_point_normalize_with_length(pt: *mut SkiaRsPoint) -> f32 {
+    (*(pt as *mut Point)).normalize_with_length()
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_point_distance_to_line_between_sqd(
-    pt: Point,
-    a: Point,
-    b: Point,
+    pt: SkiaRsPoint,
+    a: SkiaRsPoint,
+    b: SkiaRsPoint,
     side_out: *mut i32,
 ) -> f32 {
-    let (dist_sq, side) = Point::distance_to_line_between_sqd(pt, a, b);
+    let (dist_sq, side) = Point::distance_to_line_between_sqd(pt.into(), a.into(), b.into());
     if !side_out.is_null() {
         *side_out = side;
     }
@@ -49,11 +49,11 @@ pub unsafe extern "C" fn skia_rs_point_distance_to_line_between_sqd(
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_point_distance_to_line_segment_between_sqd(
-    pt: Point,
-    a: Point,
-    b: Point,
+    pt: SkiaRsPoint,
+    a: SkiaRsPoint,
+    b: SkiaRsPoint,
 ) -> f32 {
-    Point::distance_to_line_segment_between_sqd(pt, a, b)
+    Point::distance_to_line_segment_between_sqd(pt.into(), a.into(), b.into())
 }
 
 // --- SkPoint3 ---
@@ -105,14 +105,14 @@ pub unsafe extern "C" fn skia_rs_irect_closest_disjoint_edge(
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_rect_bounds(
-    pts: *const Point,
+    pts: *const SkiaRsPoint,
     count: usize,
     out: *mut Rect,
 ) -> bool {
     let slice = if count == 0 || pts.is_null() {
         &[]
     } else {
-        std::slice::from_raw_parts(pts, count)
+        std::slice::from_raw_parts(pts as *const Point, count)
     };
     match Rect::bounds(slice) {
         Some(r) => {
@@ -172,10 +172,10 @@ pub unsafe extern "C" fn skia_rs_rsxform_to_quad(
     xform: *const RSXform,
     width: f32,
     height: f32,
-    quad: *mut Point,
+    quad: *mut SkiaRsPoint,
 ) {
     let q = (*xform).to_quad(width, height);
-    std::ptr::copy_nonoverlapping(q.as_ptr(), quad, 4);
+    std::ptr::copy_nonoverlapping(q.as_ptr(), quad as *mut Point, 4);
 }
 
 #[no_mangle]
@@ -183,10 +183,10 @@ pub unsafe extern "C" fn skia_rs_rsxform_to_tri_strip(
     xform: *const RSXform,
     width: f32,
     height: f32,
-    strip: *mut Point,
+    strip: *mut SkiaRsPoint,
 ) {
     let s = (*xform).to_tri_strip(width, height);
-    std::ptr::copy_nonoverlapping(s.as_ptr(), strip, 4);
+    std::ptr::copy_nonoverlapping(s.as_ptr(), strip as *mut Point, 4);
 }
 
 // --- SkMatrixInvert ---
@@ -364,11 +364,11 @@ pub unsafe extern "C" fn skia_rs_m44_perspective(
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_compute_givens_rotation(
-    h: Point,
+    h: SkiaRsPoint,
     sin_out: *mut f32,
     cos_out: *mut f32,
 ) {
-    let (s, c) = compute_givens_rotation_sin_cos(h);
+    let (s, c) = compute_givens_rotation_sin_cos(h.into());
     *sin_out = s;
     *cos_out = c;
 }

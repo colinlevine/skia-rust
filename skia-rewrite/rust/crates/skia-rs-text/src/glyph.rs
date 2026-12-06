@@ -2,7 +2,7 @@
 //! `SkGlyphPositionRoundingSpec`, and horizontal path-gap / intercept calculation).
 
 use crate::{four_byte_tag, AxisAlignment, MaskFormat};
-use skia_rs_geometry::{cpp_max_f32, cpp_min_f32, IPoint, Point, Vector};
+use skia_rs_geometry::{cpp_max_f32, cpp_min_f32, IPoint, Point, SkiaRsPoint};
 use skia_rs_math::bezier::{cubic_intersect_with_horizontal_line, quad_intersect_with_horizontal_line};
 
 /// Mirrors `SkPackedGlyphID` constants.
@@ -241,20 +241,20 @@ pub const fn fits_in_atlas_interpolated(width: u16, height: u16) -> bool {
 #[repr(C)]
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub struct GlyphPositionRoundingSpec {
-    pub half_axis_sample_freq: Vector,
+    pub half_axis_sample_freq: SkiaRsPoint,
     pub ignore_position_mask: IPoint,
     pub ignore_position_field_mask: IPoint,
 }
 
 impl GlyphPositionRoundingSpec {
-    pub fn half_axis_sample_freq(is_subpixel: bool, axis_alignment: AxisAlignment) -> Vector {
+    pub fn half_axis_sample_freq(is_subpixel: bool, axis_alignment: AxisAlignment) -> SkiaRsPoint {
         if !is_subpixel {
-            Vector::new(0.5_f32, 0.5_f32)
+            SkiaRsPoint { x: 0.5_f32, y: 0.5_f32 }
         } else {
             match axis_alignment {
-                AxisAlignment::X => Vector::new(SUBPIXEL_ROUND, 0.5_f32),
-                AxisAlignment::Y => Vector::new(0.5_f32, SUBPIXEL_ROUND),
-                AxisAlignment::None => Vector::new(SUBPIXEL_ROUND, SUBPIXEL_ROUND),
+                AxisAlignment::X => SkiaRsPoint { x: SUBPIXEL_ROUND, y: 0.5_f32 },
+                AxisAlignment::Y => SkiaRsPoint { x: 0.5_f32, y: SUBPIXEL_ROUND },
+                AxisAlignment::None => SkiaRsPoint { x: SUBPIXEL_ROUND, y: SUBPIXEL_ROUND },
             }
         }
     }
@@ -310,7 +310,7 @@ pub const VERB_CLOSE: u8 = 5;
 pub struct PathSegment {
     pub verb: u8,
     pub _pad: [u8; 3],
-    pub pts: [Point; 4],
+    pub pts: [SkiaRsPoint; 4],
 }
 
 /// Mirrors `calculate_path_gap` in `src/core/SkGlyph.cpp`.
@@ -326,14 +326,14 @@ pub fn calculate_path_gap(top_offset: f32, bottom_offset: f32, segments: &[PathS
         *right = cpp_max_f32(*right, v);
     };
 
-    let add_line = |pts: &[Point], offset: f32, left: &mut f32, right: &mut f32| {
+    let add_line = |pts: &[SkiaRsPoint], offset: f32, left: &mut f32, right: &mut f32| {
         let t = (offset - pts[0].y) / (pts[1].y - pts[0].y);
         if 0.0 <= t && t < 1.0 {
             expand_gap(pts[0].x + t * (pts[1].x - pts[0].x), left, right);
         }
     };
 
-    let add_quad = |pts: &[Point], offset: f32, left: &mut f32, right: &mut f32| {
+    let add_quad = |pts: &[SkiaRsPoint], offset: f32, left: &mut f32, right: &mut f32| {
         let mut storage = [0.0f32; 2];
         let qpts = [
             [pts[0].x, pts[0].y],
@@ -346,7 +346,7 @@ pub fn calculate_path_gap(top_offset: f32, bottom_offset: f32, segments: &[PathS
         }
     };
 
-    let add_cubic = |pts: &[Point], offset: f32, left: &mut f32, right: &mut f32| {
+    let add_cubic = |pts: &[SkiaRsPoint], offset: f32, left: &mut f32, right: &mut f32| {
         let mut storage = [0.0f32; 3];
         let cpts = [
             [pts[0].x, pts[0].y],
@@ -360,7 +360,7 @@ pub fn calculate_path_gap(top_offset: f32, bottom_offset: f32, segments: &[PathS
         }
     };
 
-    let add_pts = |pts: &[Point], left: &mut f32, right: &mut f32| {
+    let add_pts = |pts: &[SkiaRsPoint], left: &mut f32, right: &mut f32| {
         for p in pts {
             if top_offset < p.y && p.y < bottom_offset {
                 expand_gap(p.x, left, right);
@@ -443,12 +443,12 @@ mod tests {
     #[test]
     fn test_rounding_spec() {
         let non_sub = GlyphPositionRoundingSpec::new(false, AxisAlignment::X);
-        assert_eq!(non_sub.half_axis_sample_freq, Vector::new(0.5, 0.5));
+        assert_eq!(non_sub.half_axis_sample_freq, SkiaRsPoint { x: 0.5, y: 0.5 });
         assert_eq!(non_sub.ignore_position_mask, IPoint { x: 0, y: 0 });
         assert_eq!(non_sub.ignore_position_field_mask, IPoint { x: 0, y: 0 });
 
         let sub_x = GlyphPositionRoundingSpec::new(true, AxisAlignment::X);
-        assert_eq!(sub_x.half_axis_sample_freq, Vector::new(0.125, 0.5));
+        assert_eq!(sub_x.half_axis_sample_freq, SkiaRsPoint { x: 0.125, y: 0.5 });
         assert_eq!(sub_x.ignore_position_mask, IPoint { x: -1, y: 0 });
         assert_eq!(sub_x.ignore_position_field_mask, IPoint { x: 3, y: 0 });
     }
@@ -473,10 +473,10 @@ mod tests {
             verb: VERB_LINE,
             _pad: [0; 3],
             pts: [
-                Point::new(0.0, 0.0),
-                Point::new(10.0, 10.0),
-                Point::new(0.0, 0.0),
-                Point::new(0.0, 0.0),
+                SkiaRsPoint { x: 0.0, y: 0.0 },
+                SkiaRsPoint { x: 10.0, y: 10.0 },
+                SkiaRsPoint { x: 0.0, y: 0.0 },
+                SkiaRsPoint { x: 0.0, y: 0.0 },
             ],
         }];
         let [l, r] = calculate_path_gap(2.0, 6.0, &segs);

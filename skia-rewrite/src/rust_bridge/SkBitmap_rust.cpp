@@ -50,9 +50,11 @@
 #include "src/image/SkImage_Raster.h"
 #include "src/partition_alloc/raw_ptr.h"
 #include "src/partition_alloc/raw_ptr_exclusion.h"
+#include "src/rust_bridge/gen/skia_rs_bitmap.h"
 #include "src/shaders/SkImageShader.h"
 
 #include <atomic>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -61,79 +63,22 @@
 
 class SkMaskFilter;
 
+struct MallocAllocPlan { size_t row_bytes, byte_size; };
+struct BitmapSetInfoResult { int32_t alpha_type; size_t row_bytes; };
+struct BitmapExtractSubsetResult { SkIRect clipped; SkIPoint new_origin; };
+struct ExtractAlphaMaskSetup { SkIRect bounds; uint32_t row_bytes; };
+
+static_assert(sizeof(SkIRect) == sizeof(IRect));
+static_assert(sizeof(SkIPoint) == sizeof(IPoint));
+static_assert(sizeof(MallocAllocPlan) == 2 * sizeof(size_t));
+static_assert(sizeof(BitmapExtractSubsetResult) == 24);
+static_assert(sizeof(ExtractAlphaMaskSetup) == 20);
+
 namespace {
-
-struct SkiaRsMallocAllocPlan {
-    size_t row_bytes;
-    size_t byte_size;
-};
-
-struct SkiaRsBitmapSetInfoResult {
-    int32_t alpha_type;
-    size_t row_bytes;
-};
-
-struct SkiaRsBitmapExtractSubsetResult {
-    SkIRect clipped;
-    SkIPoint new_origin;
-};
-
-struct SkiaRsExtractAlphaMaskSetup {
-    SkIRect bounds;
-    uint32_t row_bytes;
-};
-
-static_assert(sizeof(SkIRect) == 16);
-static_assert(sizeof(SkIPoint) == 8);
-static_assert(sizeof(SkiaRsMallocAllocPlan) == 2 * sizeof(size_t));
-static_assert(sizeof(SkiaRsBitmapExtractSubsetResult) == 24);
-static_assert(sizeof(SkiaRsExtractAlphaMaskSetup) == 20);
-
+inline const IRect* as_irect(const SkIRect* r) { return reinterpret_cast<const IRect*>(r); }
+inline IPoint to_ipt(SkIPoint p) { return std::bit_cast<IPoint>(p); }
+inline SkIPoint from_ipt(IPoint p) { return std::bit_cast<SkIPoint>(p); }
 }  // namespace
-
-extern "C" {
-uint32_t skia_rs_next_image_id();
-uint64_t skia_rs_make_resource_cache_shared_id_for_bitmap(uint32_t bitmap_gen_id);
-bool skia_rs_validate_malloc_allocate(int32_t width,
-                                      int32_t height,
-                                      int32_t ct,
-                                      int32_t at,
-                                      size_t row_bytes,
-                                      bool fuzzer_limit,
-                                      SkiaRsMallocAllocPlan* out);
-bool skia_rs_validate_make_with_data(int32_t width,
-                                     int32_t height,
-                                     int32_t ct,
-                                     int32_t at,
-                                     size_t row_bytes,
-                                     size_t data_size);
-bool skia_rs_validate_bitmap_cache_alloc(int32_t width,
-                                         int32_t height,
-                                         int32_t ct,
-                                         SkiaRsMallocAllocPlan* out);
-
-bool skia_rs_bitmap_validate_set_info(int32_t width,
-                                      int32_t height,
-                                      int32_t ct,
-                                      int32_t at,
-                                      size_t row_bytes,
-                                      SkiaRsBitmapSetInfoResult* out);
-SkIPoint skia_rs_bitmap_pixel_ref_origin(size_t byte_offset, size_t row_bytes, int32_t ct);
-size_t skia_rs_bitmap_addr_offset(int32_t x, int32_t y, size_t row_bytes, int32_t ct);
-size_t skia_rs_bitmap_pixel_ref_byte_offset(int32_t dx, int32_t dy, size_t row_bytes, int32_t ct);
-bool skia_rs_bitmap_extract_subset(int32_t width,
-                                   int32_t height,
-                                   SkIPoint origin,
-                                   const SkIRect* subset,
-                                   SkiaRsBitmapExtractSubsetResult* out);
-bool skia_rs_bitmap_extract_alpha_setup(int32_t width,
-                                        int32_t height,
-                                        SkiaRsExtractAlphaMaskSetup* out);
-void skia_rs_bitmap_zero_alpha_buffer(uint8_t* alpha,
-                                      size_t width,
-                                      size_t height,
-                                      size_t alpha_row_bytes);
-}  // extern "C"
 
 // ============================================================================
 // SkPixelRef.cpp
@@ -256,7 +201,7 @@ sk_sp<SkPixelRef> SkMallocPixelRef::MakeAllocate(const SkImageInfo& info, size_t
 #else
     constexpr bool kFuzzerLimit = false;
 #endif
-    SkiaRsMallocAllocPlan plan{};
+    MallocAllocPlan plan{};
     if (!skia_rs_validate_malloc_allocate(info.width(),
                                           info.height(),
                                           static_cast<int32_t>(info.colorType()),
@@ -452,7 +397,7 @@ SkBitmapCache::RecPtr SkBitmapCache::Alloc(const SkBitmapCacheDesc& desc, const 
     SkASSERT(info.width() == desc.fSubset.width());
     SkASSERT(info.height() == desc.fSubset.height());
 
-    SkiaRsMallocAllocPlan plan{};
+    MallocAllocPlan plan{};
     if (!skia_rs_validate_bitmap_cache_alloc(
                 info.width(), info.height(), static_cast<int32_t>(info.colorType()), &plan)) {
         return nullptr;
@@ -634,7 +579,7 @@ SkColorSpace* SkBitmap::colorSpace() const { return fPixmap.colorSpace(); }
 sk_sp<SkColorSpace> SkBitmap::refColorSpace() const { return fPixmap.info().refColorSpace(); }
 
 bool SkBitmap::setInfo(const SkImageInfo& info, size_t rowBytes) {
-    SkiaRsBitmapSetInfoResult res{};
+    BitmapSetInfoResult res{};
     if (!skia_rs_bitmap_validate_set_info(info.width(),
                                           info.height(),
                                           static_cast<int32_t>(info.colorType()),
@@ -682,8 +627,8 @@ SkIPoint SkBitmap::pixelRefOrigin() const {
     SkASSERT(this->bytesPerPixel() > 0);
     SkASSERT(this->bytesPerPixel() == (1 << this->shiftPerPixel()));
     SkASSERT(addr >= pix);
-    return skia_rs_bitmap_pixel_ref_origin(
-            static_cast<size_t>(addr - pix), rb, static_cast<int32_t>(this->colorType()));
+    return from_ipt(skia_rs_bitmap_pixel_ref_origin(
+            static_cast<size_t>(addr - pix), rb, static_cast<int32_t>(this->colorType())));
 }
 
 void SkBitmap::setPixelRef(sk_sp<SkPixelRef> pr, int dx, int dy) {
@@ -932,8 +877,8 @@ bool SkBitmap::extractSubset(SkBitmap* result, const SkIRect& subset) const {
     }
 
     SkIPoint origin = this->pixelRefOrigin();
-    SkiaRsBitmapExtractSubsetResult res{};
-    if (!skia_rs_bitmap_extract_subset(this->width(), this->height(), origin, &subset, &res)) {
+    BitmapExtractSubsetResult res{};
+    if (!skia_rs_bitmap_extract_subset(this->width(), this->height(), to_ipt(origin), as_irect(&subset), &res)) {
         return false;
     }
 
@@ -1005,7 +950,7 @@ bool SkBitmap::extractAlpha(SkBitmap* dst, const SkPaint* paint,
                             Allocator* allocator, SkIPoint* offset) const {
     SkDEBUGCODE(this->validate();)
 
-    SkiaRsExtractAlphaMaskSetup setup{};
+    ExtractAlphaMaskSetup setup{};
     if (!skia_rs_bitmap_extract_alpha_setup(this->width(), this->height(), &setup)) {
         return false;
     }

@@ -28,6 +28,10 @@ typedef struct ConstantColorClassification ConstantColorClassification;
 #define SKIA_RS_FWD_FatAntiRectParams_DEFINED
 typedef struct FatAntiRectParams FatAntiRectParams;
 #endif
+#ifndef SKIA_RS_FWD_FatAntiRectResult_DEFINED
+#define SKIA_RS_FWD_FatAntiRectResult_DEFINED
+typedef struct FatAntiRectResult FatAntiRectResult;
+#endif
 #ifndef SKIA_RS_FWD_IRect_DEFINED
 #define SKIA_RS_FWD_IRect_DEFINED
 typedef struct IRect IRect;
@@ -87,6 +91,29 @@ struct IRect {
 };
 #endif
 
+#ifndef SKIA_RS_TYPE_FatAntiRectParams_DEFINED
+#define SKIA_RS_TYPE_FatAntiRectParams_DEFINED
+struct FatAntiRectParams {
+    IRect bounds;
+    uint8_t top_l;
+    uint8_t top_m;
+    uint8_t top_r;
+    uint8_t mid_l;
+    uint8_t mid_r;
+    uint8_t bot_l;
+    uint8_t bot_m;
+    uint8_t bot_r;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_FatAntiRectResult_DEFINED
+#define SKIA_RS_TYPE_FatAntiRectResult_DEFINED
+struct FatAntiRectResult {
+    bool valid;
+    FatAntiRectParams params;
+};
+#endif
+
 #ifndef SKIA_RS_TYPE_MaskPlaneAddress_DEFINED
 #define SKIA_RS_TYPE_MaskPlaneAddress_DEFINED
 struct MaskPlaneAddress {
@@ -140,7 +167,7 @@ void skia_rs_argb32_blit_mask_argb32(uint32_t* dst, size_t dst_rb, const uint32_
 void skia_rs_argb32_shader_blend_row_a8(uint32_t* dst, const uint8_t* mask, const uint32_t* src, int32_t n, bool opaque);
 void skia_rs_argb32_shader_blend_row_lcd16(uint32_t* dst, const uint16_t* mask, const uint32_t* src, int32_t n, bool opaque, bool is_bgra);
 uint32_t skia_rs_argb32_shader_blit_v_interp(uint32_t src, uint32_t dst, uint32_t alpha);
-bool skia_rs_blitter_compute_fat_anti_rect(Rect rect, FatAntiRectParams* out);
+FatAntiRectResult skia_rs_blitter_compute_fat_anti_rect(Rect rect);
 BwMaskRowParams skia_rs_blitter_bw_mask_row_params(int32_t clip_left, int32_t clip_right, int32_t mask_left, int32_t mask_right);
 void skia_rs_blitter_bw_bits_to_runs(int32_t x, const uint8_t* bits, size_t row_bytes, uint8_t left_mask, uint8_t right_mask, BwRunCallback cb, void* ctx);
 int32_t skia_rs_blitter_clip_anti_span(int32_t* x, int32_t y, uint8_t**aa, int16_t**runs, IRect clip, bool trim_right);

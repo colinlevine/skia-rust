@@ -38,7 +38,9 @@
 #include "src/image/SkRescaleAndReadPixels.h"
 #include "src/image/SkSurface_Base.h"
 #include "src/image/SkSurface_Raster.h"
+#include "src/rust_bridge/gen/skia_rs_image.h"
 
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <utility>
@@ -54,81 +56,30 @@ class Recorder;
 }
 }  // namespace skgpu
 
-namespace {
-
-struct SkiaRsSurfacePropsData {
-    uint32_t flags;
-    int32_t pixel_geometry;
-    float text_contrast;
-    float text_gamma;
-};
-
-struct SkiaRsSnapshotBoundsPlan {
+struct SnapshotBoundsPlan {
     int32_t action;
     SkIRect clipped_bounds;
 };
 
-struct SkiaRsRasterSnapshotPlan {
+struct RasterSnapshotPlan {
     int32_t copy_mode;
     bool set_temporarily_immutable;
 };
 
-static_assert(sizeof(SkIRect) == 16);
+namespace {
+
+static_assert(sizeof(SkIRect) == sizeof(::IRect));
 static_assert(sizeof(SkISize) == 8);
 static_assert(sizeof(SkSurfaceProps) == 16);
-static_assert(sizeof(SkiaRsSurfacePropsData) == sizeof(SkSurfaceProps));
-static_assert(sizeof(SkiaRsSnapshotBoundsPlan) == 20);
-static_assert(sizeof(SkiaRsRasterSnapshotPlan) == 8);
+static_assert(sizeof(::SurfacePropsData) == sizeof(SkSurfaceProps));
+static_assert(sizeof(SnapshotBoundsPlan) == 20);
+static_assert(sizeof(RasterSnapshotPlan) == 8);
+
+inline const ::IRect* as_ir(const SkIRect* r) { return reinterpret_cast<const ::IRect*>(r); }
+inline const ::ISize* as_is(const SkISize* s) { return reinterpret_cast<const ::ISize*>(s); }
+inline SkIRect from_ir(::IRect r) { return std::bit_cast<SkIRect>(r); }
 
 }  // namespace
-
-extern "C" {
-
-// Shared validation from skia-rs-image
-bool skia_rs_image_validate_async_rescale_rgba(int32_t src_w,
-                                               int32_t src_h,
-                                               const SkIRect* src_rect,
-                                               int32_t dst_w,
-                                               int32_t dst_h,
-                                               int32_t dst_ct_raw,
-                                               int32_t dst_at_raw);
-bool skia_rs_image_validate_async_rescale_yuv420(int32_t src_w,
-                                                 int32_t src_h,
-                                                 const SkIRect* src_rect,
-                                                 const SkISize* dst_size);
-SkIRect skia_rs_image_async_read_effective_src_rect(const SkIRect* orig_src_rect, bool peeked);
-
-// Surface FFI
-SkiaRsSurfacePropsData skia_rs_surface_props_make(uint32_t flags,
-                                                  int32_t pixel_geometry,
-                                                  float text_contrast,
-                                                  float text_gamma);
-uint32_t skia_rs_surface_next_generation_id();
-void skia_rs_surface_plan_snapshot_bounds(int32_t surf_width,
-                                          int32_t surf_height,
-                                          const SkIRect* src_bounds,
-                                          SkiaRsSnapshotBoundsPlan* out);
-int32_t skia_rs_surface_plan_write_pixels(int32_t surf_width,
-                                          int32_t surf_height,
-                                          bool has_addr,
-                                          int32_t pm_width,
-                                          int32_t pm_height,
-                                          int32_t x,
-                                          int32_t y);
-int32_t skia_rs_surface_plan_about_to_draw(bool has_cached_image,
-                                           bool cached_image_unique,
-                                           int32_t mode_raw);
-bool skia_rs_surface_outstanding_image_snapshot(bool has_cached_image, bool cached_image_unique);
-bool skia_rs_surface_validate_null_dims(int32_t width, int32_t height);
-bool skia_rs_surface_validate_raster_info(int32_t width,
-                                          int32_t height,
-                                          int32_t ct_raw,
-                                          int32_t at_raw,
-                                          size_t row_bytes);
-void skia_rs_surface_plan_raster_snapshot(bool we_own_pixels, SkiaRsRasterSnapshotPlan* out);
-void skia_rs_surface_copy_backing_pixels(uint8_t* dst, const uint8_t* src, size_t byte_size);
-
-}  // extern "C"
 
 // ============================================================================
 // src/image/SkSurface.cpp
@@ -143,7 +94,7 @@ SkSurfaceProps::SkSurfaceProps(uint32_t flags,
                                SkPixelGeometry pg,
                                SkScalar textContrast,
                                SkScalar textGamma) {
-    SkiaRsSurfacePropsData data = skia_rs_surface_props_make(
+    ::SurfacePropsData data = skia_rs_surface_props_make(
             flags, static_cast<int32_t>(pg), textContrast, textGamma);
     fFlags = data.flags;
     fPixelGeometry = static_cast<SkPixelGeometry>(data.pixel_geometry);
@@ -185,8 +136,8 @@ sk_sp<const SkCapabilities> SkSurface::capabilities() { return asSB(this)->onCap
 sk_sp<SkImage> SkSurface::makeImageSnapshot() { return asSB(this)->refCachedImage(); }
 
 sk_sp<SkImage> SkSurface::makeImageSnapshot(const SkIRect& srcBounds) {
-    SkiaRsSnapshotBoundsPlan plan{};
-    skia_rs_surface_plan_snapshot_bounds(fWidth, fHeight, &srcBounds, &plan);
+    SnapshotBoundsPlan plan{};
+    skia_rs_surface_plan_snapshot_bounds(fWidth, fHeight, as_ir(&srcBounds), &plan);
     if (plan.action == 0) {
         return nullptr;
     }
@@ -242,7 +193,7 @@ void SkSurface::asyncRescaleAndReadPixels(const SkImageInfo& info,
                                           ReadPixelsContext context) {
     if (!skia_rs_image_validate_async_rescale_rgba(this->width(),
                                                    this->height(),
-                                                   &srcRect,
+                                                   as_ir(&srcRect),
                                                    info.width(),
                                                    info.height(),
                                                    static_cast<int32_t>(info.colorType()),
@@ -263,7 +214,7 @@ void SkSurface::asyncRescaleAndReadPixelsYUV420(SkYUVColorSpace yuvColorSpace,
                                                 ReadPixelsCallback callback,
                                                 ReadPixelsContext context) {
     if (!skia_rs_image_validate_async_rescale_yuv420(
-                this->width(), this->height(), &srcRect, &dstSize)) {
+                this->width(), this->height(), as_ir(&srcRect), as_is(&dstSize))) {
         callback(context, nullptr);
         return;
     }
@@ -287,7 +238,7 @@ void SkSurface::asyncRescaleAndReadPixelsYUVA420(SkYUVColorSpace yuvColorSpace,
                                                  ReadPixelsCallback callback,
                                                  ReadPixelsContext context) {
     if (!skia_rs_image_validate_async_rescale_yuv420(
-                this->width(), this->height(), &srcRect, &dstSize)) {
+                this->width(), this->height(), as_ir(&srcRect), as_is(&dstSize))) {
         callback(context, nullptr);
         return;
     }
@@ -407,7 +358,7 @@ void SkSurface_Base::onAsyncRescaleAndReadPixels(const SkImageInfo& info,
             return;
         }
     }
-    SkIRect srcRect = skia_rs_image_async_read_effective_src_rect(&origSrcRect, peeked);
+    SkIRect srcRect = from_ir(skia_rs_image_async_read_effective_src_rect(as_ir(&origSrcRect), peeked));
     return SkRescaleAndReadPixels(
             src, info, srcRect, rescaleGamma, rescaleMode, callback, context);
 }
@@ -594,7 +545,7 @@ sk_sp<SkImage> SkSurface_Raster::onNewImageSnapshot(const SkIRect* subset) {
         return dst.asImage();
     }
 
-    SkiaRsRasterSnapshotPlan plan{};
+    RasterSnapshotPlan plan{};
     skia_rs_surface_plan_raster_snapshot(fWeOwnThePixels, &plan);
     if (plan.set_temporarily_immutable) {
         if (SkPixelRef* pr = fBitmap.pixelRef()) {

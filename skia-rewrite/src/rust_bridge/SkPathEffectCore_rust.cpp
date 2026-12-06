@@ -1,7 +1,5 @@
 /*
- * Safe Rust bridge for:
- *   src/core/SkPathEffect.cpp
- * (Phase 1 Layer 4.3 skia-rs-effects, GN target :core).
+ * Safe Rust bridge for src/core/SkPathEffect.cpp (GN target :core).
  */
 
 #include "include/core/SkPathEffect.h"
@@ -25,62 +23,43 @@ struct SkRect;
 bool SkPathEffect::filterPath(SkPathBuilder* dst, const SkPath& src, SkStrokeRec* rec) const {
     return this->filterPath(dst, src, rec, nullptr, SkMatrix::I());
 }
-
 bool SkPathEffect::filterPath(SkPathBuilder* dst, const SkPath& src, SkStrokeRec* rec,
                               const SkRect* bounds, const SkMatrix& ctm) const {
     return as_PEB(this)->onFilterPath(dst, src, rec, bounds, ctm);
 }
-
-bool SkPathEffectBase::asPoints(PointData* results, const SkPath& src,
-                                const SkStrokeRec& rec, const SkMatrix& mx,
-                                const SkRect* rect) const {
+bool SkPathEffectBase::asPoints(PointData* results, const SkPath& src, const SkStrokeRec& rec,
+                                const SkMatrix& mx, const SkRect* rect) const {
     return this->onAsPoints(results, src, rec, mx, rect);
 }
-
-bool SkPathEffect::needsCTM() const {
-    return as_PEB(this)->onNeedsCTM();
-}
+bool SkPathEffect::needsCTM() const { return as_PEB(this)->onNeedsCTM(); }
 
 class SkPairPathEffect : public SkPathEffectBase {
 protected:
     SkPairPathEffect(sk_sp<SkPathEffect> pe0, sk_sp<SkPathEffect> pe1)
         : fPE0(std::move(pe0)), fPE1(std::move(pe1)) {
-        SkASSERT(fPE0.get());
-        SkASSERT(fPE1.get());
+        SkASSERT(fPE0.get() && fPE1.get());
     }
-
     void flatten(SkWriteBuffer& buffer) const override {
         buffer.writeFlattenable(fPE0.get());
         buffer.writeFlattenable(fPE1.get());
     }
-
-    sk_sp<SkPathEffect> fPE0;
-    sk_sp<SkPathEffect> fPE1;
-
-private:
-    using INHERITED = SkPathEffectBase;
+    sk_sp<SkPathEffect> fPE0, fPE1;
 };
 
 class SkComposePathEffect : public SkPairPathEffect {
 public:
     static sk_sp<SkPathEffect> Make(sk_sp<SkPathEffect> outer, sk_sp<SkPathEffect> inner) {
-        if (!outer) {
-            return inner;
-        }
-        if (!inner) {
-            return outer;
-        }
+        if (!outer) return inner;
+        if (!inner) return outer;
         return sk_sp<SkPathEffect>(new SkComposePathEffect(std::move(outer), std::move(inner)));
     }
-
     SkComposePathEffect(sk_sp<SkPathEffect> outer, sk_sp<SkPathEffect> inner)
-        : INHERITED(std::move(outer), std::move(inner)) {}
+        : SkPairPathEffect(std::move(outer), std::move(inner)) {}
 
     bool onFilterPath(SkPathBuilder* builder, const SkPath& src, SkStrokeRec* rec,
                       const SkRect* cullRect, const SkMatrix& ctm) const override {
         SkPath tmp;
         const SkPath* ptr = &src;
-
         if (fPE1->filterPath(builder, src, rec, cullRect, ctm)) {
             tmp = builder->detach();
             ptr = &tmp;
@@ -91,16 +70,13 @@ public:
     SK_FLATTENABLE_HOOKS(SkComposePathEffect)
 
     bool computeFastBounds(SkRect* bounds) const override {
-        return as_PEB(fPE1)->computeFastBounds(bounds) &&
-               as_PEB(fPE0)->computeFastBounds(bounds);
+        return as_PEB(fPE1)->computeFastBounds(bounds) && as_PEB(fPE0)->computeFastBounds(bounds);
     }
 
 private:
     SkComposePathEffect(const SkComposePathEffect&) = delete;
     SkComposePathEffect& operator=(const SkComposePathEffect&) = delete;
     friend class SkPathEffect;
-
-    using INHERITED = SkPairPathEffect;
 };
 
 sk_sp<SkFlattenable> SkComposePathEffect::CreateProc(SkReadBuffer& buffer) {
@@ -112,38 +88,30 @@ sk_sp<SkFlattenable> SkComposePathEffect::CreateProc(SkReadBuffer& buffer) {
 class SkSumPathEffect : public SkPairPathEffect {
 public:
     static sk_sp<SkPathEffect> Make(sk_sp<SkPathEffect> first, sk_sp<SkPathEffect> second) {
-        if (!first) {
-            return second;
-        }
-        if (!second) {
-            return first;
-        }
+        if (!first) return second;
+        if (!second) return first;
         return sk_sp<SkPathEffect>(new SkSumPathEffect(std::move(first), std::move(second)));
     }
-
     SkSumPathEffect(sk_sp<SkPathEffect> first, sk_sp<SkPathEffect> second)
-        : INHERITED(std::move(first), std::move(second)) {}
+        : SkPairPathEffect(std::move(first), std::move(second)) {}
 
     bool onFilterPath(SkPathBuilder* builder, const SkPath& src, SkStrokeRec* rec,
                       const SkRect* cullRect, const SkMatrix& ctm) const override {
-        bool filteredFirst = fPE0->filterPath(builder, src, rec, cullRect, ctm);
-        bool filteredSecond = fPE1->filterPath(builder, src, rec, cullRect, ctm);
-        return filteredFirst || filteredSecond;
+        bool first = fPE0->filterPath(builder, src, rec, cullRect, ctm);
+        bool second = fPE1->filterPath(builder, src, rec, cullRect, ctm);
+        return first || second;
     }
 
     SK_FLATTENABLE_HOOKS(SkSumPathEffect)
 
     bool computeFastBounds(SkRect* bounds) const override {
-        return as_PEB(fPE0)->computeFastBounds(bounds) &&
-               as_PEB(fPE1)->computeFastBounds(bounds);
+        return as_PEB(fPE0)->computeFastBounds(bounds) && as_PEB(fPE1)->computeFastBounds(bounds);
     }
 
 private:
     SkSumPathEffect(const SkSumPathEffect&) = delete;
     SkSumPathEffect& operator=(const SkSumPathEffect&) = delete;
     friend class SkPathEffect;
-
-    using INHERITED = SkPairPathEffect;
 };
 
 sk_sp<SkFlattenable> SkSumPathEffect::CreateProc(SkReadBuffer& buffer) {
@@ -155,17 +123,13 @@ sk_sp<SkFlattenable> SkSumPathEffect::CreateProc(SkReadBuffer& buffer) {
 sk_sp<SkPathEffect> SkPathEffect::MakeSum(sk_sp<SkPathEffect> first, sk_sp<SkPathEffect> second) {
     return SkSumPathEffect::Make(std::move(first), std::move(second));
 }
-
-sk_sp<SkPathEffect> SkPathEffect::MakeCompose(sk_sp<SkPathEffect> outer,
-                                              sk_sp<SkPathEffect> inner) {
+sk_sp<SkPathEffect> SkPathEffect::MakeCompose(sk_sp<SkPathEffect> outer, sk_sp<SkPathEffect> inner) {
     return SkComposePathEffect::Make(std::move(outer), std::move(inner));
 }
-
 void SkPathEffectBase::RegisterFlattenables() {
     SK_REGISTER_FLATTENABLE(SkComposePathEffect);
     SK_REGISTER_FLATTENABLE(SkSumPathEffect);
 }
-
 sk_sp<SkPathEffect> SkPathEffect::Deserialize(const void* data, size_t size,
                                               const SkDeserialProcs* procs) {
     return sk_sp<SkPathEffect>(static_cast<SkPathEffect*>(

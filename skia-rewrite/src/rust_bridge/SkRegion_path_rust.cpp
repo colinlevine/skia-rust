@@ -17,52 +17,30 @@
 #include "src/core/SkPathPriv.h"
 #include "src/core/SkRegionPriv.h"
 #include "src/core/SkScan.h"
+#include "src/rust_bridge/gen/skia_rs_region.h"
 
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
 
-extern "C" {
-struct SkiaRsRegionBuilder;
-struct SkiaRsPathCmdBuf;
-
-struct SkiaRsPathTileGrid {
+struct PathTileGrid {
     SkIRect intersection;
     int32_t tile_size;
     int32_t tiles_x;
     int32_t tiles_y;
 };
-static_assert(sizeof(SkiaRsPathTileGrid) == 28);
+static_assert(sizeof(PathTileGrid) == 28);
 
-struct SkiaRsPathCmd {
+struct PathCmd {
     uint8_t verb;
     float x;
     float y;
 };
-static_assert(sizeof(SkiaRsPathCmd) == 12);
-
-uint8_t skia_rs_region_verb_to_initial_last_index(uint8_t verb);
-uint32_t skia_rs_region_verb_to_max_edges(uint8_t verb);
-bool skia_rs_region_compute_path_tile_grid(
-        const SkIRect* path_bounds, const SkIRect* clip_bounds, SkiaRsPathTileGrid* out_grid);
-
-SkiaRsRegionBuilder* skia_rs_region_builder_new(
-        int32_t max_height, int32_t max_transitions, bool path_is_inverse);
-void skia_rs_region_builder_free(SkiaRsRegionBuilder* b);
-void skia_rs_region_builder_blit_h(SkiaRsRegionBuilder* b, int32_t x, int32_t y, int32_t width);
-void skia_rs_region_builder_done(SkiaRsRegionBuilder* b);
-int32_t skia_rs_region_builder_compute_run_count(const SkiaRsRegionBuilder* b);
-bool skia_rs_region_builder_to_rect(const SkiaRsRegionBuilder* b, SkIRect* out_rect);
-void skia_rs_region_builder_copy_to_runs(
-        const SkiaRsRegionBuilder* b, int32_t* dst, size_t len);
-
-SkiaRsPathCmdBuf* skia_rs_region_extract_boundary_path(const int32_t* runs, size_t run_count);
-const SkiaRsPathCmd* skia_rs_region_path_cmd_buf_data(
-        const SkiaRsPathCmdBuf* buf, size_t* out_len);
-void skia_rs_region_path_cmd_buf_free(SkiaRsPathCmdBuf* buf);
-}  // extern "C"
+static_assert(sizeof(PathCmd) == 12);
 
 namespace {
+inline IRect* rs(SkIRect* r) { return reinterpret_cast<IRect*>(r); }
+inline const IRect* rs(const SkIRect* r) { return reinterpret_cast<const IRect*>(r); }
 
 class RustRgnBlitter final : public SkBlitter {
 public:
@@ -70,42 +48,28 @@ public:
 
     RustRgnBlitter() = default;
     ~RustRgnBlitter() override {
-        if (fBuilder) {
-            skia_rs_region_builder_free(fBuilder);
-        }
+        if (fBuilder) { skia_rs_region_builder_free(fBuilder); }
     }
 
     bool init(int maxHeight, int maxTransitions, bool pathIsInverse) {
         fBuilder = skia_rs_region_builder_new(maxHeight, maxTransitions, pathIsInverse);
         return fBuilder != nullptr;
     }
-
-    void done() {
-        skia_rs_region_builder_done(fBuilder);
-    }
-
-    int computeRunCount() const {
-        return skia_rs_region_builder_compute_run_count(fBuilder);
-    }
-
-    bool toRect(SkIRect* out) const {
-        return skia_rs_region_builder_to_rect(fBuilder, out);
-    }
-
+    void done() { skia_rs_region_builder_done(fBuilder); }
+    int computeRunCount() const { return skia_rs_region_builder_compute_run_count(fBuilder); }
+    bool toRect(SkIRect* out) const { return skia_rs_region_builder_to_rect(fBuilder, rs(out)); }
     void copyToRgn(SkRegionPriv::RunType runs[], int count) const {
         skia_rs_region_builder_copy_to_runs(fBuilder, runs, static_cast<size_t>(count));
     }
-
     void blitH(int x, int y, int width) override {
         skia_rs_region_builder_blit_h(fBuilder, x, y, width);
     }
-
     void blitAntiH(int, int, const SkAlpha[], const int16_t[]) override {
         SkDEBUGFAIL("blitAntiH not implemented");
     }
 
 private:
-    SkiaRsRegionBuilder* fBuilder = nullptr;
+    RegionBuilder* fBuilder = nullptr;
 };
 
 static int count_path_runtype_values(const SkPath& path, int* itop, int* ibot) {
@@ -182,8 +146,8 @@ bool SkRegion::setPath(const SkPath& path, const SkRegion& clip) {
         const SkIRect pathBounds = path.getBounds().roundOut();
         this->setEmpty();
 
-        SkiaRsPathTileGrid grid;
-        if (!skia_rs_region_compute_path_tile_grid(&pathBounds, &clipBounds, &grid)) {
+        PathTileGrid grid;
+        if (!skia_rs_region_compute_path_tile_grid(rs(&pathBounds), rs(&clipBounds), &grid)) {
             return false;
         }
 
@@ -276,10 +240,10 @@ bool SkRegion::addBoundaryPath(SkPathBuilder* builder) const {
         return true;
     }
 
-    SkiaRsPathCmdBuf* buf = skia_rs_region_extract_boundary_path(
+    PathCmdBuf* buf = skia_rs_region_extract_boundary_path(
             fRunHead->readonly_runs(), static_cast<size_t>(fRunHead->fRunCount));
     size_t len = 0;
-    const SkiaRsPathCmd* cmds = skia_rs_region_path_cmd_buf_data(buf, &len);
+    const PathCmd* cmds = skia_rs_region_path_cmd_buf_data(buf, &len);
     builder->incReserve(static_cast<int>(len));
     for (size_t i = 0; i < len; ++i) {
         switch (cmds[i].verb) {

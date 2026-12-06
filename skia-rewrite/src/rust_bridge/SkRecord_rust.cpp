@@ -53,9 +53,11 @@
 #include "src/core/SkRecordPattern.h"
 #include "src/core/SkRecords.h"
 #include "src/effects/colorfilters/SkColorFilterBase.h"
+#include "src/rust_bridge/gen/skia_rs_picture.h"
 #include "src/text/GlyphRun.h"
 #include "src/utils/SkPatchUtils.h"
 
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -67,21 +69,12 @@
 
 using namespace skia_private;
 
-static_assert(sizeof(SkRect) == 16);
-static_assert(sizeof(SkIRect) == 16);
-static_assert(sizeof(SkPoint) == 8);
-static_assert(sizeof(SkMatrix) == 40);
-static_assert(sizeof(SkM44) == 64);
-static_assert(sizeof(SkBBoxHierarchy::Metadata) == sizeof(bool));
-
-namespace {
-
-struct RsRecordSlot {
+struct RecordSlot {
     uint32_t op_type;
     size_t ptr;
 };
 
-struct RsPaintOptInfo {
+struct PaintOptInfo {
     bool present;
     bool is_src_over;
     bool is_src_mode;
@@ -94,119 +87,30 @@ struct RsPaintOptInfo {
     uint32_t color;
 };
 
-struct RsLayerFoldDecision {
-    bool kill_save_layer_and_restore;
-    bool update_paint_alpha;
-    uint8_t new_alpha;
-};
-
-struct RsEdgeAAImageSetEntryInfo {
+struct EdgeAAImageSetEntryInfo {
     SkRect dst_rect;
     int32_t matrix_index;
     bool has_clip;
 };
 
-struct RsFillBoundsState;
+static_assert(sizeof(SkRect) == sizeof(::Rect));
+static_assert(sizeof(SkIRect) == sizeof(::IRect));
+static_assert(sizeof(SkPoint) == sizeof(::SkiaRsPoint));
+static_assert(sizeof(SkMatrix) == 40);
+static_assert(sizeof(SkM44) == 64);
+static_assert(sizeof(SkBBoxHierarchy::Metadata) == sizeof(bool));
 
-using RsAdjustPaintCb = bool (*)(void* ctx, size_t paint_token, SkRect* rect);
-
+namespace {
+inline ::Rect to_r(SkRect r) { return std::bit_cast<::Rect>(r); }
+inline ::Rect* as_rm(SkRect* r) { return reinterpret_cast<::Rect*>(r); }
+inline SkIRect from_ir(::IRect r) { return std::bit_cast<SkIRect>(r); }
+inline const ::SkiaRsPoint* as_pt(const SkPoint* p) {
+    return reinterpret_cast<const ::SkiaRsPoint*>(p);
+}
+inline const ::Matrix* as_m(const SkMatrix* m) { return reinterpret_cast<const ::Matrix*>(m); }
+inline ::Matrix* as_mm(SkMatrix* m) { return reinterpret_cast<::Matrix*>(m); }
+inline const ::M44* as_m44(const SkM44* m) { return reinterpret_cast<const ::M44*>(m); }
 }  // namespace
-
-extern "C" {
-// SkRecord & SkRecordCanvas
-int32_t skia_rs_record_next_capacity(int32_t reserved);
-size_t skia_rs_record_bytes_used(size_t approx_bytes_allocated, size_t sizeof_record);
-size_t skia_rs_record_defrag(RsRecordSlot* slots, size_t count);
-SkIRect skia_rs_record_safe_picture_bounds(SkRect bounds);
-int32_t skia_rs_record_lattice_flag_count(bool has_rect_types, int32_t x_count, int32_t y_count);
-
-// SkRecordOpts
-void skia_rs_record_opts_noop_save_restores(uint32_t* op_types, bool* noop_mask, size_t count);
-size_t skia_rs_record_opts_find_save_layer_draw_restore(
-        const uint32_t* op_types, size_t count, int32_t* out_begins, size_t out_cap);
-RsLayerFoldDecision skia_rs_record_opts_eval_save_layer_draw_restore(
-        bool has_backdrop,
-        bool has_filters,
-        const RsPaintOptInfo* layer_paint,
-        const RsPaintOptInfo* draw_paint);
-size_t skia_rs_record_opts_find_svg_opacity_filter(
-        const uint32_t* op_types, size_t count, int32_t* out_begins, size_t out_cap);
-RsLayerFoldDecision skia_rs_record_opts_eval_svg_opacity_filter(
-        bool outer_has_backdrop,
-        bool outer_has_filters,
-        bool inner_has_filters,
-        const RsPaintOptInfo* opacity_paint,
-        const RsPaintOptInfo* filter_layer_paint);
-
-// SkRecordDraw / FillBounds
-bool skia_rs_fill_bounds_paint_may_affect_transparent_black(
-        bool has_paint, bool if_affects, bool cf_affects, int32_t blend_mode);
-RsFillBoundsState* skia_rs_fill_bounds_create(SkRect cull_rect, size_t count);
-void skia_rs_fill_bounds_set_current_op(RsFillBoundsState* fb, size_t op);
-void skia_rs_fill_bounds_get_ctm(const RsFillBoundsState* fb, SkMatrix* out_ctm);
-void skia_rs_fill_bounds_update_ctm_set_matrix(RsFillBoundsState* fb, const SkMatrix* m);
-void skia_rs_fill_bounds_update_ctm_set_m44(RsFillBoundsState* fb, const SkM44* m);
-void skia_rs_fill_bounds_update_ctm_concat(RsFillBoundsState* fb, const SkMatrix* m);
-void skia_rs_fill_bounds_update_ctm_concat44(RsFillBoundsState* fb, const SkM44* m);
-void skia_rs_fill_bounds_update_ctm_scale(RsFillBoundsState* fb, float sx, float sy);
-void skia_rs_fill_bounds_update_ctm_translate(RsFillBoundsState* fb, float dx, float dy);
-void skia_rs_fill_bounds_push_save_block(
-        RsFillBoundsState* fb,
-        size_t paint_token,
-        bool has_backdrop,
-        bool paint_affects_transparent_black);
-void skia_rs_fill_bounds_track_restore(RsFillBoundsState* fb, const SkMatrix* restored_ctm);
-void skia_rs_fill_bounds_push_control(RsFillBoundsState* fb);
-void skia_rs_fill_bounds_record_cull_rect_draw(RsFillBoundsState* fb);
-void skia_rs_fill_bounds_record_noop(RsFillBoundsState* fb);
-void skia_rs_fill_bounds_record_rect_draw(
-        RsFillBoundsState* fb,
-        SkRect local_rect,
-        size_t paint_token,
-        RsAdjustPaintCb adjust_fn,
-        void* ctx);
-void skia_rs_fill_bounds_record_points_draw(
-        RsFillBoundsState* fb,
-        const SkPoint* pts,
-        size_t count,
-        float stroke_width,
-        size_t paint_token,
-        RsAdjustPaintCb adjust_fn,
-        void* ctx);
-void skia_rs_fill_bounds_record_picture_draw(
-        RsFillBoundsState* fb,
-        SkRect pic_cull,
-        const SkMatrix* pic_matrix,
-        size_t paint_token,
-        RsAdjustPaintCb adjust_fn,
-        void* ctx);
-void skia_rs_fill_bounds_record_text_blob_draw(
-        RsFillBoundsState* fb,
-        SkRect blob_bounds,
-        float x,
-        float y,
-        size_t paint_token,
-        RsAdjustPaintCb adjust_fn,
-        void* ctx);
-void skia_rs_fill_bounds_record_edge_aa_quad_draw(
-        RsFillBoundsState* fb,
-        SkRect rect,
-        const SkPoint* clip_quad,
-        RsAdjustPaintCb adjust_fn,
-        void* ctx);
-void skia_rs_fill_bounds_record_edge_aa_image_set_draw(
-        RsFillBoundsState* fb,
-        const RsEdgeAAImageSetEntryInfo* entries,
-        size_t entry_count,
-        const SkPoint* dst_clips,
-        size_t clip_count,
-        const SkMatrix* pre_view_matrices,
-        size_t matrix_count,
-        RsAdjustPaintCb adjust_fn,
-        void* ctx);
-void skia_rs_fill_bounds_finish_and_destroy(
-        RsFillBoundsState* fb, SkRect* out_bounds, bool* out_is_draw, size_t count);
-}  // extern "C"
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////
 // SkRecord (src/core/SkRecord.cpp)
@@ -230,10 +134,10 @@ size_t SkRecord::bytesUsed() const {
 }
 
 void SkRecord::defrag() {
-    static_assert(sizeof(SkRecord::Record) == sizeof(RsRecordSlot));
+    static_assert(sizeof(SkRecord::Record) == sizeof(::RecordSlot));
     static_assert(sizeof(SkRecords::Type) == sizeof(uint32_t));
     fCount = SkToInt(skia_rs_record_defrag(
-            reinterpret_cast<RsRecordSlot*>(fRecords.get()), SkToSizeT(fCount)));
+            reinterpret_cast<::RecordSlot*>(fRecords.get()), SkToSizeT(fCount)));
 }
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////
@@ -283,7 +187,8 @@ SkRecordCanvas::SkRecordCanvas(SkRecord* record, int width, int height)
 }
 
 SkRecordCanvas::SkRecordCanvas(SkRecord* record, const SkRect& bounds)
-        : SkCanvasVirtualEnforcer<SkNoDrawCanvas>(skia_rs_record_safe_picture_bounds(bounds))
+        : SkCanvasVirtualEnforcer<SkNoDrawCanvas>(
+                  from_ir(skia_rs_record_safe_picture_bounds(to_r(bounds))))
         , fApproxBytesUsedBySubPictures(0)
         , fRecord(record) {
     SkASSERT(this->imageInfo().width() >= 0 && this->imageInfo().height() >= 0);
@@ -292,7 +197,7 @@ SkRecordCanvas::SkRecordCanvas(SkRecord* record, const SkRect& bounds)
 void SkRecordCanvas::reset(SkRecord* record, const SkRect& bounds) {
     this->forgetRecord();
     fRecord = record;
-    this->resetCanvas(skia_rs_record_safe_picture_bounds(bounds));
+    this->resetCanvas(from_ir(skia_rs_record_safe_picture_bounds(to_r(bounds))));
     SkASSERT(this->imageInfo().width() >= 0 && this->imageInfo().height() >= 0);
 }
 
@@ -766,10 +671,11 @@ template <> void Draw::draw(const DrawDrawable& r) {
 
 namespace {
 
-bool adjust_paint_cb(void*, size_t paint_token, SkRect* rect) {
+bool adjust_paint_cb(void*, size_t paint_token, ::Rect* rawRect) {
     const SkPaint* paint = reinterpret_cast<const SkPaint*>(paint_token);
     if (paint) {
         if (paint->canComputeFastBounds()) {
+            SkRect* rect = reinterpret_cast<SkRect*>(rawRect);
             *rect = paint->computeFastBounds(*rect, rect);
             return true;
         }
@@ -796,7 +702,7 @@ class RustFillBoundsVisitor : SkNoncopyable {
 public:
     SK_ONLY_STACK_ALLOCATABLE;
 
-    RustFillBoundsVisitor(RsFillBoundsState* state) : fState(state) {}
+    RustFillBoundsVisitor(::FillBoundsState* state) : fState(state) {}
 
     void operator()(const Save&) {
         skia_rs_fill_bounds_push_save_block(fState, 0, false, false);
@@ -813,23 +719,23 @@ public:
         skia_rs_fill_bounds_push_save_block(fState, 0, false, false);
     }
     void operator()(const Restore& op) {
-        skia_rs_fill_bounds_track_restore(fState, &op.matrix);
+        skia_rs_fill_bounds_track_restore(fState, as_m(&op.matrix));
     }
 
     void operator()(const SetMatrix& op) {
-        skia_rs_fill_bounds_update_ctm_set_matrix(fState, &op.matrix);
+        skia_rs_fill_bounds_update_ctm_set_matrix(fState, as_m(&op.matrix));
         skia_rs_fill_bounds_push_control(fState);
     }
     void operator()(const SetM44& op) {
-        skia_rs_fill_bounds_update_ctm_set_m44(fState, &op.matrix);
+        skia_rs_fill_bounds_update_ctm_set_m44(fState, as_m44(&op.matrix));
         skia_rs_fill_bounds_push_control(fState);
     }
     void operator()(const Concat& op) {
-        skia_rs_fill_bounds_update_ctm_concat(fState, &op.matrix);
+        skia_rs_fill_bounds_update_ctm_concat(fState, as_m(&op.matrix));
         skia_rs_fill_bounds_push_control(fState);
     }
     void operator()(const Concat44& op) {
-        skia_rs_fill_bounds_update_ctm_concat44(fState, &op.matrix);
+        skia_rs_fill_bounds_update_ctm_concat44(fState, as_m44(&op.matrix));
         skia_rs_fill_bounds_push_control(fState);
     }
     void operator()(const Scale& op) {
@@ -876,7 +782,7 @@ public:
     void operator()(const DrawPoints& op) {
         skia_rs_fill_bounds_record_points_draw(
                 fState,
-                op.pts.data(),
+                as_pt(op.pts.data()),
                 op.count,
                 op.paint.getStrokeWidth(),
                 reinterpret_cast<size_t>(&op.paint),
@@ -898,7 +804,7 @@ public:
     }
     void operator()(const DrawShadowRec& op) {
         SkMatrix ctm;
-        skia_rs_fill_bounds_get_ctm(fState, &ctm);
+        skia_rs_fill_bounds_get_ctm(fState, as_mm(&ctm));
         SkRect bounds;
         SkDrawShadowMetrics::GetLocalBounds(op.path, op.rec, ctm, &bounds);
         this->recordRect(bounds, nullptr);
@@ -906,8 +812,8 @@ public:
     void operator()(const DrawPicture& op) {
         skia_rs_fill_bounds_record_picture_draw(
                 fState,
-                op.picture->cullRect(),
-                &op.matrix,
+                to_r(op.picture->cullRect()),
+                as_m(&op.matrix),
                 reinterpret_cast<size_t>(static_cast<const SkPaint*>(op.paint)),
                 adjust_paint_cb,
                 nullptr);
@@ -915,7 +821,7 @@ public:
     void operator()(const DrawTextBlob& op) {
         skia_rs_fill_bounds_record_text_blob_draw(
                 fState,
-                op.blob->bounds(),
+                to_r(op.blob->bounds()),
                 op.x,
                 op.y,
                 reinterpret_cast<size_t>(&op.paint),
@@ -929,10 +835,10 @@ public:
     void operator()(const DrawAnnotation& op) { this->recordRect(op.rect, nullptr); }
     void operator()(const DrawEdgeAAQuad& op) {
         skia_rs_fill_bounds_record_edge_aa_quad_draw(
-                fState, op.rect, op.clip.data(), adjust_paint_cb, nullptr);
+                fState, to_r(op.rect), as_pt(op.clip.data()), adjust_paint_cb, nullptr);
     }
     void operator()(const DrawEdgeAAImageSet& op) {
-        AutoSTArray<8, RsEdgeAAImageSetEntryInfo> entries(op.count);
+        AutoSTArray<8, ::EdgeAAImageSetEntryInfo> entries(op.count);
         int totalClips = 0;
         int maxMatIdx = -1;
         for (int i = 0; i < op.count; ++i) {
@@ -950,9 +856,9 @@ public:
                 fState,
                 entries.get(),
                 SkToSizeT(op.count),
-                op.dstClips.data(),
+                as_pt(op.dstClips.data()),
                 SkToSizeT(totalClips),
-                op.preViewMatrices.data(),
+                as_m(op.preViewMatrices.data()),
                 SkToSizeT(maxMatIdx + 1),
                 adjust_paint_cb,
                 nullptr);
@@ -961,10 +867,10 @@ public:
 private:
     void recordRect(const SkRect& rect, const SkPaint* paint) {
         skia_rs_fill_bounds_record_rect_draw(
-                fState, rect, reinterpret_cast<size_t>(paint), adjust_paint_cb, nullptr);
+                fState, to_r(rect), reinterpret_cast<size_t>(paint), adjust_paint_cb, nullptr);
     }
 
-    RsFillBoundsState* fState;
+    ::FillBoundsState* fState;
 };
 
 }  // namespace
@@ -975,14 +881,14 @@ void SkRecordFillBounds(const SkRect& cullRect,
                         SkRect bounds[],
                         SkBBoxHierarchy::Metadata meta[]) {
     const int count = record.count();
-    RsFillBoundsState* state = skia_rs_fill_bounds_create(cullRect, SkToSizeT(count));
+    ::FillBoundsState* state = skia_rs_fill_bounds_create(to_r(cullRect), SkToSizeT(count));
     SkRecords::RustFillBoundsVisitor visitor(state);
     for (int i = 0; i < count; i++) {
         skia_rs_fill_bounds_set_current_op(state, SkToSizeT(i));
         record.visit(i, visitor);
     }
     skia_rs_fill_bounds_finish_and_destroy(
-            state, bounds, reinterpret_cast<bool*>(meta), SkToSizeT(count));
+            state, as_rm(bounds), reinterpret_cast<bool*>(meta), SkToSizeT(count));
 }
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////
@@ -998,8 +904,8 @@ struct OpTypeExtractor {
     }
 };
 
-RsPaintOptInfo summarize_paint(const SkPaint* p) {
-    RsPaintOptInfo info{};
+::PaintOptInfo summarize_paint(const SkPaint* p) {
+    ::PaintOptInfo info{};
     if (!p) {
         return info;
     }
@@ -1066,9 +972,9 @@ void SkRecordNoopSaveLayerDrawRestores(SkRecord* record) {
         }
         SkRecords::SaveLayer* sl = getSL.get();
         SkPaint* drawPaint = getDraw.get();
-        RsPaintOptInfo lp = summarize_paint(sl->paint);
-        RsPaintOptInfo dp = summarize_paint(drawPaint);
-        RsLayerFoldDecision dec = skia_rs_record_opts_eval_save_layer_draw_restore(
+        ::PaintOptInfo lp = summarize_paint(sl->paint);
+        ::PaintOptInfo dp = summarize_paint(drawPaint);
+        ::LayerFoldDecision dec = skia_rs_record_opts_eval_save_layer_draw_restore(
                 sl->backdrop != nullptr, !sl->filters.empty(), &lp, &dp);
         if (dec.kill_save_layer_and_restore) {
             if (dec.update_paint_alpha && drawPaint) {
@@ -1104,9 +1010,9 @@ void SkRecordMergeSvgOpacityAndFilterLayers(SkRecord* record) {
         SkRecords::SaveLayer* outer = getOuter.get();
         SkRecords::SaveLayer* inner = getInner.get();
         SkPaint* filterLayerPaint = inner->paint;
-        RsPaintOptInfo op = summarize_paint(outer->paint);
-        RsPaintOptInfo fp = summarize_paint(filterLayerPaint);
-        RsLayerFoldDecision dec = skia_rs_record_opts_eval_svg_opacity_filter(
+        ::PaintOptInfo op = summarize_paint(outer->paint);
+        ::PaintOptInfo fp = summarize_paint(filterLayerPaint);
+        ::LayerFoldDecision dec = skia_rs_record_opts_eval_svg_opacity_filter(
                 outer->backdrop != nullptr,
                 !outer->filters.empty(),
                 !inner->filters.empty(),

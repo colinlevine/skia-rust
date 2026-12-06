@@ -20,25 +20,17 @@ typedef struct Conic Conic;
 #define SKIA_RS_FWD_Matrix_DEFINED
 typedef struct Matrix Matrix;
 #endif
-#ifndef SKIA_RS_FWD_Point_DEFINED
-#define SKIA_RS_FWD_Point_DEFINED
-typedef struct Point Point;
-#endif
 #ifndef SKIA_RS_FWD_Rect_DEFINED
 #define SKIA_RS_FWD_Rect_DEFINED
 typedef struct Rect Rect;
 #endif
+#ifndef SKIA_RS_FWD_SkiaRsPoint_DEFINED
+#define SKIA_RS_FWD_SkiaRsPoint_DEFINED
+typedef struct SkiaRsPoint SkiaRsPoint;
+#endif
 #ifndef SKIA_RS_FWD_VerticesSizes_DEFINED
 #define SKIA_RS_FWD_VerticesSizes_DEFINED
 typedef struct VerticesSizes VerticesSizes;
-#endif
-
-#ifndef SKIA_RS_TYPE_Point_DEFINED
-#define SKIA_RS_TYPE_Point_DEFINED
-struct Point {
-    int32_t x;
-    int32_t y;
-};
 #endif
 
 #ifndef SKIA_RS_TYPE_Rect_DEFINED
@@ -48,6 +40,14 @@ struct Rect {
     float top;
     float right;
     float bottom;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsPoint_DEFINED
+#define SKIA_RS_TYPE_SkiaRsPoint_DEFINED
+struct SkiaRsPoint {
+    float x;
+    float y;
 };
 #endif
 
@@ -65,44 +65,44 @@ struct VerticesSizes {
 #endif
 
 int32_t skia_rs_find_unit_quad_roots(float a, float b, float c, float* roots);
-Point skia_rs_eval_quad_at(const Point* src, float t);
-Point skia_rs_eval_quad_tangent_at(const Point* src, float t);
-void skia_rs_chop_quad_at(const Point* src, Point* dst, float t);
-float skia_rs_measure_angle_between_vectors(Point a, Point b);
-Point skia_rs_find_bisector(Point a, Point b);
-float skia_rs_find_quad_mid_tangent(const Point* src);
+SkiaRsPoint skia_rs_eval_quad_at(const SkiaRsPoint* src, float t);
+SkiaRsPoint skia_rs_eval_quad_tangent_at(const SkiaRsPoint* src, float t);
+void skia_rs_chop_quad_at(const SkiaRsPoint* src, SkiaRsPoint* dst, float t);
+float skia_rs_measure_angle_between_vectors(SkiaRsPoint a, SkiaRsPoint b);
+SkiaRsPoint skia_rs_find_bisector(SkiaRsPoint a, SkiaRsPoint b);
+float skia_rs_find_quad_mid_tangent(const SkiaRsPoint* src);
 int32_t skia_rs_find_quad_extrema(float a, float b, float c, float* t_value);
-int32_t skia_rs_chop_quad_at_y_extrema(const Point* src, Point* dst);
-int32_t skia_rs_chop_quad_at_x_extrema(const Point* src, Point* dst);
-float skia_rs_find_quad_max_curvature(const Point* src);
-int32_t skia_rs_chop_quad_at_max_curvature(const Point* src, Point* dst);
-void skia_rs_convert_quad_to_cubic(const Point* src, Point* dst);
-void skia_rs_eval_cubic_at(const Point* src, float t, Point* loc, Point* tangent, Point* curvature);
+int32_t skia_rs_chop_quad_at_y_extrema(const SkiaRsPoint* src, SkiaRsPoint* dst);
+int32_t skia_rs_chop_quad_at_x_extrema(const SkiaRsPoint* src, SkiaRsPoint* dst);
+float skia_rs_find_quad_max_curvature(const SkiaRsPoint* src);
+int32_t skia_rs_chop_quad_at_max_curvature(const SkiaRsPoint* src, SkiaRsPoint* dst);
+void skia_rs_convert_quad_to_cubic(const SkiaRsPoint* src, SkiaRsPoint* dst);
+void skia_rs_eval_cubic_at(const SkiaRsPoint* src, float t, SkiaRsPoint* loc, SkiaRsPoint* tangent, SkiaRsPoint* curvature);
 int32_t skia_rs_find_cubic_extrema(float a, float b, float c, float d, float* t_values);
-void skia_rs_chop_cubic_at_1(const Point* src, Point* dst, float t);
-void skia_rs_chop_cubic_at_2(const Point* src, Point* dst, float t0, float t1);
-void skia_rs_chop_cubic_at_many(const Point* src, Point* dst, const float* t_values, int32_t t_count);
-float skia_rs_measure_non_inflect_cubic_rotation(const Point* pts);
-float skia_rs_find_cubic_mid_tangent(const Point* src);
-int32_t skia_rs_chop_cubic_at_y_extrema(const Point* src, Point* dst);
-int32_t skia_rs_chop_cubic_at_x_extrema(const Point* src, Point* dst);
-int32_t skia_rs_find_cubic_inflections(const Point* src, float* t_values);
-int32_t skia_rs_chop_cubic_at_inflections(const Point* src, Point* dst);
-int32_t skia_rs_classify_cubic(const Point* p, double* t, double* s, double* d);
-int32_t skia_rs_find_cubic_max_curvature(const Point* src, float* t_values);
-int32_t skia_rs_chop_cubic_at_max_curvature(const Point* src, Point* dst, float* t_values);
-float skia_rs_find_cubic_cusp(const Point* src);
-bool skia_rs_chop_mono_cubic_at_y(const Point* src, float y, Point* dst);
-bool skia_rs_chop_mono_cubic_at_x(const Point* src, float x, Point* dst);
+void skia_rs_chop_cubic_at_1(const SkiaRsPoint* src, SkiaRsPoint* dst, float t);
+void skia_rs_chop_cubic_at_2(const SkiaRsPoint* src, SkiaRsPoint* dst, float t0, float t1);
+void skia_rs_chop_cubic_at_many(const SkiaRsPoint* src, SkiaRsPoint* dst, const float* t_values, int32_t t_count);
+float skia_rs_measure_non_inflect_cubic_rotation(const SkiaRsPoint* pts);
+float skia_rs_find_cubic_mid_tangent(const SkiaRsPoint* src);
+int32_t skia_rs_chop_cubic_at_y_extrema(const SkiaRsPoint* src, SkiaRsPoint* dst);
+int32_t skia_rs_chop_cubic_at_x_extrema(const SkiaRsPoint* src, SkiaRsPoint* dst);
+int32_t skia_rs_find_cubic_inflections(const SkiaRsPoint* src, float* t_values);
+int32_t skia_rs_chop_cubic_at_inflections(const SkiaRsPoint* src, SkiaRsPoint* dst);
+int32_t skia_rs_classify_cubic(const SkiaRsPoint* p, double* t, double* s, double* d);
+int32_t skia_rs_find_cubic_max_curvature(const SkiaRsPoint* src, float* t_values);
+int32_t skia_rs_chop_cubic_at_max_curvature(const SkiaRsPoint* src, SkiaRsPoint* dst, float* t_values);
+float skia_rs_find_cubic_cusp(const SkiaRsPoint* src);
+bool skia_rs_chop_mono_cubic_at_y(const SkiaRsPoint* src, float y, SkiaRsPoint* dst);
+bool skia_rs_chop_mono_cubic_at_x(const SkiaRsPoint* src, float x, SkiaRsPoint* dst);
 bool skia_rs_conic_chop_at(const Conic* conic, float t, Conic* dst);
 void skia_rs_conic_chop_at_range(const Conic* conic, float t1, float t2, Conic* dst);
-Point skia_rs_conic_eval_at(const Conic* conic, float t);
-Point skia_rs_conic_eval_tangent_at(const Conic* conic, float t);
+SkiaRsPoint skia_rs_conic_eval_at(const Conic* conic, float t);
+SkiaRsPoint skia_rs_conic_eval_tangent_at(const Conic* conic, float t);
 void skia_rs_conic_chop(const Conic* conic, Conic* dst);
-Point skia_rs_conic_compute_as_quad_error(const Conic* conic);
+SkiaRsPoint skia_rs_conic_compute_as_quad_error(const Conic* conic);
 bool skia_rs_conic_as_quad_tol(const Conic* conic, float tol);
 int32_t skia_rs_conic_compute_quad_pow2(const Conic* conic, float tol);
-int32_t skia_rs_conic_chop_into_quads_pow2(const Conic* conic, Point* pts, int32_t pow2);
+int32_t skia_rs_conic_chop_into_quads_pow2(const Conic* conic, SkiaRsPoint* pts, int32_t pow2);
 float skia_rs_conic_find_mid_tangent(const Conic* conic);
 bool skia_rs_conic_find_x_extrema(const Conic* conic, float* t_out);
 bool skia_rs_conic_find_y_extrema(const Conic* conic, float* t_out);
@@ -110,16 +110,16 @@ bool skia_rs_conic_chop_at_x_extrema(const Conic* conic, Conic* dst);
 bool skia_rs_conic_chop_at_y_extrema(const Conic* conic, Conic* dst);
 Rect skia_rs_conic_compute_tight_bounds(const Conic* conic);
 Rect skia_rs_conic_compute_fast_bounds(const Conic* conic);
-float skia_rs_conic_transform_w(const Point* pts, float w, const Matrix* matrix);
-int32_t skia_rs_conic_build_unit_arc(Point u_start, Point u_stop, bool dir_is_ccw, const Matrix* user_matrix, Conic* dst);
-bool skia_rs_line_clipper_intersect_line(const Point* src, const Rect* clip, Point* dst);
-int32_t skia_rs_line_clipper_clip_line(const Point* pts, const Rect* clip, Point* lines, bool can_cull_to_the_right);
-bool skia_rs_quad_clipper_clip_quad(const Rect* clip, const Point* src_pts, Point* dst);
-bool skia_rs_cubic_clipper_chop_mono_at_y(const Point* pts, float y, float* t_out);
-bool skia_rs_cubic_clipper_clip_cubic(const Rect* clip, const Point* src_pts, Point* dst);
-bool skia_rs_edge_clipper_clip_line(Point p0, Point p1, const Rect* clip, bool can_cull_to_the_right, uint8_t* verbs_out, size_t* verb_count_out, Point* pts_out);
-bool skia_rs_edge_clipper_clip_quad(const Point* src_pts, const Rect* clip, bool can_cull_to_the_right, uint8_t* verbs_out, size_t* verb_count_out, Point* pts_out);
-bool skia_rs_edge_clipper_clip_cubic(const Point* src_pts, const Rect* clip, bool can_cull_to_the_right, uint8_t* verbs_out, size_t* verb_count_out, Point* pts_out);
+float skia_rs_conic_transform_w(const SkiaRsPoint* pts, float w, const Matrix* matrix);
+int32_t skia_rs_conic_build_unit_arc(SkiaRsPoint u_start, SkiaRsPoint u_stop, bool dir_is_ccw, const Matrix* user_matrix, Conic* dst);
+bool skia_rs_line_clipper_intersect_line(const SkiaRsPoint* src, const Rect* clip, SkiaRsPoint* dst);
+int32_t skia_rs_line_clipper_clip_line(const SkiaRsPoint* pts, const Rect* clip, SkiaRsPoint* lines, bool can_cull_to_the_right);
+bool skia_rs_quad_clipper_clip_quad(const Rect* clip, const SkiaRsPoint* src_pts, SkiaRsPoint* dst);
+bool skia_rs_cubic_clipper_chop_mono_at_y(const SkiaRsPoint* pts, float y, float* t_out);
+bool skia_rs_cubic_clipper_clip_cubic(const Rect* clip, const SkiaRsPoint* src_pts, SkiaRsPoint* dst);
+bool skia_rs_edge_clipper_clip_line(SkiaRsPoint p0, SkiaRsPoint p1, const Rect* clip, bool can_cull_to_the_right, uint8_t* verbs_out, size_t* verb_count_out, SkiaRsPoint* pts_out);
+bool skia_rs_edge_clipper_clip_quad(const SkiaRsPoint* src_pts, const Rect* clip, bool can_cull_to_the_right, uint8_t* verbs_out, size_t* verb_count_out, SkiaRsPoint* pts_out);
+bool skia_rs_edge_clipper_clip_cubic(const SkiaRsPoint* src_pts, const Rect* clip, bool can_cull_to_the_right, uint8_t* verbs_out, size_t* verb_count_out, SkiaRsPoint* pts_out);
 uint32_t skia_rs_vertices_next_id(void);
 VerticesSizes skia_rs_vertices_compute_sizes(size_t obj_size, int32_t mode, int32_t vertex_count, int32_t index_count, bool has_texs, bool has_colors);
 int32_t skia_rs_vertices_convert_tri_fan(const uint16_t* src_indices, int32_t src_index_count, int32_t vertex_count, uint16_t* dst_indices, size_t dst_cap);

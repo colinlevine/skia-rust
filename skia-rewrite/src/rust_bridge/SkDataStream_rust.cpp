@@ -21,6 +21,7 @@
 #include "src/core/SkOSFile.h"
 #include "src/core/SkSafeMath.h"
 #include "src/core/SkStreamPriv.h"
+#include "src/rust_bridge/gen/skia_rs_core_types.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -31,38 +32,6 @@
 #include <new>
 #include <utility>
 #include <vector>
-
-extern "C" {
-
-// SkData & SkDataTable
-size_t skia_rs_data_copy_range(const uint8_t* src, size_t src_len, size_t offset, size_t length,
-                               uint8_t* dst);
-bool skia_rs_data_validate_subset(size_t size, size_t offset, size_t length);
-bool skia_rs_data_inline_alloc_size(size_t obj_size, size_t length, size_t* out_actual);
-bool skia_rs_data_table_copy_arrays_size(size_t dir_size, const size_t* sizes, size_t count,
-                                         size_t* out_size);
-bool skia_rs_data_table_copy_array_size(size_t elem_size, size_t count, size_t* out_size);
-bool skia_rs_data_table_uniform_offset(size_t index, size_t elem_size, size_t* out_offset);
-
-// SkStream & SkWStream
-int32_t skia_rs_stream_size_of_packed_uint(size_t value);
-size_t skia_rs_stream_encode_packed_uint(size_t value, uint8_t out[5]);
-bool skia_rs_stream_decode_packed_uint(const uint8_t* bytes, size_t len,
-                                       size_t* out_value, size_t* out_consumed);
-void skia_rs_stream_file_clamp_init(size_t end, size_t start, size_t current,
-                                    size_t* out_start, size_t* out_current);
-size_t skia_rs_stream_file_seek(size_t start, size_t end, size_t position);
-size_t skia_rs_stream_file_move(size_t start, size_t end, size_t current, int64_t offset);
-size_t skia_rs_stream_clamp_read(size_t remaining, size_t requested);
-size_t skia_rs_stream_memory_seek(size_t data_size, size_t position);
-size_t skia_rs_stream_memory_move(size_t data_size, size_t current_offset, intptr_t delta);
-size_t skia_rs_stream_dynamic_block_payload_size(size_t count, size_t block_header_size);
-size_t skia_rs_stream_dynamic_pad_align4_bytes(size_t tail_written);
-bool skia_rs_stream_remaining_length_is_below(bool has_length, size_t length,
-                                              bool has_position, size_t position,
-                                              size_t requested);
-
-}  // extern "C"
 
 // ============================================================================
 // SkData

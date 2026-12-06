@@ -100,10 +100,6 @@ typedef struct PaddedLayerBoundsResult PaddedLayerBoundsResult;
 #define SKIA_RS_FWD_PixelsRecTrimResult_DEFINED
 typedef struct PixelsRecTrimResult PixelsRecTrimResult;
 #endif
-#ifndef SKIA_RS_FWD_Point_DEFINED
-#define SKIA_RS_FWD_Point_DEFINED
-typedef struct Point Point;
-#endif
 #ifndef SKIA_RS_FWD_Point3_DEFINED
 #define SKIA_RS_FWD_Point3_DEFINED
 typedef struct Point3 Point3;
@@ -120,9 +116,9 @@ typedef struct RSXform RSXform;
 #define SKIA_RS_FWD_Rect_DEFINED
 typedef struct Rect Rect;
 #endif
-#ifndef SKIA_RS_FWD_StateClipRect_DEFINED
-#define SKIA_RS_FWD_StateClipRect_DEFINED
-typedef struct StateClipRect StateClipRect;
+#ifndef SKIA_RS_FWD_SkiaRsPoint_DEFINED
+#define SKIA_RS_FWD_SkiaRsPoint_DEFINED
+typedef struct SkiaRsPoint SkiaRsPoint;
 #endif
 #ifndef SKIA_RS_FWD_TransformedMaskGeometry_DEFINED
 #define SKIA_RS_FWD_TransformedMaskGeometry_DEFINED
@@ -166,27 +162,13 @@ struct BitmapDeviceValidation {
 };
 #endif
 
-#ifndef SKIA_RS_TYPE_CleanedSamplingFlags_DEFINED
-#define SKIA_RS_TYPE_CleanedSamplingFlags_DEFINED
-struct CleanedSamplingFlags {
-    bool changed;
-    int32_t mode;
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_Point_DEFINED
-#define SKIA_RS_TYPE_Point_DEFINED
-struct Point {
-    int32_t x;
-    int32_t y;
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_ClippedTriangle2D_DEFINED
-#define SKIA_RS_TYPE_ClippedTriangle2D_DEFINED
-struct ClippedTriangle2D {
-    int32_t count;
-    Point pts[4];
+#ifndef SKIA_RS_TYPE_IRect_DEFINED
+#define SKIA_RS_TYPE_IRect_DEFINED
+struct IRect {
+    int32_t left;
+    int32_t top;
+    int32_t right;
+    int32_t bottom;
 };
 #endif
 
@@ -200,21 +182,72 @@ struct Rect {
 };
 #endif
 
+#ifndef SKIA_RS_TYPE_BitmapImageRectPlan_DEFINED
+#define SKIA_RS_TYPE_BitmapImageRectPlan_DEFINED
+struct BitmapImageRectPlan {
+    int32_t action;
+    Matrix matrix;
+    Rect tmp_src;
+    Rect dst_rect;
+    bool use_tmp_dst;
+    IRect src_ir;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_CleanedSamplingFlags_DEFINED
+#define SKIA_RS_TYPE_CleanedSamplingFlags_DEFINED
+struct CleanedSamplingFlags {
+    bool changed;
+    int32_t mode;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsPoint_DEFINED
+#define SKIA_RS_TYPE_SkiaRsPoint_DEFINED
+struct SkiaRsPoint {
+    float x;
+    float y;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_ClippedTriangle2D_DEFINED
+#define SKIA_RS_TYPE_ClippedTriangle2D_DEFINED
+struct ClippedTriangle2D {
+    int32_t count;
+    SkiaRsPoint pts[4];
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_M44_DEFINED
+#define SKIA_RS_TYPE_M44_DEFINED
+struct M44 {
+    float mat[16];
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_DeviceCoordSystem_DEFINED
+#define SKIA_RS_TYPE_DeviceCoordSystem_DEFINED
+struct DeviceCoordSystem {
+    M44 device_to_global;
+    M44 global_to_device;
+    M44 local_to_device;
+    Matrix local_to_device_33;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_DeviceGlobalCtmResult_DEFINED
+#define SKIA_RS_TYPE_DeviceGlobalCtmResult_DEFINED
+struct DeviceGlobalCtmResult {
+    M44 local_to_device;
+    Matrix local_to_device_33;
+};
+#endif
+
 #ifndef SKIA_RS_TYPE_DocumentTrimResult_DEFINED
 #define SKIA_RS_TYPE_DocumentTrimResult_DEFINED
 struct DocumentTrimResult {
     bool valid;
     Rect inner;
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_IRect_DEFINED
-#define SKIA_RS_TYPE_IRect_DEFINED
-struct IRect {
-    int32_t left;
-    int32_t top;
-    int32_t right;
-    int32_t bottom;
 };
 #endif
 
@@ -224,7 +257,7 @@ struct DrawRectPlan {
     int32_t action;
     int32_t rect_type;
     Rect dev_rect;
-    Point stroke_size;
+    SkiaRsPoint stroke_size;
     IRect bbox_ir;
 };
 #endif
@@ -244,6 +277,16 @@ struct DrawTilerInit {
     bool done;
     IRect src_bounds;
     IPoint origin;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_DrawTilerStep_DEFINED
+#define SKIA_RS_TYPE_DrawTilerStep_DEFINED
+struct DrawTilerStep {
+    IPoint origin;
+    bool done;
+    IRect tile_bounds;
+    Matrix tile_matrix;
 };
 #endif
 
@@ -373,11 +416,11 @@ typedef IRect XRect;
 
 bool skia_rs_canvas_draw_treat_aa_stroke_as_hairline(float stroke_width, const Matrix* matrix, float* out_coverage);
 HairlinePaintPlan skia_rs_canvas_draw_hairline_paint_plan(int32_t style, float stroke_width, bool is_aa, uint8_t alpha, bool supports_coverage_as_alpha, const Matrix* matrix);
-int32_t skia_rs_canvas_draw_compute_rect_type(Rect rect, int32_t style, float stroke_width, int32_t stroke_join, float stroke_miter, bool has_path_effect, bool has_mask_filter, const Matrix* matrix, Point* out_stroke_size);
+int32_t skia_rs_canvas_draw_compute_rect_type(Rect rect, int32_t style, float stroke_width, int32_t stroke_join, float stroke_miter, bool has_path_effect, bool has_mask_filter, const Matrix* matrix, SkiaRsPoint* out_stroke_size);
 DrawRectPlan skia_rs_canvas_draw_compute_rect_plan(Rect pre_paint_rect, Rect paint_rect, int32_t style, float stroke_width, int32_t stroke_join, float stroke_miter, bool has_path_effect, bool has_mask_filter, const Matrix* ctm);
 PtProcInitResult skia_rs_canvas_draw_pt_proc_init(int32_t mode, bool has_path_effect, bool has_mask_filter, float stroke_width, int32_t stroke_cap, const Matrix* matrix, IRect clip_bounds);
 int32_t skia_rs_canvas_draw_pt_proc_choose(int32_t mode, bool is_aa, float stroke_width, int32_t stroke_cap, float radius);
-Rect skia_rs_canvas_draw_make_square_rad(Point center, float radius);
+Rect skia_rs_canvas_draw_make_square_rad(SkiaRsPoint center, float radius);
 XRect skia_rs_canvas_draw_make_xrect(Rect r);
 bool skia_rs_canvas_draw_conservative_local_clip(const Matrix* ctm, IRect rc_bounds, bool rc_empty, Rect* out_local);
 IRect skia_rs_canvas_draw_mask_bounds_init(Rect dev_path_bounds);
@@ -386,35 +429,35 @@ TransformedMaskGeometry skia_rs_canvas_draw_transformed_bitmap_mask(int32_t bm_w
 void skia_rs_canvas_draw_mapped_bitmap_round_out(const Matrix* ctm, const Matrix* prematrix, int32_t width, int32_t height, Matrix* out_matrix, IRect* out_ir);
 AtlasQuadMatrix skia_rs_canvas_draw_atlas_quad_matrix(RSXform xform, Rect tex, const Matrix* ctm);
 UniformColorRgba skia_rs_canvas_draw_load_uniform_color(const float* rgba);
-bool skia_rs_canvas_draw_check_glyph_position(Point pos);
+bool skia_rs_canvas_draw_check_glyph_position(SkiaRsPoint pos);
 bool skia_rs_canvas_draw_compute_is_opaque_colors(const uint32_t* colors, int32_t count);
 ClippedTriangle2D skia_rs_canvas_draw_clip_triangle_3d(Point3 p0, Point3 p1, Point3 p2);
-bool skia_rs_canvas_draw_texture_to_matrix(const Point* src, const Point* dst, Matrix* out_matrix);
+bool skia_rs_canvas_draw_texture_to_matrix(const SkiaRsPoint* src, const SkiaRsPoint* dst, Matrix* out_matrix);
 VerticesBlendPlan skia_rs_canvas_draw_vertices_blend_simplify(bool has_blend_mode, int32_t blend_mode, bool has_colors);
 bool skia_rs_canvas_draw_vertices_early_out(size_t vertex_count, size_t index_count, bool rc_empty);
-void skia_rs_canvas_device_set_coord_system(const M44* device_to_global, const M44* global_to_device, const M44* local_to_device, int32_t buffer_origin_x, int32_t buffer_origin_y, DeviceCoordSystem* out);
-void skia_rs_canvas_device_set_global_ctm(const M44* ctm, const M44* global_to_device, DeviceGlobalCtmResult* out);
+DeviceCoordSystem skia_rs_canvas_device_set_coord_system(const M44* device_to_global, const M44* global_to_device, const M44* local_to_device, int32_t buffer_origin_x, int32_t buffer_origin_y);
+DeviceGlobalCtmResult skia_rs_canvas_device_set_global_ctm(const M44* ctm, const M44* global_to_device);
 bool skia_rs_canvas_device_is_pixel_aligned(const M44* device_to_global);
 IPoint skia_rs_canvas_device_get_origin(const M44* device_to_global);
 void skia_rs_canvas_device_get_relative_transform(const M44* src_device_to_global, const M44* dst_global_to_device, M44* out);
 bool skia_rs_canvas_device_draw_region_needs_path(const Matrix* local_to_device, int32_t paint_style, bool has_mask_filter, bool has_path_effect, bool is_aa);
 bool skia_rs_canvas_device_draw_device_is_strict(bool is_nearest, const Matrix* relative_transform);
 uint32_t skia_rs_canvas_device_lattice_modulate_color(uint32_t color, uint8_t paint_alpha);
-void skia_rs_canvas_device_quad_to_tris(const Point* quad, Point* tris_out);
+void skia_rs_canvas_device_quad_to_tris(const SkiaRsPoint* quad, SkiaRsPoint* tris_out);
 uint32_t skia_rs_canvas_device_scaler_context_flags(bool has_cs, bool gamma_is_linear);
 NoPixelsClipState skia_rs_canvas_no_pixels_clip_op(NoPixelsClipState state, int32_t op, const M44* transform, Rect bounds, bool is_aa, bool fills_bounds);
 IRect skia_rs_canvas_no_pixels_replace_clip(const M44* global_to_device, IRect rect, IRect device_bounds);
 bool skia_rs_canvas_draw_tiler_needs_tiling(int32_t width, int32_t height);
 DrawTilerInit skia_rs_canvas_draw_tiler_init(IRect clip_r, const Matrix* local_to_device, const Rect* bounds);
-void skia_rs_canvas_draw_tiler_step(IPoint origin, IRect src_bounds, const Matrix* local_to_device, DrawTilerStep* out);
+DrawTilerStep skia_rs_canvas_draw_tiler_step(IPoint origin, IRect src_bounds, const Matrix* local_to_device);
 BitmapDeviceValidation skia_rs_canvas_valid_for_bitmap_device(int32_t width, int32_t height, int32_t color_type, int32_t alpha_type, bool color_type_always_opaque);
 bool skia_rs_canvas_can_apply_dst_matrix_as_ctm(const Matrix* m, bool has_mask_filter);
-void skia_rs_canvas_bitmap_image_rect_plan(int32_t bm_width, int32_t bm_height, const Rect* src, Rect dst, bool is_fast_constraint, bool is_default_sampling, BitmapImageRectPlan* out);
+BitmapImageRectPlan skia_rs_canvas_bitmap_image_rect_plan(int32_t bm_width, int32_t bm_height, const Rect* src, Rect dst, bool is_fast_constraint, bool is_default_sampling);
 bool skia_rs_canvas_bitmap_is_clip_wide_open(bool is_bw, bool bw_is_rect, IRect bw_bounds, int32_t width, int32_t height);
 bool skia_rs_canvas_bitmap_is_clip_rect(bool rc_empty, bool rc_is_rect, bool has_clip_shader);
 void skia_rs_canvas_tiled_image_bitmap_keys(uint32_t gen_id, IRect image_bounds, IPoint pixel_ref_origin, uint32_t* out_keys);
 void skia_rs_canvas_tiled_image_unique_id_keys(uint32_t unique_id, uint32_t* out_keys);
-Point skia_rs_canvas_decomposition_center(const M44* dst_to_local, const Rect* content_bounds, IRect target_output);
+SkiaRsPoint skia_rs_canvas_decomposition_center(const M44* dst_to_local, const Rect* content_bounds, IRect target_output);
 int32_t skia_rs_canvas_max_layer_dim(IRect target_output);
 int32_t skia_rs_canvas_image_filter_color_type(int32_t color_type, int32_t bytes_per_pixel, int32_t n32_color_type);
 PaddedLayerBoundsResult skia_rs_canvas_padded_layer_bounds(IRect layer_bounds, int32_t pad);
@@ -453,7 +496,7 @@ IRect skia_rs_canvas_stack_local_subtract_bounds(IRect canvas_bounds, IPoint new
 void skia_rs_canvas_stack_layer_matrix(IPoint origin, const M44* mx, M44* out);
 int32_t skia_rs_canvas_state_color_to_raster_config(int32_t color_type, int32_t n32_color_type);
 int32_t skia_rs_canvas_state_raster_config_to_color(int32_t raster_config, int32_t n32_color_type);
-IRect skia_rs_canvas_state_union_clip_rects(const StateClipRect* rects, int32_t count);
+IRect skia_rs_canvas_state_union_clip_rects(const IRect* rects, int32_t count);
 bool skia_rs_canvas_paint_filter_can_restore_null(float alphaf, bool has_color_filter, bool has_image_filter, bool has_blend_mode, int32_t blend_mode);
 
 #ifdef __cplusplus

@@ -5,13 +5,7 @@
  * found in the LICENSE file.
  */
 
-// Thin C++ bridge shim for Phase 4A Module P4.17 (`skia-rs-ganesh-gl-gpu`) — Programs & Builders:
-//   - src/gpu/ganesh/gl/GrGLGpuProgramCache.cpp
-//   - src/gpu/ganesh/gl/GrGLProgram.cpp
-//   - src/gpu/ganesh/gl/GrGLProgramDataManager.cpp
-//   - src/gpu/ganesh/gl/GrGLUniformHandler.cpp
-//   - src/gpu/ganesh/gl/builders/GrGLProgramBuilder.cpp
-//   - src/gpu/ganesh/gl/builders/GrGLShaderStringBuilder.cpp
+// Thin C++ bridge for Ganesh GL Programs & Builders (`skia-rs-ganesh-gl-gpu` + direct GL procs).
 
 #include "include/core/SkData.h"
 #include "include/core/SkFourByteTag.h"
@@ -22,8 +16,6 @@
 #include "include/gpu/ganesh/GrBackendSurface.h"
 #include "include/gpu/ganesh/GrDirectContext.h"
 #include "include/gpu/ganesh/GrTypes.h"
-#include "include/gpu/ganesh/gl/GrGLFunctions.h"
-#include "include/gpu/ganesh/gl/GrGLInterface.h"
 #include "include/private/SkAssert.h"
 #include "include/private/SkTArray.h"
 #include "include/private/SkTDArray.h"
@@ -67,6 +59,7 @@
 #include "src/gpu/ganesh/glsl/GrGLSLFragmentShaderBuilder.h"
 #include "src/gpu/ganesh/glsl/GrGLSLProgramBuilder.h"
 #include "src/gpu/ganesh/glsl/GrGLSLVertexGeoBuilder.h"
+#include "src/rust_bridge/gen/skia_rs_ganesh_gl_gpu.h"
 #include "src/sksl/SkSLCompiler.h"
 #include "src/sksl/SkSLProgramKind.h"
 #include "src/sksl/SkSLProgramSettings.h"
@@ -77,83 +70,26 @@
 #include <array>
 #include <cstdint>
 #include <cstring>
-#include <functional>
 #include <memory>
 #include <string>
 #include <utility>
 
 class GrTexture;
 
-namespace {
-
-struct SkiaRsRtStateUpdatePlan {
-    bool dirty;
-    float rt_adjust[4];
-    float rt_flip[2];
-};
-
-}  // namespace
-
-extern "C" {
-bool skia_rs_ganesh_gl_gpu_valid_uniform_name(const char* name);
-uint8_t skia_rs_ganesh_gl_gpu_uniform_name_prefix(const char* name);
-bool skia_rs_ganesh_gl_gpu_should_bind_uniform_locations(bool bind_uniform_location_support);
-bool skia_rs_ganesh_gl_gpu_should_get_uniform_locations(bool bind_uniform_location_support,
-                                                        bool force);
-bool skia_rs_ganesh_gl_gpu_uniform_location_is_active(int32_t location);
-int32_t skia_rs_ganesh_gl_gpu_sampler_unit_for_index(int32_t index, int32_t start_unit);
-SkiaRsRtStateUpdatePlan skia_rs_ganesh_gl_gpu_plan_rt_state_update(int32_t cached_origin,
-                                                                   int32_t cached_width,
-                                                                   int32_t cached_height,
-                                                                   int32_t new_origin,
-                                                                   int32_t new_width,
-                                                                   int32_t new_height);
-uint32_t skia_rs_ganesh_gl_gpu_plan_program_cache_lookup(bool entry_exists,
-                                                         bool has_compiled_program);
-bool skia_rs_ganesh_gl_gpu_should_add_rt_flip_uniform(uint8_t rt_flip_uniform,
-                                                      bool can_use_frag_coord);
-bool skia_rs_ganesh_gl_gpu_should_set_binary_retrievable_hint(bool program_binary_support,
-                                                              bool program_parameter_support,
-                                                              bool has_persistent_cache,
-                                                              bool has_precompiled_program);
-uint32_t skia_rs_ganesh_gl_gpu_classify_persistent_cache_tag(uint32_t tag);
-bool skia_rs_ganesh_gl_gpu_can_load_program_binary(bool program_binary_support,
-                                                   bool reader_valid,
-                                                   int32_t length,
-                                                   bool format_is_valid);
-bool skia_rs_ganesh_gl_gpu_should_store_in_persistent_cache(bool was_cached,
-                                                            bool has_precompiled_program,
-                                                            bool has_persistent_cache);
-uint32_t skia_rs_ganesh_gl_gpu_plan_cache_store_kind(bool has_persistent_cache,
-                                                     bool program_binary_support,
-                                                     bool is_sksl);
-bool skia_rs_ganesh_gl_gpu_precompile_accepts_tag(uint32_t tag);
-size_t skia_rs_ganesh_gl_gpu_format_link_error_shaders(bool is_debug,
-                                                       const char* sksl_vs,
-                                                       const char* sksl_fs,
-                                                       const char* glsl_vs,
-                                                       const char* glsl_fs,
-                                                       uint8_t* out_buf,
-                                                       size_t out_cap);
-}  // extern "C"
-
 // ============================================================================
-// 1. GrGLGpuProgramCache (`src/gpu/ganesh/gl/GrGLGpuProgramCache.cpp`)
+// 1. GrGLGpuProgramCache
 // ============================================================================
 
 struct GrGLGpu::ProgramCache::Entry {
     Entry(sk_sp<GrGLProgram> program) : fProgram(std::move(program)) {}
-
     Entry(const GrGLPrecompiledProgram& precompiledProgram)
             : fPrecompiledProgram(precompiledProgram) {}
-
     sk_sp<GrGLProgram> fProgram;
     GrGLPrecompiledProgram fPrecompiledProgram;
 };
 
 GrGLGpu::ProgramCache::ProgramCache(int runtimeProgramCacheSize) : fMap(runtimeProgramCacheSize) {}
-
-GrGLGpu::ProgramCache::~ProgramCache() {}
+GrGLGpu::ProgramCache::~ProgramCache() = default;
 
 void GrGLGpu::ProgramCache::abandon() {
     fMap.foreach([](const GrProgramDesc*, std::unique_ptr<Entry>* e) {
@@ -169,13 +105,11 @@ void GrGLGpu::ProgramCache::reset() { fMap.reset(); }
 sk_sp<GrGLProgram> GrGLGpu::ProgramCache::findOrCreateProgram(GrDirectContext* dContext,
                                                               const GrProgramInfo& programInfo) {
     const GrCaps* caps = dContext->priv().caps();
-
     GrProgramDesc desc = caps->makeDesc(/*renderTarget=*/nullptr, programInfo);
     if (!desc.isValid()) {
         GrCapsDebugf(caps, "Failed to gl program descriptor!\n");
         return nullptr;
     }
-
     Stats::ProgramCacheResult stat;
     sk_sp<GrGLProgram> tmp = this->findOrCreateProgramImpl(dContext, desc, programInfo, &stat);
     if (!tmp) {
@@ -183,7 +117,6 @@ sk_sp<GrGLProgram> GrGLGpu::ProgramCache::findOrCreateProgram(GrDirectContext* d
     } else {
         fStats.incNumInlineProgramCacheResult(stat);
     }
-
     return tmp;
 }
 
@@ -197,7 +130,6 @@ sk_sp<GrGLProgram> GrGLGpu::ProgramCache::findOrCreateProgram(GrDirectContext* d
     } else {
         fStats.incNumPreProgramCacheResult(*stat);
     }
-
     return tmp;
 }
 
@@ -209,12 +141,10 @@ sk_sp<GrGLProgram> GrGLGpu::ProgramCache::findOrCreateProgramImpl(GrDirectContex
     std::unique_ptr<Entry>* entry = fMap.find(desc);
     uint32_t action = skia_rs_ganesh_gl_gpu_plan_program_cache_lookup(
             entry != nullptr, entry && (*entry)->fProgram != nullptr);
-
-    if (action == 1) {  // PromotePrecompiled
-        const GrGLPrecompiledProgram* precompiledProgram = &((*entry)->fPrecompiledProgram);
-        SkASSERT(precompiledProgram->fProgramID != 0);
-        (*entry)->fProgram =
-                GrGLProgramBuilder::CreateProgram(dContext, desc, programInfo, precompiledProgram);
+    if (action == 1) {
+        const GrGLPrecompiledProgram* pre = &((*entry)->fPrecompiledProgram);
+        SkASSERT(pre->fProgramID != 0);
+        (*entry)->fProgram = GrGLProgramBuilder::CreateProgram(dContext, desc, programInfo, pre);
         if (!(*entry)->fProgram) {
             SkDEBUGFAIL("Couldn't create program from precompiled program");
             fStats.incNumCompilationFailures();
@@ -222,9 +152,8 @@ sk_sp<GrGLProgram> GrGLGpu::ProgramCache::findOrCreateProgramImpl(GrDirectContex
         }
         fStats.incNumPartialCompilationSuccesses();
         *stat = Stats::ProgramCacheResult::kPartial;
-    } else if (action == 2) {  // Miss
-        sk_sp<GrGLProgram> program =
-                GrGLProgramBuilder::CreateProgram(dContext, desc, programInfo);
+    } else if (action == 2) {
+        sk_sp<GrGLProgram> program = GrGLProgramBuilder::CreateProgram(dContext, desc, programInfo);
         if (!program) {
             fStats.incNumCompilationFailures();
             return nullptr;
@@ -233,7 +162,6 @@ sk_sp<GrGLProgram> GrGLGpu::ProgramCache::findOrCreateProgramImpl(GrDirectContex
         entry = fMap.insert(desc, std::make_unique<Entry>(std::move(program)));
         *stat = Stats::ProgramCacheResult::kMiss;
     }
-
     return (*entry)->fProgram;
 }
 
@@ -244,70 +172,46 @@ bool GrGLGpu::ProgramCache::precompileShader(GrDirectContext* dContext,
     if (!GrProgramDesc::BuildFromData(&desc, key.data(), key.size())) {
         return false;
     }
-
-    std::unique_ptr<Entry>* entry = fMap.find(desc);
-    if (entry) {
+    if (fMap.find(desc)) {
         return true;
     }
-
-    GrGLPrecompiledProgram precompiledProgram;
-    if (!GrGLProgramBuilder::PrecompileProgram(dContext, &precompiledProgram, data)) {
+    GrGLPrecompiledProgram precompiled;
+    if (!GrGLProgramBuilder::PrecompileProgram(dContext, &precompiled, data)) {
         return false;
     }
-
-    fMap.insert(desc, std::make_unique<Entry>(precompiledProgram));
+    fMap.insert(desc, std::make_unique<Entry>(precompiled));
     return true;
 }
 
 // ============================================================================
-// 2. GrGLProgram (`src/gpu/ganesh/gl/GrGLProgram.cpp`)
+// 2. GrGLProgram
 // ============================================================================
 
 sk_sp<GrGLProgram> GrGLProgram::Make(
-        GrGLGpu* gpu,
-        const GrGLSLBuiltinUniformHandles& builtinUniforms,
-        GrGLuint programID,
-        const UniformInfoArray& uniforms,
-        const UniformInfoArray& textureSamplers,
+        GrGLGpu* gpu, const GrGLSLBuiltinUniformHandles& builtinUniforms, GrGLuint programID,
+        const UniformInfoArray& uniforms, const UniformInfoArray& textureSamplers,
         std::unique_ptr<GrGeometryProcessor::ProgramImpl> gpImpl,
         std::unique_ptr<GrXferProcessor::ProgramImpl> xpImpl,
         std::vector<std::unique_ptr<GrFragmentProcessor::ProgramImpl>> fpImpls,
-        std::unique_ptr<Attribute[]> attributes,
-        int vertexAttributeCnt,
-        int instanceAttributeCnt,
-        int vertexStride,
-        int instanceStride) {
-    sk_sp<GrGLProgram> program(new GrGLProgram(gpu,
-                                               builtinUniforms,
-                                               programID,
-                                               uniforms,
-                                               textureSamplers,
-                                               std::move(gpImpl),
-                                               std::move(xpImpl),
-                                               std::move(fpImpls),
-                                               std::move(attributes),
-                                               vertexAttributeCnt,
-                                               instanceAttributeCnt,
-                                               vertexStride,
-                                               instanceStride));
+        std::unique_ptr<Attribute[]> attributes, int vertexAttributeCnt, int instanceAttributeCnt,
+        int vertexStride, int instanceStride) {
+    sk_sp<GrGLProgram> program(new GrGLProgram(
+            gpu, builtinUniforms, programID, uniforms, textureSamplers, std::move(gpImpl),
+            std::move(xpImpl), std::move(fpImpls), std::move(attributes), vertexAttributeCnt,
+            instanceAttributeCnt, vertexStride, instanceStride));
     gpu->flushProgram(program);
     program->fProgramDataManager.setSamplerUniforms(textureSamplers, 0);
     return program;
 }
 
-GrGLProgram::GrGLProgram(GrGLGpu* gpu,
-                         const GrGLSLBuiltinUniformHandles& builtinUniforms,
-                         GrGLuint programID,
-                         const UniformInfoArray& uniforms,
-                         const UniformInfoArray& textureSamplers,
-                         std::unique_ptr<GrGeometryProcessor::ProgramImpl> gpImpl,
-                         std::unique_ptr<GrXferProcessor::ProgramImpl> xpImpl,
-                         std::vector<std::unique_ptr<GrFragmentProcessor::ProgramImpl>> fpImpls,
-                         std::unique_ptr<Attribute[]> attributes,
-                         int vertexAttributeCnt,
-                         int instanceAttributeCnt,
-                         int vertexStride,
-                         int instanceStride)
+GrGLProgram::GrGLProgram(
+        GrGLGpu* gpu, const GrGLSLBuiltinUniformHandles& builtinUniforms, GrGLuint programID,
+        const UniformInfoArray& uniforms, const UniformInfoArray& textureSamplers,
+        std::unique_ptr<GrGeometryProcessor::ProgramImpl> gpImpl,
+        std::unique_ptr<GrXferProcessor::ProgramImpl> xpImpl,
+        std::vector<std::unique_ptr<GrFragmentProcessor::ProgramImpl>> fpImpls,
+        std::unique_ptr<Attribute[]> attributes, int vertexAttributeCnt, int instanceAttributeCnt,
+        int vertexStride, int instanceStride)
         : fBuiltinUniformHandles(builtinUniforms)
         , fProgramID(programID)
         , fGPImpl(std::move(gpImpl))
@@ -324,7 +228,7 @@ GrGLProgram::GrGLProgram(GrGLGpu* gpu,
 
 GrGLProgram::~GrGLProgram() {
     if (fProgramID) {
-        GR_GL_CALL(fGpu->glInterface(), DeleteProgram(fProgramID));
+        skia_rs_gl_program_delete(fGpu->rustGl(), fProgramID);
     }
 }
 
@@ -333,18 +237,15 @@ void GrGLProgram::abandon() { fProgramID = 0; }
 void GrGLProgram::updateUniforms(const GrRenderTarget* renderTarget,
                                  const GrProgramInfo& programInfo) {
     this->setRenderTargetState(renderTarget, programInfo.origin(), programInfo.geomProc());
-
     fGPImpl->setData(fProgramDataManager, *fGpu->caps()->shaderCaps(), programInfo.geomProc());
-
     for (int i = 0; i < programInfo.pipeline().numFragmentProcessors(); ++i) {
         const auto& fp = programInfo.pipeline().getFragmentProcessor(i);
         fp.visitWithImpls(
-                [&](const GrFragmentProcessor& fp, GrFragmentProcessor::ProgramImpl& impl) {
-                    impl.setData(fProgramDataManager, fp);
+                [&](const GrFragmentProcessor& p, GrFragmentProcessor::ProgramImpl& impl) {
+                    impl.setData(fProgramDataManager, p);
                 },
                 *fFPImpls[i]);
     }
-
     programInfo.pipeline().setDstTextureUniforms(fProgramDataManager, &fBuiltinUniformHandles);
     fXPImpl->setData(fProgramDataManager, programInfo.pipeline().getXferProcessor());
 }
@@ -354,43 +255,33 @@ void GrGLProgram::bindTextures(const GrGeometryProcessor& geomProc,
                                const GrPipeline& pipeline) {
     for (int i = 0; i < geomProc.numTextureSamplers(); ++i) {
         SkASSERT(geomProcTextures[i]->asTextureProxy());
-        auto* overrideTexture = static_cast<GrGLTexture*>(geomProcTextures[i]->peekTexture());
-        fGpu->bindTexture(i,
-                          geomProc.textureSampler(i).samplerState(),
+        fGpu->bindTexture(i, geomProc.textureSampler(i).samplerState(),
                           geomProc.textureSampler(i).swizzle(),
-                          overrideTexture);
+                          static_cast<GrGLTexture*>(geomProcTextures[i]->peekTexture()));
     }
-    int nextTexSamplerIdx = geomProc.numTextureSamplers();
-    GrTexture* dstTexture = pipeline.peekDstTexture();
-    if (dstTexture) {
-        fGpu->bindTexture(nextTexSamplerIdx++,
-                          GrSamplerState::Filter::kNearest,
+    int next = geomProc.numTextureSamplers();
+    if (GrTexture* dstTexture = pipeline.peekDstTexture()) {
+        fGpu->bindTexture(next++, GrSamplerState::Filter::kNearest,
                           pipeline.dstProxyView().swizzle(),
                           static_cast<GrGLTexture*>(dstTexture));
     }
     pipeline.visitTextureEffects([&](const GrTextureEffect& te) {
-        GrSamplerState samplerState = te.samplerState();
-        skgpu::Swizzle swizzle = te.view().swizzle();
-        auto* texture = static_cast<GrGLTexture*>(te.texture());
-        fGpu->bindTexture(nextTexSamplerIdx++, samplerState, swizzle, texture);
+        fGpu->bindTexture(next++, te.samplerState(), te.view().swizzle(),
+                          static_cast<GrGLTexture*>(te.texture()));
     });
-
-    SkASSERT(nextTexSamplerIdx == fNumTextureSamplers);
+    SkASSERT(next == fNumTextureSamplers);
 }
 
-void GrGLProgram::setRenderTargetState(const GrRenderTarget* rt,
-                                       GrSurfaceOrigin origin,
-                                       const GrGeometryProcessor& geomProc) {
-    SkISize dimensions = rt->dimensions();
-    SkiaRsRtStateUpdatePlan plan = skia_rs_ganesh_gl_gpu_plan_rt_state_update(
+void GrGLProgram::setRenderTargetState(const GrRenderTarget* rt, GrSurfaceOrigin origin,
+                                       const GrGeometryProcessor&) {
+    SkISize dims = rt->dimensions();
+    auto plan = skia_rs_ganesh_gl_gpu_plan_rt_state_update(
             static_cast<int32_t>(fRenderTargetState.fRenderTargetOrigin),
             fRenderTargetState.fRenderTargetSize.width(),
             fRenderTargetState.fRenderTargetSize.height(),
-            static_cast<int32_t>(origin),
-            dimensions.width(),
-            dimensions.height());
+            static_cast<int32_t>(origin), dims.width(), dims.height());
     if (plan.dirty) {
-        fRenderTargetState.fRenderTargetSize = dimensions;
+        fRenderTargetState.fRenderTargetSize = dims;
         fRenderTargetState.fRenderTargetOrigin = origin;
         fProgramDataManager.set4fv(fBuiltinUniformHandles.fRTAdjustmentUni, 1, plan.rt_adjust);
         if (fBuiltinUniformHandles.fRTFlipUni.isValid()) {
@@ -400,516 +291,288 @@ void GrGLProgram::setRenderTargetState(const GrRenderTarget* rt,
 }
 
 // ============================================================================
-// 3. GrGLProgramDataManager (`src/gpu/ganesh/gl/GrGLProgramDataManager.cpp`)
+// 3. GrGLProgramDataManager (Direct Rust GL Uniform Dispatch)
 // ============================================================================
 
-#define ASSERT_ARRAY_UPLOAD_IN_BOUNDS(UNI, COUNT) \
-    SkASSERT((COUNT) <= (UNI).fArrayCount ||      \
-             (1 == (COUNT) && GrShaderVar::kNonArray == (UNI).fArrayCount))
+#define ASSERT_UNI_ARRAY(UNI, COUNT) \
+    SkASSERT((COUNT) > 0 &&          \
+             ((COUNT) <= (UNI).fArrayCount || \
+              (1 == (COUNT) && GrShaderVar::kNonArray == (UNI).fArrayCount)))
 
 GrGLProgramDataManager::GrGLProgramDataManager(GrGLGpu* gpu, const UniformInfoArray& uniforms)
         : fGpu(gpu) {
     fUniforms.push_back_n(uniforms.count());
     int i = 0;
-    for (const GLUniformInfo& builderUniform : uniforms.items()) {
-        Uniform& uniform = fUniforms[i++];
-        SkASSERT(GrShaderVar::kNonArray == builderUniform.fVariable.getArrayCount() ||
-                 builderUniform.fVariable.getArrayCount() > 0);
-        SkDEBUGCODE(
-                uniform.fArrayCount = builderUniform.fVariable.getArrayCount();
-                uniform.fType = builderUniform.fVariable.getType();
-        )
-        uniform.fLocation = builderUniform.fLocation;
+    for (const GLUniformInfo& bu : uniforms.items()) {
+        Uniform& u = fUniforms[i++];
+        SkASSERT(GrShaderVar::kNonArray == bu.fVariable.getArrayCount() ||
+                 bu.fVariable.getArrayCount() > 0);
+        SkDEBUGCODE(u.fArrayCount = bu.fVariable.getArrayCount();
+                    u.fType = bu.fVariable.getType();)
+        u.fLocation = bu.fLocation;
     }
 }
 
 void GrGLProgramDataManager::setSamplerUniforms(const UniformInfoArray& samplers,
                                                 int startUnit) const {
     int i = 0;
-    for (const GLUniformInfo& sampler : samplers.items()) {
-        SkASSERT(sampler.fVisibility);
-        if (skia_rs_ganesh_gl_gpu_uniform_location_is_active(sampler.fLocation)) {
-            int32_t unit = skia_rs_ganesh_gl_gpu_sampler_unit_for_index(i, startUnit);
-            GR_GL_CALL(fGpu->glInterface(), Uniform1i(sampler.fLocation, unit));
-        }
+    for (const GLUniformInfo& s : samplers.items()) {
+        SkASSERT(s.fVisibility);
+        skia_rs_gl_set_uniform_i(fGpu->rustGl(), s.fLocation, 1, i + startUnit, 0, 0, 0);
         ++i;
     }
 }
 
-void GrGLProgramDataManager::set1i(UniformHandle u, int32_t i) const {
-    const Uniform& uni = fUniforms[u.toIndex()];
-    SkASSERT(uni.fType == SkSLType::kInt || uni.fType == SkSLType::kShort);
-    SkASSERT(GrShaderVar::kNonArray == uni.fArrayCount);
-    if (skia_rs_ganesh_gl_gpu_uniform_location_is_active(uni.fLocation)) {
-        GR_GL_CALL(fGpu->glInterface(), Uniform1i(uni.fLocation, i));
+#define DEF_UNI_I(N, T1, T2, ARGS, CALL)                                                  \
+    void GrGLProgramDataManager::set##N##i(UniformHandle u, ARGS) const {                 \
+        const Uniform& uni = fUniforms[u.toIndex()];                                      \
+        SkASSERT((uni.fType == SkSLType::T1 || uni.fType == SkSLType::T2) &&              \
+                 uni.fArrayCount == GrShaderVar::kNonArray);                              \
+        skia_rs_gl_set_uniform_i(fGpu->rustGl(), uni.fLocation, N, CALL);                 \
+    }                                                                                     \
+    void GrGLProgramDataManager::set##N##iv(UniformHandle u, int n, const int32_t v[]) const { \
+        const Uniform& uni = fUniforms[u.toIndex()];                                      \
+        SkASSERT(uni.fType == SkSLType::T1 || uni.fType == SkSLType::T2);                 \
+        ASSERT_UNI_ARRAY(uni, n);                                                         \
+        skia_rs_gl_set_uniform_iv(fGpu->rustGl(), uni.fLocation, N, n, v);                \
     }
-}
-
-void GrGLProgramDataManager::set1iv(UniformHandle u, int arrayCount, const int32_t v[]) const {
-    const Uniform& uni = fUniforms[u.toIndex()];
-    SkASSERT(uni.fType == SkSLType::kInt || uni.fType == SkSLType::kShort);
-    SkASSERT(arrayCount > 0);
-    ASSERT_ARRAY_UPLOAD_IN_BOUNDS(uni, arrayCount);
-    if (skia_rs_ganesh_gl_gpu_uniform_location_is_active(uni.fLocation)) {
-        GR_GL_CALL(fGpu->glInterface(), Uniform1iv(uni.fLocation, arrayCount, v));
+#define DEF_UNI_F(N, T1, T2, ARGS, CALL)                                                  \
+    void GrGLProgramDataManager::set##N##f(UniformHandle u, ARGS) const {                 \
+        const Uniform& uni = fUniforms[u.toIndex()];                                      \
+        SkASSERT((uni.fType == SkSLType::T1 || uni.fType == SkSLType::T2) &&              \
+                 uni.fArrayCount == GrShaderVar::kNonArray);                              \
+        skia_rs_gl_set_uniform_f(fGpu->rustGl(), uni.fLocation, N, CALL);                 \
+    }                                                                                     \
+    void GrGLProgramDataManager::set##N##fv(UniformHandle u, int n, const float v[]) const { \
+        const Uniform& uni = fUniforms[u.toIndex()];                                      \
+        SkASSERT(uni.fType == SkSLType::T1 || uni.fType == SkSLType::T2);                 \
+        ASSERT_UNI_ARRAY(uni, n);                                                         \
+        skia_rs_gl_set_uniform_fv(fGpu->rustGl(), uni.fLocation, N, n, v);                \
     }
-}
 
-void GrGLProgramDataManager::set1f(UniformHandle u, float v0) const {
-    const Uniform& uni = fUniforms[u.toIndex()];
-    SkASSERT(uni.fType == SkSLType::kFloat || uni.fType == SkSLType::kHalf);
-    SkASSERT(GrShaderVar::kNonArray == uni.fArrayCount);
-    if (skia_rs_ganesh_gl_gpu_uniform_location_is_active(uni.fLocation)) {
-        GR_GL_CALL(fGpu->glInterface(), Uniform1f(uni.fLocation, v0));
-    }
-}
+#define P1(T) T v0
+#define P2(T) T v0, T v1
+#define P3(T) T v0, T v1, T v2
+#define P4(T) T v0, T v1, T v2, T v3
+#define A1 v0, 0, 0, 0
+#define A2 v0, v1, 0, 0
+#define A3 v0, v1, v2, 0
+#define A4 v0, v1, v2, v3
 
-void GrGLProgramDataManager::set1fv(UniformHandle u, int arrayCount, const float v[]) const {
-    const Uniform& uni = fUniforms[u.toIndex()];
-    SkASSERT(uni.fType == SkSLType::kFloat || uni.fType == SkSLType::kHalf);
-    SkASSERT(arrayCount > 0);
-    ASSERT_ARRAY_UPLOAD_IN_BOUNDS(uni, arrayCount);
-    if (skia_rs_ganesh_gl_gpu_uniform_location_is_active(uni.fLocation)) {
-        GR_GL_CALL(fGpu->glInterface(), Uniform1fv(uni.fLocation, arrayCount, v));
-    }
-}
+DEF_UNI_I(1, kInt, kShort, P1(int32_t), A1)
+DEF_UNI_I(2, kInt2, kShort2, P2(int32_t), A2)
+DEF_UNI_I(3, kInt3, kShort3, P3(int32_t), A3)
+DEF_UNI_I(4, kInt4, kShort4, P4(int32_t), A4)
+DEF_UNI_F(1, kFloat, kHalf, P1(float), A1)
+DEF_UNI_F(2, kFloat2, kHalf2, P2(float), A2)
+DEF_UNI_F(3, kFloat3, kHalf3, P3(float), A3)
+DEF_UNI_F(4, kFloat4, kHalf4, P4(float), A4)
 
-void GrGLProgramDataManager::set2i(UniformHandle u, int32_t i0, int32_t i1) const {
-    const Uniform& uni = fUniforms[u.toIndex()];
-    SkASSERT(uni.fType == SkSLType::kInt2 || uni.fType == SkSLType::kShort2);
-    SkASSERT(GrShaderVar::kNonArray == uni.fArrayCount);
-    if (skia_rs_ganesh_gl_gpu_uniform_location_is_active(uni.fLocation)) {
-        GR_GL_CALL(fGpu->glInterface(), Uniform2i(uni.fLocation, i0, i1));
-    }
-}
-
-void GrGLProgramDataManager::set2iv(UniformHandle u, int arrayCount, const int32_t v[]) const {
-    const Uniform& uni = fUniforms[u.toIndex()];
-    SkASSERT(uni.fType == SkSLType::kInt2 || uni.fType == SkSLType::kShort2);
-    SkASSERT(arrayCount > 0);
-    ASSERT_ARRAY_UPLOAD_IN_BOUNDS(uni, arrayCount);
-    if (skia_rs_ganesh_gl_gpu_uniform_location_is_active(uni.fLocation)) {
-        GR_GL_CALL(fGpu->glInterface(), Uniform2iv(uni.fLocation, arrayCount, v));
-    }
-}
-
-void GrGLProgramDataManager::set2f(UniformHandle u, float v0, float v1) const {
-    const Uniform& uni = fUniforms[u.toIndex()];
-    SkASSERT(uni.fType == SkSLType::kFloat2 || uni.fType == SkSLType::kHalf2);
-    SkASSERT(GrShaderVar::kNonArray == uni.fArrayCount);
-    if (skia_rs_ganesh_gl_gpu_uniform_location_is_active(uni.fLocation)) {
-        GR_GL_CALL(fGpu->glInterface(), Uniform2f(uni.fLocation, v0, v1));
-    }
-}
-
-void GrGLProgramDataManager::set2fv(UniformHandle u, int arrayCount, const float v[]) const {
-    const Uniform& uni = fUniforms[u.toIndex()];
-    SkASSERT(uni.fType == SkSLType::kFloat2 || uni.fType == SkSLType::kHalf2);
-    SkASSERT(arrayCount > 0);
-    ASSERT_ARRAY_UPLOAD_IN_BOUNDS(uni, arrayCount);
-    if (skia_rs_ganesh_gl_gpu_uniform_location_is_active(uni.fLocation)) {
-        GR_GL_CALL(fGpu->glInterface(), Uniform2fv(uni.fLocation, arrayCount, v));
-    }
-}
-
-void GrGLProgramDataManager::set3i(UniformHandle u, int32_t i0, int32_t i1, int32_t i2) const {
-    const Uniform& uni = fUniforms[u.toIndex()];
-    SkASSERT(uni.fType == SkSLType::kInt3 || uni.fType == SkSLType::kShort3);
-    SkASSERT(GrShaderVar::kNonArray == uni.fArrayCount);
-    if (skia_rs_ganesh_gl_gpu_uniform_location_is_active(uni.fLocation)) {
-        GR_GL_CALL(fGpu->glInterface(), Uniform3i(uni.fLocation, i0, i1, i2));
-    }
-}
-
-void GrGLProgramDataManager::set3iv(UniformHandle u, int arrayCount, const int32_t v[]) const {
-    const Uniform& uni = fUniforms[u.toIndex()];
-    SkASSERT(uni.fType == SkSLType::kInt3 || uni.fType == SkSLType::kShort3);
-    SkASSERT(arrayCount > 0);
-    ASSERT_ARRAY_UPLOAD_IN_BOUNDS(uni, arrayCount);
-    if (skia_rs_ganesh_gl_gpu_uniform_location_is_active(uni.fLocation)) {
-        GR_GL_CALL(fGpu->glInterface(), Uniform3iv(uni.fLocation, arrayCount, v));
-    }
-}
-
-void GrGLProgramDataManager::set3f(UniformHandle u, float v0, float v1, float v2) const {
-    const Uniform& uni = fUniforms[u.toIndex()];
-    SkASSERT(uni.fType == SkSLType::kFloat3 || uni.fType == SkSLType::kHalf3);
-    SkASSERT(GrShaderVar::kNonArray == uni.fArrayCount);
-    if (skia_rs_ganesh_gl_gpu_uniform_location_is_active(uni.fLocation)) {
-        GR_GL_CALL(fGpu->glInterface(), Uniform3f(uni.fLocation, v0, v1, v2));
-    }
-}
-
-void GrGLProgramDataManager::set3fv(UniformHandle u, int arrayCount, const float v[]) const {
-    const Uniform& uni = fUniforms[u.toIndex()];
-    SkASSERT(uni.fType == SkSLType::kFloat3 || uni.fType == SkSLType::kHalf3);
-    SkASSERT(arrayCount > 0);
-    ASSERT_ARRAY_UPLOAD_IN_BOUNDS(uni, arrayCount);
-    if (skia_rs_ganesh_gl_gpu_uniform_location_is_active(uni.fLocation)) {
-        GR_GL_CALL(fGpu->glInterface(), Uniform3fv(uni.fLocation, arrayCount, v));
-    }
-}
-
-void GrGLProgramDataManager::set4i(
-        UniformHandle u, int32_t i0, int32_t i1, int32_t i2, int32_t i3) const {
-    const Uniform& uni = fUniforms[u.toIndex()];
-    SkASSERT(uni.fType == SkSLType::kInt4 || uni.fType == SkSLType::kShort4);
-    SkASSERT(GrShaderVar::kNonArray == uni.fArrayCount);
-    if (skia_rs_ganesh_gl_gpu_uniform_location_is_active(uni.fLocation)) {
-        GR_GL_CALL(fGpu->glInterface(), Uniform4i(uni.fLocation, i0, i1, i2, i3));
-    }
-}
-
-void GrGLProgramDataManager::set4iv(UniformHandle u, int arrayCount, const int32_t v[]) const {
-    const Uniform& uni = fUniforms[u.toIndex()];
-    SkASSERT(uni.fType == SkSLType::kInt4 || uni.fType == SkSLType::kShort4);
-    SkASSERT(arrayCount > 0);
-    ASSERT_ARRAY_UPLOAD_IN_BOUNDS(uni, arrayCount);
-    if (skia_rs_ganesh_gl_gpu_uniform_location_is_active(uni.fLocation)) {
-        GR_GL_CALL(fGpu->glInterface(), Uniform4iv(uni.fLocation, arrayCount, v));
-    }
-}
-
-void GrGLProgramDataManager::set4f(
-        UniformHandle u, float v0, float v1, float v2, float v3) const {
-    const Uniform& uni = fUniforms[u.toIndex()];
-    SkASSERT(uni.fType == SkSLType::kFloat4 || uni.fType == SkSLType::kHalf4);
-    SkASSERT(GrShaderVar::kNonArray == uni.fArrayCount);
-    if (skia_rs_ganesh_gl_gpu_uniform_location_is_active(uni.fLocation)) {
-        GR_GL_CALL(fGpu->glInterface(), Uniform4f(uni.fLocation, v0, v1, v2, v3));
-    }
-}
-
-void GrGLProgramDataManager::set4fv(UniformHandle u, int arrayCount, const float v[]) const {
-    const Uniform& uni = fUniforms[u.toIndex()];
-    SkASSERT(uni.fType == SkSLType::kFloat4 || uni.fType == SkSLType::kHalf4);
-    SkASSERT(arrayCount > 0);
-    ASSERT_ARRAY_UPLOAD_IN_BOUNDS(uni, arrayCount);
-    if (skia_rs_ganesh_gl_gpu_uniform_location_is_active(uni.fLocation)) {
-        GR_GL_CALL(fGpu->glInterface(), Uniform4fv(uni.fLocation, arrayCount, v));
-    }
-}
-
-void GrGLProgramDataManager::setMatrix2f(UniformHandle u, const float matrix[]) const {
-    this->setMatrices<2>(u, 1, matrix);
-}
-
-void GrGLProgramDataManager::setMatrix3f(UniformHandle u, const float matrix[]) const {
-    this->setMatrices<3>(u, 1, matrix);
-}
-
-void GrGLProgramDataManager::setMatrix4f(UniformHandle u, const float matrix[]) const {
-    this->setMatrices<4>(u, 1, matrix);
-}
-
-void GrGLProgramDataManager::setMatrix2fv(UniformHandle u, int arrayCount, const float m[]) const {
-    this->setMatrices<2>(u, arrayCount, m);
-}
-
-void GrGLProgramDataManager::setMatrix3fv(UniformHandle u, int arrayCount, const float m[]) const {
-    this->setMatrices<3>(u, arrayCount, m);
-}
-
-void GrGLProgramDataManager::setMatrix4fv(UniformHandle u, int arrayCount, const float m[]) const {
-    this->setMatrices<4>(u, arrayCount, m);
-}
-
-template <int N> struct set_uniform_matrix;
+#undef DEF_UNI_I
+#undef DEF_UNI_F
+#undef P1
+#undef P2
+#undef P3
+#undef P4
+#undef A1
+#undef A2
+#undef A3
+#undef A4
 
 template <int N>
-inline void GrGLProgramDataManager::setMatrices(UniformHandle u,
-                                                int arrayCount,
-                                                const float matrices[]) const {
+inline void GrGLProgramDataManager::setMatrices(UniformHandle u, int n, const float m[]) const {
     const Uniform& uni = fUniforms[u.toIndex()];
     SkASSERT(static_cast<int>(uni.fType) == static_cast<int>(SkSLType::kFloat2x2) + (N - 2) ||
              static_cast<int>(uni.fType) == static_cast<int>(SkSLType::kHalf2x2) + (N - 2));
-    SkASSERT(arrayCount > 0);
-    ASSERT_ARRAY_UPLOAD_IN_BOUNDS(uni, arrayCount);
-    if (skia_rs_ganesh_gl_gpu_uniform_location_is_active(uni.fLocation)) {
-        set_uniform_matrix<N>::set(fGpu->glInterface(), uni.fLocation, arrayCount, matrices);
-    }
+    ASSERT_UNI_ARRAY(uni, n);
+    skia_rs_gl_set_uniform_matrix_fv(fGpu->rustGl(), uni.fLocation, N, n, m);
 }
 
-template <> struct set_uniform_matrix<2> {
-    inline static void set(const GrGLInterface* gli, const GrGLint loc, int cnt, const float m[]) {
-        GR_GL_CALL(gli, UniformMatrix2fv(loc, cnt, false, m));
-    }
-};
-
-template <> struct set_uniform_matrix<3> {
-    inline static void set(const GrGLInterface* gli, const GrGLint loc, int cnt, const float m[]) {
-        GR_GL_CALL(gli, UniformMatrix3fv(loc, cnt, false, m));
-    }
-};
-
-template <> struct set_uniform_matrix<4> {
-    inline static void set(const GrGLInterface* gli, const GrGLint loc, int cnt, const float m[]) {
-        GR_GL_CALL(gli, UniformMatrix4fv(loc, cnt, false, m));
-    }
-};
+void GrGLProgramDataManager::setMatrix2f(UniformHandle u, const float m[]) const { this->setMatrices<2>(u, 1, m); }
+void GrGLProgramDataManager::setMatrix3f(UniformHandle u, const float m[]) const { this->setMatrices<3>(u, 1, m); }
+void GrGLProgramDataManager::setMatrix4f(UniformHandle u, const float m[]) const { this->setMatrices<4>(u, 1, m); }
+void GrGLProgramDataManager::setMatrix2fv(UniformHandle u, int n, const float m[]) const { this->setMatrices<2>(u, n, m); }
+void GrGLProgramDataManager::setMatrix3fv(UniformHandle u, int n, const float m[]) const { this->setMatrices<3>(u, n, m); }
+void GrGLProgramDataManager::setMatrix4fv(UniformHandle u, int n, const float m[]) const { this->setMatrices<4>(u, n, m); }
 
 // ============================================================================
-// 4. GrGLUniformHandler (`src/gpu/ganesh/gl/GrGLUniformHandler.cpp`)
+// 4. GrGLUniformHandler
 // ============================================================================
 
-// Non-static to match original GrGLUniformHandler.cpp symbol table.
 bool valid_name(const char* name) { return skia_rs_ganesh_gl_gpu_valid_uniform_name(name); }
 
 GrGLSLUniformHandler::UniformHandle GrGLUniformHandler::internalAddUniformArray(
-        const GrProcessor* owner,
-        uint32_t visibility,
-        SkSLType type,
-        const char* name,
-        bool mangleName,
-        int arrayCount,
-        const char** outName) {
-    SkASSERT(name && strlen(name));
-    SkASSERT(valid_name(name));
-    SkASSERT(0 != visibility);
-
+        const GrProcessor* owner, uint32_t visibility, SkSLType type, const char* name,
+        bool mangleName, int arrayCount, const char** outName) {
+    SkASSERT(name && strlen(name) && valid_name(name) && 0 != visibility);
     char prefix = static_cast<char>(skia_rs_ganesh_gl_gpu_uniform_name_prefix(name));
-    SkString resolvedName = fProgramBuilder->nameVariable(prefix, name, mangleName);
-
-    GLUniformInfo tempInfo;
-    tempInfo.fVariable =
-            GrShaderVar{std::move(resolvedName), type, GrShaderVar::TypeModifier::Uniform, arrayCount};
-    tempInfo.fVisibility = visibility;
-    tempInfo.fOwner = owner;
-    tempInfo.fRawName = SkString(name);
-    tempInfo.fLocation = -1;
-
-    fUniforms.push_back(tempInfo);
-
+    GLUniformInfo info;
+    info.fVariable = GrShaderVar{fProgramBuilder->nameVariable(prefix, name, mangleName), type,
+                                 GrShaderVar::TypeModifier::Uniform, arrayCount};
+    info.fVisibility = visibility;
+    info.fOwner = owner;
+    info.fRawName = SkString(name);
+    info.fLocation = -1;
+    fUniforms.push_back(info);
     if (outName) {
         *outName = fUniforms.back().fVariable.c_str();
     }
-    return GrGLSLUniformHandler::UniformHandle(fUniforms.count() - 1);
+    return UniformHandle(fUniforms.count() - 1);
 }
 
 GrGLSLUniformHandler::SamplerHandle GrGLUniformHandler::addSampler(
-        const GrBackendFormat& backendFormat,
-        GrSamplerState,
-        const skgpu::Swizzle& swizzle,
-        const char* name,
-        const GrShaderCaps* shaderCaps) {
+        const GrBackendFormat& backendFormat, GrSamplerState, const skgpu::Swizzle& swizzle,
+        const char* name, const GrShaderCaps*) {
     SkASSERT(name && strlen(name));
-
-    constexpr char prefix = 'u';
-    SkString mangleName = fProgramBuilder->nameVariable(prefix, name, true);
-    GrTextureType type = backendFormat.textureType();
-
-    GLUniformInfo tempInfo;
-    tempInfo.fVariable = GrShaderVar{std::move(mangleName), SkSLCombinedSamplerTypeForTextureType(type)};
-    tempInfo.fVisibility = kFragment_GrShaderFlag;
-    tempInfo.fOwner = nullptr;
-    tempInfo.fRawName = SkString(name);
-    tempInfo.fLocation = -1;
-
-    fSamplers.push_back(tempInfo);
+    GLUniformInfo info;
+    info.fVariable = GrShaderVar{fProgramBuilder->nameVariable('u', name, true),
+                                 SkSLCombinedSamplerTypeForTextureType(backendFormat.textureType())};
+    info.fVisibility = kFragment_GrShaderFlag;
+    info.fOwner = nullptr;
+    info.fRawName = SkString(name);
+    info.fLocation = -1;
+    fSamplers.push_back(info);
     fSamplerSwizzles.push_back(swizzle);
     SkASSERT(fSamplers.count() == fSamplerSwizzles.size());
-
-    return GrGLSLUniformHandler::SamplerHandle(fSamplers.count() - 1);
+    return SamplerHandle(fSamplers.count() - 1);
 }
 
 void GrGLUniformHandler::appendUniformDecls(GrShaderFlags visibility, SkString* out) const {
-    for (const UniformInfo& uniform : fUniforms.items()) {
-        if (uniform.fVisibility & visibility) {
-            uniform.fVariable.appendDecl(fProgramBuilder->shaderCaps(), out);
+    for (const UniformInfo& u : fUniforms.items()) {
+        if (u.fVisibility & visibility) {
+            u.fVariable.appendDecl(fProgramBuilder->shaderCaps(), out);
             out->append(";");
         }
     }
-    for (const UniformInfo& sampler : fSamplers.items()) {
-        if (sampler.fVisibility & visibility) {
-            sampler.fVariable.appendDecl(fProgramBuilder->shaderCaps(), out);
+    for (const UniformInfo& s : fSamplers.items()) {
+        if (s.fVisibility & visibility) {
+            s.fVariable.appendDecl(fProgramBuilder->shaderCaps(), out);
             out->append(";\n");
         }
     }
 }
 
-void GrGLUniformHandler::bindUniformLocations(GrGLuint programID, const GrGLCaps& caps) {
-    if (skia_rs_ganesh_gl_gpu_should_bind_uniform_locations(caps.bindUniformLocationSupport())) {
-        int currUniform = 0;
-        for (GLUniformInfo& uniform : fUniforms.items()) {
-            GR_GL_CALL(this->glGpu()->glInterface(),
-                       BindUniformLocation(programID, currUniform, uniform.fVariable.c_str()));
-            uniform.fLocation = currUniform;
-            ++currUniform;
-        }
-        for (GLUniformInfo& sampler : fSamplers.items()) {
-            GR_GL_CALL(this->glGpu()->glInterface(),
-                       BindUniformLocation(programID, currUniform, sampler.fVariable.c_str()));
-            sampler.fLocation = currUniform;
-            ++currUniform;
-        }
+namespace {
+template <typename Fn>
+void for_all_uniform_locs(GrGLProgramDataManager::UniformInfoArray& uniforms,
+                          GrGLProgramDataManager::UniformInfoArray& samplers,
+                          Fn&& fn) {
+    int total = uniforms.count() + samplers.count();
+    if (total == 0) {
+        return;
     }
+    skia_private::STArray<32, const char*> names;
+    skia_private::STArray<32, int32_t> locs;
+    names.reserve_exact(total);
+    locs.reserve_exact(total);
+    for (const auto& u : uniforms.items()) { names.push_back(u.fVariable.c_str()); locs.push_back(u.fLocation); }
+    for (const auto& s : samplers.items()) { names.push_back(s.fVariable.c_str()); locs.push_back(s.fLocation); }
+    fn(names.data(), locs.data(), static_cast<size_t>(total));
+    int i = 0;
+    for (auto& u : uniforms.items()) { u.fLocation = locs[i++]; }
+    for (auto& s : samplers.items()) { s.fLocation = locs[i++]; }
+}
+}  // namespace
+
+void GrGLUniformHandler::bindUniformLocations(GrGLuint programID, const GrGLCaps&) {
+    for_all_uniform_locs(fUniforms, fSamplers,
+                         [&](const char* const* names, int32_t* locs, size_t n) {
+                             skia_rs_gl_program_bind_uniforms(this->glGpu()->rustGl(), programID,
+                                                              names, locs, n);
+                         });
 }
 
-void GrGLUniformHandler::getUniformLocations(GrGLuint programID, const GrGLCaps& caps, bool force) {
-    if (skia_rs_ganesh_gl_gpu_should_get_uniform_locations(caps.bindUniformLocationSupport(), force)) {
-        for (GLUniformInfo& uniform : fUniforms.items()) {
-            GrGLint location;
-            GR_GL_CALL_RET(this->glGpu()->glInterface(),
-                           location,
-                           GetUniformLocation(programID, uniform.fVariable.c_str()));
-            uniform.fLocation = location;
-        }
-        for (GLUniformInfo& sampler : fSamplers.items()) {
-            GrGLint location;
-            GR_GL_CALL_RET(this->glGpu()->glInterface(),
-                           location,
-                           GetUniformLocation(programID, sampler.fVariable.c_str()));
-            sampler.fLocation = location;
-        }
-    }
+void GrGLUniformHandler::getUniformLocations(GrGLuint programID, const GrGLCaps&, bool force) {
+    for_all_uniform_locs(fUniforms, fSamplers,
+                         [&](const char* const* names, int32_t* locs, size_t n) {
+                             skia_rs_gl_program_get_uniforms(this->glGpu()->rustGl(), programID,
+                                                             force, names, locs, n);
+                         });
 }
 
 const GrGLGpu* GrGLUniformHandler::glGpu() const {
-    GrGLProgramBuilder* glPB = static_cast<GrGLProgramBuilder*>(fProgramBuilder);
-    return glPB->gpu();
+    return static_cast<GrGLProgramBuilder*>(fProgramBuilder)->gpu();
 }
 
 // ============================================================================
-// 5. GrGLShaderStringBuilder (`src/gpu/ganesh/gl/builders/GrGLShaderStringBuilder.cpp`)
+// 5. GrGLShaderStringBuilder
 // ============================================================================
 
-GrGLuint GrGLCompileAndAttachShader(const GrGLContext& glCtx,
-                                    GrGLuint programId,
-                                    GrGLenum type,
-                                    const SkSL::NativeShader& glsl,
-                                    bool shaderWasCached,
+namespace {
+struct CompileErrCtx {
+    GrContextOptions::ShaderErrorHandler* handler;
+    bool wasCached;
+    bool errored = false;
+};
+void invoke_compile_err(void* raw, const char* shader, const char* errors) {
+    auto* ctx = static_cast<CompileErrCtx*>(raw);
+    ctx->errored = true;
+    if (ctx->handler) {
+        ctx->handler->compileError(shader, errors, ctx->wasCached);
+    }
+}
+}  // namespace
+
+GrGLuint GrGLCompileAndAttachShader(const GrGLContext& glCtx, GrGLuint programId, GrGLenum type,
+                                    const SkSL::NativeShader& glsl, bool shaderWasCached,
                                     GrThreadSafePipelineBuilder::Stats* stats,
                                     GrContextOptions::ShaderErrorHandler* errorHandler) {
     TRACE_EVENT0_ALWAYS("skia.shaders", "driver_compile_shader");
-    const GrGLInterface* gli = glCtx.glInterface();
-
-    GrGLuint shaderId;
-    GR_GL_CALL_RET(gli, shaderId, CreateShader(type));
-    if (0 == shaderId) {
-        return 0;
+    CompileErrCtx ctx{errorHandler, shaderWasCached};
+    GrGLuint id = skia_rs_gl_compile_and_attach_shader(
+            glCtx.glInterface(), GrGLGpu::GlobalProcs(), programId, type, glsl.fText.c_str(),
+            SkToInt(glsl.fText.size()), &invoke_compile_err, &ctx);
+    if (id != 0 || ctx.errored) {
+        stats->incShaderCompilations();
     }
-    const GrGLchar* source = glsl.fText.c_str();
-    GrGLint sourceLength = SkToInt(glsl.fText.size());
-    GR_GL_CALL(gli, ShaderSource(shaderId, 1, &source, &sourceLength));
-
-    stats->incShaderCompilations();
-    GR_GL_CALL(gli, CompileShader(shaderId));
-
-    {
-        ATRACE_ANDROID_FRAMEWORK("checkCompiled");
-        GrGLint compiled = GR_GL_INIT_ZERO;
-        GR_GL_CALL(gli, GetShaderiv(shaderId, GR_GL_COMPILE_STATUS, &compiled));
-
-        if (!compiled) {
-            GrGLint infoLen = GR_GL_INIT_ZERO;
-            GR_GL_CALL(gli, GetShaderiv(shaderId, GR_GL_INFO_LOG_LENGTH, &infoLen));
-            SkAutoMalloc log(sizeof(char) * (infoLen + 1));
-            if (infoLen > 0) {
-                GrGLsizei length = GR_GL_INIT_ZERO;
-                GR_GL_CALL(gli,
-                           GetShaderInfoLog(shaderId, infoLen + 1, &length, (char*)log.get()));
-            }
-            errorHandler->compileError(
-                    glsl.fText.c_str(), infoLen > 0 ? (const char*)log.get() : "", shaderWasCached);
-            GR_GL_CALL(gli, DeleteShader(shaderId));
-            return 0;
-        }
-    }
-
-    GR_GL_CALL(gli, AttachShader(programId, shaderId));
-    return shaderId;
+    return id;
 }
 
-bool GrGLCheckLinkStatus(const GrGLGpu* gpu,
-                         GrGLuint programID,
-                         bool shaderWasCached,
+bool GrGLCheckLinkStatus(const GrGLGpu* gpu, GrGLuint programID, bool shaderWasCached,
                          GrContextOptions::ShaderErrorHandler* errorHandler,
                          const std::string* sksl[kGrShaderTypeCount],
                          const SkSL::NativeShader glsl[kGrShaderTypeCount]) {
-    const GrGLInterface* gli = gpu->glInterface();
-
-    GrGLint linked = GR_GL_INIT_ZERO;
-    GR_GL_CALL(gli, GetProgramiv(programID, GR_GL_LINK_STATUS, &linked));
-    if (!linked && errorHandler) {
 #if defined(SK_DEBUG)
-        constexpr bool kIsDebug = true;
+    constexpr bool kIsDebug = true;
 #else
-        constexpr bool kIsDebug = false;
+    constexpr bool kIsDebug = false;
 #endif
-        const char* skslVs = sksl ? sksl[kVertex_GrShaderType]->c_str() : nullptr;
-        const char* skslFs = sksl ? sksl[kFragment_GrShaderType]->c_str() : nullptr;
-        const char* glslVs = glsl ? glsl[kVertex_GrShaderType].fText.c_str() : nullptr;
-        const char* glslFs = glsl ? glsl[kFragment_GrShaderType].fText.c_str() : nullptr;
-
-        size_t len = skia_rs_ganesh_gl_gpu_format_link_error_shaders(
-                kIsDebug, skslVs, skslFs, glslVs, glslFs, nullptr, 0);
-        std::string allShaders(len, '\0');
-        if (len > 0) {
-            skia_rs_ganesh_gl_gpu_format_link_error_shaders(
-                    kIsDebug,
-                    skslVs,
-                    skslFs,
-                    glslVs,
-                    glslFs,
-                    reinterpret_cast<uint8_t*>(allShaders.data()),
-                    len);
-        }
-
-        GrGLint infoLen = GR_GL_INIT_ZERO;
-        GR_GL_CALL(gli, GetProgramiv(programID, GR_GL_INFO_LOG_LENGTH, &infoLen));
-        SkAutoMalloc log(infoLen + 1);
-        if (infoLen > 0) {
-            GrGLsizei length = GR_GL_INIT_ZERO;
-            GR_GL_CALL(gli, GetProgramInfoLog(programID, infoLen + 1, &length, (char*)log.get()));
-        }
-        const char* errorMsg = (infoLen > 0) ? (const char*)log.get()
-                                             : "link failed but did not provide an info log";
-        errorHandler->compileError(allShaders.c_str(), errorMsg, shaderWasCached);
-    }
-    return SkToBool(linked);
+    CompileErrCtx ctx{errorHandler, shaderWasCached};
+    return skia_rs_gl_check_link_status(
+            gpu->rustGl(), programID, kIsDebug,
+            sksl ? sksl[kVertex_GrShaderType]->c_str() : nullptr,
+            sksl ? sksl[kFragment_GrShaderType]->c_str() : nullptr,
+            glsl ? glsl[kVertex_GrShaderType].fText.c_str() : nullptr,
+            glsl ? glsl[kFragment_GrShaderType].fText.c_str() : nullptr,
+            errorHandler ? &invoke_compile_err : nullptr, &ctx);
 }
 
 // ============================================================================
-// 6. GrGLProgramBuilder (`src/gpu/ganesh/gl/builders/GrGLProgramBuilder.cpp`)
+// 6. GrGLProgramBuilder
 // ============================================================================
 
-static void cleanup_shaders(GrGLGpu* gpu, const SkTDArray<GrGLuint>& shaderIDs) {
-    for (int i = 0; i < shaderIDs.size(); ++i) {
-        GR_GL_CALL(gpu->glInterface(), DeleteShader(shaderIDs[i]));
-    }
-}
-
-static void cleanup_program(GrGLGpu* gpu,
-                            GrGLuint programID,
+static void cleanup_program(GrGLGpu* gpu, GrGLuint programID,
                             const SkTDArray<GrGLuint>& shaderIDs) {
-    GR_GL_CALL(gpu->glInterface(), DeleteProgram(programID));
-    cleanup_shaders(gpu, shaderIDs);
+    skia_rs_gl_program_delete(gpu->rustGl(), programID);
+    skia_rs_gl_cleanup_shaders(gpu->rustGl(), shaderIDs.begin(),
+                               static_cast<size_t>(shaderIDs.size()));
 }
 
 sk_sp<GrGLProgram> GrGLProgramBuilder::CreateProgram(
-        GrDirectContext* dContext,
-        const GrProgramDesc& desc,
-        const GrProgramInfo& programInfo,
+        GrDirectContext* dContext, const GrProgramDesc& desc, const GrProgramInfo& programInfo,
         const GrGLPrecompiledProgram* precompiledProgram) {
     TRACE_EVENT0_ALWAYS("skia.shaders", "shader_compile");
     SkAutoLocaleSetter als("C");
-
-    GrGLGpu* glGpu = static_cast<GrGLGpu*>(dContext->priv().getGpu());
-    GrGLProgramBuilder builder(glGpu, desc, programInfo);
-
+    GrGLProgramBuilder builder(static_cast<GrGLGpu*>(dContext->priv().getGpu()), desc, programInfo);
     auto persistentCache = dContext->priv().getPersistentCache();
     if (persistentCache && !precompiledProgram) {
         sk_sp<SkData> key = SkData::MakeWithoutCopy(desc.asKey(), desc.keyLength());
         builder.fCached = persistentCache->load(*key);
     }
-    if (!builder.emitAndInstallProcs()) {
-        return nullptr;
-    }
-    return builder.finalize(precompiledProgram);
+    return builder.emitAndInstallProcs() ? builder.finalize(precompiledProgram) : nullptr;
 }
 
-GrGLProgramBuilder::GrGLProgramBuilder(GrGLGpu* gpu,
-                                       const GrProgramDesc& desc,
+GrGLProgramBuilder::GrGLProgramBuilder(GrGLGpu* gpu, const GrProgramDesc& desc,
                                        const GrProgramInfo& programInfo)
         : INHERITED(desc, programInfo)
         , fGpu(gpu)
@@ -923,25 +586,16 @@ GrGLProgramBuilder::GrGLProgramBuilder(GrGLGpu* gpu,
 const GrCaps* GrGLProgramBuilder::caps() const { return fGpu->caps(); }
 
 bool GrGLProgramBuilder::compileAndAttachShaders(
-        const SkSL::NativeShader& glsl,
-        GrGLuint programId,
-        GrGLenum type,
-        SkTDArray<GrGLuint>* shaderIds,
-        bool shaderWasCached,
+        const SkSL::NativeShader& glsl, GrGLuint programId, GrGLenum type,
+        SkTDArray<GrGLuint>* shaderIds, bool shaderWasCached,
         GrContextOptions::ShaderErrorHandler* errHandler) {
-    GrGLGpu* gpu = this->gpu();
-    GrGLuint shaderId = GrGLCompileAndAttachShader(gpu->glContext(),
-                                                   programId,
-                                                   type,
-                                                   glsl,
-                                                   shaderWasCached,
-                                                   gpu->pipelineBuilder()->stats(),
-                                                   errHandler);
-    if (!shaderId) {
+    GrGLuint id = GrGLCompileAndAttachShader(fGpu->glContext(), programId, type, glsl,
+                                             shaderWasCached, fGpu->pipelineBuilder()->stats(),
+                                             errHandler);
+    if (!id) {
         return false;
     }
-
-    *shaderIds->append() = shaderId;
+    *shaderIds->append() = id;
     return true;
 }
 
@@ -953,29 +607,21 @@ void GrGLProgramBuilder::computeCountsAndStrides(GrGLuint programID,
     fAttributes = std::make_unique<GrGLProgram::Attribute[]>(
             fVertexAttributeCnt + fInstanceAttributeCnt);
     auto addAttr = [&](int i, const auto& a) {
-        fAttributes[i].fCPUType = a.cpuType();
-        fAttributes[i].fGPUType = a.gpuType();
-        fAttributes[i].fOffset = *a.offset();
-        fAttributes[i].fLocation = i;
+        fAttributes[i] = {a.cpuType(), a.gpuType(), *a.offset(), i};
         if (bindAttribLocations) {
-            GR_GL_CALL(this->gpu()->glInterface(), BindAttribLocation(programID, i, a.name()));
+            skia_rs_gl_program_bind_attrib(fGpu->rustGl(), programID, i, a.name());
         }
     };
     fVertexStride = geomProc.vertexStride();
     int i = 0;
-    for (auto attr : geomProc.vertexAttributes()) {
-        addAttr(i++, attr);
-    }
+    for (auto attr : geomProc.vertexAttributes()) { addAttr(i++, attr); }
     fInstanceStride = geomProc.instanceStride();
-    for (auto attr : geomProc.instanceAttributes()) {
-        addAttr(i++, attr);
-    }
-    SkASSERT(fInstanceStride == geomProc.instanceStride());
+    for (auto attr : geomProc.instanceAttributes()) { addAttr(i++, attr); }
 }
 
 void GrGLProgramBuilder::addInputVars(const SkSL::Program::Interface& interface) {
     if (skia_rs_ganesh_gl_gpu_should_add_rt_flip_uniform(
-                interface.fRTFlipUniform, this->gpu()->glCaps().shaderCaps()->fCanUseFragCoord)) {
+                interface.fRTFlipUniform, fGpu->glCaps().shaderCaps()->fCanUseFragCoord)) {
         this->addRTFlipUniform(SKSL_RTFLIP_NAME);
     }
 }
@@ -986,51 +632,38 @@ static constexpr SkFourByteTag kGLPB_Tag = SkSetFourByteTag('G', 'L', 'P', 'B');
 
 void GrGLProgramBuilder::storeShaderInCache(const SkSL::Program::Interface& interface,
                                             GrGLuint programID,
-                                            const SkSL::NativeShader shaders[],
-                                            bool isSkSL,
+                                            const SkSL::NativeShader shaders[], bool isSkSL,
                                             SkSL::ProgramSettings* settings) {
-    auto persistentCache = this->gpu()->getContext()->priv().getPersistentCache();
+    auto persistentCache = fGpu->getContext()->priv().getPersistentCache();
     uint32_t kind = skia_rs_ganesh_gl_gpu_plan_cache_store_kind(
             persistentCache != nullptr, fGpu->glCaps().programBinarySupport(), isSkSL);
     if (kind == 0) {
         return;
     }
-
     sk_sp<SkData> key = SkData::MakeWithoutCopy(this->desc().asKey(), this->desc().keyLength());
     SkString description = GrProgramDesc::Describe(fProgramInfo, *fGpu->caps());
-    if (kind == 1) {  // ProgramBinary
-        GrGLsizei length = 0;
-        GR_GL_CALL(this->gpu()->glInterface(),
-                   GetProgramiv(programID, GL_PROGRAM_BINARY_LENGTH, &length));
+    if (kind == 1) {
+        int32_t length = skia_rs_gl_program_get_binary_length(fGpu->rustGl(), programID);
         if (length > 0) {
             SkBinaryWriteBuffer writer({});
             writer.writeInt(GrPersistentCacheUtils::GetCurrentVersion());
             writer.writeUInt(kGLPB_Tag);
             writer.writePad32(&interface, sizeof(interface));
-
             SkAutoSMalloc<2048> binary(length);
-            GrGLenum binaryFormat;
-            GR_GL_CALL(this->gpu()->glInterface(),
-                       GetProgramBinary(programID, length, &length, &binaryFormat, binary.get()));
-
+            GrGLenum binaryFormat = 0;
+            skia_rs_gl_program_get_binary(fGpu->rustGl(), programID, length, &length,
+                                          &binaryFormat, binary.get());
             writer.writeUInt(binaryFormat);
             writer.writeInt(length);
             writer.writePad32(binary.get(), length);
-
-            auto data = writer.snapshotAsData();
-            persistentCache->store(*key, *data, description);
+            persistentCache->store(*key, *writer.snapshotAsData(), description);
         }
     } else {
         GrPersistentCacheUtils::ShaderMetadata meta;
         meta.fSettings = settings;
         meta.fHasSecondaryColorOutput = fFS.hasSecondaryOutput();
-        for (auto attr : this->geometryProcessor().vertexAttributes()) {
-            meta.fAttributeNames.emplace_back(attr.name());
-        }
-        for (auto attr : this->geometryProcessor().instanceAttributes()) {
-            meta.fAttributeNames.emplace_back(attr.name());
-        }
-
+        for (auto a : this->geometryProcessor().vertexAttributes()) { meta.fAttributeNames.emplace_back(a.name()); }
+        for (auto a : this->geometryProcessor().instanceAttributes()) { meta.fAttributeNames.emplace_back(a.name()); }
         auto data = GrPersistentCacheUtils::PackCachedShaders(
                 kind == 3 ? kSKSL_Tag : kGLSL_Tag, shaders, &interface, 1, &meta);
         persistentCache->store(*key, *data, description);
@@ -1039,46 +672,31 @@ void GrGLProgramBuilder::storeShaderInCache(const SkSL::Program::Interface& inte
 
 sk_sp<GrGLProgram> GrGLProgramBuilder::finalize(const GrGLPrecompiledProgram* precompiledProgram) {
     TRACE_EVENT0("skia.shaders", TRACE_FUNC);
-
-    GrGLuint programID;
-    if (precompiledProgram) {
-        programID = precompiledProgram->fProgramID;
-    } else {
-        GR_GL_CALL_RET(this->gpu()->glInterface(), programID, CreateProgram());
-    }
+    GrGLuint programID = precompiledProgram
+                                 ? precompiledProgram->fProgramID
+                                 : skia_rs_gl_program_create(
+                                           fGpu->rustGl(),
+                                           fGpu->getContext()->priv().getPersistentCache() != nullptr,
+                                           false);
     if (0 == programID) {
         return nullptr;
     }
-
-    if (skia_rs_ganesh_gl_gpu_should_set_binary_retrievable_hint(
-                this->gpu()->glCaps().programBinarySupport(),
-                this->gpu()->glCaps().programParameterSupport(),
-                this->gpu()->getContext()->priv().getPersistentCache() != nullptr,
-                precompiledProgram != nullptr)) {
-        GR_GL_CALL(this->gpu()->glInterface(),
-                   ProgramParameteri(programID, GR_GL_PROGRAM_BINARY_RETRIEVABLE_HINT, GR_GL_TRUE));
-    }
-
     this->finalizeShaders();
-
-    auto errorHandler = this->gpu()->getContext()->priv().getShaderErrorHandler();
+    auto errorHandler = fGpu->getContext()->priv().getShaderErrorHandler();
     const GrGeometryProcessor& geomProc = this->geometryProcessor();
     SkSL::ProgramSettings settings;
-    settings.fSharpenTextures =
-            this->gpu()->getContext()->priv().options().fSharpenMipmappedTextures;
+    settings.fSharpenTextures = fGpu->getContext()->priv().options().fSharpenMipmappedTextures;
     settings.fFragColorIsInOut = this->fragColorIsInOut();
 
     SkSL::Program::Interface interface;
     SkTDArray<GrGLuint> shadersToDelete;
-
     bool cached = fCached.get() != nullptr;
     bool usedProgramBinaries = false;
     SkSL::NativeShader glsl[kGrShaderTypeCount];
     std::array<const std::string*, kGrShaderTypeCount> sksl = {
-            &fVS.fCompilerString,
-            &fFS.fCompilerString,
-    };
+            &fVS.fCompilerString, &fFS.fCompilerString};
     SkSL::NativeShader cached_sksl[kGrShaderTypeCount];
+
     if (precompiledProgram) {
         this->addInputVars(precompiledProgram->fInterface);
         this->computeCountsAndStrides(programID, geomProc, false);
@@ -1086,38 +704,24 @@ sk_sp<GrGLProgram> GrGLProgramBuilder::finalize(const GrGLPrecompiledProgram* pr
     } else if (cached) {
         TRACE_EVENT0_ALWAYS("skia.shaders", "cache_hit");
         SkReadBuffer reader(fCached->data(), fCached->size());
-        SkFourByteTag shaderType = GrPersistentCacheUtils::GetType(&reader);
-        uint32_t tagKind = skia_rs_ganesh_gl_gpu_classify_persistent_cache_tag(shaderType);
-
+        uint32_t tagKind = skia_rs_ganesh_gl_gpu_classify_persistent_cache_tag(
+                GrPersistentCacheUtils::GetType(&reader));
         switch (tagKind) {
-            case 1: {  // ProgramBinary (kGLPB_Tag)
-                if (!fGpu->glCaps().programBinarySupport()) {
-                    cached = false;
-                    break;
-                }
+            case 1: {
+                if (!fGpu->glCaps().programBinarySupport()) { cached = false; break; }
                 reader.readPad32(&interface, sizeof(interface));
-                GrGLenum binaryFormat = reader.readUInt();
-                GrGLsizei length = reader.readInt();
-                const void* binary = reader.skip(length);
-                if (!reader.isValid()) {
-                    break;
-                }
+                GrGLenum fmt = reader.readUInt();
+                GrGLsizei len = reader.readInt();
+                const void* bin = reader.skip(len);
+                if (!reader.isValid()) { break; }
                 if (!skia_rs_ganesh_gl_gpu_can_load_program_binary(
-                            fGpu->glCaps().programBinarySupport(),
-                            reader.isValid(),
-                            length,
-                            fGpu->glCaps().programBinaryFormatIsValid(binaryFormat))) {
+                            fGpu->glCaps().programBinarySupport(), reader.isValid(), len,
+                            fGpu->glCaps().programBinaryFormatIsValid(fmt))) {
                     cached = false;
                     break;
                 }
-                GR_GL_CALL(this->gpu()->glInterface(),
-                           ProgramBinary(programID, binaryFormat, const_cast<void*>(binary), length));
-                cached = GrGLCheckLinkStatus(fGpu,
-                                             programID,
-                                             /*shaderWasCached=*/true,
-                                             /*errorHandler=*/nullptr,
-                                             nullptr,
-                                             nullptr);
+                skia_rs_gl_program_load_binary(fGpu->rustGl(), programID, fmt, bin, len);
+                cached = GrGLCheckLinkStatus(fGpu, programID, true, nullptr, nullptr, nullptr);
                 if (cached) {
                     this->addInputVars(interface);
                     this->computeCountsAndStrides(programID, geomProc, false);
@@ -1125,84 +729,59 @@ sk_sp<GrGLProgram> GrGLProgramBuilder::finalize(const GrGLPrecompiledProgram* pr
                 usedProgramBinaries = cached;
                 break;
             }
-            case 2:  // GlslSource (kGLSL_Tag)
-                GrPersistentCacheUtils::UnpackCachedShaders(
-                        &reader, glsl, /*areShadersBinary=*/false, &interface, 1);
+            case 2:
+                GrPersistentCacheUtils::UnpackCachedShaders(&reader, glsl, false, &interface, 1);
                 break;
-            case 3:  // SkslSource (kSKSL_Tag)
-                if (GrPersistentCacheUtils::UnpackCachedShaders(
-                            &reader, cached_sksl, /*areShadersBinary=*/false, &interface, 1)) {
-                    for (int i = 0; i < kGrShaderTypeCount; ++i) {
-                        sksl[i] = &cached_sksl[i].fText;
-                    }
+            case 3:
+                if (GrPersistentCacheUtils::UnpackCachedShaders(&reader, cached_sksl, false,
+                                                                &interface, 1)) {
+                    for (int i = 0; i < kGrShaderTypeCount; ++i) { sksl[i] = &cached_sksl[i].fText; }
                 }
                 break;
             default:
                 reader.validate(false);
                 break;
         }
-        if (!reader.isValid()) {
-            cached = false;
-        }
+        if (!reader.isValid()) { cached = false; }
     }
     if (!usedProgramBinaries) {
         TRACE_EVENT0_ALWAYS("skia.shaders", "cache_miss");
         if (glsl[kFragment_GrShaderType].fText.empty()) {
-            if (fFS.fForceHighPrecision) {
-                settings.fForceHighPrecision = true;
-            }
-            if (!skgpu::SkSLToGLSL(this->gpu()->caps()->shaderCaps(),
-                                   *sksl[kFragment_GrShaderType],
-                                   SkSL::ProgramKind::kFragment,
-                                   settings,
-                                   &glsl[kFragment_GrShaderType],
-                                   &interface,
-                                   errorHandler)) {
+            if (fFS.fForceHighPrecision) { settings.fForceHighPrecision = true; }
+            if (!skgpu::SkSLToGLSL(fGpu->caps()->shaderCaps(), *sksl[kFragment_GrShaderType],
+                                   SkSL::ProgramKind::kFragment, settings,
+                                   &glsl[kFragment_GrShaderType], &interface, errorHandler)) {
                 cleanup_program(fGpu, programID, shadersToDelete);
                 return nullptr;
             }
         }
-
         this->addInputVars(interface);
-        if (!this->compileAndAttachShaders(glsl[kFragment_GrShaderType],
-                                           programID,
-                                           GR_GL_FRAGMENT_SHADER,
-                                           &shadersToDelete,
-                                           cached,
+        if (!this->compileAndAttachShaders(glsl[kFragment_GrShaderType], programID,
+                                           GR_GL_FRAGMENT_SHADER, &shadersToDelete, cached,
                                            errorHandler)) {
             cleanup_program(fGpu, programID, shadersToDelete);
             return nullptr;
         }
-
         if (glsl[kVertex_GrShaderType].fText.empty()) {
             SkSL::Program::Interface unusedInterface;
-            if (!skgpu::SkSLToGLSL(this->gpu()->caps()->shaderCaps(),
-                                   *sksl[kVertex_GrShaderType],
-                                   SkSL::ProgramKind::kVertex,
-                                   settings,
-                                   &glsl[kVertex_GrShaderType],
-                                   &unusedInterface,
-                                   errorHandler)) {
+            if (!skgpu::SkSLToGLSL(fGpu->caps()->shaderCaps(), *sksl[kVertex_GrShaderType],
+                                   SkSL::ProgramKind::kVertex, settings,
+                                   &glsl[kVertex_GrShaderType], &unusedInterface, errorHandler)) {
                 cleanup_program(fGpu, programID, shadersToDelete);
                 return nullptr;
             }
         }
-        if (!this->compileAndAttachShaders(glsl[kVertex_GrShaderType],
-                                           programID,
-                                           GR_GL_VERTEX_SHADER,
-                                           &shadersToDelete,
-                                           cached,
+        if (!this->compileAndAttachShaders(glsl[kVertex_GrShaderType], programID,
+                                           GR_GL_VERTEX_SHADER, &shadersToDelete, cached,
                                            errorHandler)) {
             cleanup_program(fGpu, programID, shadersToDelete);
             return nullptr;
         }
-
         this->computeCountsAndStrides(programID, geomProc, true);
         this->bindProgramResourceLocations(programID);
-
         {
             TRACE_EVENT0_ALWAYS("skia.shaders", "driver_link_program");
-            GR_GL_CALL(this->gpu()->glInterface(), LinkProgram(programID));
+            skia_rs_gl_program_link(fGpu->rustGl(), programID);
             if (!GrGLCheckLinkStatus(fGpu, programID, cached, errorHandler, sksl.data(), glsl)) {
                 cleanup_program(fGpu, programID, shadersToDelete);
                 return nullptr;
@@ -1210,11 +789,10 @@ sk_sp<GrGLProgram> GrGLProgramBuilder::finalize(const GrGLPrecompiledProgram* pr
         }
     }
     this->resolveProgramResourceLocations(programID, usedProgramBinaries);
-    cleanup_shaders(fGpu, shadersToDelete);
-
+    skia_rs_gl_cleanup_shaders(fGpu->rustGl(), shadersToDelete.begin(),
+                               static_cast<size_t>(shadersToDelete.size()));
     if (skia_rs_ganesh_gl_gpu_should_store_in_persistent_cache(
-                cached,
-                precompiledProgram != nullptr,
+                cached, precompiledProgram != nullptr,
                 fGpu->getContext()->priv().getPersistentCache() != nullptr)) {
         bool isSkSL = false;
         if (fGpu->getContext()->priv().options().fShaderCacheStrategy ==
@@ -1231,23 +809,11 @@ sk_sp<GrGLProgram> GrGLProgramBuilder::finalize(const GrGLPrecompiledProgram* pr
 
 void GrGLProgramBuilder::bindProgramResourceLocations(GrGLuint programID) {
     fUniformHandler.bindUniformLocations(programID, fGpu->glCaps());
-
-    const GrGLCaps& caps = this->gpu()->glCaps();
-    if (caps.bindFragDataLocationSupport()) {
-        SkASSERT(caps.shaderCaps()->mustDeclareFragmentShaderOutput());
-        GR_GL_CALL(this->gpu()->glInterface(),
-                   BindFragDataLocation(
-                           programID, 0, GrGLSLFragmentShaderBuilder::DeclaredColorOutputName()));
-        if (fFS.hasSecondaryOutput()) {
-            GR_GL_CALL(
-                    this->gpu()->glInterface(),
-                    BindFragDataLocationIndexed(
-                            programID,
-                            0,
-                            1,
-                            GrGLSLFragmentShaderBuilder::DeclaredSecondaryColorOutputName()));
-        }
-    }
+    skia_rs_gl_program_bind_frag_data(
+            fGpu->rustGl(), programID, GrGLSLFragmentShaderBuilder::DeclaredColorOutputName(),
+            fFS.hasSecondaryOutput()
+                    ? GrGLSLFragmentShaderBuilder::DeclaredSecondaryColorOutputName()
+                    : nullptr);
 }
 
 void GrGLProgramBuilder::resolveProgramResourceLocations(GrGLuint programID, bool force) {
@@ -1255,124 +821,72 @@ void GrGLProgramBuilder::resolveProgramResourceLocations(GrGLuint programID, boo
 }
 
 sk_sp<GrGLProgram> GrGLProgramBuilder::createProgram(GrGLuint programID) {
-    return GrGLProgram::Make(fGpu,
-                             fUniformHandles,
-                             programID,
-                             fUniformHandler.fUniforms,
-                             fUniformHandler.fSamplers,
-                             std::move(fGPImpl),
-                             std::move(fXPImpl),
-                             std::move(fFPImpls),
-                             std::move(fAttributes),
-                             fVertexAttributeCnt,
-                             fInstanceAttributeCnt,
-                             fVertexStride,
-                             fInstanceStride);
+    return GrGLProgram::Make(fGpu, fUniformHandles, programID, fUniformHandler.fUniforms,
+                             fUniformHandler.fSamplers, std::move(fGPImpl), std::move(fXPImpl),
+                             std::move(fFPImpls), std::move(fAttributes), fVertexAttributeCnt,
+                             fInstanceAttributeCnt, fVertexStride, fInstanceStride);
 }
 
 bool GrGLProgramBuilder::PrecompileProgram(GrDirectContext* dContext,
                                            GrGLPrecompiledProgram* precompiledProgram,
                                            const SkData& cachedData) {
     SkReadBuffer reader(cachedData.data(), cachedData.size());
-    SkFourByteTag shaderType = GrPersistentCacheUtils::GetType(&reader);
-    if (!skia_rs_ganesh_gl_gpu_precompile_accepts_tag(shaderType)) {
+    if (!skia_rs_ganesh_gl_gpu_precompile_accepts_tag(GrPersistentCacheUtils::GetType(&reader))) {
         return false;
     }
-
     GrGLGpu* glGpu = static_cast<GrGLGpu*>(dContext->priv().getGpu());
-    const GrGLInterface* gl = glGpu->glInterface();
     auto errorHandler = dContext->priv().getShaderErrorHandler();
-
     SkSL::ProgramSettings settings;
     settings.fSharpenTextures = dContext->priv().options().fSharpenMipmappedTextures;
     GrPersistentCacheUtils::ShaderMetadata meta;
     meta.fSettings = &settings;
-
     SkSL::NativeShader shaders[kGrShaderTypeCount];
     SkSL::Program::Interface interface;
-    if (!GrPersistentCacheUtils::UnpackCachedShaders(
-                &reader, shaders, /*areShadersBinary=*/false, &interface, 1, &meta)) {
+    if (!GrPersistentCacheUtils::UnpackCachedShaders(&reader, shaders, false, &interface, 1,
+                                                     &meta)) {
         return false;
     }
-
-    GrGLuint programID;
-    GR_GL_CALL_RET(gl, programID, CreateProgram());
+    GrGLuint programID = skia_rs_gl_program_create(glGpu->rustGl(), false, true);
     if (0 == programID) {
         return false;
     }
-
     SkTDArray<GrGLuint> shadersToDelete;
-
     auto compileShader = [&](SkSL::ProgramKind kind, const std::string& sksl, GrGLenum type) {
         SkSL::NativeShader glsl;
-        SkSL::Program::Interface unusedInterface;
-        if (!skgpu::SkSLToGLSL(glGpu->caps()->shaderCaps(),
-                               sksl,
-                               kind,
-                               settings,
-                               &glsl,
-                               &unusedInterface,
+        SkSL::Program::Interface unused;
+        if (!skgpu::SkSLToGLSL(glGpu->caps()->shaderCaps(), sksl, kind, settings, &glsl, &unused,
                                errorHandler)) {
             return false;
         }
-
-        if (GrGLuint shaderID = GrGLCompileAndAttachShader(glGpu->glContext(),
-                                                           programID,
-                                                           type,
-                                                           glsl,
-                                                           /*shaderWasCached=*/false,
-                                                           glGpu->pipelineBuilder()->stats(),
-                                                           errorHandler)) {
-            shadersToDelete.push_back(shaderID);
-            return true;
-        } else {
-            return false;
-        }
+        GrGLuint sid = GrGLCompileAndAttachShader(glGpu->glContext(), programID, type, glsl, false,
+                                                  glGpu->pipelineBuilder()->stats(), errorHandler);
+        if (!sid) { return false; }
+        shadersToDelete.push_back(sid);
+        return true;
     };
-
-    if (!compileShader(SkSL::ProgramKind::kFragment,
-                       shaders[kFragment_GrShaderType].fText,
+    if (!compileShader(SkSL::ProgramKind::kFragment, shaders[kFragment_GrShaderType].fText,
                        GR_GL_FRAGMENT_SHADER) ||
-        !compileShader(SkSL::ProgramKind::kVertex,
-                       shaders[kVertex_GrShaderType].fText,
+        !compileShader(SkSL::ProgramKind::kVertex, shaders[kVertex_GrShaderType].fText,
                        GR_GL_VERTEX_SHADER)) {
         cleanup_program(glGpu, programID, shadersToDelete);
         return false;
     }
-
     for (int i = 0; i < meta.fAttributeNames.size(); ++i) {
-        GR_GL_CALL(glGpu->glInterface(),
-                   BindAttribLocation(programID, i, meta.fAttributeNames[i].c_str()));
+        skia_rs_gl_program_bind_attrib(glGpu->rustGl(), programID, i,
+                                       meta.fAttributeNames[i].c_str());
     }
-
-    const GrGLCaps& caps = glGpu->glCaps();
-    if (caps.bindFragDataLocationSupport()) {
-        SkASSERT(caps.shaderCaps()->mustDeclareFragmentShaderOutput());
-        GR_GL_CALL(glGpu->glInterface(),
-                   BindFragDataLocation(
-                           programID, 0, GrGLSLFragmentShaderBuilder::DeclaredColorOutputName()));
-
-        if (meta.fHasSecondaryColorOutput) {
-            GR_GL_CALL(
-                    glGpu->glInterface(),
-                    BindFragDataLocationIndexed(
-                            programID,
-                            0,
-                            1,
-                            GrGLSLFragmentShaderBuilder::DeclaredSecondaryColorOutputName()));
-        }
-    }
-
-    GR_GL_CALL(glGpu->glInterface(), LinkProgram(programID));
-    GrGLint linked = GR_GL_INIT_ZERO;
-    GR_GL_CALL(glGpu->glInterface(), GetProgramiv(programID, GR_GL_LINK_STATUS, &linked));
-    if (!linked) {
+    skia_rs_gl_program_bind_frag_data(
+            glGpu->rustGl(), programID, GrGLSLFragmentShaderBuilder::DeclaredColorOutputName(),
+            meta.fHasSecondaryColorOutput
+                    ? GrGLSLFragmentShaderBuilder::DeclaredSecondaryColorOutputName()
+                    : nullptr);
+    skia_rs_gl_program_link(glGpu->rustGl(), programID);
+    if (!GrGLCheckLinkStatus(glGpu, programID, false, nullptr, nullptr, nullptr)) {
         cleanup_program(glGpu, programID, shadersToDelete);
         return false;
     }
-
-    cleanup_shaders(glGpu, shadersToDelete);
-
+    skia_rs_gl_cleanup_shaders(glGpu->rustGl(), shadersToDelete.begin(),
+                               static_cast<size_t>(shadersToDelete.size()));
     precompiledProgram->fProgramID = programID;
     precompiledProgram->fInterface = interface;
     return true;

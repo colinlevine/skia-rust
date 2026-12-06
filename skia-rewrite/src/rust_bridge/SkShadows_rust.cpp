@@ -1,7 +1,6 @@
 /*
  * Safe Rust bridge for:
- *   src/utils/SkShadowTessellator.cpp
- *   src/utils/SkShadowUtils.cpp
+ *   src/utils/SkShadowTessellator.cpp, SkShadowUtils.cpp
  * (Phase 1 Layer 4.3 skia-rs-effects, GN target :skia).
  */
 
@@ -38,6 +37,7 @@
 #include "src/core/SkRandom.h"
 #include "src/core/SkResourceCache.h"
 #include "src/core/SkVerticesPriv.h"
+#include "src/rust_bridge/gen/skia_rs_effects.h"
 #include "src/utils/SkPolyUtils.h"
 
 #if !defined(SK_ENABLE_OPTIMIZE_SIZE)
@@ -51,6 +51,7 @@
 #endif
 
 #include <array>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -60,192 +61,71 @@
 #include <utility>
 
 using namespace skia_private;
-
 class SkRRect;
 
-namespace {
-
-struct RsShadowPolygonState;
-struct RsShadowMesh;
-
-struct RsSpotFactoryParams {
-    SkPoint local_center;
-    SkVector offset;
-    int32_t occluder_type;
-};
-
 static_assert(sizeof(SkMatrix) == 40);
-static_assert(sizeof(SkPoint) == 8);
-static_assert(sizeof(SkPoint3) == 12);
-static_assert(sizeof(SkRect) == 16);
+static_assert(sizeof(SkPoint) == sizeof(SkiaRsPoint));
+static_assert(sizeof(SkPoint3) == sizeof(Point3));
+static_assert(sizeof(SkRect) == sizeof(Rect));
 static_assert(sizeof(SkDrawShadowRec) == 40);
-static_assert(sizeof(RsSpotFactoryParams) == 20);
+static_assert(sizeof(FfiSpotFactoryParams) == 20);
 
+namespace {
+inline const Matrix* as_mat(const SkMatrix* m) { return reinterpret_cast<const Matrix*>(m); }
+inline const SkiaRsPoint* as_pt(const SkPoint* p) { return reinterpret_cast<const SkiaRsPoint*>(p); }
+inline SkiaRsPoint* as_pt(SkPoint* p) { return reinterpret_cast<SkiaRsPoint*>(p); }
+inline SkiaRsPoint to_pt(SkPoint p) { return std::bit_cast<SkiaRsPoint>(p); }
+inline SkPoint from_pt(SkiaRsPoint p) { return std::bit_cast<SkPoint>(p); }
+inline Point3 to_p3(SkPoint3 p) { return std::bit_cast<Point3>(p); }
+inline Rect to_rect(SkRect r) { return std::bit_cast<Rect>(r); }
+inline DrawShadowRec* as_rec(SkDrawShadowRec* r) { return reinterpret_cast<DrawShadowRec*>(r); }
+inline const DrawShadowRec* as_rec(const SkDrawShadowRec* r) { return reinterpret_cast<const DrawShadowRec*>(r); }
+
+static SkPaint make_shadow_paint(SkColor color) {
+    SkPaint paint;
+    paint.setColorFilter(SkColorFilters::Blend(color, SkBlendMode::kModulate)
+                                 ->makeComposed(SkColorFilterPriv::MakeGaussian()));
+    return paint;
+}
 }  // namespace
 
-extern "C" {
-bool skia_rs_shadow_validate_ambient_args(SkRect bounds, const SkMatrix* ctm, SkPoint3 z_plane);
-bool skia_rs_shadow_validate_spot_args(SkRect bounds,
-                                       const SkMatrix* ctm,
-                                       SkPoint3 z_plane,
-                                       SkPoint3 light_pos,
-                                       float light_radius);
-void skia_rs_shadow_ambient_inset_outset(SkPoint3 z_plane,
-                                         SkRect bounds,
-                                         float* out_inset,
-                                         float* out_outset);
-SkPoint skia_rs_shadow_spot_clip_quad_mid(SkPoint p0, SkPoint p1, SkPoint p2);
-SkPoint skia_rs_shadow_spot_clip_conic_mid(SkPoint p0, SkPoint p1, SkPoint p2, float w);
-void skia_rs_shadow_spot_clip_cubic_mids(SkPoint p0,
-                                         SkPoint p1,
-                                         SkPoint p2,
-                                         SkPoint p3,
-                                         SkPoint* out_mids);
-
-RsShadowPolygonState* skia_rs_shadow_poly_state_new();
-void skia_rs_shadow_poly_state_handle_line(RsShadowPolygonState* state, SkPoint p);
-void skia_rs_shadow_poly_state_add_to_clip(RsShadowPolygonState* state, SkPoint p);
-void skia_rs_shadow_poly_state_finish(RsShadowPolygonState* state);
-void skia_rs_shadow_poly_state_info(const RsShadowPolygonState* state,
-                                    const SkPoint** out_path_pts,
-                                    size_t* out_path_len,
-                                    const SkPoint** out_clip_pts,
-                                    size_t* out_clip_len,
-                                    SkPoint* out_centroid,
-                                    float* out_area,
-                                    bool* out_is_convex,
-                                    float* out_direction);
-void skia_rs_shadow_poly_state_free(RsShadowPolygonState* state);
-
-void skia_rs_shadow_convex_prepare_inset(const SkPoint* path_pts,
-                                         size_t path_len,
-                                         SkPoint centroid,
-                                         float inset,
-                                         float* out_inset,
-                                         uint32_t* out_umbra_color);
-RsShadowMesh* skia_rs_shadow_build_convex_mesh(const SkPoint* path_pts,
-                                               size_t path_len,
-                                               const SkPoint* umbra_pts,
-                                               size_t umbra_len,
-                                               bool valid_umbra,
-                                               const SkPoint* clip_pts,
-                                               size_t clip_len,
-                                               SkPoint centroid,
-                                               float direction,
-                                               float outset,
-                                               uint32_t umbra_color,
-                                               bool transparent,
-                                               bool do_clip);
-float skia_rs_shadow_concave_clamp_inset(float inset, SkRect path_bounds);
-RsShadowMesh* skia_rs_shadow_stitch_concave_rings(size_t path_poly_len,
-                                                  const SkPoint* umbra_pts,
-                                                  size_t umbra_len,
-                                                  int32_t* umbra_indices,
-                                                  const SkPoint* penumbra_pts,
-                                                  size_t penumbra_len,
-                                                  int32_t* penumbra_indices);
-void skia_rs_shadow_mesh_extract(const RsShadowMesh* mesh,
-                                 const SkPoint** out_pos,
-                                 const uint32_t** out_colors,
-                                 size_t* out_vert_count,
-                                 const uint16_t** out_indices,
-                                 size_t* out_index_count,
-                                 const uint16_t** out_index_map,
-                                 size_t* out_index_map_len);
-void skia_rs_shadow_mesh_free(RsShadowMesh* mesh);
-
-void skia_rs_shadow_compute_tonal_colors(uint32_t in_ambient,
-                                         uint32_t in_spot,
-                                         uint32_t* out_ambient,
-                                         uint32_t* out_spot);
-bool skia_rs_shadow_fill_rec(SkPoint3 z_plane,
-                             SkPoint3 light_pos,
-                             float light_radius,
-                             uint32_t ambient_color,
-                             uint32_t spot_color,
-                             uint32_t flags,
-                             const SkMatrix* ctm,
-                             SkDrawShadowRec* out_rec);
-bool skia_rs_shadow_validate_rec(const SkDrawShadowRec* rec);
-bool skia_rs_shadow_is_z_plane_tilted(SkPoint3 z_plane);
-void skia_rs_shadow_ambient_blur_fallback_params(float z_plane_z,
-                                                 float* out_blur_radius,
-                                                 float* out_stroke_width);
-RsSpotFactoryParams skia_rs_shadow_compute_spot_factory_params(SkRect path_bounds,
-                                                               bool path_is_convex,
-                                                               const SkMatrix* view_matrix,
-                                                               float z_plane_z,
-                                                               SkPoint3 dev_light_pos,
-                                                               float light_radius,
-                                                               bool transparent,
-                                                               bool directional);
-}  // extern "C"
-
 // ============================================================================
-// SkShadowTessellator (src/utils/SkShadowTessellator.cpp)
+// SkShadowTessellator
 // ============================================================================
 
 #if !defined(SK_ENABLE_OPTIMIZE_SIZE)
 
 namespace {
-
 #if defined(SK_GANESH)
-static constexpr SkScalar kQuadTolerance = 0.2f;
-static constexpr SkScalar kCubicTolerance = 0.2f;
+static constexpr SkScalar kQuadTolerance = 0.2f, kCubicTolerance = 0.2f;
 static constexpr SkScalar kQuadToleranceSqd = kQuadTolerance * kQuadTolerance;
 static constexpr SkScalar kCubicToleranceSqd = kCubicTolerance * kCubicTolerance;
 #endif
 static constexpr SkScalar kConicTolerance = 0.25f;
 
-static inline void spancpy(SkSpan<SkPoint> dst, SkSpan<const SkPoint> src) {
-    SkASSERT(dst.size() >= src.size());
-    for (size_t i = 0; i < src.size(); ++i) {
-        dst[i] = src[i];
-    }
-}
-
 class RustShadowTessellatorHelper {
 public:
     RustShadowTessellatorHelper() : fState(skia_rs_shadow_poly_state_new()) {}
     ~RustShadowTessellatorHelper() { skia_rs_shadow_poly_state_free(fState); }
+    ShadowPolygonState* state() const { return fState; }
 
-    RsShadowPolygonState* state() const { return fState; }
-
-    void handleLine(const SkPoint& p) {
-        skia_rs_shadow_poly_state_handle_line(fState, p);
-    }
-
-    void handleLine(const SkMatrix& m, SkPoint* p) {
-        *p = m.mapPoint(*p);
-        this->handleLine(*p);
-    }
+    void handleLine(const SkPoint& p) { skia_rs_shadow_poly_state_handle_line(fState, to_pt(p)); }
+    void handleLine(const SkMatrix& m, SkPoint* p) { *p = m.mapPoint(*p); handleLine(*p); }
 
     void handleQuad(const SkPoint pts[3]) {
 #if defined(SK_GANESH)
-        SkVector v0 = pts[1] - pts[0];
-        SkVector v1 = pts[2] - pts[0];
-        if (SkScalarNearlyZero(v0.cross(v1))) {
-            return;
-        }
+        if (SkScalarNearlyZero((pts[1] - pts[0]).cross(pts[2] - pts[0]))) return;
         int maxCount = GrPathUtils::quadraticPointCount(pts, kQuadTolerance);
         fPointBuffer.resize(maxCount);
         SkPoint* target = fPointBuffer.begin();
         int count = GrPathUtils::generateQuadraticPoints(
                 pts[0], pts[1], pts[2], kQuadToleranceSqd, &target, maxCount);
-        fPointBuffer.resize(count);
-        for (int i = 0; i < count; ++i) {
-            this->handleLine(fPointBuffer[i]);
-        }
+        for (int i = 0; i < count; ++i) handleLine(fPointBuffer[i]);
 #else
-        this->handleLine(pts[1]);
-        this->handleLine(pts[2]);
+        handleLine(pts[1]); handleLine(pts[2]);
 #endif
     }
-
-    void handleQuad(const SkMatrix& m, SkPoint pts[3]) {
-        m.mapPoints({pts, 3});
-        this->handleQuad(pts);
-    }
+    void handleQuad(const SkMatrix& m, SkPoint pts[3]) { m.mapPoints({pts, 3}); handleQuad(pts); }
 
     void handleCubic(const SkMatrix& m, SkPoint pts[4]) {
         m.mapPoints({pts, 4});
@@ -255,281 +135,178 @@ public:
         SkPoint* target = fPointBuffer.begin();
         int count = GrPathUtils::generateCubicPoints(
                 pts[0], pts[1], pts[2], pts[3], kCubicToleranceSqd, &target, maxCount);
-        fPointBuffer.resize(count);
-        for (int i = 0; i < count; ++i) {
-            this->handleLine(fPointBuffer[i]);
-        }
+        for (int i = 0; i < count; ++i) handleLine(fPointBuffer[i]);
 #else
-        this->handleLine(pts[1]);
-        this->handleLine(pts[2]);
-        this->handleLine(pts[3]);
+        handleLine(pts[1]); handleLine(pts[2]); handleLine(pts[3]);
 #endif
     }
 
     void handleConic(const SkMatrix& m, SkPoint pts[3], SkScalar w) {
-        if (m.hasPerspective()) {
-            w = SkConic::TransformW(pts, w, m);
-        }
+        if (m.hasPerspective()) w = SkConic::TransformW(pts, w, m);
         m.mapPoints({pts, 3});
         SkAutoConicToQuads quadder;
         const SkPoint* quads = quadder.computeQuads(pts, w, kConicTolerance);
         SkPoint lastPoint = *(quads++);
         int count = quadder.countQuads();
         for (int i = 0; i < count; ++i) {
-            SkPoint quadPts[3];
-            quadPts[0] = lastPoint;
-            quadPts[1] = quads[0];
-            quadPts[2] = (i == count - 1) ? pts[2] : quads[1];
-            this->handleQuad(quadPts);
-            lastPoint = quadPts[2];
+            SkPoint q[3] = {lastPoint, quads[0], (i == count - 1) ? pts[2] : quads[1]};
+            handleQuad(q);
+            lastPoint = q[2];
             quads += 2;
         }
     }
 
-    sk_sp<SkVertices> buildVertices(const SkRect& pathBounds,
-                                    float inset,
-                                    float outset,
-                                    bool transparent,
-                                    bool doClip) {
-        const SkPoint* pathPts = nullptr;
-        size_t pathLen = 0;
-        const SkPoint* clipPts = nullptr;
-        size_t clipLen = 0;
+    sk_sp<SkVertices> buildVertices(const SkRect& pathBounds, float inset, float outset,
+                                    bool transparent, bool doClip) {
+        const SkiaRsPoint *rsPathPts = nullptr, *rsClipPts = nullptr;
+        size_t pathLen = 0, clipLen = 0;
         SkPoint centroid = {0, 0};
-        float area = 0.0f;
+        float area = 0.0f, direction = 1.0f;
         bool isConvex = true;
-        float direction = 1.0f;
-        skia_rs_shadow_poly_state_info(fState, &pathPts, &pathLen, &clipPts, &clipLen,
-                                       &centroid, &area, &isConvex, &direction);
-
+        skia_rs_shadow_poly_state_info(fState, &rsPathPts, &pathLen, &rsClipPts, &clipLen,
+                                       as_pt(&centroid), &area, &isConvex, &direction);
         if ((doClip && clipLen < 3) || pathLen < 3 || !SkIsFinite(area)) {
-            return SkVertices::MakeCopy(SkVertices::kTriangles_VertexMode, 0,
-                                        nullptr, nullptr, nullptr, 0, nullptr);
+            return SkVertices::MakeCopy(SkVertices::kTriangles_VertexMode, 0, nullptr, nullptr, nullptr, 0, nullptr);
         }
+        const auto* pathPts = reinterpret_cast<const SkPoint*>(rsPathPts);
 
         if (isConvex) {
             float adjInset = inset;
             uint32_t umbraColor = SK_ColorBLACK;
-            skia_rs_shadow_convex_prepare_inset(
-                    pathPts, pathLen, centroid, inset, &adjInset, &umbraColor);
-
+            skia_rs_shadow_convex_prepare_inset(rsPathPts, pathLen, to_pt(centroid), inset, &adjInset, &umbraColor);
             SkTDArray<SkPoint> insetPolygon;
-            bool validUmbra = true;
-            if (adjInset > SK_ScalarNearlyZero) {
-                if (!SkInsetConvexPolygon(pathPts, static_cast<int>(pathLen), adjInset,
-                                          &insetPolygon)) {
-                    validUmbra = false;
-                }
-            }
-            const SkPoint* umbraPtr =
-                    (adjInset > SK_ScalarNearlyZero) ? insetPolygon.begin() : pathPts;
-            const size_t umbraLen = (adjInset > SK_ScalarNearlyZero)
-                                            ? static_cast<size_t>(insetPolygon.size())
-                                            : pathLen;
-
-            RsShadowMesh* mesh = skia_rs_shadow_build_convex_mesh(
-                    pathPts, pathLen, umbraPtr, umbraLen, validUmbra,
-                    clipPts, clipLen, centroid, direction, outset, umbraColor,
-                    transparent, doClip);
-            if (!mesh) {
-                return nullptr;
-            }
-            const SkPoint* pos = nullptr;
+            bool validUmbra = !(adjInset > SK_ScalarNearlyZero) ||
+                              SkInsetConvexPolygon(pathPts, static_cast<int>(pathLen), adjInset, &insetPolygon);
+            const SkiaRsPoint* umbraPtr = (adjInset > SK_ScalarNearlyZero) ? as_pt(insetPolygon.begin()) : rsPathPts;
+            const size_t umbraLen = (adjInset > SK_ScalarNearlyZero) ? static_cast<size_t>(insetPolygon.size()) : pathLen;
+            ShadowMesh* mesh = skia_rs_shadow_build_convex_mesh(
+                    rsPathPts, pathLen, umbraPtr, umbraLen, validUmbra, rsClipPts, clipLen,
+                    to_pt(centroid), direction, outset, umbraColor, transparent, doClip);
+            if (!mesh) return nullptr;
+            const SkiaRsPoint* pos = nullptr;
             const uint32_t* colors = nullptr;
-            size_t vertCount = 0;
             const uint16_t* indices = nullptr;
-            size_t indexCount = 0;
-            skia_rs_shadow_mesh_extract(mesh, &pos, &colors, &vertCount,
-                                        &indices, &indexCount, nullptr, nullptr);
-            sk_sp<SkVertices> result = SkVertices::MakeCopy(
-                    SkVertices::kTriangles_VertexMode,
-                    static_cast<int>(vertCount),
-                    pos,
-                    nullptr,
-                    colors,
-                    static_cast<int>(indexCount),
-                    indices);
+            size_t vertCount = 0, indexCount = 0;
+            skia_rs_shadow_mesh_extract(mesh, &pos, &colors, &vertCount, &indices, &indexCount, nullptr, nullptr);
+            auto result = SkVertices::MakeCopy(SkVertices::kTriangles_VertexMode, static_cast<int>(vertCount),
+                                               reinterpret_cast<const SkPoint*>(pos), nullptr, colors,
+                                               static_cast<int>(indexCount), indices);
             skia_rs_shadow_mesh_free(mesh);
             return result;
         }
 
-        // Concave shadow
-        if (!SkIsSimplePolygon(pathPts, static_cast<int>(pathLen))) {
+        if (!SkIsSimplePolygon(pathPts, static_cast<int>(pathLen))) return nullptr;
+        float clampedInset = skia_rs_shadow_concave_clamp_inset(inset, to_rect(pathBounds));
+        SkTDArray<SkPoint> umbraPoly, penumbraPoly;
+        SkTDArray<int> umbraIdx, penumbraIdx;
+        umbraIdx.reserve(static_cast<int>(pathLen));
+        if (!SkOffsetSimplePolygon(pathPts, static_cast<int>(pathLen), pathBounds, clampedInset, &umbraPoly, &umbraIdx)) {
             return nullptr;
         }
-        float clampedInset = skia_rs_shadow_concave_clamp_inset(inset, pathBounds);
-
-        SkTDArray<SkPoint> umbraPolygon;
-        SkTDArray<int> umbraIndices;
-        umbraIndices.reserve(static_cast<int>(pathLen));
-        if (!SkOffsetSimplePolygon(pathPts, static_cast<int>(pathLen), pathBounds, clampedInset,
-                                   &umbraPolygon, &umbraIndices)) {
+        penumbraPoly.reserve(umbraPoly.size());
+        penumbraIdx.reserve(umbraPoly.size());
+        if (!SkOffsetSimplePolygon(pathPts, static_cast<int>(pathLen), pathBounds, -outset, &penumbraPoly, &penumbraIdx) ||
+            umbraPoly.empty() || penumbraPoly.empty()) {
             return nullptr;
         }
-
-        SkTDArray<SkPoint> penumbraPolygon;
-        SkTDArray<int> penumbraIndices;
-        penumbraPolygon.reserve(umbraPolygon.size());
-        penumbraIndices.reserve(umbraPolygon.size());
-        if (!SkOffsetSimplePolygon(pathPts, static_cast<int>(pathLen), pathBounds, -outset,
-                                   &penumbraPolygon, &penumbraIndices)) {
-            return nullptr;
-        }
-
-        if (umbraPolygon.empty() || penumbraPolygon.empty()) {
-            return nullptr;
-        }
-
-        RsShadowMesh* mesh = skia_rs_shadow_stitch_concave_rings(
-                pathLen,
-                umbraPolygon.begin(),
-                static_cast<size_t>(umbraPolygon.size()),
-                umbraIndices.begin(),
-                penumbraPolygon.begin(),
-                static_cast<size_t>(penumbraPolygon.size()),
-                penumbraIndices.begin());
-        if (!mesh) {
-            return nullptr;
-        }
-
-        const SkPoint* pos = nullptr;
+        ShadowMesh* mesh = skia_rs_shadow_stitch_concave_rings(
+                pathLen, as_pt(umbraPoly.begin()), static_cast<size_t>(umbraPoly.size()), umbraIdx.begin(),
+                as_pt(penumbraPoly.begin()), static_cast<size_t>(penumbraPoly.size()), penumbraIdx.begin());
+        if (!mesh) return nullptr;
+        const SkiaRsPoint* pos = nullptr;
         const uint32_t* colors = nullptr;
-        size_t vertCount = 0;
-        const uint16_t* indices = nullptr;
-        size_t indexCount = 0;
-        const uint16_t* indexMap = nullptr;
-        size_t indexMapLen = 0;
-        skia_rs_shadow_mesh_extract(mesh, &pos, &colors, &vertCount,
-                                    &indices, &indexCount, &indexMap, &indexMapLen);
+        const uint16_t *indices = nullptr, *indexMap = nullptr;
+        size_t vertCount = 0, indexCount = 0, indexMapLen = 0;
+        skia_rs_shadow_mesh_extract(mesh, &pos, &colors, &vertCount, &indices, &indexCount, &indexMap, &indexMapLen);
 
         sk_sp<SkVertices> result;
         if (transparent) {
             SkTDArray<uint16_t> allIndices;
-            allIndices.reserve(static_cast<int>(indexCount) + 3 * umbraPolygon.size());
+            allIndices.reserve(static_cast<int>(indexCount) + 3 * umbraPoly.size());
             allIndices.append(static_cast<int>(indexCount), indices);
-            AutoSTMalloc<64, uint16_t> mutableIndexMap(indexMapLen);
-            if (indexMapLen > 0) {
-                memcpy(mutableIndexMap.get(), indexMap, indexMapLen * sizeof(uint16_t));
-            }
-            SkTriangulateSimplePolygon(umbraPolygon.begin(), mutableIndexMap.get(),
-                                       umbraPolygon.size(), &allIndices);
-            result = SkVertices::MakeCopy(SkVertices::kTriangles_VertexMode,
-                                          static_cast<int>(vertCount),
-                                          pos,
-                                          nullptr,
-                                          colors,
-                                          allIndices.size(),
-                                          allIndices.begin());
+            AutoSTMalloc<64, uint16_t> mutMap(indexMapLen);
+            if (indexMapLen > 0) memcpy(mutMap.get(), indexMap, indexMapLen * sizeof(uint16_t));
+            SkTriangulateSimplePolygon(umbraPoly.begin(), mutMap.get(), umbraPoly.size(), &allIndices);
+            result = SkVertices::MakeCopy(SkVertices::kTriangles_VertexMode, static_cast<int>(vertCount),
+                                          reinterpret_cast<const SkPoint*>(pos), nullptr, colors,
+                                          allIndices.size(), allIndices.begin());
         } else {
-            result = SkVertices::MakeCopy(SkVertices::kTriangles_VertexMode,
-                                          static_cast<int>(vertCount),
-                                          pos,
-                                          nullptr,
-                                          colors,
-                                          static_cast<int>(indexCount),
-                                          indices);
+            result = SkVertices::MakeCopy(SkVertices::kTriangles_VertexMode, static_cast<int>(vertCount),
+                                          reinterpret_cast<const SkPoint*>(pos), nullptr, colors,
+                                          static_cast<int>(indexCount), indices);
         }
         skia_rs_shadow_mesh_free(mesh);
         return result;
     }
 
 private:
-    RsShadowPolygonState* fState;
+    ShadowPolygonState* fState;
     SkTDArray<SkPoint> fPointBuffer;
 };
-
 }  // namespace
 
 sk_sp<SkVertices> SkShadowTessellator::MakeAmbient(const SkPath& path, const SkMatrix& ctm,
                                                    const SkPoint3& zPlane, bool transparent) {
     const SkRect bounds = path.getBounds();
-    if (!skia_rs_shadow_validate_ambient_args(bounds, &ctm, zPlane)) {
-        return nullptr;
-    }
-
-    float inset = 0.0f;
-    float outset = 0.0f;
-    skia_rs_shadow_ambient_inset_outset(zPlane, bounds, &inset, &outset);
+    if (!skia_rs_shadow_validate_ambient_args(to_rect(bounds), as_mat(&ctm), to_p3(zPlane))) return nullptr;
+    float inset = 0.0f, outset = 0.0f;
+    skia_rs_shadow_ambient_inset_outset(to_p3(zPlane), to_rect(bounds), &inset, &outset);
 
     RustShadowTessellatorHelper helper;
     SkPath::Iter iter(path, true);
-    bool verbSeen = false;
-    bool closeSeen = false;
+    bool verbSeen = false, closeSeen = false;
     while (auto rec = iter.next()) {
-        if (closeSeen) {
-            return nullptr;
-        }
+        if (closeSeen) return nullptr;
         SkPoint pts[4];
-        spancpy(pts, rec->fPoints);
+        for (size_t i = 0; i < rec->fPoints.size(); ++i) pts[i] = rec->fPoints[i];
         switch (rec->fVerb) {
-            case SkPathVerb::kLine:
-                helper.handleLine(ctm, &pts[1]);
-                break;
-            case SkPathVerb::kQuad:
-                helper.handleQuad(ctm, pts);
-                break;
-            case SkPathVerb::kCubic:
-                helper.handleCubic(ctm, pts);
-                break;
-            case SkPathVerb::kConic:
-                helper.handleConic(ctm, pts, rec->conicWeight());
-                break;
-            case SkPathVerb::kMove:
-                if (verbSeen) {
-                    return nullptr;
-                }
-                break;
-            case SkPathVerb::kClose:
-                closeSeen = true;
-                break;
+            case SkPathVerb::kLine:  helper.handleLine(ctm, &pts[1]); break;
+            case SkPathVerb::kQuad:  helper.handleQuad(ctm, pts); break;
+            case SkPathVerb::kCubic: helper.handleCubic(ctm, pts); break;
+            case SkPathVerb::kConic: helper.handleConic(ctm, pts, rec->conicWeight()); break;
+            case SkPathVerb::kMove:  if (verbSeen) return nullptr; break;
+            case SkPathVerb::kClose: closeSeen = true; break;
         }
         verbSeen = true;
     }
     skia_rs_shadow_poly_state_finish(helper.state());
-    return helper.buildVertices(bounds, inset, outset, transparent, /*doClip=*/false);
+    return helper.buildVertices(bounds, inset, outset, transparent, false);
 }
 
 sk_sp<SkVertices> SkShadowTessellator::MakeSpot(const SkPath& path, const SkMatrix& ctm,
                                                 const SkPoint3& zPlane, const SkPoint3& lightPos,
-                                                SkScalar lightRadius, bool transparent,
-                                                bool directional) {
+                                                SkScalar lightRadius, bool transparent, bool directional) {
     const SkRect bounds = path.getBounds();
-    if (!skia_rs_shadow_validate_spot_args(bounds, &ctm, zPlane, lightPos, lightRadius)) {
+    if (!skia_rs_shadow_validate_spot_args(to_rect(bounds), as_mat(&ctm), to_p3(zPlane),
+                                           to_p3(lightPos), lightRadius)) {
         return nullptr;
     }
-
     SkMatrix shadowTransform;
     SkScalar outset;
-    if (!SkDrawShadowMetrics::GetSpotShadowTransform(lightPos, lightRadius, ctm, zPlane,
-                                                     bounds, directional,
-                                                     &shadowTransform, &outset)) {
+    if (!SkDrawShadowMetrics::GetSpotShadowTransform(lightPos, lightRadius, ctm, zPlane, bounds,
+                                                     directional, &shadowTransform, &outset)) {
         return nullptr;
     }
-    SkScalar inset = outset;
 
     RustShadowTessellatorHelper helper;
     SkPath::Iter iter(path, true);
     SkPoint clipPts[4];
-    bool closeSeen = false;
-    bool verbSeen = false;
+    bool closeSeen = false, verbSeen = false;
     while (auto rec = iter.next()) {
-        if (closeSeen) {
-            return nullptr;
-        }
+        if (closeSeen) return nullptr;
         SkPoint pts[4];
-        spancpy(pts, rec->fPoints);
+        for (size_t i = 0; i < rec->fPoints.size(); ++i) pts[i] = rec->fPoints[i];
         switch (rec->fVerb) {
             case SkPathVerb::kLine:
-                clipPts[0] = ctm.mapPoint(pts[1]);
-                skia_rs_shadow_poly_state_add_to_clip(helper.state(), clipPts[0]);
+                skia_rs_shadow_poly_state_add_to_clip(helper.state(), to_pt(ctm.mapPoint(pts[1])));
                 helper.handleLine(shadowTransform, &pts[1]);
                 break;
             case SkPathVerb::kQuad:
                 ctm.mapPoints({clipPts, 3}, {pts, 3});
                 skia_rs_shadow_poly_state_add_to_clip(
                         helper.state(),
-                        skia_rs_shadow_spot_clip_quad_mid(clipPts[0], clipPts[1], clipPts[2]));
-                skia_rs_shadow_poly_state_add_to_clip(helper.state(), clipPts[2]);
+                        skia_rs_shadow_spot_clip_quad_mid(to_pt(clipPts[0]), to_pt(clipPts[1]), to_pt(clipPts[2])));
+                skia_rs_shadow_poly_state_add_to_clip(helper.state(), to_pt(clipPts[2]));
                 helper.handleQuad(shadowTransform, pts);
                 break;
             case SkPathVerb::kConic: {
@@ -537,47 +314,38 @@ sk_sp<SkVertices> SkShadowTessellator::MakeSpot(const SkPath& path, const SkMatr
                 const float w = rec->conicWeight();
                 skia_rs_shadow_poly_state_add_to_clip(
                         helper.state(),
-                        skia_rs_shadow_spot_clip_conic_mid(clipPts[0], clipPts[1], clipPts[2], w));
-                skia_rs_shadow_poly_state_add_to_clip(helper.state(), clipPts[2]);
+                        skia_rs_shadow_spot_clip_conic_mid(to_pt(clipPts[0]), to_pt(clipPts[1]), to_pt(clipPts[2]), w));
+                skia_rs_shadow_poly_state_add_to_clip(helper.state(), to_pt(clipPts[2]));
                 helper.handleConic(shadowTransform, pts, w);
             } break;
             case SkPathVerb::kCubic: {
                 ctm.mapPoints({clipPts, 4}, {pts, 4});
-                SkPoint mids[2];
+                SkiaRsPoint mids[2];
                 skia_rs_shadow_spot_clip_cubic_mids(
-                        clipPts[0], clipPts[1], clipPts[2], clipPts[3], mids);
+                        to_pt(clipPts[0]), to_pt(clipPts[1]), to_pt(clipPts[2]), to_pt(clipPts[3]), mids);
                 skia_rs_shadow_poly_state_add_to_clip(helper.state(), mids[0]);
                 skia_rs_shadow_poly_state_add_to_clip(helper.state(), mids[1]);
-                skia_rs_shadow_poly_state_add_to_clip(helper.state(), clipPts[3]);
+                skia_rs_shadow_poly_state_add_to_clip(helper.state(), to_pt(clipPts[3]));
                 helper.handleCubic(shadowTransform, pts);
             } break;
-            case SkPathVerb::kMove:
-                if (verbSeen) {
-                    return nullptr;
-                }
-                break;
-            case SkPathVerb::kClose:
-                closeSeen = true;
-                break;
+            case SkPathVerb::kMove:  if (verbSeen) return nullptr; break;
+            case SkPathVerb::kClose: closeSeen = true; break;
         }
         verbSeen = true;
     }
     skia_rs_shadow_poly_state_finish(helper.state());
-    return helper.buildVertices(bounds, inset, outset, transparent, /*doClip=*/true);
+    return helper.buildVertices(bounds, outset, outset, transparent, true);
 }
 
 #endif  // !defined(SK_ENABLE_OPTIMIZE_SIZE)
 
 // ============================================================================
-// SkShadowUtils (src/utils/SkShadowUtils.cpp)
+// SkShadowUtils
 // ============================================================================
 
 #if !defined(SK_ENABLE_OPTIMIZE_SIZE)
 namespace {
-
-uint64_t resource_cache_shared_id() {
-    return 0x2020776f64616873llu;
-}
+constexpr uint64_t kShadowCacheSharedID = 0x2020776f64616873llu;
 
 struct AmbientVerticesFactory {
     SkScalar fOccluderHeight = SK_ScalarNaN;
@@ -585,35 +353,23 @@ struct AmbientVerticesFactory {
     SkVector fOffset;
 
     bool isCompatible(const AmbientVerticesFactory& that, SkVector* translate) const {
-        if (fOccluderHeight != that.fOccluderHeight || fTransparent != that.fTransparent) {
-            return false;
-        }
+        if (fOccluderHeight != that.fOccluderHeight || fTransparent != that.fTransparent) return false;
         *translate = that.fOffset;
         return true;
     }
-
-    sk_sp<SkVertices> makeVertices(const SkPath& path, const SkMatrix& ctm,
-                                   SkVector* translate) const {
-        SkPoint3 zParams = SkPoint3::Make(0, 0, fOccluderHeight);
+    sk_sp<SkVertices> makeVertices(const SkPath& path, const SkMatrix& ctm, SkVector* translate) const {
         SkMatrix noTrans(ctm);
-        if (!ctm.hasPerspective()) {
-            noTrans[SkMatrix::kMTransX] = 0;
-            noTrans[SkMatrix::kMTransY] = 0;
-        }
+        if (!ctm.hasPerspective()) { noTrans[SkMatrix::kMTransX] = noTrans[SkMatrix::kMTransY] = 0; }
         *translate = fOffset;
-        return SkShadowTessellator::MakeAmbient(path, noTrans, zParams, fTransparent);
+        return SkShadowTessellator::MakeAmbient(path, noTrans, {0, 0, fOccluderHeight}, fTransparent);
     }
 };
 
 struct SpotVerticesFactory {
     enum class OccluderType {
-        kPointTransparent = 0,
-        kPointOpaquePartialUmbra = 1,
-        kPointOpaqueNoUmbra = 2,
-        kDirectional = 3,
-        kDirectionalTransparent = 4,
+        kPointTransparent = 0, kPointOpaquePartialUmbra = 1, kPointOpaqueNoUmbra = 2,
+        kDirectional = 3, kDirectionalTransparent = 4,
     };
-
     SkVector fOffset;
     SkPoint fLocalCenter;
     SkScalar fOccluderHeight = SK_ScalarNaN;
@@ -623,167 +379,100 @@ struct SpotVerticesFactory {
 
     bool isCompatible(const SpotVerticesFactory& that, SkVector* translate) const {
         if (fOccluderHeight != that.fOccluderHeight || fDevLightPos.fZ != that.fDevLightPos.fZ ||
-            fLightRadius != that.fLightRadius || fOccluderType != that.fOccluderType) {
-            return false;
-        }
+            fLightRadius != that.fLightRadius || fOccluderType != that.fOccluderType) return false;
         switch (fOccluderType) {
             case OccluderType::kPointTransparent:
-            case OccluderType::kPointOpaqueNoUmbra:
-                *translate = that.fOffset;
-                return true;
+            case OccluderType::kPointOpaqueNoUmbra: *translate = that.fOffset; return true;
             case OccluderType::kPointOpaquePartialUmbra:
-                if (fOffset == that.fOffset) {
-                    translate->set(0, 0);
-                    return true;
-                }
+                if (fOffset == that.fOffset) { translate->set(0, 0); return true; }
                 return false;
             case OccluderType::kDirectional:
-            case OccluderType::kDirectionalTransparent:
-                *translate = that.fOffset - fOffset;
-                return true;
+            case OccluderType::kDirectionalTransparent: *translate = that.fOffset - fOffset; return true;
         }
         SK_ABORT("Uninitialized occluder type?");
     }
 
-    sk_sp<SkVertices> makeVertices(const SkPath& path, const SkMatrix& ctm,
-                                   SkVector* translate) const {
+    sk_sp<SkVertices> makeVertices(const SkPath& path, const SkMatrix& ctm, SkVector* translate) const {
         bool transparent = fOccluderType == OccluderType::kPointTransparent ||
                            fOccluderType == OccluderType::kDirectionalTransparent;
         bool directional = fOccluderType == OccluderType::kDirectional ||
                            fOccluderType == OccluderType::kDirectionalTransparent;
-        SkPoint3 zParams = SkPoint3::Make(0, 0, fOccluderHeight);
-        if (directional) {
+        SkPoint3 zParams = {0, 0, fOccluderHeight};
+        if (directional || ctm.hasPerspective() || fOccluderType == OccluderType::kPointOpaquePartialUmbra) {
             translate->set(0, 0);
-            return SkShadowTessellator::MakeSpot(path, ctm, zParams, fDevLightPos, fLightRadius,
-                                                 transparent, true);
-        } else if (ctm.hasPerspective() ||
-                   OccluderType::kPointOpaquePartialUmbra == fOccluderType) {
-            translate->set(0, 0);
-            return SkShadowTessellator::MakeSpot(path, ctm, zParams, fDevLightPos, fLightRadius,
-                                                 transparent, false);
-        } else {
-            SkMatrix noTrans(ctm);
-            noTrans[SkMatrix::kMTransX] = 0;
-            noTrans[SkMatrix::kMTransY] = 0;
-            SkPoint devCenter = noTrans.mapPoint(fLocalCenter);
-            SkPoint3 centerLightPos = SkPoint3::Make(devCenter.fX, devCenter.fY, fDevLightPos.fZ);
-            *translate = fOffset;
-            return SkShadowTessellator::MakeSpot(path, noTrans, zParams,
-                                                 centerLightPos, fLightRadius, transparent, false);
+            return SkShadowTessellator::MakeSpot(path, ctm, zParams, fDevLightPos, fLightRadius, transparent, directional);
         }
+        SkMatrix noTrans(ctm);
+        noTrans[SkMatrix::kMTransX] = noTrans[SkMatrix::kMTransY] = 0;
+        SkPoint devCenter = noTrans.mapPoint(fLocalCenter);
+        *translate = fOffset;
+        return SkShadowTessellator::MakeSpot(path, noTrans, zParams, {devCenter.fX, devCenter.fY, fDevLightPos.fZ},
+                                             fLightRadius, transparent, false);
     }
 };
 
 class CachedTessellations : public SkRefCnt {
 public:
     size_t size() const { return fAmbientSet.size() + fSpotSet.size(); }
-
-    sk_sp<SkVertices> find(const AmbientVerticesFactory& ambient, const SkMatrix& matrix,
-                           SkVector* translate) const {
-        return fAmbientSet.find(ambient, matrix, translate);
-    }
-
-    sk_sp<SkVertices> add(const SkPath& devPath, const AmbientVerticesFactory& ambient,
-                          const SkMatrix& matrix, SkVector* translate) {
-        return fAmbientSet.add(devPath, ambient, matrix, translate);
-    }
-
-    sk_sp<SkVertices> find(const SpotVerticesFactory& spot, const SkMatrix& matrix,
-                           SkVector* translate) const {
-        return fSpotSet.find(spot, matrix, translate);
-    }
-
-    sk_sp<SkVertices> add(const SkPath& devPath, const SpotVerticesFactory& spot,
-                          const SkMatrix& matrix, SkVector* translate) {
-        return fSpotSet.add(devPath, spot, matrix, translate);
-    }
+    sk_sp<SkVertices> find(const AmbientVerticesFactory& a, const SkMatrix& m, SkVector* t) const { return fAmbientSet.find(a, m, t); }
+    sk_sp<SkVertices> add(const SkPath& p, const AmbientVerticesFactory& a, const SkMatrix& m, SkVector* t) { return fAmbientSet.add(p, a, m, t); }
+    sk_sp<SkVertices> find(const SpotVerticesFactory& s, const SkMatrix& m, SkVector* t) const { return fSpotSet.find(s, m, t); }
+    sk_sp<SkVertices> add(const SkPath& p, const SpotVerticesFactory& s, const SkMatrix& m, SkVector* t) { return fSpotSet.add(p, s, m, t); }
 
 private:
     template <typename FACTORY, int MAX_ENTRIES>
     class Set {
     public:
         size_t size() const { return fSize; }
-
-        sk_sp<SkVertices> find(const FACTORY& factory, const SkMatrix& matrix,
-                               SkVector* translate) const {
+        sk_sp<SkVertices> find(const FACTORY& factory, const SkMatrix& matrix, SkVector* translate) const {
             for (int i = 0; i < MAX_ENTRIES; ++i) {
-                if (fEntries[i].fFactory.isCompatible(factory, translate)) {
-                    const SkMatrix& m = fEntries[i].fMatrix;
-                    if (matrix.hasPerspective() || m.hasPerspective()) {
-                        if (matrix != fEntries[i].fMatrix) {
-                            continue;
-                        }
-                    } else if (matrix.getScaleX() != m.getScaleX() ||
-                               matrix.getSkewX() != m.getSkewX() ||
-                               matrix.getScaleY() != m.getScaleY() ||
-                               matrix.getSkewY() != m.getSkewY()) {
-                        continue;
-                    }
-                    return fEntries[i].fVertices;
+                if (!fEntries[i].fFactory.isCompatible(factory, translate)) continue;
+                const SkMatrix& m = fEntries[i].fMatrix;
+                if (matrix.hasPerspective() || m.hasPerspective()) {
+                    if (matrix != m) continue;
+                } else if (matrix.getScaleX() != m.getScaleX() || matrix.getSkewX() != m.getSkewX() ||
+                           matrix.getScaleY() != m.getScaleY() || matrix.getSkewY() != m.getSkewY()) {
+                    continue;
                 }
+                return fEntries[i].fVertices;
             }
             return nullptr;
         }
-
-        sk_sp<SkVertices> add(const SkPath& path, const FACTORY& factory, const SkMatrix& matrix,
-                              SkVector* translate) {
-            sk_sp<SkVertices> vertices = factory.makeVertices(path, matrix, translate);
-            if (!vertices) {
-                return nullptr;
-            }
-            int i;
-            if (fCount < MAX_ENTRIES) {
-                i = fCount++;
-            } else {
-                i = fRandom.nextULessThan(MAX_ENTRIES);
-                fSize -= fEntries[i].fVertices->approximateSize();
-            }
-            fEntries[i].fFactory = factory;
-            fEntries[i].fVertices = vertices;
-            fEntries[i].fMatrix = matrix;
+        sk_sp<SkVertices> add(const SkPath& path, const FACTORY& factory, const SkMatrix& matrix, SkVector* translate) {
+            auto vertices = factory.makeVertices(path, matrix, translate);
+            if (!vertices) return nullptr;
+            int i = (fCount < MAX_ENTRIES) ? fCount++ : fRandom.nextULessThan(MAX_ENTRIES);
+            if (fCount == MAX_ENTRIES && fEntries[i].fVertices) fSize -= fEntries[i].fVertices->approximateSize();
+            fEntries[i] = {factory, vertices, matrix};
             fSize += vertices->approximateSize();
             return vertices;
         }
-
     private:
-        struct Entry {
-            FACTORY fFactory;
-            sk_sp<SkVertices> fVertices;
-            SkMatrix fMatrix;
-        };
+        struct Entry { FACTORY fFactory; sk_sp<SkVertices> fVertices; SkMatrix fMatrix; };
         std::array<Entry, MAX_ENTRIES> fEntries;
         int fCount = 0;
         size_t fSize = 0;
         SkRandom fRandom;
     };
-
     Set<AmbientVerticesFactory, 4> fAmbientSet;
     Set<SpotVerticesFactory, 4> fSpotSet;
 };
 
 class CachedTessellationsRec : public SkResourceCache::Rec {
 public:
-    CachedTessellationsRec(const SkResourceCache::Key& key,
-                           sk_sp<CachedTessellations> tessellations)
-        : fTessellations(std::move(tessellations)) {
+    CachedTessellationsRec(const SkResourceCache::Key& key, sk_sp<CachedTessellations> tess)
+        : fTessellations(std::move(tess)) {
         fKey.reset(new uint8_t[key.size()]);
         memcpy(fKey.get(), &key, key.size());
     }
-
-    const Key& getKey() const override {
-        return *reinterpret_cast<SkResourceCache::Key*>(fKey.get());
-    }
-
+    const Key& getKey() const override { return *reinterpret_cast<SkResourceCache::Key*>(fKey.get()); }
     size_t bytesUsed() const override { return fTessellations->size(); }
     const char* getCategory() const override { return "tessellated shadow masks"; }
     sk_sp<CachedTessellations> refTessellations() const { return fTessellations; }
-
-    template <typename FACTORY>
-    sk_sp<SkVertices> find(const FACTORY& factory, const SkMatrix& matrix,
-                           SkVector* translate) const {
-        return fTessellations->find(factory, matrix, translate);
+    template <typename F>
+    sk_sp<SkVertices> find(const F& factory, const SkMatrix& m, SkVector* t) const {
+        return fTessellations->find(factory, m, t);
     }
-
 private:
     std::unique_ptr<uint8_t[]> fKey;
     sk_sp<CachedTessellations> fTessellations;
@@ -792,9 +481,7 @@ private:
 template <typename FACTORY>
 struct FindContext {
     SK_ONLY_STACK_ALLOCATABLE;
-
-    FindContext(const SkMatrix* viewMatrix, const FACTORY* factory)
-        : fViewMatrix(viewMatrix), fFactory(factory) {}
+    FindContext(const SkMatrix* vm, const FACTORY* f) : fViewMatrix(vm), fFactory(f) {}
     const SkMatrix* const fViewMatrix;
     sk_sp<SkVertices> fVertices;
     SkVector fTranslate = {0, 0};
@@ -804,45 +491,32 @@ struct FindContext {
 
 template <typename FACTORY>
 bool FindVisitor(const SkResourceCache::Rec& baseRec, void* ctx) {
-    FindContext<FACTORY>* findContext = (FindContext<FACTORY>*)ctx;
-    const CachedTessellationsRec& rec = static_cast<const CachedTessellationsRec&>(baseRec);
-    findContext->fVertices =
-            rec.find(*findContext->fFactory, *findContext->fViewMatrix, &findContext->fTranslate);
-    if (findContext->fVertices) {
-        return true;
-    }
-    findContext->fTessellationsOnFailure = rec.refTessellations();
+    auto* fc = static_cast<FindContext<FACTORY>*>(ctx);
+    const auto& rec = static_cast<const CachedTessellationsRec&>(baseRec);
+    fc->fVertices = rec.find(*fc->fFactory, *fc->fViewMatrix, &fc->fTranslate);
+    if (fc->fVertices) return true;
+    fc->fTessellationsOnFailure = rec.refTessellations();
     return false;
 }
 
 class ShadowedPath {
 public:
     SK_ONLY_STACK_ALLOCATABLE;
-
     ShadowedPath(const SkPath* path, const SkMatrix* viewMatrix)
-        : fPath(path)
-        , fViewMatrix(viewMatrix)
+        : fPath(path), fViewMatrix(viewMatrix)
 #if defined(SK_GANESH)
         , fShapeForKey(*path, GrStyle::SimpleFill())
 #endif
     {}
-
     const SkPath& path() const { return *fPath; }
     const SkMatrix& viewMatrix() const { return *fViewMatrix; }
 #if defined(SK_GANESH)
-    int keyBytes() const {
-        return fShapeForKey.hasUnstyledKey()
-                       ? fShapeForKey.unstyledKeySize() * sizeof(uint32_t)
-                       : -1;
-    }
-    void writeKey(void* key) const {
-        fShapeForKey.writeUnstyledKey(reinterpret_cast<uint32_t*>(key));
-    }
+    int keyBytes() const { return fShapeForKey.hasUnstyledKey() ? fShapeForKey.unstyledKeySize() * sizeof(uint32_t) : -1; }
+    void writeKey(void* key) const { fShapeForKey.writeUnstyledKey(reinterpret_cast<uint32_t*>(key)); }
 #else
     int keyBytes() const { return -1; }
     void writeKey(void*) const { SK_ABORT("Should never be called"); }
 #endif
-
 private:
     const SkPath* fPath;
     const SkMatrix* fViewMatrix;
@@ -859,105 +533,70 @@ public:
         fKey.reset(new uint8_t[key.size()]);
         memcpy(fKey.get(), &key, key.size());
     }
-
 private:
-    const SkResourceCache::Key& getKey() const {
-        return *reinterpret_cast<SkResourceCache::Key*>(fKey.get());
-    }
-
     static bool FindVisitor(const SkResourceCache::Rec&, void*) { return false; }
-
     void changed() override {
-        SkResourceCache::Find(this->getKey(), ShadowInvalidator::FindVisitor, nullptr);
+        SkResourceCache::Find(*reinterpret_cast<SkResourceCache::Key*>(fKey.get()), FindVisitor, nullptr);
     }
-
     std::unique_ptr<uint8_t[]> fKey;
 };
 
-template <typename FACTORY>
-bool draw_shadow(const FACTORY& factory,
-                 std::function<void(const SkVertices*, SkBlendMode, const SkPaint&,
-                                    SkScalar tx, SkScalar ty, bool)> drawProc,
-                 ShadowedPath& path, SkColor color) {
-    FindContext<FACTORY> context(&path.viewMatrix(), &factory);
-
+template <typename FACTORY, typename DrawProc>
+bool draw_shadow(const FACTORY& factory, DrawProc&& drawProc, ShadowedPath& path, SkColor color) {
+    FindContext<FACTORY> ctx(&path.viewMatrix(), &factory);
     SkResourceCache::Key* key = nullptr;
-    constexpr int kMinBytes = 128;
-    AutoSTArray<kMinBytes / sizeof(SkResourceCache::Key), SkResourceCache::Key> keyStorage;
+    AutoSTArray<128 / sizeof(SkResourceCache::Key), SkResourceCache::Key> keyStorage;
     int keyDataBytes = path.keyBytes();
     if (keyDataBytes >= 0) {
         keyStorage.reset(keyDataBytes + sizeof(SkResourceCache::Key));
         key = new (keyStorage.begin()) SkResourceCache::Key();
-        path.writeKey((uint32_t*)(((uint8_t*)keyStorage.begin()) + sizeof(SkResourceCache::Key)));
-        key->init(&kNamespace, resource_cache_shared_id(), keyDataBytes);
-        SkResourceCache::Find(*key, FindVisitor<FACTORY>, &context);
+        path.writeKey(reinterpret_cast<uint8_t*>(keyStorage.begin()) + sizeof(SkResourceCache::Key));
+        key->init(&kNamespace, kShadowCacheSharedID, keyDataBytes);
+        SkResourceCache::Find(*key, FindVisitor<FACTORY>, &ctx);
     }
-
-    sk_sp<SkVertices> vertices;
-    bool foundInCache = SkToBool(context.fVertices);
-    if (foundInCache) {
-        vertices = std::move(context.fVertices);
-    } else {
+    sk_sp<SkVertices> vertices = std::move(ctx.fVertices);
+    if (!vertices) {
         if (key) {
-            sk_sp<CachedTessellations> tessellations;
-            if (context.fTessellationsOnFailure) {
-                tessellations = std::move(context.fTessellationsOnFailure);
-            } else {
-                tessellations.reset(new CachedTessellations());
-            }
-            vertices = tessellations->add(path.path(), factory, path.viewMatrix(),
-                                          &context.fTranslate);
-            if (!vertices) {
-                return false;
-            }
-            auto rec = new CachedTessellationsRec(*key, std::move(tessellations));
+            auto tess = ctx.fTessellationsOnFailure ? std::move(ctx.fTessellationsOnFailure)
+                                                    : sk_make_sp<CachedTessellations>();
+            vertices = tess->add(path.path(), factory, path.viewMatrix(), &ctx.fTranslate);
+            if (!vertices) return false;
             SkPathPriv::AddGenIDChangeListener(path.path(), sk_make_sp<ShadowInvalidator>(*key));
-            SkResourceCache::Add(rec);
+            SkResourceCache::Add(new CachedTessellationsRec(*key, std::move(tess)));
         } else {
-            vertices = factory.makeVertices(path.path(), path.viewMatrix(), &context.fTranslate);
-            if (!vertices) {
-                return false;
-            }
+            vertices = factory.makeVertices(path.path(), path.viewMatrix(), &ctx.fTranslate);
+            if (!vertices) return false;
         }
     }
-
-    SkPaint paint;
-    paint.setColorFilter(
-            SkColorFilters::Blend(color, SkBlendMode::kModulate)->makeComposed(
-                    SkColorFilterPriv::MakeGaussian()));
-
-    drawProc(vertices.get(), SkBlendMode::kDst, paint,
-             context.fTranslate.fX, context.fTranslate.fY, path.viewMatrix().hasPerspective());
+    drawProc(vertices.get(), SkBlendMode::kDst, make_shadow_paint(color),
+             ctx.fTranslate.fX, ctx.fTranslate.fY, path.viewMatrix().hasPerspective());
     return true;
 }
-
 }  // namespace
 #endif  // !defined(SK_ENABLE_OPTIMIZE_SIZE)
 
-void SkShadowUtils::ComputeTonalColors(SkColor inAmbientColor, SkColor inSpotColor,
-                                       SkColor* outAmbientColor, SkColor* outSpotColor) {
-    skia_rs_shadow_compute_tonal_colors(inAmbientColor, inSpotColor, outAmbientColor, outSpotColor);
+void SkShadowUtils::ComputeTonalColors(SkColor inAmbient, SkColor inSpot,
+                                       SkColor* outAmbient, SkColor* outSpot) {
+    skia_rs_shadow_compute_tonal_colors(inAmbient, inSpot, outAmbient, outSpot);
 }
 
 void SkShadowUtils::DrawShadow(SkCanvas* canvas, const SkPath& path, const SkPoint3& zPlaneParams,
                                const SkPoint3& lightPos, SkScalar lightRadius,
-                               SkColor ambientColor, SkColor spotColor,
-                               uint32_t flags) {
+                               SkColor ambientColor, SkColor spotColor, uint32_t flags) {
     SkDrawShadowRec rec;
     const SkMatrix ctm = canvas->getTotalMatrix();
-    if (!skia_rs_shadow_fill_rec(zPlaneParams, lightPos, lightRadius, ambientColor, spotColor,
-                                 flags, &ctm, &rec)) {
-        return;
+    if (skia_rs_shadow_fill_rec(to_p3(zPlaneParams), to_p3(lightPos), lightRadius, ambientColor,
+                                spotColor, flags, as_mat(&ctm), as_rec(&rec))) {
+        canvas->private_draw_shadow_rec(path, rec);
     }
-    canvas->private_draw_shadow_rec(path, rec);
 }
 
 bool SkShadowUtils::GetLocalBounds(const SkMatrix& ctm, const SkPath& path,
                                    const SkPoint3& zPlaneParams, const SkPoint3& lightPos,
                                    SkScalar lightRadius, uint32_t flags, SkRect* bounds) {
     SkDrawShadowRec rec;
-    if (!skia_rs_shadow_fill_rec(zPlaneParams, lightPos, lightRadius, SK_ColorBLACK, SK_ColorBLACK,
-                                 flags, &ctm, &rec)) {
+    if (!skia_rs_shadow_fill_rec(to_p3(zPlaneParams), to_p3(lightPos), lightRadius, SK_ColorBLACK,
+                                 SK_ColorBLACK, flags, as_mat(&ctm), as_rec(&rec))) {
         return false;
     }
     SkDrawShadowMetrics::GetLocalBounds(path, rec, ctm, bounds);
@@ -965,38 +604,25 @@ bool SkShadowUtils::GetLocalBounds(const SkMatrix& ctm, const SkPath& path,
 }
 
 void SkDevice::drawShadow(SkCanvas* canvas, const SkPath& path, const SkDrawShadowRec& rec) {
-    if (!skia_rs_shadow_validate_rec(&rec)) {
-        return;
-    }
-
+    if (!skia_rs_shadow_validate_rec(as_rec(&rec))) return;
     SkMatrix viewMatrix = this->localToDevice();
-
 #if !defined(SK_ENABLE_OPTIMIZE_SIZE)
     auto drawVertsProc = [this](const SkVertices* vertices, SkBlendMode mode, const SkPaint& paint,
                                 SkScalar tx, SkScalar ty, bool hasPerspective) {
         if (vertices->priv().vertexCount()) {
             SkAutoDeviceTransformRestore adr(
-                    this,
-                    hasPerspective ? SkM44()
-                                   : this->localToDevice44() * SkM44::Translate(tx, ty));
+                    this, hasPerspective ? SkM44() : this->localToDevice44() * SkM44::Translate(tx, ty));
             this->drawVertices(vertices, SkBlender::Mode(mode), paint, /*skipColorXform=*/true);
         }
     };
-
     ShadowedPath shadowedPath(&path, &viewMatrix);
-    bool tiltZPlane = skia_rs_shadow_is_z_plane_tilted(rec.fZPlaneParams);
     bool transparent = SkToBool(rec.fFlags & SkShadowFlags::kTransparentOccluder_ShadowFlag);
-    bool useBlur = SkToBool(rec.fFlags & SkShadowFlags::kConcaveBlurOnly_ShadowFlag) &&
-                   !path.isConvex();
-    bool uncached = tiltZPlane || path.isVolatile();
+    bool useBlur = SkToBool(rec.fFlags & SkShadowFlags::kConcaveBlurOnly_ShadowFlag) && !path.isConvex();
+    bool uncached = skia_rs_shadow_is_z_plane_tilted(to_p3(rec.fZPlaneParams)) || path.isVolatile();
 #endif
     bool directional = SkToBool(rec.fFlags & SkShadowFlags::kDirectionalLight_ShadowFlag);
-
-    SkPoint3 zPlaneParams = rec.fZPlaneParams;
-    SkPoint3 devLightPos = rec.fLightPos;
-    if (!directional) {
-        viewMatrix.mapPoints({(SkPoint*)&devLightPos.fX, 1});
-    }
+    SkPoint3 zPlaneParams = rec.fZPlaneParams, devLightPos = rec.fLightPos;
+    if (!directional) viewMatrix.mapPoints({(SkPoint*)&devLightPos.fX, 1});
     float lightRadius = rec.fLightRadius;
 
     if (SkColorGetA(rec.fAmbientColor) > 0) {
@@ -1004,50 +630,33 @@ void SkDevice::drawShadow(SkCanvas* canvas, const SkPath& path, const SkDrawShad
         bool success = false;
 #if !defined(SK_ENABLE_OPTIMIZE_SIZE)
         if (uncached && !useBlur) {
-            sk_sp<SkVertices> vertices = SkShadowTessellator::MakeAmbient(
-                    path, viewMatrix, zPlaneParams, transparent);
-            if (vertices) {
-                SkPaint paint;
-                paint.setColorFilter(
-                        SkColorFilters::Blend(rec.fAmbientColor, SkBlendMode::kModulate)
-                                ->makeComposed(SkColorFilterPriv::MakeGaussian()));
-                this->drawVertices(vertices.get(), SkBlender::Mode(SkBlendMode::kDst), paint,
-                                   /*skipColorXform=*/true);
+            if (auto v = SkShadowTessellator::MakeAmbient(path, viewMatrix, zPlaneParams, transparent)) {
+                this->drawVertices(v.get(), SkBlender::Mode(SkBlendMode::kDst),
+                                   make_shadow_paint(rec.fAmbientColor), true);
                 success = true;
             }
         }
-
         if (!success && !useBlur) {
-            AmbientVerticesFactory factory;
-            factory.fOccluderHeight = zPlaneParams.fZ;
-            factory.fTransparent = transparent;
-            if (viewMatrix.hasPerspective()) {
-                factory.fOffset.set(0, 0);
-            } else {
-                factory.fOffset.fX = viewMatrix.getTranslateX();
-                factory.fOffset.fY = viewMatrix.getTranslateY();
-            }
+            AmbientVerticesFactory factory{
+                    zPlaneParams.fZ, transparent,
+                    viewMatrix.hasPerspective() ? SkVector{0, 0}
+                                                : SkVector{viewMatrix.getTranslateX(), viewMatrix.getTranslateY()}};
             success = draw_shadow(factory, drawVertsProc, shadowedPath, rec.fAmbientColor);
         }
 #endif
-
         if (!success) {
             SkPath devSpacePath = path.makeTransform(canvas->getLocalToDeviceAs3x3());
             devSpacePath.setIsVolatile(true);
-
-            SkScalar blurRadius = 0.0f;
-            SkScalar strokeWidth = 0.0f;
+            SkScalar blurRadius = 0.0f, strokeWidth = 0.0f;
             skia_rs_shadow_ambient_blur_fallback_params(zPlaneParams.fZ, &blurRadius, &strokeWidth);
-
-            SkAutoCanvasRestore autoRestore(canvas, /*doSave=*/true);
+            SkAutoCanvasRestore autoRestore(canvas, true);
             canvas->setMatrix(SkM44());
             SkPaint paint;
             paint.setColor(rec.fAmbientColor);
             paint.setStrokeWidth(strokeWidth);
             paint.setStyle(SkPaint::kStrokeAndFill_Style);
-            SkScalar sigma = SkBlurMask::ConvertRadiusToSigma(blurRadius);
-            paint.setMaskFilter(SkMaskFilter::MakeBlur(kNormal_SkBlurStyle, sigma,
-                                                       /*respectCTM=*/false));
+            paint.setMaskFilter(SkMaskFilter::MakeBlur(
+                    kNormal_SkBlurStyle, SkBlurMask::ConvertRadiusToSigma(blurRadius), false));
             canvas->drawPath(devSpacePath, paint);
         }
     }
@@ -1057,36 +666,23 @@ void SkDevice::drawShadow(SkCanvas* canvas, const SkPath& path, const SkDrawShad
         bool success = false;
 #if !defined(SK_ENABLE_OPTIMIZE_SIZE)
         if (uncached && !useBlur) {
-            sk_sp<SkVertices> vertices = SkShadowTessellator::MakeSpot(
-                    path, viewMatrix, zPlaneParams, devLightPos, lightRadius, transparent,
-                    directional);
-            if (vertices) {
-                SkPaint paint;
-                paint.setColorFilter(
-                        SkColorFilters::Blend(rec.fSpotColor, SkBlendMode::kModulate)
-                                ->makeComposed(SkColorFilterPriv::MakeGaussian()));
-                this->drawVertices(vertices.get(), SkBlender::Mode(SkBlendMode::kDst), paint,
-                                   /*skipColorXform=*/true);
+            if (auto v = SkShadowTessellator::MakeSpot(path, viewMatrix, zPlaneParams, devLightPos,
+                                                       lightRadius, transparent, directional)) {
+                this->drawVertices(v.get(), SkBlender::Mode(SkBlendMode::kDst),
+                                   make_shadow_paint(rec.fSpotColor), true);
                 success = true;
             }
         }
-
         if (!success && !useBlur) {
-            RsSpotFactoryParams sp = skia_rs_shadow_compute_spot_factory_params(
-                    path.getBounds(), path.isConvex(), &viewMatrix, zPlaneParams.fZ,
-                    devLightPos, lightRadius, transparent, directional);
-            SpotVerticesFactory factory;
-            factory.fOccluderHeight = zPlaneParams.fZ;
-            factory.fDevLightPos = devLightPos;
-            factory.fLightRadius = lightRadius;
-            factory.fLocalCenter = sp.local_center;
-            factory.fOffset = sp.offset;
-            factory.fOccluderType = static_cast<SpotVerticesFactory::OccluderType>(sp.occluder_type);
-
+            FfiSpotFactoryParams sp = skia_rs_shadow_compute_spot_factory_params(
+                    to_rect(path.getBounds()), path.isConvex(), as_mat(&viewMatrix),
+                    zPlaneParams.fZ, to_p3(devLightPos), lightRadius, transparent, directional);
+            SpotVerticesFactory factory{from_pt(sp.offset), from_pt(sp.local_center), zPlaneParams.fZ,
+                                        devLightPos, lightRadius,
+                                        static_cast<SpotVerticesFactory::OccluderType>(sp.occluder_type)};
             success = draw_shadow(factory, drawVertsProc, shadowedPath, rec.fSpotColor);
         }
 #endif
-
         if (!success) {
             SkMatrix shadowMatrix;
             SkScalar radius;
@@ -1095,13 +691,12 @@ void SkDevice::drawShadow(SkCanvas* canvas, const SkPath& path, const SkDrawShad
                         path.getBounds(), directional, &shadowMatrix, &radius)) {
                 return;
             }
-            SkAutoCanvasRestore autoRestore(canvas, /*doSave=*/true);
+            SkAutoCanvasRestore autoRestore(canvas, true);
             canvas->setMatrix(shadowMatrix);
             SkPaint paint;
             paint.setColor(rec.fSpotColor);
-            SkScalar sigma = SkBlurMask::ConvertRadiusToSigma(radius);
-            paint.setMaskFilter(SkMaskFilter::MakeBlur(kNormal_SkBlurStyle, sigma,
-                                                       /*respectCTM=*/false));
+            paint.setMaskFilter(SkMaskFilter::MakeBlur(
+                    kNormal_SkBlurStyle, SkBlurMask::ConvertRadiusToSigma(radius), false));
             canvas->drawPath(path, paint);
         }
     }

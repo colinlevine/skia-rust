@@ -230,6 +230,14 @@ pub fn scale_rect(r: Rect, s: f32) -> Rect {
     Rect::make_ltrb(r.left * s, r.top * s, r.right * s, r.bottom * s)
 }
 
+/// Scales a slice of rects in place by `s`.
+#[inline]
+pub fn scale_rects_in_place(rects: &mut [Rect], s: f32) {
+    for r in rects {
+        *r = scale_rect(*r, s);
+    }
+}
+
 /// Mirrors `SkFont::getPos` position accumulation.
 pub fn accumulate_positions(
     advances: &[Point],

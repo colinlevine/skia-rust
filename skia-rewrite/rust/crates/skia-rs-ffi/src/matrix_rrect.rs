@@ -2,7 +2,7 @@
 
 use skia_rs_geometry::{
     matrix::{Matrix, ScaleToFit},
-    point::{ISize, Point, Size},
+    point::{ISize, Point, Size, SkiaRsPoint},
     point3::Point3,
     rect::Rect,
     rrect::{RRect, SIZE_IN_MEMORY},
@@ -338,22 +338,24 @@ pub unsafe extern "C" fn skia_rs_matrix_invert(m: *const Matrix, out: *mut Matri
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_matrix_map_point_perspective(
     m: *const Matrix,
-    pt: Point,
-) -> Point {
-    (*m).map_point_perspective(pt)
+    pt: SkiaRsPoint,
+) -> SkiaRsPoint {
+    (*m).map_point_perspective(pt.into()).into()
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_matrix_map_pts_proc(
     proc_kind: i32,
     m: *const Matrix,
-    dst: *mut Point,
-    src: *const Point,
+    dst: *mut SkiaRsPoint,
+    src: *const SkiaRsPoint,
     count: i32,
 ) {
     if count <= 0 {
         return;
     }
+    let dst = dst as *mut Point;
+    let src = src as *const Point;
     let n = count as usize;
     let m_ref = &*m;
     if dst as *const Point == src {
@@ -443,27 +445,29 @@ pub unsafe extern "C" fn skia_rs_matrix_map_homogeneous_with_stride(
 pub unsafe extern "C" fn skia_rs_matrix_map_points_to_homogeneous(
     m: *const Matrix,
     dst: *mut Point3,
-    src: *const Point,
+    src: *const SkiaRsPoint,
     count: usize,
 ) {
     if count == 0 {
         return;
     }
     let dst_s = std::slice::from_raw_parts_mut(dst, count);
-    let src_s = std::slice::from_raw_parts(src, count);
+    let src_s = std::slice::from_raw_parts(src as *const Point, count);
     (*m).map_points_to_homogeneous(dst_s, src_s);
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_matrix_map_vectors(
     m: *const Matrix,
-    dst: *mut Point,
-    src: *const Point,
+    dst: *mut SkiaRsPoint,
+    src: *const SkiaRsPoint,
     count: usize,
 ) {
     if count == 0 {
         return;
     }
+    let dst = dst as *mut Point;
+    let src = src as *const Point;
     if dst as *const Point == src {
         let slice = std::slice::from_raw_parts_mut(dst, count);
         (*m).map_vectors_in_place(slice);
@@ -507,21 +511,21 @@ pub unsafe extern "C" fn skia_rs_matrix_map_radius(m: *const Matrix, radius: f32
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_matrix_poly_to_poly(
-    src: *const Point,
+    src: *const SkiaRsPoint,
     src_len: usize,
-    dst: *const Point,
+    dst: *const SkiaRsPoint,
     dst_len: usize,
     out: *mut Matrix,
 ) -> bool {
     let s = if src_len == 0 {
         &[]
     } else {
-        std::slice::from_raw_parts(src, src_len)
+        std::slice::from_raw_parts(src as *const Point, src_len)
     };
     let d = if dst_len == 0 {
         &[]
     } else {
-        std::slice::from_raw_parts(dst, dst_len)
+        std::slice::from_raw_parts(dst as *const Point, dst_len)
     };
     match Matrix::poly_to_poly(s, d) {
         Some(m) => {
@@ -580,20 +584,20 @@ pub unsafe extern "C" fn skia_rs_matrix_decompose_scale(
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_matrix_decompose_upper_2x2(
     m: *const Matrix,
-    rot1: *mut Point,
-    scale: *mut Point,
-    rot2: *mut Point,
+    rot1: *mut SkiaRsPoint,
+    scale: *mut SkiaRsPoint,
+    rot2: *mut SkiaRsPoint,
 ) -> bool {
     match (*m).decompose_upper_2x2() {
         Some((r1, sc, r2)) => {
             if !rot1.is_null() {
-                *rot1 = r1;
+                *rot1 = r1.into();
             }
             if !scale.is_null() {
-                *scale = sc;
+                *scale = sc.into();
             }
             if !rot2.is_null() {
-                *rot2 = r2;
+                *rot2 = r2.into();
             }
             true
         }
@@ -615,9 +619,9 @@ pub unsafe extern "C" fn skia_rs_matrix_treat_as_sprite(
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_matrix_differential_area_scale(
     m: *const Matrix,
-    p: Point,
+    p: SkiaRsPoint,
 ) -> f32 {
-    (*m).differential_area_scale(p)
+    (*m).differential_area_scale(p.into())
 }
 
 #[no_mangle]
@@ -672,7 +676,7 @@ pub unsafe extern "C" fn skia_rs_rrect_set_nine_patch(
 pub unsafe extern "C" fn skia_rs_rrect_set_rect_radii(
     rr: *mut RRect,
     rect: *const Rect,
-    radii: *const Point,
+    radii: *const SkiaRsPoint,
 ) {
     let r_arr = &*(radii as *const [Point; 4]);
     (*rr).set_rect_radii(*rect, r_arr);
@@ -698,8 +702,8 @@ pub unsafe extern "C" fn skia_rs_rrect_check_corner_containment(
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_rrect_contains_point(rr: *const RRect, pt: Point) -> bool {
-    (*rr).contains_point(pt)
+pub unsafe extern "C" fn skia_rs_rrect_contains_point(rr: *const RRect, pt: SkiaRsPoint) -> bool {
+    (*rr).contains_point(pt.into())
 }
 
 #[no_mangle]
@@ -730,7 +734,7 @@ pub unsafe extern "C" fn skia_rs_rrect_is_valid(rr: *const RRect) -> bool {
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_rrect_are_rect_and_radii_valid(
     rect: *const Rect,
-    radii: *const Point,
+    radii: *const SkiaRsPoint,
 ) -> bool {
     let r_arr = &*(radii as *const [Point; 4]);
     RRect::are_rect_and_radii_valid(*rect, r_arr)

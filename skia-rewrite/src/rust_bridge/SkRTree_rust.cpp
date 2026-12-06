@@ -8,61 +8,51 @@
 #include "include/private/SkAssert.h"
 #include "include/private/SkDebug.h"
 #include "src/core/SkRTree.h"
+#include "src/rust_bridge/gen/skia_rs_region.h"
 
 #include <cstddef>
 #include <cstdint>
 #include <vector>
 
-static_assert(sizeof(SkRect) == 16);
-
-extern "C" {
-struct SkiaRsRTree;
-
-struct SkiaRsRTreeBranch {
+struct RTreeBranch {
     uint32_t index;
     SkRect bounds;
 };
-static_assert(sizeof(SkiaRsRTreeBranch) == 20);
 
-struct SkiaRsRTreeNode {
+struct RTreeNode {
     uint16_t num_children;
     uint16_t level;
-    SkiaRsRTreeBranch children[SkRTree::kMaxChildren];
+    RTreeBranch children[SkRTree::kMaxChildren];
 };
-static_assert(sizeof(SkiaRsRTreeNode) == 224);
 
-int32_t skia_rs_rtree_count_nodes(int32_t branches);
-SkiaRsRTree* skia_rs_rtree_build(const SkRect* bounds, int32_t n);
-void skia_rs_rtree_info(
-        const SkiaRsRTree* tree, int32_t* out_count, SkRect* out_root_bounds,
-        uint32_t* out_root_node, const SkiaRsRTreeNode** out_nodes, size_t* out_nodes_len);
-void skia_rs_rtree_free(SkiaRsRTree* tree);
-void skia_rs_rtree_search_with(
-        const SkRect* root_bounds, size_t root_node, size_t count, const SkRect* query,
-        void (*read_node)(size_t, uint16_t*, uint16_t*, SkiaRsRTreeBranch*, void*),
-        void (*on_hit)(int32_t, void*),
-        void* ctx);
-}  // extern "C"
+static_assert(sizeof(SkRect) == sizeof(::Rect));
+static_assert(sizeof(RTreeBranch) == 20);
+static_assert(sizeof(RTreeNode) == 224);
+
+namespace {
+inline const ::Rect* as_r(const SkRect* r) { return reinterpret_cast<const ::Rect*>(r); }
+inline ::Rect* as_rm(SkRect* r) { return reinterpret_cast<::Rect*>(r); }
+}  // namespace
 
 SkRTree::SkRTree() : fCount(0) {}
 
 void SkRTree::insert(const SkRect boundsArray[], int N) {
     SkASSERT(0 == fCount);
 
-    SkiaRsRTree* rsTree = skia_rs_rtree_build(boundsArray, N);
+    ::RTree* rsTree = skia_rs_rtree_build(as_r(boundsArray), N);
     int32_t count = 0;
     SkRect rootBounds = SkRect::MakeEmpty();
     uint32_t rootNodeIdx = 0;
-    const SkiaRsRTreeNode* rsNodes = nullptr;
+    const ::RTreeNode* rsNodes = nullptr;
     size_t nodesLen = 0;
-    skia_rs_rtree_info(rsTree, &count, &rootBounds, &rootNodeIdx, &rsNodes, &nodesLen);
+    skia_rs_rtree_info(rsTree, &count, as_rm(&rootBounds), &rootNodeIdx, &rsNodes, &nodesLen);
 
     fCount = count;
     if (fCount > 0) {
         fNodes.reserve(static_cast<size_t>(CountNodes(fCount)));
         fNodes.resize(nodesLen);
         for (size_t i = 0; i < nodesLen; ++i) {
-            const SkiaRsRTreeNode& src = rsNodes[i];
+            const ::RTreeNode& src = rsNodes[i];
             Node& dst = fNodes[i];
             dst.fNumChildren = src.num_children;
             dst.fLevel = src.level;
@@ -155,7 +145,7 @@ void SkRTree::search(const SkRect& query, std::vector<int>* results) const {
     SearchCtx ctx{fNodes.data(), results};
 
     auto readNode = [](size_t idx, uint16_t* outLevel, uint16_t* outNum,
-                       SkiaRsRTreeBranch* outChildren, void* rawCtx) {
+                       ::RTreeBranch* outChildren, void* rawCtx) {
         const auto* c = static_cast<const SearchCtx*>(rawCtx);
         const Node& node = c->base[idx];
         *outLevel = node.fLevel;
@@ -175,7 +165,7 @@ void SkRTree::search(const SkRect& query, std::vector<int>* results) const {
 
     const size_t rootIdx = static_cast<size_t>(fRoot.fSubtree - fNodes.data());
     skia_rs_rtree_search_with(
-            &fRoot.fBounds, rootIdx, static_cast<size_t>(fCount), &query,
+            as_r(&fRoot.fBounds), rootIdx, static_cast<size_t>(fCount), as_r(&query),
             readNode, onHit, &ctx);
 }
 

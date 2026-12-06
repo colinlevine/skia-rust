@@ -1,7 +1,7 @@
 //! FFI exports for Phase 1 Layer 3.1 (`skia-rs-pathops`):
 //!   All 32 `.cpp` files in `src/pathops/`.
 
-use skia_rs_geometry::{Point, Rect};
+use skia_rs_geometry::{Point, Rect, SkiaRsPoint};
 use skia_rs_path::types::{
     compute_segment_mask, Convexity, Direction, FillType, PathDataBuf, PathIsAType, Verb,
 };
@@ -10,10 +10,7 @@ use skia_rs_pathops::{
     as_winding::as_winding,
     conic::DConic,
     cubic::{DCubic, SearchAxis},
-    curve::{
-        curve_dpoint_at_t, curve_dslope_at_t, curve_point_at_t, DCurve, ReduceOrder,
-        ReduceQuadratics,
-    },
+    curve::{curve_point_at_t, DCurve, ReduceOrder, ReduceQuadratics},
     intersections::Intersections,
     line::DLine,
     op::op,
@@ -58,8 +55,13 @@ unsafe fn verbs_from_raw(ptr: *const u8, len: usize) -> Vec<Verb> {
 }
 
 #[inline]
+unsafe fn pts_from_raw<'a>(ptr: *const SkiaRsPoint, len: usize) -> &'a [Point] {
+    slice_from_raw(ptr as *const Point, len)
+}
+
+#[inline]
 unsafe fn path_buf_from_raw(
-    pts: *const Point,
+    pts: *const SkiaRsPoint,
     pt_count: usize,
     vbs: *const u8,
     vb_count: usize,
@@ -68,7 +70,7 @@ unsafe fn path_buf_from_raw(
     fill_type: u8,
     convexity: u8,
 ) -> PathDataBuf {
-    let points = slice_from_raw(pts, pt_count).to_vec();
+    let points = pts_from_raw(pts, pt_count).to_vec();
     let verbs = verbs_from_raw(vbs, vb_count);
     let conics = slice_from_raw(conics, conic_count).to_vec();
     let segment_mask = compute_segment_mask(&verbs);
@@ -99,7 +101,7 @@ pub struct SkiaRsPathOpsBuf {
 pub unsafe extern "C" fn skia_rs_pathops_buf_points(
     buf: *const SkiaRsPathOpsBuf,
     out_len: *mut usize,
-) -> *const Point {
+) -> *const SkiaRsPoint {
     if buf.is_null() {
         if !out_len.is_null() {
             *out_len = 0;
@@ -110,7 +112,7 @@ pub unsafe extern "C" fn skia_rs_pathops_buf_points(
     if !out_len.is_null() {
         *out_len = pts.len();
     }
-    pts.as_ptr()
+    pts.as_ptr() as *const SkiaRsPoint
 }
 
 #[no_mangle]
@@ -170,7 +172,7 @@ pub unsafe extern "C" fn skia_rs_pathops_buf_free(buf: *mut SkiaRsPathOpsBuf) {
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_pathops_op(
-    p1_pts: *const Point,
+    p1_pts: *const SkiaRsPoint,
     p1_pt_count: usize,
     p1_vbs: *const u8,
     p1_vb_count: usize,
@@ -178,7 +180,7 @@ pub unsafe extern "C" fn skia_rs_pathops_op(
     p1_cn_count: usize,
     p1_ft: u8,
     p1_conv: u8,
-    p2_pts: *const Point,
+    p2_pts: *const SkiaRsPoint,
     p2_pt_count: usize,
     p2_vbs: *const u8,
     p2_vb_count: usize,
@@ -220,7 +222,7 @@ pub unsafe extern "C" fn skia_rs_pathops_op(
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_pathops_simplify(
-    pts: *const Point,
+    pts: *const SkiaRsPoint,
     pt_count: usize,
     vbs: *const u8,
     vb_count: usize,
@@ -238,7 +240,7 @@ pub unsafe extern "C" fn skia_rs_pathops_simplify(
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_pathops_as_winding(
-    pts: *const Point,
+    pts: *const SkiaRsPoint,
     pt_count: usize,
     vbs: *const u8,
     vb_count: usize,
@@ -256,7 +258,7 @@ pub unsafe extern "C" fn skia_rs_pathops_as_winding(
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_pathops_tight_bounds(
-    pts: *const Point,
+    pts: *const SkiaRsPoint,
     pt_count: usize,
     vbs: *const u8,
     vb_count: usize,
@@ -288,7 +290,7 @@ pub unsafe extern "C" fn skia_rs_pathops_tight_bounds(
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_pathops_fix_winding(
-    pts: *const Point,
+    pts: *const SkiaRsPoint,
     pt_count: usize,
     vbs: *const u8,
     vb_count: usize,
@@ -311,7 +313,7 @@ pub unsafe extern "C" fn skia_rs_pathops_fix_winding(
 
 #[repr(C)]
 pub struct FfiPathInput {
-    pub pts: *const Point,
+    pub pts: *const SkiaRsPoint,
     pub pt_count: usize,
     pub vbs: *const u8,
     pub vb_count: usize,
@@ -656,10 +658,10 @@ pub unsafe extern "C" fn skia_rs_pathops_dcubic_roots_real(
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_pathops_dcubic_complex_break(
-    points: *const Point,
+    points: *const SkiaRsPoint,
     t: *mut f32,
 ) -> i32 {
-    let p = slice_from_raw(points, 4);
+    let p = pts_from_raw(points, 4);
     let mut out = [0.0f32; 3];
     let n = DCubic::complex_break(&[p[0], p[1], p[2], p[3]], &mut out);
     let dst = slice_from_raw_mut(t, n);
@@ -855,13 +857,13 @@ pub unsafe extern "C" fn skia_rs_pathops_drect_set_cubic_bounds(
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_pathops_dcurve_set_quad_bounds(
     dcurve_pts: *const DPoint,
-    curve: *const Point,
+    curve: *const SkiaRsPoint,
     t_start: f64,
     t_end: f64,
     out_bounds: *mut PathOpsBounds,
 ) {
     let dp = slice_from_raw(dcurve_pts, 3);
-    let cp = slice_from_raw(curve, 3);
+    let cp = pts_from_raw(curve, 3);
     let dc = DCurve::from_quad(DQuad::new(dp[0], dp[1], dp[2]));
     if !out_bounds.is_null() {
         *out_bounds = dc.set_quad_bounds([cp[0], cp[1], cp[2]], t_start, t_end);
@@ -872,14 +874,14 @@ pub unsafe extern "C" fn skia_rs_pathops_dcurve_set_quad_bounds(
 pub unsafe extern "C" fn skia_rs_pathops_dcurve_set_conic_bounds(
     dcurve_pts: *const DPoint,
     dcurve_w: f32,
-    curve: *const Point,
+    curve: *const SkiaRsPoint,
     w: f32,
     t_start: f64,
     t_end: f64,
     out_bounds: *mut PathOpsBounds,
 ) {
     let dp = slice_from_raw(dcurve_pts, 3);
-    let cp = slice_from_raw(curve, 3);
+    let cp = pts_from_raw(curve, 3);
     let dc = DCurve::from_conic(DConic::new(dp[0], dp[1], dp[2], dcurve_w));
     if !out_bounds.is_null() {
         *out_bounds = dc.set_conic_bounds([cp[0], cp[1], cp[2]], w, t_start, t_end);
@@ -889,13 +891,13 @@ pub unsafe extern "C" fn skia_rs_pathops_dcurve_set_conic_bounds(
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_pathops_dcurve_set_cubic_bounds(
     dcurve_pts: *const DPoint,
-    curve: *const Point,
+    curve: *const SkiaRsPoint,
     t_start: f64,
     t_end: f64,
     out_bounds: *mut PathOpsBounds,
 ) {
     let dp = slice_from_raw(dcurve_pts, 4);
-    let cp = slice_from_raw(curve, 4);
+    let cp = pts_from_raw(curve, 4);
     let dc = DCurve::from_cubic(DCubic::new(dp[0], dp[1], dp[2], dp[3]));
     if !out_bounds.is_null() {
         *out_bounds = dc.set_cubic_bounds([cp[0], cp[1], cp[2], cp[3]], t_start, t_end);
@@ -949,32 +951,32 @@ pub unsafe extern "C" fn skia_rs_pathops_reduce_cubic(
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_pathops_reduce_conic_pts(
-    pts: *const Point,
+    pts: *const SkiaRsPoint,
     w: f32,
-    out_pts: *mut Point,
+    out_pts: *mut SkiaRsPoint,
 ) -> u8 {
-    let p = slice_from_raw(pts, 3);
-    let dst = slice_from_raw_mut(out_pts, 3);
+    let p = pts_from_raw(pts, 3);
+    let dst = slice_from_raw_mut(out_pts as *mut Point, 3);
     ReduceOrder::conic_pts([p[0], p[1], p[2]], w, dst) as u8
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_pathops_reduce_quad_pts(
-    pts: *const Point,
-    out_pts: *mut Point,
+    pts: *const SkiaRsPoint,
+    out_pts: *mut SkiaRsPoint,
 ) -> u8 {
-    let p = slice_from_raw(pts, 3);
-    let dst = slice_from_raw_mut(out_pts, 3);
+    let p = pts_from_raw(pts, 3);
+    let dst = slice_from_raw_mut(out_pts as *mut Point, 3);
     ReduceOrder::quad_pts([p[0], p[1], p[2]], dst) as u8
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_pathops_reduce_cubic_pts(
-    pts: *const Point,
-    out_pts: *mut Point,
+    pts: *const SkiaRsPoint,
+    out_pts: *mut SkiaRsPoint,
 ) -> u8 {
-    let p = slice_from_raw(pts, 4);
-    let dst = slice_from_raw_mut(out_pts, 4);
+    let p = pts_from_raw(pts, 4);
+    let dst = slice_from_raw_mut(out_pts as *mut Point, 4);
     ReduceOrder::cubic_pts([p[0], p[1], p[2], p[3]], dst) as u8
 }
 
@@ -996,32 +998,38 @@ pub struct FfiIntersections {
     pub swap: bool,
 }
 
-impl FfiIntersections {
-    fn to_rust(&self) -> Intersections {
-        Intersections {
-            pt: self.pt,
-            pt2: self.pt2,
-            t: self.t,
-            is_coincident: self.is_coincident,
-            nearly_same: self.nearly_same,
-            used: self.used,
-            max: self.max,
-            allow_near: self.allow_near,
-            swap: self.swap,
-        }
-    }
+const _: () = assert!(
+    core::mem::size_of::<FfiIntersections>() == core::mem::size_of::<Intersections>()
+        && core::mem::align_of::<FfiIntersections>() == core::mem::align_of::<Intersections>()
+);
 
-    fn from_rust(&mut self, i: &Intersections) {
-        self.pt = i.pt;
-        self.pt2 = i.pt2;
-        self.t = i.t;
-        self.is_coincident = i.is_coincident;
-        self.nearly_same = i.nearly_same;
-        self.used = i.used;
-        self.max = i.max;
-        self.allow_near = i.allow_near;
-        self.swap = i.swap;
-    }
+#[inline]
+unsafe fn as_inter_mut<'a>(io: *mut FfiIntersections) -> &'a mut Intersections {
+    &mut *(io as *mut Intersections)
+}
+#[inline]
+unsafe fn as_inter<'a>(io: *const FfiIntersections) -> &'a Intersections {
+    &*(io as *const Intersections)
+}
+#[inline]
+unsafe fn dline(pts: *const DPoint) -> DLine {
+    let p = slice_from_raw(pts, 2);
+    DLine::new(p[0], p[1])
+}
+#[inline]
+unsafe fn dquad(pts: *const DPoint) -> DQuad {
+    let p = slice_from_raw(pts, 3);
+    DQuad::new(p[0], p[1], p[2])
+}
+#[inline]
+unsafe fn dconic(pts: *const DPoint, w: f32) -> DConic {
+    let p = slice_from_raw(pts, 3);
+    DConic::new(p[0], p[1], p[2], w)
+}
+#[inline]
+unsafe fn dcubic(pts: *const DPoint) -> DCubic {
+    let p = slice_from_raw(pts, 4);
+    DCubic::new(p[0], p[1], p[2], p[3])
 }
 
 #[no_mangle]
@@ -1033,11 +1041,7 @@ pub unsafe extern "C" fn skia_rs_pathops_i_horizontal_line(
     y: f64,
     flipped: bool,
 ) -> i32 {
-    let mut i = (*io).to_rust();
-    let p = slice_from_raw(pts, 2);
-    let n = i.horizontal_line(&DLine::new(p[0], p[1]), left, right, y, flipped);
-    (*io).from_rust(&i);
-    n as i32
+    as_inter_mut(io).horizontal_line(&dline(pts), left, right, y, flipped) as i32
 }
 
 #[no_mangle]
@@ -1049,11 +1053,7 @@ pub unsafe extern "C" fn skia_rs_pathops_i_vertical_line(
     x: f64,
     flipped: bool,
 ) -> i32 {
-    let mut i = (*io).to_rust();
-    let p = slice_from_raw(pts, 2);
-    let n = i.vertical_line(&DLine::new(p[0], p[1]), top, bottom, x, flipped);
-    (*io).from_rust(&i);
-    n as i32
+    as_inter_mut(io).vertical_line(&dline(pts), top, bottom, x, flipped) as i32
 }
 
 #[no_mangle]
@@ -1065,11 +1065,7 @@ pub unsafe extern "C" fn skia_rs_pathops_i_horizontal_quad(
     y: f64,
     flipped: bool,
 ) -> i32 {
-    let mut i = (*io).to_rust();
-    let p = slice_from_raw(pts, 3);
-    let n = i.horizontal_quad(&DQuad::new(p[0], p[1], p[2]), left, right, y, flipped);
-    (*io).from_rust(&i);
-    n as i32
+    as_inter_mut(io).horizontal_quad(&dquad(pts), left, right, y, flipped) as i32
 }
 
 #[no_mangle]
@@ -1081,11 +1077,7 @@ pub unsafe extern "C" fn skia_rs_pathops_i_vertical_quad(
     x: f64,
     flipped: bool,
 ) -> i32 {
-    let mut i = (*io).to_rust();
-    let p = slice_from_raw(pts, 3);
-    let n = i.vertical_quad(&DQuad::new(p[0], p[1], p[2]), top, bottom, x, flipped);
-    (*io).from_rust(&i);
-    n as i32
+    as_inter_mut(io).vertical_quad(&dquad(pts), top, bottom, x, flipped) as i32
 }
 
 #[no_mangle]
@@ -1098,17 +1090,7 @@ pub unsafe extern "C" fn skia_rs_pathops_i_horizontal_conic(
     y: f64,
     flipped: bool,
 ) -> i32 {
-    let mut i = (*io).to_rust();
-    let p = slice_from_raw(pts, 3);
-    let n = i.horizontal_conic(
-        &DConic::new(p[0], p[1], p[2], w),
-        left,
-        right,
-        y,
-        flipped,
-    );
-    (*io).from_rust(&i);
-    n as i32
+    as_inter_mut(io).horizontal_conic(&dconic(pts, w), left, right, y, flipped) as i32
 }
 
 #[no_mangle]
@@ -1121,17 +1103,7 @@ pub unsafe extern "C" fn skia_rs_pathops_i_vertical_conic(
     x: f64,
     flipped: bool,
 ) -> i32 {
-    let mut i = (*io).to_rust();
-    let p = slice_from_raw(pts, 3);
-    let n = i.vertical_conic(
-        &DConic::new(p[0], p[1], p[2], w),
-        top,
-        bottom,
-        x,
-        flipped,
-    );
-    (*io).from_rust(&i);
-    n as i32
+    as_inter_mut(io).vertical_conic(&dconic(pts, w), top, bottom, x, flipped) as i32
 }
 
 #[no_mangle]
@@ -1143,11 +1115,7 @@ pub unsafe extern "C" fn skia_rs_pathops_i_horizontal_cubic(
     y: f64,
     flipped: bool,
 ) -> i32 {
-    let mut i = (*io).to_rust();
-    let p = slice_from_raw(pts, 4);
-    let n = i.horizontal_cubic(&DCubic::new(p[0], p[1], p[2], p[3]), left, right, y, flipped);
-    (*io).from_rust(&i);
-    n as i32
+    as_inter_mut(io).horizontal_cubic(&dcubic(pts), left, right, y, flipped) as i32
 }
 
 #[no_mangle]
@@ -1159,11 +1127,7 @@ pub unsafe extern "C" fn skia_rs_pathops_i_vertical_cubic(
     x: f64,
     flipped: bool,
 ) -> i32 {
-    let mut i = (*io).to_rust();
-    let p = slice_from_raw(pts, 4);
-    let n = i.vertical_cubic(&DCubic::new(p[0], p[1], p[2], p[3]), top, bottom, x, flipped);
-    (*io).from_rust(&i);
-    n as i32
+    as_inter_mut(io).vertical_cubic(&dcubic(pts), top, bottom, x, flipped) as i32
 }
 
 #[no_mangle]
@@ -1172,12 +1136,7 @@ pub unsafe extern "C" fn skia_rs_pathops_i_line_line(
     a: *const DPoint,
     b: *const DPoint,
 ) -> i32 {
-    let mut i = (*io).to_rust();
-    let pa = slice_from_raw(a, 2);
-    let pb = slice_from_raw(b, 2);
-    let n = i.intersect_line_line(&DLine::new(pa[0], pa[1]), &DLine::new(pb[0], pb[1]));
-    (*io).from_rust(&i);
-    n as i32
+    as_inter_mut(io).intersect_line_line(&dline(a), &dline(b)) as i32
 }
 
 #[no_mangle]
@@ -1186,12 +1145,7 @@ pub unsafe extern "C" fn skia_rs_pathops_i_quad_line(
     q: *const DPoint,
     l: *const DPoint,
 ) -> i32 {
-    let mut i = (*io).to_rust();
-    let pq = slice_from_raw(q, 3);
-    let pl = slice_from_raw(l, 2);
-    let n = i.intersect_quad_line(&DQuad::new(pq[0], pq[1], pq[2]), &DLine::new(pl[0], pl[1]));
-    (*io).from_rust(&i);
-    n as i32
+    as_inter_mut(io).intersect_quad_line(&dquad(q), &dline(l)) as i32
 }
 
 #[no_mangle]
@@ -1201,15 +1155,7 @@ pub unsafe extern "C" fn skia_rs_pathops_i_conic_line(
     w: f32,
     l: *const DPoint,
 ) -> i32 {
-    let mut i = (*io).to_rust();
-    let pc = slice_from_raw(c, 3);
-    let pl = slice_from_raw(l, 2);
-    let n = i.intersect_conic_line(
-        &DConic::new(pc[0], pc[1], pc[2], w),
-        &DLine::new(pl[0], pl[1]),
-    );
-    (*io).from_rust(&i);
-    n as i32
+    as_inter_mut(io).intersect_conic_line(&dconic(c, w), &dline(l)) as i32
 }
 
 #[no_mangle]
@@ -1218,15 +1164,7 @@ pub unsafe extern "C" fn skia_rs_pathops_i_cubic_line(
     c: *const DPoint,
     l: *const DPoint,
 ) -> i32 {
-    let mut i = (*io).to_rust();
-    let pc = slice_from_raw(c, 4);
-    let pl = slice_from_raw(l, 2);
-    let n = i.intersect_cubic_line(
-        &DCubic::new(pc[0], pc[1], pc[2], pc[3]),
-        &DLine::new(pl[0], pl[1]),
-    );
-    (*io).from_rust(&i);
-    n as i32
+    as_inter_mut(io).intersect_cubic_line(&dcubic(c), &dline(l)) as i32
 }
 
 #[no_mangle]
@@ -1235,15 +1173,7 @@ pub unsafe extern "C" fn skia_rs_pathops_i_quad_quad(
     q1: *const DPoint,
     q2: *const DPoint,
 ) -> i32 {
-    let mut i = (*io).to_rust();
-    let p1 = slice_from_raw(q1, 3);
-    let p2 = slice_from_raw(q2, 3);
-    let n = i.intersect_quad_quad(
-        &DQuad::new(p1[0], p1[1], p1[2]),
-        &DQuad::new(p2[0], p2[1], p2[2]),
-    );
-    (*io).from_rust(&i);
-    n as i32
+    as_inter_mut(io).intersect_quad_quad(&dquad(q1), &dquad(q2)) as i32
 }
 
 #[no_mangle]
@@ -1253,15 +1183,7 @@ pub unsafe extern "C" fn skia_rs_pathops_i_conic_quad(
     w: f32,
     q: *const DPoint,
 ) -> i32 {
-    let mut i = (*io).to_rust();
-    let pc = slice_from_raw(c, 3);
-    let pq = slice_from_raw(q, 3);
-    let n = i.intersect_conic_quad(
-        &DConic::new(pc[0], pc[1], pc[2], w),
-        &DQuad::new(pq[0], pq[1], pq[2]),
-    );
-    (*io).from_rust(&i);
-    n as i32
+    as_inter_mut(io).intersect_conic_quad(&dconic(c, w), &dquad(q)) as i32
 }
 
 #[no_mangle]
@@ -1272,15 +1194,7 @@ pub unsafe extern "C" fn skia_rs_pathops_i_conic_conic(
     c2: *const DPoint,
     w2: f32,
 ) -> i32 {
-    let mut i = (*io).to_rust();
-    let p1 = slice_from_raw(c1, 3);
-    let p2 = slice_from_raw(c2, 3);
-    let n = i.intersect_conic_conic(
-        &DConic::new(p1[0], p1[1], p1[2], w1),
-        &DConic::new(p2[0], p2[1], p2[2], w2),
-    );
-    (*io).from_rust(&i);
-    n as i32
+    as_inter_mut(io).intersect_conic_conic(&dconic(c1, w1), &dconic(c2, w2)) as i32
 }
 
 #[no_mangle]
@@ -1289,15 +1203,7 @@ pub unsafe extern "C" fn skia_rs_pathops_i_cubic_quad(
     c: *const DPoint,
     q: *const DPoint,
 ) -> i32 {
-    let mut i = (*io).to_rust();
-    let pc = slice_from_raw(c, 4);
-    let pq = slice_from_raw(q, 3);
-    let n = i.intersect_cubic_quad(
-        &DCubic::new(pc[0], pc[1], pc[2], pc[3]),
-        &DQuad::new(pq[0], pq[1], pq[2]),
-    );
-    (*io).from_rust(&i);
-    n as i32
+    as_inter_mut(io).intersect_cubic_quad(&dcubic(c), &dquad(q)) as i32
 }
 
 #[no_mangle]
@@ -1307,15 +1213,7 @@ pub unsafe extern "C" fn skia_rs_pathops_i_cubic_conic(
     co: *const DPoint,
     w: f32,
 ) -> i32 {
-    let mut i = (*io).to_rust();
-    let pcu = slice_from_raw(cu, 4);
-    let pco = slice_from_raw(co, 3);
-    let n = i.intersect_cubic_conic(
-        &DCubic::new(pcu[0], pcu[1], pcu[2], pcu[3]),
-        &DConic::new(pco[0], pco[1], pco[2], w),
-    );
-    (*io).from_rust(&i);
-    n as i32
+    as_inter_mut(io).intersect_cubic_conic(&dcubic(cu), &dconic(co, w)) as i32
 }
 
 #[no_mangle]
@@ -1324,15 +1222,7 @@ pub unsafe extern "C" fn skia_rs_pathops_i_cubic_cubic(
     c1: *const DPoint,
     c2: *const DPoint,
 ) -> i32 {
-    let mut i = (*io).to_rust();
-    let p1 = slice_from_raw(c1, 4);
-    let p2 = slice_from_raw(c2, 4);
-    let n = i.intersect_cubic_cubic(
-        &DCubic::new(p1[0], p1[1], p1[2], p1[3]),
-        &DCubic::new(p2[0], p2[1], p2[2], p2[3]),
-    );
-    (*io).from_rust(&i);
-    n as i32
+    as_inter_mut(io).intersect_cubic_cubic(&dcubic(c1), &dcubic(c2)) as i32
 }
 
 #[no_mangle]
@@ -1341,12 +1231,7 @@ pub unsafe extern "C" fn skia_rs_pathops_i_ray_line(
     a: *const DPoint,
     b: *const DPoint,
 ) -> i32 {
-    let mut i = (*io).to_rust();
-    let pa = slice_from_raw(a, 2);
-    let pb = slice_from_raw(b, 2);
-    let n = i.intersect_ray_line_line(&DLine::new(pa[0], pa[1]), &DLine::new(pb[0], pb[1]));
-    (*io).from_rust(&i);
-    n as i32
+    as_inter_mut(io).intersect_ray_line_line(&dline(a), &dline(b)) as i32
 }
 
 #[no_mangle]
@@ -1355,12 +1240,7 @@ pub unsafe extern "C" fn skia_rs_pathops_i_ray_quad(
     q: *const DPoint,
     l: *const DPoint,
 ) -> i32 {
-    let mut i = (*io).to_rust();
-    let pq = slice_from_raw(q, 3);
-    let pl = slice_from_raw(l, 2);
-    let n = i.intersect_ray_quad_line(&DQuad::new(pq[0], pq[1], pq[2]), &DLine::new(pl[0], pl[1]));
-    (*io).from_rust(&i);
-    n as i32
+    as_inter_mut(io).intersect_ray_quad_line(&dquad(q), &dline(l)) as i32
 }
 
 #[no_mangle]
@@ -1370,15 +1250,7 @@ pub unsafe extern "C" fn skia_rs_pathops_i_ray_conic(
     w: f32,
     l: *const DPoint,
 ) -> i32 {
-    let mut i = (*io).to_rust();
-    let pc = slice_from_raw(c, 3);
-    let pl = slice_from_raw(l, 2);
-    let n = i.intersect_ray_conic_line(
-        &DConic::new(pc[0], pc[1], pc[2], w),
-        &DLine::new(pl[0], pl[1]),
-    );
-    (*io).from_rust(&i);
-    n as i32
+    as_inter_mut(io).intersect_ray_conic_line(&dconic(c, w), &dline(l)) as i32
 }
 
 #[no_mangle]
@@ -1387,15 +1259,7 @@ pub unsafe extern "C" fn skia_rs_pathops_i_ray_cubic(
     c: *const DPoint,
     l: *const DPoint,
 ) -> i32 {
-    let mut i = (*io).to_rust();
-    let pc = slice_from_raw(c, 4);
-    let pl = slice_from_raw(l, 2);
-    let n = i.intersect_ray_cubic_line(
-        &DCubic::new(pc[0], pc[1], pc[2], pc[3]),
-        &DLine::new(pl[0], pl[1]),
-    );
-    (*io).from_rust(&i);
-    n as i32
+    as_inter_mut(io).intersect_ray_cubic_line(&dcubic(c), &dline(l)) as i32
 }
 
 #[no_mangle]
@@ -1405,10 +1269,7 @@ pub unsafe extern "C" fn skia_rs_pathops_i_insert(
     two: f64,
     pt: DPoint,
 ) -> i32 {
-    let mut i = (*io).to_rust();
-    let res = i.insert(one, two, pt);
-    (*io).from_rust(&i);
-    res
+    as_inter_mut(io).insert(one, two, pt)
 }
 
 #[no_mangle]
@@ -1418,17 +1279,14 @@ pub unsafe extern "C" fn skia_rs_pathops_i_insert_coincident(
     two: f64,
     pt: DPoint,
 ) -> i32 {
-    let mut i = (*io).to_rust();
-    let res = i.insert_coincident(one, two, pt);
-    (*io).from_rust(&i);
-    res
+    as_inter_mut(io).insert_coincident(one, two, pt)
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_pathops_i_debug_coincident_used(
     io: *const FfiIntersections,
 ) -> i32 {
-    (*io).to_rust().debug_coincident_used() as i32
+    as_inter(io).debug_coincident_used() as i32
 }
 
 // ============================================================================
@@ -1438,7 +1296,7 @@ pub unsafe extern "C" fn skia_rs_pathops_i_debug_coincident_used(
 #[repr(C)]
 #[derive(Copy, Clone)]
 pub struct FfiAngleDesc {
-    pub pts: [Point; 4],
+    pub pts: [SkiaRsPoint; 4],
     pub weight: f32,
     pub verb: u8,
     pub start_t: f64,
@@ -1448,12 +1306,13 @@ pub struct FfiAngleDesc {
 fn add_angle_to_state(state: &mut OpState, desc: &FfiAngleDesc) -> usize {
     let c = state.contour_head;
     let verb = Verb::from_u8(desc.verb).unwrap_or(Verb::Line);
+    let pts: [Point; 4] = [desc.pts[0].into(), desc.pts[1].into(), desc.pts[2].into(), desc.pts[3].into()];
     let seg = match verb {
-        Verb::Line => state.add_line(c, [desc.pts[0], desc.pts[1]]),
-        Verb::Quad => state.add_quad(c, [desc.pts[0], desc.pts[1], desc.pts[2]]),
-        Verb::Conic => state.add_conic(c, [desc.pts[0], desc.pts[1], desc.pts[2]], desc.weight),
-        Verb::Cubic => state.add_cubic(c, desc.pts),
-        _ => state.add_line(c, [desc.pts[0], desc.pts[1]]),
+        Verb::Line => state.add_line(c, [pts[0], pts[1]]),
+        Verb::Quad => state.add_quad(c, [pts[0], pts[1], pts[2]]),
+        Verb::Conic => state.add_conic(c, [pts[0], pts[1], pts[2]], desc.weight),
+        Verb::Cubic => state.add_cubic(c, pts),
+        _ => state.add_line(c, [pts[0], pts[1]]),
     };
     let start_span = if desc.start_t == 0.0 {
         state.segments[seg].head
@@ -1554,11 +1413,11 @@ pub unsafe extern "C" fn skia_rs_pathops_angle_ends_intersect(
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_pathops_curve_point_at_t(
-    pts: *const Point,
+    pts: *const SkiaRsPoint,
     weight: f32,
     verb: u8,
     t: f64,
-) -> Point {
+) -> SkiaRsPoint {
     let v = Verb::from_u8(verb).unwrap_or(Verb::Line);
     let count = match v {
         Verb::Line => 2,
@@ -1566,61 +1425,24 @@ pub unsafe extern "C" fn skia_rs_pathops_curve_point_at_t(
         Verb::Cubic => 4,
         _ => 2,
     };
-    let p = slice_from_raw(pts, count);
-    curve_point_at_t(p, weight, v, t)
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn skia_rs_pathops_curve_dpoint_at_t(
-    pts: *const Point,
-    weight: f32,
-    verb: u8,
-    t: f64,
-) -> DPoint {
-    let v = Verb::from_u8(verb).unwrap_or(Verb::Line);
-    let count = match v {
-        Verb::Line => 2,
-        Verb::Quad | Verb::Conic => 3,
-        Verb::Cubic => 4,
-        _ => 2,
-    };
-    let p = slice_from_raw(pts, count);
-    curve_dpoint_at_t(p, weight, v, t)
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn skia_rs_pathops_curve_dslope_at_t(
-    pts: *const Point,
-    weight: f32,
-    verb: u8,
-    t: f64,
-) -> DVector {
-    let v = Verb::from_u8(verb).unwrap_or(Verb::Line);
-    let count = match v {
-        Verb::Line => 2,
-        Verb::Quad | Verb::Conic => 3,
-        Verb::Cubic => 4,
-        _ => 2,
-    };
-    let p = slice_from_raw(pts, count);
-    curve_dslope_at_t(p, weight, v, t)
+    curve_point_at_t(pts_from_raw(pts, count), weight, v, t).into()
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_pathops_seg_match(
-    pts: *const Point,
+    pts: *const SkiaRsPoint,
     weight: f32,
     verb: u8,
     same_seg: bool,
     base_t: f64,
-    base_pt: Point,
+    base_pt: SkiaRsPoint,
     test_t: f64,
-    test_pt: Point,
+    test_pt: SkiaRsPoint,
 ) -> bool {
     let v = Verb::from_u8(verb).unwrap_or(Verb::Line);
     let mut state = OpState::new();
     let c = state.contour_head;
-    let p = slice_from_raw(pts, 4);
+    let p = pts_from_raw(pts, 4);
     let seg = match v {
         Verb::Line => state.add_line(c, [p[0], p[1]]),
         Verb::Quad => state.add_quad(c, [p[0], p[1], p[2]]),
@@ -1630,7 +1452,7 @@ pub unsafe extern "C" fn skia_rs_pathops_seg_match(
     };
     let pt_t_id = state.spans[state.segments[seg].head].pt_t;
     state.pt_ts[pt_t_id].t = base_t;
-    state.pt_ts[pt_t_id].pt = base_pt;
+    state.pt_ts[pt_t_id].pt = base_pt.into();
     let test_parent = if same_seg { seg } else { seg + 1 };
-    state.seg_match(seg, pt_t_id, test_parent, test_t, test_pt)
+    state.seg_match(seg, pt_t_id, test_parent, test_t, test_pt.into())
 }

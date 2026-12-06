@@ -30,6 +30,7 @@
 #include "src/core/SkMipmapAccessor.h"
 #include "src/core/SkMipmapBuilder.h"
 #include "src/image/SkImage_Base.h"
+#include "src/rust_bridge/gen/skia_rs_bitmap.h"
 
 #ifdef SK_USE_DRAWING_MIPMAP_DOWNSAMPLER
 #include "include/core/SkBlendMode.h"
@@ -39,76 +40,30 @@
 #endif
 
 #include <algorithm>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <new>
 #include <vector>
 
-namespace {
+struct MipmapAccessorPlan { int32_t resolved_mode, level_num; float lower_weight; bool need_mips; };
 
-struct SkiaRsMipmapAccessorPlan {
-    int32_t resolved_mode;
-    int32_t level_num;
-    float lower_weight;
-    bool need_mips;
-};
-
-static_assert(sizeof(SkISize) == 8);
-static_assert(sizeof(SkSize) == 8);
+static_assert(sizeof(SkISize) == sizeof(ISize));
+static_assert(sizeof(SkSize) == sizeof(Size));
 static_assert(sizeof(SkMatrix) == 40);
-static_assert(sizeof(SkiaRsMipmapAccessorPlan) == 16);
+static_assert(sizeof(MipmapAccessorPlan) == 16);
 
+namespace {
 #ifdef SK_SUPPORT_LEGACY_ANISOTROPIC_MIPMAP_SCALE
 static constexpr bool kLegacyAnisotropicMipmapScale = true;
 #else
 static constexpr bool kLegacyAnisotropicMipmapScale = false;
 #endif
-
+inline const Matrix* as_mat(const SkMatrix* m) { return reinterpret_cast<const Matrix*>(m); }
+inline Size to_size(SkSize s) { return std::bit_cast<Size>(s); }
+inline SkISize from_isize(ISize s) { return std::bit_cast<SkISize>(s); }
 }  // namespace
-
-extern "C" {
-int32_t skia_rs_mipmap_compute_level_count(int32_t base_width, int32_t base_height);
-SkISize skia_rs_mipmap_compute_level_size(int32_t base_width, int32_t base_height, int32_t level);
-size_t skia_rs_mipmap_alloc_levels_size(int32_t level_count,
-                                        size_t level_struct_size,
-                                        size_t pixel_size);
-size_t skia_rs_mipmap_compute_total_pixel_size(int32_t base_width,
-                                               int32_t base_height,
-                                               int32_t ct);
-float skia_rs_mipmap_compute_level(SkSize scale_size, bool legacy_anisotropic);
-bool skia_rs_mipmap_select_extract_level(SkSize scale_size,
-                                         int32_t level_count,
-                                         bool legacy_anisotropic,
-                                         size_t* out_index);
-bool skia_rs_mipmap_valid_for_root_level(int32_t root_width,
-                                         int32_t root_height,
-                                         int32_t root_ct,
-                                         int32_t root_at,
-                                         int32_t level0_width,
-                                         int32_t level0_height,
-                                         const int32_t* level_cts,
-                                         const int32_t* level_ats,
-                                         size_t level_count);
-void skia_rs_mipmap_plan_accessor(const SkMatrix* inv,
-                                  int32_t requested_mode,
-                                  bool legacy_anisotropic,
-                                  SkiaRsMipmapAccessorPlan* out);
-bool skia_rs_mipmap_draw_downsampler_use_bilerp(int32_t dst_w,
-                                                int32_t dst_h,
-                                                int32_t src_w,
-                                                int32_t src_h);
-bool skia_rs_mipmap_hq_downsample_supported(int32_t ct);
-bool skia_rs_mipmap_hq_downsample_level(int32_t ct,
-                                        int32_t src_w,
-                                        int32_t src_h,
-                                        size_t src_rb,
-                                        const uint8_t* src,
-                                        int32_t dst_w,
-                                        int32_t dst_h,
-                                        size_t dst_rb,
-                                        uint8_t* dst);
-}  // extern "C"
 
 // ============================================================================
 // SkMipmap.cpp
@@ -205,12 +160,12 @@ int SkMipmap::ComputeLevelCount(int baseWidth, int baseHeight) {
 }
 
 SkISize SkMipmap::ComputeLevelSize(int baseWidth, int baseHeight, int level) {
-    return skia_rs_mipmap_compute_level_size(baseWidth, baseHeight, level);
+    return from_isize(skia_rs_mipmap_compute_level_size(baseWidth, baseHeight, level));
 }
 
 float SkMipmap::ComputeLevel(SkSize scaleSize) {
     SkASSERT(scaleSize.width() >= 0 && scaleSize.height() >= 0);
-    return skia_rs_mipmap_compute_level(scaleSize, kLegacyAnisotropicMipmapScale);
+    return skia_rs_mipmap_compute_level(to_size(scaleSize), kLegacyAnisotropicMipmapScale);
 }
 
 bool SkMipmap::extractLevel(SkSize scaleSize, Level* levelPtr) const {
@@ -219,7 +174,7 @@ bool SkMipmap::extractLevel(SkSize scaleSize, Level* levelPtr) const {
     }
     size_t idx = 0;
     if (!skia_rs_mipmap_select_extract_level(
-                scaleSize, fCount, kLegacyAnisotropicMipmapScale, &idx)) {
+                to_size(scaleSize), fCount, kLegacyAnisotropicMipmapScale, &idx)) {
         return false;
     }
     if (levelPtr) {
@@ -314,8 +269,8 @@ SkMipmapAccessor::SkMipmapAccessor(const SkImage_Base* image, const SkMatrix& in
         }
     };
 
-    SkiaRsMipmapAccessorPlan plan{};
-    skia_rs_mipmap_plan_accessor(&inv,
+    MipmapAccessorPlan plan{};
+    skia_rs_mipmap_plan_accessor(as_mat(&inv),
                                  static_cast<int32_t>(requestedMode),
                                  kLegacyAnisotropicMipmapScale,
                                  &plan);

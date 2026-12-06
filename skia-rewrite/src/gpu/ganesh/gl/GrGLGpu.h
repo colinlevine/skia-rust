@@ -78,6 +78,8 @@ struct GrContextOptions;
 struct SkIPoint;
 struct SkIRect;
 struct SkISize;
+struct SkiaRsGlExecutor;
+struct SkiaRsGlProcs;
 
 namespace SkSL { enum class GLSLGeneration; }
 
@@ -113,6 +115,9 @@ public:
     SkSL::GLSLGeneration glslGeneration() const { return fGLContext->glslGeneration(); }
     const GrGLCaps& glCaps() const { return *fGLContext->caps(); }
 
+    SkiaRsGlExecutor* rustGl() const { return fRustGl; }
+    static const SkiaRsGlProcs* GlobalProcs();
+
     GrStagingBufferManager* stagingBufferManager() override { return fStagingBufferManager.get(); }
 
     // Used by GrGLProgram to configure OpenGL state.
@@ -141,12 +146,7 @@ public:
 
     // Flushes the scissor. See the note on flushBoundTextureAndParams about
     // flushing the scissor after that function is called.
-    void flushScissor(const GrScissorState& scissorState, int rtHeight, GrSurfaceOrigin rtOrigin) {
-        this->flushScissorTest(GrScissorTest(scissorState.enabled()));
-        if (scissorState.enabled()) {
-            this->flushScissorRect(scissorState.rect(), rtHeight, rtOrigin);
-        }
-    }
+    void flushScissor(const GrScissorState& scissorState, int rtHeight, GrSurfaceOrigin rtOrigin);
     void flushScissorRect(const SkIRect& scissor, int rtHeight, GrSurfaceOrigin);
 
     // The flushRenderTarget methods will all set the initial viewport to the full extent of the
@@ -217,9 +217,7 @@ public:
                           const GrOpsRenderPass::LoadAndStoreInfo& colorLoadStore,
                           const GrOpsRenderPass::StencilLoadAndStoreInfo& stencilLoadStore);
 
-    void invalidateBoundRenderTarget() {
-        fHWBoundRenderTargetUniqueID.makeInvalid();
-    }
+    void invalidateBoundRenderTarget();
 
     sk_sp<GrAttachment> makeStencilAttachment(const GrBackendFormat& colorFormat,
                                               SkISize dimensions, int numStencilSamples) override;
@@ -594,10 +592,6 @@ private:
                                  const void* data,
                                  size_t dataSize);
 
-    // Calls one of various versions of renderBufferStorageMultisample.
-    bool renderbufferStorageMSAA(const GrGLContext& ctx, int sampleCount, GrGLenum format,
-                                 int width, int height);
-
     bool createRenderTargetObjects(const GrGLTexture::Desc&,
                                    int sampleCount,
                                    GrGLRenderTarget::IDs*);
@@ -606,13 +600,8 @@ private:
         kDst_TempFBOTarget
     };
 
-    // Binds a surface as a FBO for copying, reading, or clearing. If the surface already owns an
-    // FBO ID then that ID is bound. If not the surface is temporarily bound to a FBO and that FBO
-    // is bound. This must be paired with a call to unbindSurfaceFBOForPixelOps().
     void bindSurfaceFBOForPixelOps(GrSurface* surface, int mipLevel, GrGLenum fboTarget,
                                    TempFBOTarget tempFBOTarget);
-
-    // Must be called if bindSurfaceFBOForPixelOps was used to bind a surface for copying.
     void unbindSurfaceFBOForPixelOps(GrSurface* surface, int mipLevel, GrGLenum fboTarget);
 
 #ifdef SK_ENABLE_DUMP_GPU
@@ -623,94 +612,12 @@ private:
     bool createMipmapProgram(int progIdx);
 
     std::unique_ptr<GrGLContext> fGLContext;
+    SkiaRsGlExecutor*            fRustGl = nullptr;
 
     // GL program-related state
-    sk_sp<ProgramCache>         fProgramCache;
+    sk_sp<ProgramCache>          fProgramCache;
+    sk_sp<GrGLProgram>           fHWProgram;
 
-    ///////////////////////////////////////////////////////////////////////////
-    ///@name Caching of GL State
-    ///@{
-    int                         fHWActiveTextureUnitIdx;
-
-    GrGLuint                    fHWProgramID;
-    sk_sp<GrGLProgram>          fHWProgram;
-
-    enum TriState {
-        kNo_TriState,
-        kYes_TriState,
-        kUnknown_TriState
-    };
-
-    GrGLuint                    fTempSrcFBOID;
-    GrGLuint                    fTempDstFBOID;
-
-    GrGLuint                    fStencilClearFBOID;
-
-    // ensure_previous_framebuffer_not_deleted: some drivers (Imagination) keep a reference to the
-    // previously bound *complete* framebuffer and can touch it after it has been deleted. Like
-    // Chromium's GLES2DecoderImpl (gpu_driver_bug_list.json entry 471), bindFramebuffer() binds
-    // this 1x1 complete FBO before every other framebuffer, so it is always the "previous" binding
-    // and no Skia FBO is ever the previous binding when it is deleted. It is created by the first
-    // onResetContext() and is intentionally never deleted (nor is its renderbuffer): the client
-    // owns the GL context, and deleting it would leave a deleted FBO as the previous binding.
-    GrGLuint                    fCompleteFBOID = 0;
-    bool                        fTriedToCreateCompleteFBO = false;
-
-    // last scissor / viewport scissor state seen by the GL.
-    struct {
-        TriState fEnabled;
-        GrNativeRect fRect;
-        void invalidate() {
-            fEnabled = kUnknown_TriState;
-            fRect.invalidate();
-        }
-    } fHWScissorSettings;
-
-    class HWWindowRectsState {
-    public:
-        bool valid() const { return kInvalidSurfaceOrigin != fRTOrigin; }
-        void invalidate() { fRTOrigin = kInvalidSurfaceOrigin; }
-        bool knownDisabled() const { return this->valid() && !fWindowState.enabled(); }
-        void setDisabled() {
-            fRTOrigin = kTopLeft_GrSurfaceOrigin;
-            fWindowState.setDisabled();
-        }
-
-        void set(GrSurfaceOrigin rtOrigin, int width, int height,
-                 const GrWindowRectsState& windowState) {
-            fRTOrigin = rtOrigin;
-            fWidth = width;
-            fHeight = height;
-            fWindowState = windowState;
-        }
-
-        bool knownEqualTo(GrSurfaceOrigin rtOrigin, int width, int height,
-                          const GrWindowRectsState& windowState) const {
-            if (!this->valid()) {
-                return false;
-            }
-            if (fWindowState.numWindows() &&
-                (fRTOrigin != rtOrigin || fWidth != width || fHeight != height)) {
-                return false;
-            }
-            return fWindowState == windowState;
-        }
-
-    private:
-        static constexpr int kInvalidSurfaceOrigin = -1;
-
-        int                  fRTOrigin;
-        int                  fWidth;
-        int                  fHeight;
-        GrWindowRectsState   fWindowState;
-    };
-    HWWindowRectsState fHWWindowRectsState;
-
-    GrNativeRect fHWViewport;
-
-    /**
-     * Tracks vertex attrib array state.
-     */
     class HWVertexArrayState {
     public:
         HWVertexArrayState() { this->invalidate(); }
@@ -725,7 +632,6 @@ private:
 
         void notifyVertexArrayDelete(GrGLuint id) {
             if (fBoundVertexArrayIDIsValid && fBoundVertexArrayID == id) {
-                // Does implicit bind to 0
                 fBoundVertexArrayID = 0;
             }
         }
@@ -742,116 +648,22 @@ private:
             }
         }
 
-        /**
-         * Binds the vertex array that should be used for internal draws, and returns its attrib
-         * state. This binds the default VAO (ID=zero) unless we are on a core profile, in which
-         * case we use a placeholder array instead.
-         *
-         * If an index buffer is provided, it will be bound to the vertex array. Otherwise the
-         * index buffer binding will be left unchanged.
-         *
-         * The returned GrGLAttribArrayState should be used to set vertex attribute arrays.
-         */
         GrGLAttribArrayState* bindInternalVertexArray(GrGLGpu*, const GrBuffer* ibuff = nullptr);
 
     private:
         GrGLuint             fBoundVertexArrayID;
         bool                 fBoundVertexArrayIDIsValid;
-
-        // We return a non-const pointer to this from bindArrayAndBuffersToDraw when vertex array 0
-        // is bound. However, this class is internal to GrGLGpu and this object never leaks out of
-        // GrGLGpu.
         GrGLAttribArrayState fDefaultVertexArrayAttribState;
-
-        // This is used when we're using a core profile.
         std::unique_ptr<GrGLVertexArray> fCoreProfileVertexArray;
     } fHWVertexArrayState;
-
-    struct HWBufferState {
-        GrGLenum                fGLTarget;
-        GrGpuResource::UniqueID fBoundBufferUniqueID;
-        bool                    fBufferZeroKnownBound;
-
-        void invalidate() {
-            fBoundBufferUniqueID.makeInvalid();
-            fBufferZeroKnownBound = false;
-        }
-    };
-    std::array<HWBufferState, kGrGpuBufferTypeCount> fHWBufferState;
-
-    auto* hwBufferState(GrGpuBufferType type) {
-        unsigned typeAsUInt = static_cast<unsigned>(type);
-        SkASSERT(typeAsUInt < std::size(fHWBufferState));
-        SkASSERT(type != GrGpuBufferType::kUniform);
-        return &fHWBufferState[typeAsUInt];
-    }
 
     enum class FlushType {
         kIfRequired,
         kForce,
     };
 
-    // This calls glFlush if it is required for previous operations or kForce is passed.
     void flush(FlushType flushType = FlushType::kIfRequired);
 
-    void setNeedsFlush() { fNeedsGLFlush = true; }
-
-    struct {
-        skgpu::BlendEquation fEquation;
-        skgpu::BlendCoeff    fSrcCoeff;
-        skgpu::BlendCoeff    fDstCoeff;
-        SkPMColor4f          fConstColor;
-        bool                 fConstColorValid;
-        TriState             fEnabled;
-
-        void invalidate() {
-            fEquation = skgpu::BlendEquation::kIllegal;
-            fSrcCoeff = skgpu::BlendCoeff::kIllegal;
-            fDstCoeff = skgpu::BlendCoeff::kIllegal;
-            fConstColorValid = false;
-            fEnabled = kUnknown_TriState;
-        }
-    }                                       fHWBlendState;
-
-    TriState                                fHWConservativeRasterEnabled;
-
-    TriState                                fHWWireframeEnabled;
-
-    GrStencilSettings                       fHWStencilSettings;
-    GrSurfaceOrigin                         fHWStencilOrigin;
-    TriState                                fHWStencilTestEnabled;
-
-    TriState                                fHWWriteToColor;
-    GrGpuResource::UniqueID                 fHWBoundRenderTargetUniqueID;
-    bool                                    fHWBoundFramebufferIsMSAA;
-    TriState                                fHWSRGBFramebuffer;
-
-    class TextureUnitBindings {
-    public:
-        TextureUnitBindings() = default;
-        TextureUnitBindings(const TextureUnitBindings&) = delete;
-        TextureUnitBindings& operator=(const TextureUnitBindings&) = delete;
-
-        GrGpuResource::UniqueID boundID(GrGLenum target) const;
-        bool hasBeenModified(GrGLenum target) const;
-        void setBoundID(GrGLenum target, GrGpuResource::UniqueID);
-        void invalidateForScratchUse(GrGLenum target);
-        void invalidateAllTargets(bool markUnmodified);
-
-    private:
-        struct TargetBinding {
-            GrGpuResource::UniqueID fBoundResourceID;
-            bool fHasBeenModified = false;
-        };
-        std::array<TargetBinding, 3> fTargetBindings;
-    };
-    skia_private::AutoTArray<TextureUnitBindings> fHWTextureUnitBindings;
-
-    GrGLfloat fHWClearColor[4];
-
-    GrGLuint fBoundDrawFramebuffer = 0;
-
-    /** IDs for copy surface program. (3 sampler types) */
     struct CopyProgram {
         GrGLuint    fProgram = 0;
         GrGLint     fTextureUniform = 0;
@@ -859,16 +671,15 @@ private:
         GrGLint     fPosXformUniform = 0;
     };
     std::array<CopyProgram, 3> fCopyPrograms;
-    sk_sp<GrGLBuffer>                       fCopyProgramArrayBuffer;
+    sk_sp<GrGLBuffer>          fCopyProgramArrayBuffer;
 
-    /** IDs for texture mipmap program. (4 filter configurations) */
     struct MipmapProgram {
         GrGLuint    fProgram = 0;
         GrGLint     fTextureUniform = 0;
         GrGLint     fTexCoordXformUniform = 0;
     };
     std::array<MipmapProgram, 4> fMipmapPrograms;
-    sk_sp<GrGLBuffer>                       fMipmapProgramArrayBuffer;
+    sk_sp<GrGLBuffer>            fMipmapProgramArrayBuffer;
 
     static int TextureToCopyProgramIdx(GrTexture* texture);
 
@@ -878,30 +689,13 @@ private:
         return (wide ? 0x2 : 0x0) | (tall ? 0x1 : 0x0);
     }
 
-    GrPrimitiveType fLastPrimitiveType;
-
-    GrGLTextureParameters::ResetTimestamp fResetTimestampForTextureParameters = 0;
-
-    class SamplerObjectCache;
-    std::unique_ptr<SamplerObjectCache> fSamplerObjectCache;
-
     std::unique_ptr<GrGLOpsRenderPass> fCachedOpsRenderPass;
-
     std::unique_ptr<GrStagingBufferManager> fStagingBufferManager;
-
     GrGLFinishCallbacks fFinishCallbacks;
-
-    // If we've called a command that requires us to call glFlush than this will be set to true
-    // since we defer calling flush until submit time. When we call submitToGpu if this is true then
-    // we call glFlush and reset this to false.
-    bool fNeedsGLFlush = false;
-
-    bool fHasUnflushedQueries = false;
-    void forcefullyFlushQueries();
 
     SkDEBUGCODE(bool fIsExecutingCommandBuffer_DebugOnly = false;)
 
-    friend class GrGLPathRendering; // For accessing setTextureUnit.
+    friend class GrGLPathRendering;
 
     using INHERITED = GrGpu;
 };

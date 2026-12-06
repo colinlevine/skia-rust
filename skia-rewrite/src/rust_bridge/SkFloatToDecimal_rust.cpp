@@ -3,12 +3,7 @@
  */
 
 #include "src/utils/SkFloatToDecimal.h"
-
-#include <cstdint>
-
-extern "C" {
-uint32_t skia_rs_float_to_decimal(float value, uint8_t output[49]);
-}
+#include "src/rust_bridge/gen/skia_rs_math.h"
 
 unsigned SkFloatToDecimal(float value, char output[kMaximumSkFloatToDecimalLength]) {
     static_assert(kMaximumSkFloatToDecimalLength == 49, "");

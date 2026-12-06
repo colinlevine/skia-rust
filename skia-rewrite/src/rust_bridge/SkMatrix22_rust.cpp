@@ -6,14 +6,10 @@
 
 #include "include/core/SkMatrix.h"
 #include "include/core/SkPoint.h"
-
-extern "C" {
-void skia_rs_compute_givens_rotation(SkPoint h, float* sin_out, float* cos_out);
-}
+#include "src/rust_bridge/gen/skia_rs_geometry.h"
 
 void SkComputeGivensRotation(const SkVector& h, SkMatrix* G) {
-    float s = 0.0f;
-    float c = 0.0f;
-    skia_rs_compute_givens_rotation(h, &s, &c);
+    float s = 0.0f, c = 0.0f;
+    skia_rs_compute_givens_rotation(SkiaRsPoint{h.fX, h.fY}, &s, &c);
     G->setSinCos(s, c);
 }

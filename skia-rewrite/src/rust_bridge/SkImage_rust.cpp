@@ -47,9 +47,11 @@
 #include "src/image/SkImage_Base.h"
 #include "src/image/SkImage_Raster.h"
 #include "src/image/SkRescaleAndReadPixels.h"
+#include "src/rust_bridge/gen/skia_rs_image.h"
 #include "src/shaders/SkImageShader.h"
 
 #include <atomic>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -60,22 +62,18 @@ class SkImageFilter;
 class SkShader;
 enum class SkTextureCompressionType;
 
-namespace {
-
-static constexpr size_t kSkiaRsRescaleMaxSteps = 32;
-
-struct SkiaRsMakeRasterImagePlan {
+struct MakeRasterImagePlan {
     size_t row_bytes;
     size_t byte_size;
 };
 
-struct SkiaRsRasterFromBitmapPlan {
+struct RasterFromBitmapPlan {
     int32_t action;
     size_t byte_size;
     bool bitmap_may_be_mutable;
 };
 
-struct SkiaRsRescaleStep {
+struct RescaleStep {
     SkIRect src_rect;
     int32_t dst_width;
     int32_t dst_height;
@@ -83,7 +81,7 @@ struct SkiaRsRescaleStep {
     bool strict_constraint;
 };
 
-struct SkiaRsRescalePlan {
+struct RescalePlan {
     int32_t sampling;
     bool needs_linearize;
     int32_t linearize_src_x;
@@ -91,118 +89,27 @@ struct SkiaRsRescalePlan {
     int32_t linearize_width;
     int32_t linearize_height;
     size_t step_count;
-    SkiaRsRescaleStep steps[kSkiaRsRescaleMaxSteps];
+    RescaleStep steps[32];
     int32_t final_read_x;
     int32_t final_read_y;
     size_t final_row_bytes;
     size_t final_byte_size;
 };
 
-static_assert(sizeof(SkIRect) == 16);
-static_assert(sizeof(SkRect) == 16);
+namespace {
+
+static_assert(sizeof(SkIRect) == sizeof(::IRect));
+static_assert(sizeof(SkRect) == sizeof(::Rect));
 static_assert(sizeof(SkISize) == 8);
-static_assert(sizeof(SkiaRsMakeRasterImagePlan) == 2 * sizeof(size_t));
-static_assert(sizeof(SkiaRsRescaleStep) == 28);
+static_assert(sizeof(MakeRasterImagePlan) == 2 * sizeof(size_t));
+static_assert(sizeof(RescaleStep) == 28);
+
+inline const ::IRect* as_ir(const SkIRect* r) { return reinterpret_cast<const ::IRect*>(r); }
+inline const ::ISize* as_is(const SkISize* s) { return reinterpret_cast<const ::ISize*>(s); }
+inline SkRect from_r(::Rect r) { return std::bit_cast<SkRect>(r); }
+inline SkIRect from_ir(::IRect r) { return std::bit_cast<SkIRect>(r); }
 
 }  // namespace
-
-extern "C" {
-
-// SkImageGenerator
-uint32_t skia_rs_image_resolve_unique_id(uint32_t unique_id);
-bool skia_rs_image_generator_validate_get_pixels(int32_t width,
-                                                 int32_t ct_raw,
-                                                 bool has_pixels,
-                                                 size_t row_bytes);
-
-// SkImage & SkImage_Base
-int32_t skia_rs_image_plan_make_scaled(int32_t src_w,
-                                       int32_t src_h,
-                                       int32_t src_ct_raw,
-                                       int32_t src_at_raw,
-                                       bool same_color_space,
-                                       int32_t new_w,
-                                       int32_t new_h,
-                                       int32_t new_ct_raw,
-                                       int32_t new_at_raw);
-SkRect skia_rs_image_make_scaled_dst_rect(int32_t new_w, int32_t new_h);
-bool skia_rs_image_validate_async_rescale_rgba(int32_t src_w,
-                                               int32_t src_h,
-                                               const SkIRect* src_rect,
-                                               int32_t dst_w,
-                                               int32_t dst_h,
-                                               int32_t dst_ct_raw,
-                                               int32_t dst_at_raw);
-bool skia_rs_image_validate_async_rescale_yuv420(int32_t src_w,
-                                                 int32_t src_h,
-                                                 const SkIRect* src_rect,
-                                                 const SkISize* dst_size);
-bool skia_rs_image_scale_pixels_is_identity_size(int32_t src_w,
-                                                 int32_t src_h,
-                                                 int32_t dst_w,
-                                                 int32_t dst_h);
-bool skia_rs_image_is_alpha_only(int32_t ct_raw);
-bool skia_rs_image_should_reinterpret_return_self(bool same_color_space, int32_t ct_raw);
-bool skia_rs_image_plan_make_raster_image(int32_t width,
-                                          int32_t height,
-                                          int32_t ct_raw,
-                                          SkiaRsMakeRasterImagePlan* out);
-bool skia_rs_image_validate_subset(int32_t width, int32_t height, const SkIRect* subset);
-bool skia_rs_image_should_invoke_on_make_with_mipmaps(bool has_mips, bool mips_valid_for_root);
-SkIRect skia_rs_image_async_read_effective_src_rect(const SkIRect* orig_src_rect, bool peeked);
-
-// SkImage_Raster & SkImage_RasterFactories
-uint32_t skia_rs_image_raster_unique_id_from_bitmap(int32_t pr_w,
-                                                    int32_t pr_h,
-                                                    int32_t bm_w,
-                                                    int32_t bm_h,
-                                                    uint32_t bm_gen_id);
-void skia_rs_image_raster_plan_from_bitmap(int32_t width,
-                                           int32_t height,
-                                           int32_t ct_raw,
-                                           int32_t at_raw,
-                                           size_t row_bytes,
-                                           bool has_pixels,
-                                           bool is_immutable,
-                                           int32_t cpm_raw,
-                                           SkiaRsRasterFromBitmapPlan* out);
-void skia_rs_image_raster_copy_rect_bytes(uint8_t* dst,
-                                          size_t dst_rb,
-                                          const uint8_t* src,
-                                          size_t src_rb,
-                                          size_t copy_bytes_per_row,
-                                          size_t height);
-bool skia_rs_image_raster_can_share_legacy_pixel_ref(bool is_immutable,
-                                                     bool is_temporarily_immutable);
-bool skia_rs_image_raster_should_compose_alpha_shader(int32_t ct_raw, bool paint_has_shader);
-bool skia_rs_image_raster_is_full_subset(int32_t bm_w, int32_t bm_h, const SkIRect* subset);
-bool skia_rs_image_raster_validate_factory_args(int32_t width,
-                                                int32_t height,
-                                                int32_t ct_raw,
-                                                int32_t at_raw,
-                                                size_t row_bytes,
-                                                size_t* out_min_size);
-bool skia_rs_image_raster_validate_from_data(int32_t width,
-                                             int32_t height,
-                                             int32_t ct_raw,
-                                             int32_t at_raw,
-                                             size_t row_bytes,
-                                             bool has_data,
-                                             size_t data_size);
-int32_t skia_rs_image_compressed_alpha_type(bool is_opaque);
-
-// SkRescaleAndReadPixels
-bool skia_rs_rescale_build_plan(const SkIRect* src_rect,
-                                int32_t dst_width,
-                                int32_t dst_height,
-                                int32_t dst_ct_raw,
-                                bool src_has_cs,
-                                bool src_cs_is_linear,
-                                uint8_t rescale_gamma_raw,
-                                int32_t rescale_mode_raw,
-                                SkiaRsRescalePlan* out);
-
-}  // extern "C"
 
 // ============================================================================
 // src/core/SkImageGenerator.cpp
@@ -302,7 +209,7 @@ sk_sp<SkImage> SkImage::makeScaled(SkRecorder* recorder,
 
     SkPaint paint;
     paint.setBlendMode(SkBlendMode::kSrc);
-    SkRect dst = skia_rs_image_make_scaled_dst_rect(newInfo.width(), newInfo.height());
+    SkRect dst = from_r(skia_rs_image_make_scaled_dst_rect(newInfo.width(), newInfo.height()));
     surf->getCanvas()->drawImageRect(this, dst, sampling, &paint);
     return surf->makeImageSnapshot();
 }
@@ -327,7 +234,7 @@ void SkImage::asyncRescaleAndReadPixels(const SkImageInfo& info,
                                         ReadPixelsContext context) const {
     if (!skia_rs_image_validate_async_rescale_rgba(this->width(),
                                                    this->height(),
-                                                   &srcRect,
+                                                   as_ir(&srcRect),
                                                    info.width(),
                                                    info.height(),
                                                    static_cast<int32_t>(info.colorType()),
@@ -348,7 +255,7 @@ void SkImage::asyncRescaleAndReadPixelsYUV420(SkYUVColorSpace yuvColorSpace,
                                               ReadPixelsCallback callback,
                                               ReadPixelsContext context) const {
     if (!skia_rs_image_validate_async_rescale_yuv420(
-                this->width(), this->height(), &srcRect, &dstSize)) {
+                this->width(), this->height(), as_ir(&srcRect), as_is(&dstSize))) {
         callback(context, nullptr);
         return;
     }
@@ -372,7 +279,7 @@ void SkImage::asyncRescaleAndReadPixelsYUVA420(SkYUVColorSpace yuvColorSpace,
                                                ReadPixelsCallback callback,
                                                ReadPixelsContext context) const {
     if (!skia_rs_image_validate_async_rescale_yuv420(
-                this->width(), this->height(), &srcRect, &dstSize)) {
+                this->width(), this->height(), as_ir(&srcRect), as_is(&dstSize))) {
         callback(context, nullptr);
         return;
     }
@@ -534,7 +441,7 @@ sk_sp<SkImage> SkImage::makeRasterImage(GrDirectContext* dContext, CachingHint c
         return sk_ref_sp(const_cast<SkImage*>(this));
     }
 
-    SkiaRsMakeRasterImagePlan plan{};
+    MakeRasterImagePlan plan{};
     if (!skia_rs_image_plan_make_raster_image(
                 fInfo.width(), fInfo.height(), static_cast<int32_t>(fInfo.colorType()), &plan)) {
         return nullptr;
@@ -607,7 +514,7 @@ void SkImage_Base::onAsyncRescaleAndReadPixels(const SkImageInfo& info,
             return;
         }
     }
-    SkIRect srcRect = skia_rs_image_async_read_effective_src_rect(&origSrcRect, peeked);
+    SkIRect srcRect = from_ir(skia_rs_image_async_read_effective_src_rect(as_ir(&origSrcRect), peeked));
     return SkRescaleAndReadPixels(src, info, srcRect, rescaleGamma, rescaleMode, callback, context);
 }
 
@@ -630,7 +537,7 @@ bool SkImage_Base::onAsLegacyBitmap(GrDirectContext* dContext, SkBitmap* bitmap)
 sk_sp<SkImage> SkImage_Base::makeSubset(SkRecorder* recorder,
                                         const SkIRect& subset,
                                         RequiredProperties requiredProps) const {
-    if (!skia_rs_image_validate_subset(this->width(), this->height(), &subset)) {
+    if (!skia_rs_image_validate_subset(this->width(), this->height(), as_ir(&subset))) {
         return nullptr;
     }
 
@@ -776,7 +683,7 @@ sk_sp<SkImage> SkImage_Raster::onMakeSubset(SkRecorder*,
 
     if (requiredProperties.fMipmapped) {
         bool fullCopy =
-                skia_rs_image_raster_is_full_subset(fBitmap.width(), fBitmap.height(), &subset);
+                skia_rs_image_raster_is_full_subset(fBitmap.width(), fBitmap.height(), as_ir(&subset));
 
         sk_sp<SkMipmap> mips = fullCopy ? copy_mipmaps(fBitmap, fMips.get()) : nullptr;
 
@@ -803,7 +710,7 @@ sk_sp<SkImage> SkImage_Raster::onMakeSubset(SkRecorder*,
 sk_sp<SkImage_Raster> SkImage_Raster::MakeFromBitmap(const SkBitmap& bm,
                                                      SkCopyPixelsMode cpm,
                                                      sk_sp<SkMipmap> mips) {
-    SkiaRsRasterFromBitmapPlan plan{};
+    RasterFromBitmapPlan plan{};
     skia_rs_image_raster_plan_from_bitmap(bm.width(),
                                           bm.height(),
                                           static_cast<int32_t>(bm.colorType()),
@@ -1019,9 +926,9 @@ void SkRescaleAndReadPixels(SkBitmap bmp,
                             SkImage::RescaleMode rescaleMode,
                             SkImage::ReadPixelsCallback callback,
                             SkImage::ReadPixelsContext context) {
-    SkiaRsRescalePlan plan{};
+    RescalePlan plan{};
     const SkColorSpace* srcCS = bmp.info().colorSpace();
-    if (!skia_rs_rescale_build_plan(&srcRect,
+    if (!skia_rs_rescale_build_plan(as_ir(&srcRect),
                                     resultInfo.width(),
                                     resultInfo.height(),
                                     static_cast<int32_t>(resultInfo.colorType()),
@@ -1068,7 +975,7 @@ void SkRescaleAndReadPixels(SkBitmap bmp,
     }
 
     for (size_t i = 0; i < plan.step_count; ++i) {
-        const SkiaRsRescaleStep& step = plan.steps[i];
+        const RescaleStep& step = plan.steps[i];
         SkImageInfo ii = step.use_result_info
                                  ? resultInfo
                                  : srcImage->imageInfo().makeWH(step.dst_width, step.dst_height);

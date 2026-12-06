@@ -18,6 +18,7 @@
 #include "include/private/SkTo.h"
 #include "src/core/SkPathMeasurePriv.h"
 #include "src/core/SkPathPriv.h"
+#include "src/rust_bridge/gen/skia_rs_path.h"
 
 #include <array>
 #include <bit>
@@ -27,114 +28,48 @@
 #include <memory>
 #include <utility>
 
-struct SkiaRsPathBuf;
-struct SkiaRsContourMeasureIter;
-struct SkiaRsContourMeasure;
-
-struct SkiaRsContourSegment {
+struct ContourSegment {
     float distance;
     uint32_t pt_index;
     uint32_t t_value_and_type;
 };
 
-static_assert(sizeof(SkiaRsContourSegment) == 12);
-
-extern "C" {
-const SkPoint* skia_rs_path_buf_points(const SkiaRsPathBuf* buf, size_t* out_len);
-const uint8_t* skia_rs_path_buf_verbs(const SkiaRsPathBuf* buf, size_t* out_len);
-const float* skia_rs_path_buf_conics(const SkiaRsPathBuf* buf, size_t* out_len);
-void skia_rs_path_buf_free(SkiaRsPathBuf* buf);
-
-float skia_rs_contour_t_value_to_scalar(uint32_t t);
-
-SkiaRsContourMeasureIter* skia_rs_contour_iter_new(
-        const SkPoint* pts, size_t pt_count,
-        const uint8_t* vbs, size_t vb_count,
-        const float* conics, size_t conic_count,
-        bool force_closed, float res_scale);
-void skia_rs_contour_iter_free(SkiaRsContourMeasureIter* iter);
-bool skia_rs_contour_iter_has_next(const SkiaRsContourMeasureIter* iter);
-SkiaRsContourMeasure* skia_rs_contour_iter_next(SkiaRsContourMeasureIter* iter);
-
-const SkiaRsContourSegment* skia_rs_contour_measure_segments(
-        const SkiaRsContourMeasure* cm, size_t* out_len);
-const SkPoint* skia_rs_contour_measure_pts(
-        const SkiaRsContourMeasure* cm, size_t* out_len);
-float skia_rs_contour_measure_length(const SkiaRsContourMeasure* cm);
-bool skia_rs_contour_measure_is_closed(const SkiaRsContourMeasure* cm);
-void skia_rs_contour_measure_free(SkiaRsContourMeasure* cm);
-
-bool skia_rs_contour_get_pos_tan(
-        const SkiaRsContourSegment* segs, size_t seg_count,
-        const SkPoint* pts, size_t pt_count,
-        float length, float distance,
-        SkPoint* out_pos, SkVector* out_tan);
-bool skia_rs_contour_get_matrix(
-        const SkiaRsContourSegment* segs, size_t seg_count,
-        const SkPoint* pts, size_t pt_count,
-        float length, float distance, uint32_t flags,
-        SkMatrix* out_matrix);
-SkiaRsPathBuf* skia_rs_contour_get_segment(
-        const SkiaRsContourSegment* segs, size_t seg_count,
-        const SkPoint* pts, size_t pt_count,
-        float length, float start_d, float stop_d, bool start_with_move_to,
-        const SkPoint* dst_pts, size_t dst_pt_count,
-        const uint8_t* dst_vbs, size_t dst_vb_count,
-        const float* dst_conics, size_t dst_conic_count,
-        uint8_t dst_fill_type, uint8_t dst_convexity, uint8_t dst_seg_mask,
-        int32_t dst_last_move, uint8_t dst_is_a_type, uint8_t dst_is_a_dir,
-        uint8_t dst_is_a_start, bool dst_is_volatile);
-SkiaRsPathBuf* skia_rs_contour_seg_to(
-        const SkPoint* pts, size_t pt_count,
-        uint8_t seg_type, float start_t, float stop_t,
-        const SkPoint* dst_pts, size_t dst_pt_count,
-        const uint8_t* dst_vbs, size_t dst_vb_count,
-        const float* dst_conics, size_t dst_conic_count,
-        uint8_t dst_fill_type, uint8_t dst_convexity, uint8_t dst_seg_mask,
-        int32_t dst_last_move, uint8_t dst_is_a_type, uint8_t dst_is_a_dir,
-        uint8_t dst_is_a_start, bool dst_is_volatile);
-}  // extern "C"
+static_assert(sizeof(ContourSegment) == 12);
+static_assert(sizeof(SkPoint) == sizeof(SkiaRsPoint));
 
 namespace {
 
-void replay_rust_buf_verbs(SkPathBuilder* dst, SkiaRsPathBuf* buf, size_t skipVerbs) {
-    if (!buf) {
-        return;
-    }
+inline SkiaRsPoint* rs(SkPoint* p) { return reinterpret_cast<SkiaRsPoint*>(p); }
+inline const SkiaRsPoint* rs(const SkPoint* p) { return reinterpret_cast<const SkiaRsPoint*>(p); }
+
+FfiPathBuilder make_seed_builder(const SkPathBuilder* dst, bool seeded,
+                                 const SkPoint* seedPt, const uint8_t* seedVerb) {
+    return FfiPathBuilder{
+        seeded ? rs(seedPt) : nullptr, seeded ? 1u : 0u,
+        seeded ? seedVerb : nullptr, seeded ? 1u : 0u,
+        nullptr, 0u,
+        static_cast<uint8_t>(dst->fillType()), static_cast<uint8_t>(SkPathConvexity::kUnknown),
+        0, 0, 0, 0, false, 0, seeded ? 0 : -1,
+    };
+}
+
+void replay_rust_buf_verbs(SkPathBuilder* dst, PathDataBuf* buf, size_t skipVerbs) {
+    if (!buf) { return; }
     size_t npts = 0, nvbs = 0, ncns = 0;
-    const SkPoint* pts = skia_rs_path_buf_points(buf, &npts);
+    const SkPoint* pts = reinterpret_cast<const SkPoint*>(skia_rs_path_buf_points(buf, &npts));
     const uint8_t* vbs = skia_rs_path_buf_verbs(buf, &nvbs);
     const float* cns = skia_rs_path_buf_conics(buf, &ncns);
 
     size_t pi = 0, ci = 0;
     for (size_t vi = 0; vi < nvbs; ++vi) {
-        SkPathVerb v = static_cast<SkPathVerb>(vbs[vi]);
         bool emit = (vi >= skipVerbs);
-        switch (v) {
-            case SkPathVerb::kMove:
-                if (emit) dst->moveTo(pts[pi]);
-                pi += 1;
-                break;
-            case SkPathVerb::kLine:
-                if (emit) dst->lineTo(pts[pi]);
-                pi += 1;
-                break;
-            case SkPathVerb::kQuad:
-                if (emit) dst->quadTo(pts[pi], pts[pi + 1]);
-                pi += 2;
-                break;
-            case SkPathVerb::kConic:
-                if (emit) dst->conicTo(pts[pi], pts[pi + 1], cns[ci]);
-                pi += 2;
-                ci += 1;
-                break;
-            case SkPathVerb::kCubic:
-                if (emit) dst->cubicTo(pts[pi], pts[pi + 1], pts[pi + 2]);
-                pi += 3;
-                break;
-            case SkPathVerb::kClose:
-                if (emit) dst->close();
-                break;
+        switch (static_cast<SkPathVerb>(vbs[vi])) {
+            case SkPathVerb::kMove:  if (emit) { dst->moveTo(pts[pi]); } pi += 1; break;
+            case SkPathVerb::kLine:  if (emit) { dst->lineTo(pts[pi]); } pi += 1; break;
+            case SkPathVerb::kQuad:  if (emit) { dst->quadTo(pts[pi], pts[pi + 1]); } pi += 2; break;
+            case SkPathVerb::kConic: if (emit) { dst->conicTo(pts[pi], pts[pi + 1], cns[ci]); } pi += 2; ci += 1; break;
+            case SkPathVerb::kCubic: if (emit) { dst->cubicTo(pts[pi], pts[pi + 1], pts[pi + 2]); } pi += 3; break;
+            case SkPathVerb::kClose: if (emit) { dst->close(); } break;
         }
     }
     skia_rs_path_buf_free(buf);
@@ -147,7 +82,7 @@ void replay_rust_buf_verbs(SkPathBuilder* dst, SkiaRsPathBuf* buf, size_t skipVe
 // ============================================================================
 
 SkScalar SkContourMeasure::Segment::getScalarT() const {
-    static_assert(sizeof(SkContourMeasure::Segment) == sizeof(SkiaRsContourSegment));
+    static_assert(sizeof(SkContourMeasure::Segment) == sizeof(ContourSegment));
     return skia_rs_contour_t_value_to_scalar(fTValue);
 }
 
@@ -157,16 +92,9 @@ void SkContourMeasure_segTo(const SkPoint pts[], unsigned segType,
     bool seeded = !dst->isEmpty();
     SkPoint seedPt = seeded ? dst->getLastPt().value_or(SkPoint{0, 0}) : SkPoint{0, 0};
     uint8_t seedVerb = static_cast<uint8_t>(SkPathVerb::kMove);
-
-    auto* buf = skia_rs_contour_seg_to(
-            pts, ptCount,
-            static_cast<uint8_t>(segType), startT, stopT,
-            seeded ? &seedPt : nullptr, seeded ? 1 : 0,
-            seeded ? &seedVerb : nullptr, seeded ? 1 : 0,
-            nullptr, 0,
-            static_cast<uint8_t>(dst->fillType()),
-            static_cast<uint8_t>(SkPathConvexity::kUnknown),
-            0, seeded ? 0 : -1, 0, 0, 0, false);
+    FfiPathBuilder dstIn = make_seed_builder(dst, seeded, &seedPt, &seedVerb);
+    auto* buf = skia_rs_contour_seg_to(rs(pts), ptCount, static_cast<uint8_t>(segType),
+                                       startT, stopT, &dstIn);
     replay_rust_buf_verbs(dst, buf, seeded ? 1 : 0);
 }
 
@@ -177,28 +105,20 @@ public:
         auto vbs = path.verbs();
         auto cns = path.conicWeights();
         fIter = skia_rs_contour_iter_new(
-                pts.data(), pts.size(),
+                rs(pts.data()), pts.size(),
                 reinterpret_cast<const uint8_t*>(vbs.data()), vbs.size(),
-                cns.data(), cns.size(),
-                forceClosed, resScale);
+                cns.data(), cns.size(), forceClosed, resScale);
     }
 
-    ~Impl() {
-        skia_rs_contour_iter_free(fIter);
-    }
-
-    bool hasNextSegments() const {
-        return skia_rs_contour_iter_has_next(fIter);
-    }
+    ~Impl() { skia_rs_contour_iter_free(fIter); }
+    bool hasNextSegments() const { return skia_rs_contour_iter_has_next(fIter); }
 
     SkContourMeasure* buildSegments() {
-        SkiaRsContourMeasure* cm = skia_rs_contour_iter_next(fIter);
-        if (!cm) {
-            return nullptr;
-        }
+        ContourMeasure* cm = skia_rs_contour_iter_next(fIter);
+        if (!cm) { return nullptr; }
         size_t nsegs = 0, npts = 0;
-        const SkiaRsContourSegment* rawSegs = skia_rs_contour_measure_segments(cm, &nsegs);
-        const SkPoint* rawPts = skia_rs_contour_measure_pts(cm, &npts);
+        const ContourSegment* rawSegs = skia_rs_contour_measure_segments(cm, &nsegs);
+        const SkPoint* rawPts = reinterpret_cast<const SkPoint*>(skia_rs_contour_measure_pts(cm, &npts));
         SkScalar length = skia_rs_contour_measure_length(cm);
         bool isClosed = skia_rs_contour_measure_is_closed(cm);
 
@@ -213,15 +133,13 @@ public:
             }
         }
         SkTDArray<SkPoint> pts;
-        if (npts > 0) {
-            pts.append(npts, rawPts);
-        }
+        if (npts > 0) { pts.append(npts, rawPts); }
         skia_rs_contour_measure_free(cm);
         return new SkContourMeasure(std::move(segs), std::move(pts), length, isClosed);
     }
 
 private:
-    SkiaRsContourMeasureIter* fIter = nullptr;
+    ContourMeasureIter* fIter = nullptr;
 };
 
 SkContourMeasureIter::SkContourMeasureIter() {}
@@ -295,22 +213,22 @@ const SkContourMeasure::Segment* SkContourMeasure::distanceToSegment(
 }
 
 bool SkContourMeasure::getPosTan(SkScalar distance, SkPoint* pos, SkVector* tangent) const {
-    static_assert(sizeof(Segment) == sizeof(SkiaRsContourSegment));
+    static_assert(sizeof(Segment) == sizeof(ContourSegment));
     static_assert(std::bit_cast<std::array<uint32_t, 3>>(Segment{0.0f, 0u, 1u, 2u})[2] ==
                   (1u | (2u << 30)));
     return skia_rs_contour_get_pos_tan(
-            reinterpret_cast<const SkiaRsContourSegment*>(fSegments.begin()),
+            reinterpret_cast<const ContourSegment*>(fSegments.begin()),
             static_cast<size_t>(fSegments.size()),
-            fPts.begin(), static_cast<size_t>(fPts.size()),
-            fLength, distance, pos, tangent);
+            rs(fPts.begin()), static_cast<size_t>(fPts.size()),
+            fLength, distance, rs(pos), rs(tangent));
 }
 
 bool SkContourMeasure::getMatrix(SkScalar distance, SkMatrix* matrix, MatrixFlags flags) const {
     return skia_rs_contour_get_matrix(
-            reinterpret_cast<const SkiaRsContourSegment*>(fSegments.begin()),
+            reinterpret_cast<const ContourSegment*>(fSegments.begin()),
             static_cast<size_t>(fSegments.size()),
-            fPts.begin(), static_cast<size_t>(fPts.size()),
-            fLength, distance, static_cast<uint32_t>(flags), matrix);
+            rs(fPts.begin()), static_cast<size_t>(fPts.size()),
+            fLength, distance, static_cast<uint32_t>(flags), reinterpret_cast<Matrix*>(matrix));
 }
 
 bool SkContourMeasure::getSegment(SkScalar startD, SkScalar stopD, SkPathBuilder* dst,
@@ -319,21 +237,13 @@ bool SkContourMeasure::getSegment(SkScalar startD, SkScalar stopD, SkPathBuilder
     bool seeded = !startWithMoveTo && !dst->isEmpty();
     SkPoint seedPt = seeded ? dst->getLastPt().value_or(SkPoint{0, 0}) : SkPoint{0, 0};
     uint8_t seedVerb = static_cast<uint8_t>(SkPathVerb::kMove);
-
+    FfiPathBuilder dstIn = make_seed_builder(dst, seeded, &seedPt, &seedVerb);
     auto* buf = skia_rs_contour_get_segment(
-            reinterpret_cast<const SkiaRsContourSegment*>(fSegments.begin()),
+            reinterpret_cast<const ContourSegment*>(fSegments.begin()),
             static_cast<size_t>(fSegments.size()),
-            fPts.begin(), static_cast<size_t>(fPts.size()),
-            fLength, startD, stopD, startWithMoveTo,
-            seeded ? &seedPt : nullptr, seeded ? 1 : 0,
-            seeded ? &seedVerb : nullptr, seeded ? 1 : 0,
-            nullptr, 0,
-            static_cast<uint8_t>(dst->fillType()),
-            static_cast<uint8_t>(SkPathConvexity::kUnknown),
-            0, seeded ? 0 : -1, 0, 0, 0, false);
-    if (!buf) {
-        return false;
-    }
+            rs(fPts.begin()), static_cast<size_t>(fPts.size()),
+            fLength, startD, stopD, startWithMoveTo, &dstIn);
+    if (!buf) { return false; }
     replay_rust_buf_verbs(dst, buf, seeded ? 1 : 0);
     return true;
 }

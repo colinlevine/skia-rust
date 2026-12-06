@@ -14,6 +14,7 @@
 //! - `GrGLDirectContext.cpp`, `GrGLGpu.cpp` -> [`gpu_state`]
 
 pub mod builders;
+pub mod executor;
 pub mod gl_constants;
 pub mod gpu_state;
 pub mod ops_render_pass;

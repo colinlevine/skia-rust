@@ -138,11 +138,8 @@ pub unsafe extern "C" fn skia_rs_stream_size_of_packed_uint(value: usize) -> i32
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_stream_encode_packed_uint(
-    value: usize,
-    out: *mut [u8; 5],
-) -> usize {
-    stream::encode_packed_uint(value, &mut *out)
+pub unsafe extern "C" fn skia_rs_stream_encode_packed_uint(value: usize, out: *mut u8) -> usize {
+    stream::encode_packed_uint(value, &mut *(out as *mut [u8; 5]))
 }
 
 #[no_mangle]
@@ -408,7 +405,7 @@ pub unsafe extern "C" fn skia_rs_writer32_encode_sampling(
     cubic_c: f32,
     filter: u32,
     mipmap: u32,
-    out_words: *mut [u32; 4],
+    out_words: *mut u32,
 ) -> usize {
     buffer::writer32_encode_sampling(
         max_aniso,
@@ -417,7 +414,7 @@ pub unsafe extern "C" fn skia_rs_writer32_encode_sampling(
         cubic_c,
         filter,
         mipmap,
-        &mut *out_words,
+        &mut *(out_words as *mut [u32; 4]),
     )
 }
 
@@ -531,9 +528,9 @@ pub unsafe extern "C" fn skia_rs_str_append_scalar(out: *mut u8, value: f32) -> 
 pub unsafe extern "C" fn skia_rs_string_format_hex_u32(
     hex: u32,
     min_digits: i32,
-    out: *mut [u8; 8],
+    out: *mut u8,
 ) -> usize {
-    string::format_hex_u32(hex, min_digits, &mut *out)
+    string::format_hex_u32(hex, min_digits, &mut *(out as *mut [u8; 8]))
 }
 
 #[no_mangle]
@@ -1002,10 +999,10 @@ pub unsafe extern "C" fn skia_rs_mask_prepare_destination(
 pub unsafe extern "C" fn skia_rs_mask_rects_blur_key_sizes(
     rects: *const Rect,
     count: usize,
-    out_sizes: *mut [Size; 4],
+    out_sizes: *mut Size,
 ) {
     let slice = std::slice::from_raw_parts(rects, count);
-    *out_sizes = mask::rects_blur_key_sizes(slice);
+    *(out_sizes as *mut [Size; 4]) = mask::rects_blur_key_sizes(slice);
 }
 
 // ===========================================================================
@@ -1234,9 +1231,12 @@ pub unsafe extern "C" fn skia_rs_blur_mask_ground_truth_convolve(
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_gauss_filter_calculate_bessel_factors(
     sigma: f64,
-    basis: *mut [f64; gauss_filter::GAUSS_ARRAY_MAX],
+    basis: *mut f64,
 ) -> i32 {
-    gauss_filter::calculate_bessel_factors(sigma, &mut *basis)
+    gauss_filter::calculate_bessel_factors(
+        sigma,
+        &mut *(basis as *mut [f64; gauss_filter::GAUSS_ARRAY_MAX]),
+    )
 }
 
 // ===========================================================================
@@ -1278,14 +1278,14 @@ pub unsafe extern "C" fn skia_rs_mask_gamma_apply_contrast(srca: f32, contrast: 
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_mask_gamma_build_correcting_lut(
-    table: *mut [u8; 256],
+    table: *mut u8,
     src_i: u8,
     contrast: f32,
     mode: u8,
     dst_gamma: f32,
 ) {
     mask_gamma::build_correcting_lut(
-        &mut *table,
+        &mut *(table as *mut [u8; 256]),
         src_i,
         contrast,
         decode_luminance_mode(mode),

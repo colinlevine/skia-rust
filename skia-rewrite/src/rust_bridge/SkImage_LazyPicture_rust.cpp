@@ -40,6 +40,7 @@
 #include "src/image/SkImage_Lazy.h"
 #include "src/image/SkImage_Picture.h"
 #include "src/image/SkPictureImageGenerator.h"
+#include "src/rust_bridge/gen/skia_rs_image.h"
 
 #include <cstdint>
 #include <memory>
@@ -47,9 +48,7 @@
 
 class SkPaint;
 
-namespace {
-
-struct SkiaRsLazyValidatorPlan {
+struct LazyValidatorPlan {
     bool valid;
     bool apply_color_type;
     int32_t color_type;
@@ -57,57 +56,25 @@ struct SkiaRsLazyValidatorPlan {
     uint32_t unique_id;
 };
 
-struct SkiaRsPictureSubsetPlan {
+struct PictureSubsetPlan {
     SkMatrix matrix;
     SkISize dimensions;
     int32_t bit_depth;
 };
 
+namespace {
+
 static_assert(sizeof(SkMatrix) == 40);
-static_assert(sizeof(SkIRect) == 16);
+static_assert(sizeof(SkIRect) == sizeof(::IRect));
 static_assert(sizeof(SkISize) == 8);
-static_assert(sizeof(SkiaRsLazyValidatorPlan) == 16);
-static_assert(sizeof(SkiaRsPictureSubsetPlan) == 52);
+static_assert(sizeof(LazyValidatorPlan) == 16);
+static_assert(sizeof(PictureSubsetPlan) == 52);
 static_assert(SkTiledImageUtils::kNumImageKeyValues == 6);
 
+inline const ::Matrix* as_m(const SkMatrix* m) { return reinterpret_cast<const ::Matrix*>(m); }
+inline const ::IRect* as_ir(const SkIRect* r) { return reinterpret_cast<const ::IRect*>(r); }
+
 }  // namespace
-
-extern "C" {
-
-void skia_rs_image_lazy_plan_validator(bool has_generator,
-                                       int32_t gen_width,
-                                       int32_t gen_height,
-                                       int32_t gen_ct_raw,
-                                       uint32_t gen_unique_id,
-                                       bool has_color_type,
-                                       int32_t requested_ct_raw,
-                                       bool has_color_space,
-                                       SkiaRsLazyValidatorPlan* out);
-bool skia_rs_image_lazy_can_ref_encoded(uint32_t gen_unique_id, uint32_t img_unique_id);
-bool skia_rs_image_lazy_color_type_and_space_cache_hit(bool has_cached,
-                                                       int32_t target_ct_raw,
-                                                       int32_t cached_ct_raw,
-                                                       bool same_color_space);
-bool skia_rs_image_lazy_yuva_dimensions_match(int32_t yuva_w,
-                                              int32_t yuva_h,
-                                              int32_t img_w,
-                                              int32_t img_h);
-bool skia_rs_image_picture_plan_subset(const SkMatrix* orig_matrix,
-                                       const SkIRect* subset,
-                                       int32_t ct_raw,
-                                       SkiaRsPictureSubsetPlan* out);
-bool skia_rs_image_picture_key_values(bool has_paint,
-                                      bool is_srgb,
-                                      const SkMatrix* matrix,
-                                      int32_t ct_raw,
-                                      uint32_t pixel_geometry,
-                                      uint32_t surface_prop_flags,
-                                      int32_t width,
-                                      int32_t height,
-                                      uint32_t picture_unique_id,
-                                      uint32_t* out_keys);
-
-}  // extern "C"
 
 // ============================================================================
 // src/image/SkImage_Lazy.cpp
@@ -135,7 +102,7 @@ SkImage_Lazy::Validator::Validator(sk_sp<SharedGenerator> gen,
     }
 
     fInfo = fSharedGenerator->fGenerator->getInfo();
-    SkiaRsLazyValidatorPlan plan{};
+    LazyValidatorPlan plan{};
     skia_rs_image_lazy_plan_validator(
             true,
             fInfo.width(),
@@ -457,9 +424,9 @@ sk_sp<SkImage> SkImage_Picture::onMakeSubset(SkRecorder*,
     auto sharedGenerator = this->generator();
     auto pictureIG = static_cast<SkPictureImageGenerator*>(sharedGenerator->fGenerator.get());
 
-    SkiaRsPictureSubsetPlan plan{};
+    PictureSubsetPlan plan{};
     if (!skia_rs_image_picture_plan_subset(
-                &pictureIG->fMatrix, &subset, static_cast<int32_t>(this->colorType()), &plan)) {
+                as_m(&pictureIG->fMatrix), as_ir(&subset), static_cast<int32_t>(this->colorType()), &plan)) {
         return nullptr;
     }
 
@@ -490,7 +457,7 @@ bool SkImage_Picture::getImageKeyValues(
 
     if (!skia_rs_image_picture_key_values(pictureIG->fPaint.has_value(),
                                           isSRGB,
-                                          &pictureIG->fMatrix,
+                                          as_m(&pictureIG->fMatrix),
                                           static_cast<int32_t>(ii.colorType()),
                                           pixelGeometry,
                                           surfacePropFlags,

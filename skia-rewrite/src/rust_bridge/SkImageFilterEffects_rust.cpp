@@ -47,28 +47,17 @@
 #include "src/core/SkSamplingPriv.h"
 #include "src/core/SkWriteBuffer.h"
 #include "src/effects/SkEmbossMaskFilter.h"
+#include "src/rust_bridge/gen/skia_rs_imagefilters.h"
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <utility>
 
-static_assert(sizeof(SkMatrix) == 40);
-static_assert(sizeof(SkRect) == 16);
-static_assert(sizeof(SkIRect) == 16);
-static_assert(sizeof(SkPoint) == 8);
-static_assert(sizeof(SkIPoint) == 8);
-static_assert(sizeof(SkPoint3) == 12);
-static_assert(sizeof(SkSize) == 8);
-static_assert(sizeof(SkISize) == 8);
-static_assert(sizeof(skif::Mapping) == 192);
-static_assert(sizeof(skif::Vector) == 8);
-
-namespace {
-
-struct RsLightingUniforms {
+struct LightingUniforms {
     SkRect normalEdgeBounds;
     float negSurfaceDepth;
     float materialAndLightType[4];
@@ -76,125 +65,49 @@ struct RsLightingUniforms {
     float lightDirAndSpotCutoff[4];
     float lightColor[3];
 };
-
-struct RsMagnifierFilterPlan {
-    int32_t action;  // 0=Empty, 1=DirectTransform, 2=Shader
+struct MagnifierFilterPlan {
+    int32_t action;
     SkRect lensBounds;
-    SkIRect lensBoundsRoundOut;
-    SkIRect srcRectRoundOut;
-    SkIRect expectedChildRoundOut;
+    SkIRect lensBoundsRoundOut, srcRectRoundOut, expectedChildRoundOut;
     SkMatrix invZoomXform;
     float zoomXformUniform[4];
     float invInsetUniform[2];
 };
-
-struct RsMorphPassStep {
+struct MorphPassStep {
     bool isLinear;
     int32_t stepRadius;
-    SkIRect sampleBounds;
-    SkIRect stepDesiredOutput;
+    SkIRect sampleBounds, stepDesiredOutput;
 };
 
+static_assert(sizeof(SkMatrix) == 40);
+static_assert(sizeof(SkRect) == sizeof(Rect));
+static_assert(sizeof(SkIRect) == sizeof(IRect));
+static_assert(sizeof(SkPoint) == sizeof(SkiaRsPoint));
+static_assert(sizeof(SkIPoint) == sizeof(IPoint));
+static_assert(sizeof(SkPoint3) == sizeof(Point3));
+static_assert(sizeof(SkSize) == sizeof(Size));
+static_assert(sizeof(SkISize) == sizeof(ISize));
+static_assert(sizeof(skif::Mapping) == 192);
+static_assert(sizeof(skif::Vector) == sizeof(FVector));
+
+namespace {
+inline const Mapping* as_map(const skif::Mapping* m) { return reinterpret_cast<const Mapping*>(m); }
+inline const Matrix* as_mat(const SkMatrix* m) { return reinterpret_cast<const Matrix*>(m); }
+inline Rect to_rect(SkRect r) { return std::bit_cast<Rect>(r); }
+inline SkRect from_rect(Rect r) { return std::bit_cast<SkRect>(r); }
+inline IRect to_irect(SkIRect r) { return std::bit_cast<IRect>(r); }
+inline SkIRect from_irect(IRect r) { return std::bit_cast<SkIRect>(r); }
+inline IRect* as_irect(SkIRect* r) { return reinterpret_cast<IRect*>(r); }
+inline SkiaRsPoint to_pt(SkPoint p) { return std::bit_cast<SkiaRsPoint>(p); }
+inline IPoint to_ipt(SkIPoint p) { return std::bit_cast<IPoint>(p); }
+inline Point3 to_p3(SkPoint3 p) { return std::bit_cast<Point3>(p); }
+inline Point3* as_p3(SkPoint3* p) { return reinterpret_cast<Point3*>(p); }
+inline Size to_size(SkSize s) { return std::bit_cast<Size>(s); }
+inline ISize to_isize(SkISize s) { return std::bit_cast<ISize>(s); }
+inline SkISize from_isize(ISize s) { return std::bit_cast<SkISize>(s); }
+inline FVector to_fvec(skif::Vector v) { return std::bit_cast<FVector>(v); }
+inline skif::Vector from_fvec(FVector v) { return std::bit_cast<skif::Vector>(v); }
 }  // namespace
-
-extern "C" {
-bool skia_rs_if_displacement_validate(int32_t x_channel, int32_t y_channel, float scale);
-void skia_rs_if_displacement_channel_selector(int32_t channel, float out_v4[4]);
-SkIRect skia_rs_if_displacement_outset_bounds(
-        const skif::Mapping* mapping, float scale, SkIRect bounds);
-skif::Vector skia_rs_if_displacement_layer_scale(const skif::Mapping* mapping, float scale);
-SkRect skia_rs_if_displacement_fast_bounds(SkRect color_bounds, float scale);
-
-bool skia_rs_if_lighting_validate(
-        float k,
-        float shininess,
-        float surface_depth,
-        SkPoint loc_xy,
-        float loc_z,
-        skif::Vector dir_xy,
-        float dir_z,
-        float falloff_exponent,
-        float cos_cutoff_angle);
-float skia_rs_if_lighting_spot_dir_and_cos(
-        SkPoint3 location, SkPoint3 target, float cutoff_angle_deg, SkPoint3* out_dir);
-SkIRect skia_rs_if_lighting_clamp_rect(
-        SkIRect child_layer_bounds, SkIRect required_input, SkIRect desired_output);
-SkIRect skia_rs_if_lighting_required_input(SkIRect desired_output);
-void skia_rs_if_lighting_compute_uniforms(
-        const skif::Mapping* mapping,
-        SkIRect clamp_rect,
-        int32_t light_type,
-        uint32_t light_color_argb,
-        SkPoint loc_xy,
-        float loc_z,
-        skif::Vector dir_xy,
-        float dir_z,
-        float falloff_exponent,
-        float cos_cutoff_angle,
-        int32_t mat_type,
-        float surface_depth,
-        float k,
-        float shininess,
-        RsLightingUniforms* out_uniforms);
-
-int32_t skia_rs_if_magnifier_validate(SkRect lens_bounds, float zoom_amount, float inset);
-void skia_rs_if_magnifier_plan_filter(
-        const skif::Mapping* mapping,
-        SkIRect desired_output,
-        SkRect param_lens_bounds,
-        float zoom_amount,
-        float param_inset,
-        bool has_child_output,
-        SkIRect child_output,
-        RsMagnifierFilterPlan* out_plan);
-SkIRect skia_rs_if_magnifier_output_bounds(
-        const skif::Mapping* mapping,
-        SkRect param_lens_bounds,
-        bool has_child_output,
-        SkIRect child_output);
-SkRect skia_rs_if_magnifier_fast_bounds(SkRect child_bounds, SkRect param_lens_bounds);
-
-bool skia_rs_if_matconv_validate(SkISize kernel_size, bool has_kernel, SkIPoint kernel_offset);
-int32_t skia_rs_if_matconv_quantize(int32_t kernel_length, int32_t* out_quantized_size);
-void skia_rs_if_matconv_encode_kernel_a8(
-        const float* kernel,
-        size_t kernel_len,
-        uint8_t* out_pixels,
-        size_t quantized_size,
-        float* out_inner_gain,
-        float* out_inner_bias);
-SkIRect skia_rs_if_matconv_bounds_sampled(
-        SkIRect bounds, SkISize kernel_size, SkIPoint kernel_offset);
-SkIRect skia_rs_if_matconv_bounds_affected(
-        SkIRect bounds, SkISize kernel_size, SkIPoint kernel_offset);
-void skia_rs_if_matconv_gain_and_bias(float gain, float bias, float out_v2[2]);
-
-SkIRect skia_rs_if_matxform_required_input(
-        const skif::Mapping* mapping,
-        const SkMatrix* param_transform,
-        SkIRect desired_output,
-        bool is_default_nearest);
-bool skia_rs_if_matxform_output_bounds(
-        const skif::Mapping* mapping,
-        const SkMatrix* param_transform,
-        bool has_child,
-        SkIRect child_output,
-        SkIRect* out_rect);
-
-int32_t skia_rs_if_morph_validate(SkSize radii);
-SkISize skia_rs_if_morph_map_radii(const skif::Mapping* mapping, SkSize param_radii);
-SkIRect skia_rs_if_morph_required_input(
-        const skif::Mapping* mapping, SkSize param_radii, SkIRect bounds);
-SkIRect skia_rs_if_morph_kernel_output_bounds(
-        int32_t morph_type, const skif::Mapping* mapping, SkSize param_radii, SkIRect bounds);
-SkRect skia_rs_if_morph_fast_bounds(int32_t morph_type, SkSize param_radii, SkRect child_bounds);
-size_t skia_rs_if_morph_plan_passes(
-        int32_t dir,
-        int32_t radius,
-        SkIRect desired_output,
-        RsMorphPassStep* out_steps,
-        size_t max_steps);
-}  // extern "C"
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////
 // 1. SkDisplacementMapImageFilter
@@ -239,8 +152,8 @@ private:
 
     skif::LayerSpace<SkIRect> outsetByMaxDisplacement(const skif::Mapping& mapping,
                                                       skif::LayerSpace<SkIRect> bounds) const {
-        return skif::LayerSpace<SkIRect>(
-                skia_rs_if_displacement_outset_bounds(&mapping, fScale, SkIRect(bounds)));
+        return skif::LayerSpace<SkIRect>(from_irect(
+                skia_rs_if_displacement_outset_bounds(as_map(&mapping), fScale, to_irect(SkIRect(bounds)))));
     }
 
     SkColorChannel fXChannel;
@@ -340,7 +253,7 @@ skif::FilterResult SkDisplacementMapImageFilter::onFilterImage(const skif::Conte
                                                    .withNewColorSpace(/*cs=*/nullptr));
 
     const skif::LayerSpace<skif::Vector> scale{
-            skia_rs_if_displacement_layer_scale(&ctx.mapping(), fScale)};
+            from_fvec(skia_rs_if_displacement_layer_scale(as_map(&ctx.mapping()), fScale))};
     if (!displacementOutput) {
         skif::LayerSpace<SkMatrix> constantDisplacement{SkMatrix::Translate(-0.5f * scale.x(),
                                                                             -0.5f * scale.y())};
@@ -386,7 +299,7 @@ std::optional<skif::LayerSpace<SkIRect>> SkDisplacementMapImageFilter::onGetOutp
 SkRect SkDisplacementMapImageFilter::computeFastBounds(const SkRect& src) const {
     SkRect colorBounds = this->getInput(kColor) ? this->getInput(kColor)->computeFastBounds(src)
                                                 : src;
-    return skia_rs_if_displacement_fast_bounds(colorBounds, fScale);
+    return from_rect(skia_rs_if_displacement_fast_bounds(to_rect(colorBounds), fScale));
 }
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////
@@ -482,7 +395,7 @@ private:
             const skif::Mapping& mapping,
             const skif::LayerSpace<SkIRect>& desiredOutput,
             std::optional<skif::LayerSpace<SkIRect>> contentBounds) const override {
-        skif::LayerSpace<SkIRect> req{skia_rs_if_lighting_required_input(SkIRect(desiredOutput))};
+        skif::LayerSpace<SkIRect> req{from_irect(skia_rs_if_lighting_required_input(to_irect(SkIRect(desiredOutput))))};
         return this->getChildInputLayerBounds(0, mapping, req, contentBounds);
     }
 
@@ -502,8 +415,8 @@ sk_sp<SkImageFilter> make_lighting(const Light& light,
                                    const SkImageFilters::CropRect& cropRect) {
     if (!skia_rs_if_lighting_validate(
                 material.fK, material.fShininess, material.fSurfaceDepth,
-                light.fLocationXY, light.fLocationZ,
-                light.fDirectionXY, light.fDirectionZ,
+                to_pt(light.fLocationXY), light.fLocationZ,
+                to_fvec(light.fDirectionXY), light.fDirectionZ,
                 light.fFalloffExponent, light.fCosCutoffAngle)) {
         return nullptr;
     }
@@ -543,7 +456,8 @@ sk_sp<SkImageFilter> SkImageFilters::SpotLitDiffuse(
         SkScalar cutoffAngle, SkColor lightColor, SkScalar surfaceScale, SkScalar kd,
         sk_sp<SkImageFilter> input, const CropRect& cropRect) {
     SkPoint3 dir;
-    float cosCutoffAngle = skia_rs_if_lighting_spot_dir_and_cos(location, target, cutoffAngle, &dir);
+    float cosCutoffAngle = skia_rs_if_lighting_spot_dir_and_cos(
+            to_p3(location), to_p3(target), cutoffAngle, as_p3(&dir));
     return make_lighting(Light::Spot(lightColor, location, dir, falloffExponent, cosCutoffAngle),
                          Material::Diffuse(kd, surfaceScale),
                          std::move(input), cropRect);
@@ -578,7 +492,8 @@ sk_sp<SkImageFilter> SkImageFilters::SpotLitSpecular(
         SkScalar cutoffAngle, SkColor lightColor, SkScalar surfaceScale, SkScalar ks,
         SkScalar shininess, sk_sp<SkImageFilter> input, const CropRect& cropRect) {
     SkPoint3 dir;
-    float cosCutoffAngle = skia_rs_if_lighting_spot_dir_and_cos(location, target, cutoffAngle, &dir);
+    float cosCutoffAngle = skia_rs_if_lighting_spot_dir_and_cos(
+            to_p3(location), to_p3(target), cutoffAngle, as_p3(&dir));
     return make_lighting(Light::Spot(lightColor, location, dir, falloffExponent, cosCutoffAngle),
                          Material::Specular(ks, shininess, surfaceScale),
                          std::move(input), cropRect);
@@ -698,24 +613,24 @@ skif::FilterResult SkLightingImageFilter::onFilterImage(const skif::Context& ctx
     using ShaderFlags = skif::FilterResult::ShaderFlags;
 
     skif::LayerSpace<SkIRect> requiredInput{
-            skia_rs_if_lighting_required_input(SkIRect(ctx.desiredOutput()))};
+            from_irect(skia_rs_if_lighting_required_input(to_irect(SkIRect(ctx.desiredOutput()))))};
     skif::FilterResult childOutput =
             this->getChildOutput(0, ctx.withNewDesiredOutput(requiredInput));
 
-    skif::LayerSpace<SkIRect> clampRect{skia_rs_if_lighting_clamp_rect(
-            SkIRect(childOutput.layerBounds()),
-            SkIRect(requiredInput),
-            SkIRect(ctx.desiredOutput()))};
+    skif::LayerSpace<SkIRect> clampRect{from_irect(skia_rs_if_lighting_clamp_rect(
+            to_irect(SkIRect(childOutput.layerBounds())),
+            to_irect(SkIRect(requiredInput)),
+            to_irect(SkIRect(ctx.desiredOutput()))))};
 
-    RsLightingUniforms uniforms;
+    LightingUniforms uniforms;
     skia_rs_if_lighting_compute_uniforms(
-            &ctx.mapping(),
-            SkIRect(clampRect),
+            as_map(&ctx.mapping()),
+            to_irect(SkIRect(clampRect)),
             static_cast<int32_t>(fLight.fType),
             fLight.fLightColor,
-            fLight.fLocationXY,
+            to_pt(fLight.fLocationXY),
             fLight.fLocationZ,
-            fLight.fDirectionXY,
+            to_fvec(fLight.fDirectionXY),
             fLight.fDirectionZ,
             fLight.fFalloffExponent,
             fLight.fCosCutoffAngle,
@@ -776,7 +691,7 @@ public:
 
     SkRect computeFastBounds(const SkRect& src) const override {
         SkRect bounds = this->getInput(0) ? this->getInput(0)->computeFastBounds(src) : src;
-        return skia_rs_if_magnifier_fast_bounds(bounds, SkRect(fLensBounds));
+        return from_rect(skia_rs_if_magnifier_fast_bounds(to_rect(bounds), to_rect(SkRect(fLensBounds))));
     }
 
 protected:
@@ -800,11 +715,11 @@ private:
             const skif::Mapping& mapping,
             std::optional<skif::LayerSpace<SkIRect>> contentBounds) const override {
         auto output = this->getChildOutputLayerBounds(0, mapping, contentBounds);
-        return skif::LayerSpace<SkIRect>(skia_rs_if_magnifier_output_bounds(
-                &mapping,
-                SkRect(fLensBounds),
+        return skif::LayerSpace<SkIRect>(from_irect(skia_rs_if_magnifier_output_bounds(
+                as_map(&mapping),
+                to_rect(SkRect(fLensBounds)),
                 output.has_value(),
-                output ? SkIRect(*output) : SkIRect::MakeEmpty()));
+                to_irect(output ? SkIRect(*output) : SkIRect::MakeEmpty()))));
     }
 
     skif::ParameterSpace<SkRect> fLensBounds;
@@ -821,7 +736,7 @@ sk_sp<SkImageFilter> SkImageFilters::Magnifier(const SkRect& lensBounds,
                                                const SkSamplingOptions& sampling,
                                                sk_sp<SkImageFilter> input,
                                                const CropRect& cropRect) {
-    int32_t valid = skia_rs_if_magnifier_validate(lensBounds, zoomAmount, inset);
+    int32_t valid = skia_rs_if_magnifier_validate(to_rect(lensBounds), zoomAmount, inset);
     if (valid == 0) {
         return nullptr;
     }
@@ -864,15 +779,15 @@ skif::FilterResult SkMagnifierImageFilter::onFilterImage(const skif::Context& co
     std::optional<skif::LayerSpace<SkIRect>> childOut =
             this->getChildOutputLayerBounds(0, context.mapping(), context.source().layerBounds());
 
-    RsMagnifierFilterPlan plan;
+    MagnifierFilterPlan plan;
     skia_rs_if_magnifier_plan_filter(
-            &context.mapping(),
-            SkIRect(context.desiredOutput()),
-            SkRect(fLensBounds),
+            as_map(&context.mapping()),
+            to_irect(SkIRect(context.desiredOutput())),
+            to_rect(SkRect(fLensBounds)),
             fZoomAmount,
             fInset,
             childOut.has_value(),
-            childOut ? SkIRect(*childOut) : SkIRect::MakeEmpty(),
+            to_irect(childOut ? SkIRect(*childOut) : SkIRect::MakeEmpty()),
             &plan);
 
     if (plan.action == 0) {
@@ -997,13 +912,13 @@ private:
     }
 
     skif::LayerSpace<SkIRect> boundsSampledByKernel(const skif::LayerSpace<SkIRect>& bounds) const {
-        return skif::LayerSpace<SkIRect>(skia_rs_if_matconv_bounds_sampled(
-                SkIRect(bounds), SkISize(fKernelSize), {fKernelOffset.x(), fKernelOffset.y()}));
+        return skif::LayerSpace<SkIRect>(from_irect(skia_rs_if_matconv_bounds_sampled(
+                to_irect(SkIRect(bounds)), to_isize(SkISize(fKernelSize)), {fKernelOffset.x(), fKernelOffset.y()})));
     }
 
     skif::LayerSpace<SkIRect> boundsAffectedByKernel(const skif::LayerSpace<SkIRect>& bounds) const {
-        return skif::LayerSpace<SkIRect>(skia_rs_if_matconv_bounds_affected(
-                SkIRect(bounds), SkISize(fKernelSize), {fKernelOffset.x(), fKernelOffset.y()}));
+        return skif::LayerSpace<SkIRect>(from_irect(skia_rs_if_matconv_bounds_affected(
+                to_irect(SkIRect(bounds)), to_isize(SkISize(fKernelSize)), {fKernelOffset.x(), fKernelOffset.y()})));
     }
 
     sk_sp<SkShader> createShader(const skif::Context& ctx, sk_sp<SkShader> input) const;
@@ -1030,7 +945,7 @@ sk_sp<SkImageFilter> SkImageFilters::MatrixConvolution(const SkISize& kernelSize
                                                        bool convolveAlpha,
                                                        sk_sp<SkImageFilter> input,
                                                        const CropRect& cropRect) {
-    if (!skia_rs_if_matconv_validate(kernelSize, kernel != nullptr, kernelOffset)) {
+    if (!skia_rs_if_matconv_validate(to_isize(kernelSize), kernel != nullptr, to_ipt(kernelOffset))) {
         return nullptr;
     }
 
@@ -1215,8 +1130,8 @@ private:
     skif::LayerSpace<SkIRect> requiredInput(const skif::Mapping& mapping,
                                             const skif::LayerSpace<SkIRect>& desiredOutput) const {
         const SkMatrix& xform = static_cast<const SkMatrix&>(fTransform);
-        return skif::LayerSpace<SkIRect>(skia_rs_if_matxform_required_input(
-                &mapping, &xform, SkIRect(desiredOutput), fSampling == SkSamplingOptions()));
+        return skif::LayerSpace<SkIRect>(from_irect(skia_rs_if_matxform_required_input(
+                as_map(&mapping), as_mat(&xform), to_irect(SkIRect(desiredOutput)), fSampling == SkSamplingOptions())));
     }
 
     skif::LayerSpace<SkIRect> onGetInputLayerBounds(
@@ -1234,11 +1149,11 @@ private:
         const SkMatrix& xform = static_cast<const SkMatrix&>(fTransform);
         SkIRect outRect;
         if (skia_rs_if_matxform_output_bounds(
-                    &mapping,
-                    &xform,
+                    as_map(&mapping),
+                    as_mat(&xform),
                     childOutput.has_value(),
-                    childOutput ? SkIRect(*childOutput) : SkIRect::MakeEmpty(),
-                    &outRect)) {
+                    to_irect(childOutput ? SkIRect(*childOutput) : SkIRect::MakeEmpty()),
+                    as_irect(&outRect))) {
             return skif::LayerSpace<SkIRect>(outRect);
         }
         return skif::LayerSpace<SkIRect>::Unbounded();
@@ -1334,7 +1249,8 @@ public:
 
     SkRect computeFastBounds(const SkRect& src) const override {
         SkRect bounds = this->getInput(0) ? this->getInput(0)->computeFastBounds(src) : src;
-        return skia_rs_if_morph_fast_bounds(static_cast<int32_t>(fType), SkSize(fRadii), bounds);
+        return from_rect(skia_rs_if_morph_fast_bounds(
+                static_cast<int32_t>(fType), to_size(SkSize(fRadii)), to_rect(bounds)));
     }
 
 protected:
@@ -1350,8 +1266,8 @@ private:
             const skif::Mapping& mapping,
             const skif::LayerSpace<SkIRect>& desiredOutput,
             std::optional<skif::LayerSpace<SkIRect>> contentBounds) const override {
-        skif::LayerSpace<SkIRect> req{
-                skia_rs_if_morph_required_input(&mapping, SkSize(fRadii), SkIRect(desiredOutput))};
+        skif::LayerSpace<SkIRect> req{from_irect(
+                skia_rs_if_morph_required_input(as_map(&mapping), to_size(SkSize(fRadii)), to_irect(SkIRect(desiredOutput))))};
         return this->getChildInputLayerBounds(0, mapping, req, contentBounds);
     }
 
@@ -1360,8 +1276,8 @@ private:
             std::optional<skif::LayerSpace<SkIRect>> contentBounds) const override {
         auto childOutput = this->getChildOutputLayerBounds(0, mapping, contentBounds);
         if (childOutput) {
-            return skif::LayerSpace<SkIRect>(skia_rs_if_morph_kernel_output_bounds(
-                    static_cast<int32_t>(fType), &mapping, SkSize(fRadii), SkIRect(*childOutput)));
+            return skif::LayerSpace<SkIRect>(from_irect(skia_rs_if_morph_kernel_output_bounds(
+                    static_cast<int32_t>(fType), as_map(&mapping), to_size(SkSize(fRadii)), to_irect(SkIRect(*childOutput)))));
         } else {
             return skif::LayerSpace<SkIRect>::Unbounded();
         }
@@ -1375,7 +1291,7 @@ sk_sp<SkImageFilter> make_morphology(MorphType type,
                                      SkSize radii,
                                      sk_sp<SkImageFilter> input,
                                      const SkImageFilters::CropRect& cropRect) {
-    int32_t valid = skia_rs_if_morph_validate(radii);
+    int32_t valid = skia_rs_if_morph_validate(to_size(radii));
     if (valid == 0) {
         return nullptr;
     }
@@ -1420,9 +1336,9 @@ sk_sp<SkShader> make_sparse_morphology(sk_sp<SkShader> input,
 skif::FilterResult morphology_pass(const skif::Context& ctx, const skif::FilterResult& input,
                                    MorphType type, MorphDirection dir, int radius) {
     using ShaderFlags = skif::FilterResult::ShaderFlags;
-    RsMorphPassStep steps[16];
+    MorphPassStep steps[16];
     size_t count = skia_rs_if_morph_plan_passes(
-            static_cast<int32_t>(dir), radius, SkIRect(ctx.desiredOutput()), steps, 16);
+            static_cast<int32_t>(dir), radius, to_irect(SkIRect(ctx.desiredOutput())), steps, 16);
     SkASSERT(count <= 16);
 
     skif::FilterResult childOutput = input;
@@ -1488,19 +1404,20 @@ void SkMorphologyImageFilter::flatten(SkWriteBuffer& buffer) const {
 }
 
 skif::FilterResult SkMorphologyImageFilter::onFilterImage(const skif::Context& ctx) const {
-    skif::LayerSpace<SkIRect> requiredInput{skia_rs_if_morph_required_input(
-            &ctx.mapping(), SkSize(fRadii), SkIRect(ctx.desiredOutput()))};
+    skif::LayerSpace<SkIRect> requiredInput{from_irect(skia_rs_if_morph_required_input(
+            as_map(&ctx.mapping()), to_size(SkSize(fRadii)), to_irect(SkIRect(ctx.desiredOutput()))))};
     skif::FilterResult childOutput =
             this->getChildOutput(0, ctx.withNewDesiredOutput(requiredInput));
 
-    skif::LayerSpace<SkIRect> maxOutput{skia_rs_if_morph_kernel_output_bounds(
-            static_cast<int32_t>(fType), &ctx.mapping(), SkSize(fRadii),
-            SkIRect(childOutput.layerBounds()))};
+    skif::LayerSpace<SkIRect> maxOutput{from_irect(skia_rs_if_morph_kernel_output_bounds(
+            static_cast<int32_t>(fType), as_map(&ctx.mapping()), to_size(SkSize(fRadii)),
+            to_irect(SkIRect(childOutput.layerBounds()))))};
     if (!maxOutput.intersect(ctx.desiredOutput())) {
         return {};
     }
 
-    skif::LayerSpace<SkISize> radii{skia_rs_if_morph_map_radii(&ctx.mapping(), SkSize(fRadii))};
+    skif::LayerSpace<SkISize> radii{from_isize(skia_rs_if_morph_map_radii(
+            as_map(&ctx.mapping()), to_size(SkSize(fRadii))))};
     skif::LayerSpace<SkIRect> maxOutputX = maxOutput;
     maxOutputX.outset(skif::LayerSpace<SkISize>({0, radii.height()}));
     childOutput = morphology_pass(ctx.withNewDesiredOutput(maxOutputX), childOutput, fType,

@@ -43,97 +43,33 @@
 #include "src/core/SkWriteBuffer.h"
 #include "src/image/SkImageGeneratorPriv.h"
 #include "src/image/SkPictureImageGenerator.h"
+#include "src/rust_bridge/gen/skia_rs_picture.h"
 
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <utility>
 
-static_assert(sizeof(SkRect) == 16);
-static_assert(sizeof(SkIRect) == 16);
-static_assert(sizeof(SkPoint) == 8);
+static_assert(sizeof(SkRect) == sizeof(Rect));
+static_assert(sizeof(SkIRect) == sizeof(IRect));
+static_assert(sizeof(SkPoint) == sizeof(SkiaRsPoint));
 static_assert(sizeof(SkMatrix) == 40);
 static_assert(sizeof(SkColor) == 4);
 static_assert(sizeof(SkCanvas::Lattice::RectType) == 1);
 
-namespace {
-
-struct RsLatticePlan;
-
-struct RsLatticeNextOut {
+struct LatticeNextOut {
     SkIRect src;
     SkRect dst;
     bool is_fixed_color;
     uint32_t fixed_color;
 };
 
+namespace {
+inline const IRect* rs(const SkIRect* r) { return reinterpret_cast<const IRect*>(r); }
+inline const Rect* rs(const SkRect* r) { return reinterpret_cast<const Rect*>(r); }
+inline const Matrix* rs(const SkMatrix* m) { return reinterpret_cast<const Matrix*>(m); }
 }  // namespace
-
-extern "C" {
-// Lattice
-bool skia_rs_lattice_valid(int32_t width,
-                           int32_t height,
-                           const SkIRect* bounds,
-                           const int32_t* x_divs,
-                           int32_t x_count,
-                           const int32_t* y_divs,
-                           int32_t y_count);
-bool skia_rs_lattice_valid_nine(int32_t width, int32_t height, const SkIRect* center);
-RsLatticePlan* skia_rs_lattice_plan_create(const SkIRect* bounds,
-                                           const int32_t* x_divs,
-                                           int32_t x_count,
-                                           const int32_t* y_divs,
-                                           int32_t y_count,
-                                           const uint8_t* rect_types,
-                                           const uint32_t* colors,
-                                           const SkRect* dst);
-RsLatticePlan* skia_rs_lattice_plan_create_nine(
-        int32_t w, int32_t h, const SkIRect* center, const SkRect* dst);
-void skia_rs_lattice_plan_info(const RsLatticePlan* plan,
-                               size_t* out_x_len,
-                               size_t* out_y_len,
-                               size_t* out_rt_len,
-                               int32_t* out_num_rects,
-                               int32_t* out_num_to_draw);
-void skia_rs_lattice_plan_copy(const RsLatticePlan* plan,
-                               int32_t* out_src_x,
-                               float* out_dst_x,
-                               int32_t* out_src_y,
-                               float* out_dst_y,
-                               uint8_t* out_rect_types,
-                               uint32_t* out_colors);
-void skia_rs_lattice_plan_destroy(RsLatticePlan* plan);
-bool skia_rs_lattice_next(const int32_t* src_x,
-                          size_t src_x_len,
-                          const int32_t* src_y,
-                          size_t src_y_len,
-                          const float* dst_x,
-                          const float* dst_y,
-                          const uint8_t* rect_types,
-                          size_t rect_types_len,
-                          const uint32_t* colors,
-                          int32_t num_rects_in_lattice,
-                          int32_t* curr_x,
-                          int32_t* curr_y,
-                          RsLatticeNextOut* out);
-void skia_rs_lattice_map_dst_scale_translate(
-        float* dst_x, size_t dst_x_len, float* dst_y, size_t dst_y_len, const SkMatrix* matrix);
-
-// Drawable / RecordedDrawable / Annotation
-uint32_t skia_rs_drawable_next_generation_id();
-const char* skia_rs_annotation_key_url();
-const char* skia_rs_annotation_key_define_named_dest();
-const char* skia_rs_annotation_key_link_named_dest();
-SkRect skia_rs_annotate_named_dest_rect(SkPoint point);
-size_t skia_rs_recorded_drawable_approx_bytes(size_t self_size,
-                                              size_t record_bytes,
-                                              size_t bbh_bytes,
-                                              size_t drawables_bytes);
-
-// PictureImageGenerator
-int32_t skia_rs_picture_image_gen_validate(
-        bool has_picture, bool has_color_space, int32_t width, int32_t height, bool is_f16);
-}  // extern "C"
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////
 // SkAnnotation
@@ -160,7 +96,8 @@ void SkAnnotateNamedDestination(SkCanvas* canvas, const SkPoint& point, SkData* 
     if (nullptr == name) {
         return;
     }
-    const SkRect rect = skia_rs_annotate_named_dest_rect(point);
+    const SkRect rect = std::bit_cast<SkRect>(
+            skia_rs_annotate_named_dest_rect(std::bit_cast<SkiaRsPoint>(point)));
     canvas->drawAnnotation(rect, SkAnnotationKeys::Define_Named_Dest_Key(), name);
 }
 
@@ -305,94 +242,74 @@ sk_sp<SkFlattenable> SkRecordedDrawable::CreateProc(SkReadBuffer& buffer) {
 
 bool SkLatticeIter::Valid(int width, int height, const SkCanvas::Lattice& lattice) {
     SkASSERT(lattice.fBounds);
-    return skia_rs_lattice_valid(width,
-                                 height,
-                                 lattice.fBounds,
-                                 lattice.fXDivs,
-                                 lattice.fXCount,
-                                 lattice.fYDivs,
-                                 lattice.fYCount);
+    return skia_rs_lattice_valid(width, height, rs(lattice.fBounds),
+                                 lattice.fXDivs, lattice.fXCount, lattice.fYDivs, lattice.fYCount);
 }
 
 bool SkLatticeIter::Valid(int width, int height, const SkIRect& center) {
-    return skia_rs_lattice_valid_nine(width, height, &center);
+    return skia_rs_lattice_valid_nine(width, height, rs(&center));
+}
+
+static void init_lattice_from_plan(LatticePlan* plan,
+                                   skia_private::TArray<int>& srcX,
+                                   skia_private::TArray<SkScalar>& dstX,
+                                   skia_private::TArray<int>& srcY,
+                                   skia_private::TArray<SkScalar>& dstY,
+                                   skia_private::TArray<SkCanvas::Lattice::RectType>& rectTypes,
+                                   skia_private::TArray<SkColor>& colors,
+                                   int& numRectsInLattice,
+                                   int& numRectsToDraw,
+                                   int& currX,
+                                   int& currY) {
+    size_t xLen = 0, yLen = 0, rtLen = 0;
+    skia_rs_lattice_plan_info(plan, &xLen, &yLen, &rtLen, &numRectsInLattice, &numRectsToDraw);
+    srcX.reset(SkToInt(xLen));
+    dstX.reset(SkToInt(xLen));
+    srcY.reset(SkToInt(yLen));
+    dstY.reset(SkToInt(yLen));
+    if (rtLen > 0) {
+        rectTypes.push_back_n(SkToInt(rtLen));
+        colors.push_back_n(SkToInt(rtLen));
+    }
+    skia_rs_lattice_plan_copy(plan, srcX.begin(), dstX.begin(), srcY.begin(), dstY.begin(),
+            rtLen > 0 ? reinterpret_cast<uint8_t*>(rectTypes.begin()) : nullptr,
+            rtLen > 0 ? colors.begin() : nullptr);
+    skia_rs_lattice_plan_destroy(plan);
+    currX = 0;
+    currY = 0;
 }
 
 SkLatticeIter::SkLatticeIter(const SkCanvas::Lattice& lattice, const SkRect& dst) {
     SkASSERT(lattice.fBounds);
-    RsLatticePlan* plan = skia_rs_lattice_plan_create(
-            lattice.fBounds,
-            lattice.fXDivs,
-            lattice.fXCount,
-            lattice.fYDivs,
-            lattice.fYCount,
-            reinterpret_cast<const uint8_t*>(lattice.fRectTypes),
-            lattice.fColors,
-            &dst);
-    size_t xLen = 0, yLen = 0, rtLen = 0;
-    skia_rs_lattice_plan_info(plan, &xLen, &yLen, &rtLen, &fNumRectsInLattice, &fNumRectsToDraw);
-    fSrcX.reset(SkToInt(xLen));
-    fDstX.reset(SkToInt(xLen));
-    fSrcY.reset(SkToInt(yLen));
-    fDstY.reset(SkToInt(yLen));
-    if (rtLen > 0) {
-        fRectTypes.push_back_n(SkToInt(rtLen));
-        fColors.push_back_n(SkToInt(rtLen));
-    }
-    skia_rs_lattice_plan_copy(
-            plan,
-            fSrcX.begin(),
-            fDstX.begin(),
-            fSrcY.begin(),
-            fDstY.begin(),
-            rtLen > 0 ? reinterpret_cast<uint8_t*>(fRectTypes.begin()) : nullptr,
-            rtLen > 0 ? fColors.begin() : nullptr);
-    skia_rs_lattice_plan_destroy(plan);
-    fCurrX = 0;
-    fCurrY = 0;
+    LatticePlan* plan = skia_rs_lattice_plan_create(
+            rs(lattice.fBounds), lattice.fXDivs, lattice.fXCount, lattice.fYDivs, lattice.fYCount,
+            reinterpret_cast<const uint8_t*>(lattice.fRectTypes), lattice.fColors, rs(&dst));
+    init_lattice_from_plan(plan, fSrcX, fDstX, fSrcY, fDstY, fRectTypes, fColors,
+                           fNumRectsInLattice, fNumRectsToDraw, fCurrX, fCurrY);
 }
 
 SkLatticeIter::SkLatticeIter(int w, int h, const SkIRect& c, const SkRect& dst) {
     SkASSERT(SkIRect::MakeWH(w, h).contains(c));
-    RsLatticePlan* plan = skia_rs_lattice_plan_create_nine(w, h, &c, &dst);
-    size_t xLen = 0, yLen = 0, rtLen = 0;
-    skia_rs_lattice_plan_info(plan, &xLen, &yLen, &rtLen, &fNumRectsInLattice, &fNumRectsToDraw);
-    fSrcX.reset(SkToInt(xLen));
-    fDstX.reset(SkToInt(xLen));
-    fSrcY.reset(SkToInt(yLen));
-    fDstY.reset(SkToInt(yLen));
-    skia_rs_lattice_plan_copy(
-            plan, fSrcX.begin(), fDstX.begin(), fSrcY.begin(), fDstY.begin(), nullptr, nullptr);
-    skia_rs_lattice_plan_destroy(plan);
-    fCurrX = 0;
-    fCurrY = 0;
+    LatticePlan* plan = skia_rs_lattice_plan_create_nine(w, h, rs(&c), rs(&dst));
+    init_lattice_from_plan(plan, fSrcX, fDstX, fSrcY, fDstY, fRectTypes, fColors,
+                           fNumRectsInLattice, fNumRectsToDraw, fCurrX, fCurrY);
 }
 
 bool SkLatticeIter::next(SkIRect* src, SkRect* dst, bool* isFixedColor, SkColor* fixedColor) {
-    RsLatticeNextOut out{};
+    LatticeNextOut out{};
     if (!skia_rs_lattice_next(
-                fSrcX.begin(),
-                SkToSizeT(fSrcX.size()),
-                fSrcY.begin(),
-                SkToSizeT(fSrcY.size()),
-                fDstX.begin(),
-                fDstY.begin(),
+                fSrcX.begin(), SkToSizeT(fSrcX.size()), fSrcY.begin(), SkToSizeT(fSrcY.size()),
+                fDstX.begin(), fDstY.begin(),
                 fRectTypes.empty() ? nullptr : reinterpret_cast<const uint8_t*>(fRectTypes.begin()),
-                SkToSizeT(fRectTypes.size()),
-                fColors.empty() ? nullptr : fColors.begin(),
-                fNumRectsInLattice,
-                &fCurrX,
-                &fCurrY,
-                &out)) {
+                SkToSizeT(fRectTypes.size()), fColors.empty() ? nullptr : fColors.begin(),
+                fNumRectsInLattice, &fCurrX, &fCurrY, &out)) {
         return false;
     }
     *src = out.src;
     *dst = out.dst;
     if (isFixedColor && fixedColor) {
         *isFixedColor = out.is_fixed_color;
-        if (out.is_fixed_color) {
-            *fixedColor = out.fixed_color;
-        }
+        if (out.is_fixed_color) { *fixedColor = out.fixed_color; }
     }
     return true;
 }
@@ -400,7 +317,7 @@ bool SkLatticeIter::next(SkIRect* src, SkRect* dst, bool* isFixedColor, SkColor*
 void SkLatticeIter::mapDstScaleTranslate(const SkMatrix& matrix) {
     SkASSERT(matrix.isScaleTranslate());
     skia_rs_lattice_map_dst_scale_translate(
-            fDstX.begin(), SkToSizeT(fDstX.size()), fDstY.begin(), SkToSizeT(fDstY.size()), &matrix);
+            fDstX.begin(), SkToSizeT(fDstX.size()), fDstY.begin(), SkToSizeT(fDstY.size()), rs(&matrix));
 }
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////

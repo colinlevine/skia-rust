@@ -16,6 +16,10 @@ extern "C" {
 #define SKIA_RS_FWD_DescriptorStyleAxes_DEFINED
 typedef struct DescriptorStyleAxes DescriptorStyleAxes;
 #endif
+#ifndef SKIA_RS_FWD_DescriptorStylePackResult_DEFINED
+#define SKIA_RS_FWD_DescriptorStylePackResult_DEFINED
+typedef struct DescriptorStylePackResult DescriptorStylePackResult;
+#endif
 #ifndef SKIA_RS_FWD_DirectMaskQuantized_DEFINED
 #define SKIA_RS_FWD_DirectMaskQuantized_DEFINED
 typedef struct DirectMaskQuantized DirectMaskQuantized;
@@ -35,6 +39,10 @@ typedef struct FontSerialUnpackResult FontSerialUnpackResult;
 #ifndef SKIA_RS_FWD_GlyphPositionRoundingSpec_DEFINED
 #define SKIA_RS_FWD_GlyphPositionRoundingSpec_DEFINED
 typedef struct GlyphPositionRoundingSpec GlyphPositionRoundingSpec;
+#endif
+#ifndef SKIA_RS_FWD_GlyphUnpackResult_DEFINED
+#define SKIA_RS_FWD_GlyphUnpackResult_DEFINED
+typedef struct GlyphUnpackResult GlyphUnpackResult;
 #endif
 #ifndef SKIA_RS_FWD_IPoint_DEFINED
 #define SKIA_RS_FWD_IPoint_DEFINED
@@ -64,14 +72,6 @@ typedef struct PackedGlyphMetrics PackedGlyphMetrics;
 #define SKIA_RS_FWD_PathMaskRasterPlan_DEFINED
 typedef struct PathMaskRasterPlan PathMaskRasterPlan;
 #endif
-#ifndef SKIA_RS_FWD_PathSegment_DEFINED
-#define SKIA_RS_FWD_PathSegment_DEFINED
-typedef struct PathSegment PathSegment;
-#endif
-#ifndef SKIA_RS_FWD_Point_DEFINED
-#define SKIA_RS_FWD_Point_DEFINED
-typedef struct Point Point;
-#endif
 #ifndef SKIA_RS_FWD_Rect_DEFINED
 #define SKIA_RS_FWD_Rect_DEFINED
 typedef struct Rect Rect;
@@ -92,9 +92,13 @@ typedef struct ScalerContextRec ScalerContextRec;
 #define SKIA_RS_FWD_SetupForAsPathsResult_DEFINED
 typedef struct SetupForAsPathsResult SetupForAsPathsResult;
 #endif
-#ifndef SKIA_RS_FWD_SharedHeaderProbe_DEFINED
-#define SKIA_RS_FWD_SharedHeaderProbe_DEFINED
-typedef struct SharedHeaderProbe SharedHeaderProbe;
+#ifndef SKIA_RS_FWD_SfntHeaderProbeResult_DEFINED
+#define SKIA_RS_FWD_SfntHeaderProbeResult_DEFINED
+typedef struct SfntHeaderProbeResult SfntHeaderProbeResult;
+#endif
+#ifndef SKIA_RS_FWD_SkiaRsPoint_DEFINED
+#define SKIA_RS_FWD_SkiaRsPoint_DEFINED
+typedef struct SkiaRsPoint SkiaRsPoint;
 #endif
 #ifndef SKIA_RS_FWD_StrikePurgeTargets_DEFINED
 #define SKIA_RS_FWD_StrikePurgeTargets_DEFINED
@@ -103,6 +107,14 @@ typedef struct StrikePurgeTargets StrikePurgeTargets;
 #ifndef SKIA_RS_FWD_TableRangeResult_DEFINED
 #define SKIA_RS_FWD_TableRangeResult_DEFINED
 typedef struct TableRangeResult TableRangeResult;
+#endif
+#ifndef SKIA_RS_FWD_TextFontStyle_DEFINED
+#define SKIA_RS_FWD_TextFontStyle_DEFINED
+typedef struct TextFontStyle TextFontStyle;
+#endif
+#ifndef SKIA_RS_FWD_TextPathSegment_DEFINED
+#define SKIA_RS_FWD_TextPathSegment_DEFINED
+typedef struct TextPathSegment TextPathSegment;
 #endif
 #ifndef SKIA_RS_FWD_UnpackedGlyphMetrics_DEFINED
 #define SKIA_RS_FWD_UnpackedGlyphMetrics_DEFINED
@@ -113,53 +125,280 @@ typedef struct UnpackedGlyphMetrics UnpackedGlyphMetrics;
 typedef struct VariationCoordinate VariationCoordinate;
 #endif
 
-#ifndef SKIA_RS_TYPE_FontStyle_DEFINED
-#define SKIA_RS_TYPE_FontStyle_DEFINED
-typedef uint8_t FontStyle;
-enum {
-    FontStyle_Normal = 0,
-    FontStyle_Italic = 1,
-    FontStyle_Oblique = 2,
-    FontStyle_Inherit = 3,
+#ifndef SKIA_RS_TYPE_DescriptorStyleAxes_DEFINED
+#define SKIA_RS_TYPE_DescriptorStyleAxes_DEFINED
+struct DescriptorStyleAxes {
+    float weight;
+    float width;
+    float slant;
+    float italic;
 };
 #endif
 
-#ifndef SKIA_RS_TYPE_Vector_DEFINED
-#define SKIA_RS_TYPE_Vector_DEFINED
-typedef Point Vector;
+#ifndef SKIA_RS_TYPE_DescriptorStylePackResult_DEFINED
+#define SKIA_RS_TYPE_DescriptorStylePackResult_DEFINED
+struct DescriptorStylePackResult {
+    uint32_t style_bits;
+    DescriptorStyleAxes axes;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsPoint_DEFINED
+#define SKIA_RS_TYPE_SkiaRsPoint_DEFINED
+struct SkiaRsPoint {
+    float x;
+    float y;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_DirectMaskQuantized_DEFINED
+#define SKIA_RS_TYPE_DirectMaskQuantized_DEFINED
+struct DirectMaskQuantized {
+    bool finite;
+    uint32_t packed_glyph_id;
+    SkiaRsPoint rounded_pos;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_FontSerialPackResult_DEFINED
+#define SKIA_RS_TYPE_FontSerialPackResult_DEFINED
+struct FontSerialPackResult {
+    uint32_t packed;
+    bool write_size;
+    bool write_scale_x;
+    bool write_skew_x;
+    bool write_typeface;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_FontSerialUnpackResult_DEFINED
+#define SKIA_RS_TYPE_FontSerialUnpackResult_DEFINED
+struct FontSerialUnpackResult {
+    bool has_byte_size;
+    float byte_size;
+    bool has_scale_x;
+    bool has_skew_x;
+    bool has_typeface;
+    uint8_t flags;
+    uint8_t edging;
+    uint8_t hinting;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_IPoint_DEFINED
+#define SKIA_RS_TYPE_IPoint_DEFINED
+struct IPoint {
+    int32_t x;
+    int32_t y;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_GlyphPositionRoundingSpec_DEFINED
+#define SKIA_RS_TYPE_GlyphPositionRoundingSpec_DEFINED
+struct GlyphPositionRoundingSpec {
+    SkiaRsPoint half_axis_sample_freq;
+    IPoint ignore_position_mask;
+    IPoint ignore_position_field_mask;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_UnpackedGlyphMetrics_DEFINED
+#define SKIA_RS_TYPE_UnpackedGlyphMetrics_DEFINED
+struct UnpackedGlyphMetrics {
+    uint32_t packed_id;
+    float advance_x;
+    float advance_y;
+    uint16_t width;
+    uint16_t height;
+    int16_t left;
+    int16_t top;
+    uint8_t mask_format;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_GlyphUnpackResult_DEFINED
+#define SKIA_RS_TYPE_GlyphUnpackResult_DEFINED
+struct GlyphUnpackResult {
+    bool ok;
+    UnpackedGlyphMetrics metrics;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_InterceptSetup_DEFINED
+#define SKIA_RS_TYPE_InterceptSetup_DEFINED
+struct InterceptSetup {
+    float scale;
+    float stroke_width;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_MakeRecParams_DEFINED
+#define SKIA_RS_TYPE_MakeRecParams_DEFINED
+struct MakeRecParams {
+    uint32_t typeface_id;
+    float font_size;
+    float font_scale_x;
+    float font_skew_x;
+    uint8_t font_flags;
+    uint8_t font_edging;
+    uint8_t font_hinting;
+    bool glyph_mask_needs_current_color;
+    uint8_t paint_style;
+    uint8_t stroke_join;
+    uint8_t stroke_cap;
+    uint8_t _pad0;
+    float stroke_width;
+    float stroke_miter;
+    uint32_t paint_color;
+    uint32_t luminance_color;
+    int32_t pixel_geometry;
+    float text_gamma;
+    float text_contrast;
+    uint32_t scaler_context_flags;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_Matrix_DEFINED
+#define SKIA_RS_TYPE_Matrix_DEFINED
+struct Matrix {
+    float mat[9];
+    int32_t type_mask;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_PackedGlyphMetrics_DEFINED
+#define SKIA_RS_TYPE_PackedGlyphMetrics_DEFINED
+struct PackedGlyphMetrics {
+    uint32_t packed_id;
+    float advance_x;
+    float advance_y;
+    uint32_t dimensions;
+    uint32_t left_top;
+    uint32_t mask_format;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_PathMaskRasterPlan_DEFINED
+#define SKIA_RS_TYPE_PathMaskRasterPlan_DEFINED
+struct PathMaskRasterPlan {
+    int32_t dst_w;
+    int32_t dst_h;
+    Matrix matrix;
+    bool from_lcd;
+    bool intermediate_dst;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_RunDeserialSizes_DEFINED
+#define SKIA_RS_TYPE_RunDeserialSizes_DEFINED
+struct RunDeserialSizes {
+    bool valid;
+    size_t glyph_size;
+    size_t pos_size;
+    size_t cluster_size;
+    size_t total_size;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_SaturatedGlyphBounds_DEFINED
+#define SKIA_RS_TYPE_SaturatedGlyphBounds_DEFINED
+struct SaturatedGlyphBounds {
+    int16_t left;
+    int16_t top;
+    uint16_t width;
+    uint16_t height;
+    uint8_t mask_format;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_SetupForAsPathsResult_DEFINED
+#define SKIA_RS_TYPE_SetupForAsPathsResult_DEFINED
+struct SetupForAsPathsResult {
+    uint8_t flags;
+    uint8_t edging;
+    uint8_t hinting;
+    float size;
+    float scale;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_SfntHeaderProbeResult_DEFINED
+#define SKIA_RS_TYPE_SfntHeaderProbeResult_DEFINED
+struct SfntHeaderProbeResult {
+    bool ok;
+    bool is_collection;
+    uint32_t ttc_count;
+    uint32_t ttc_offset0;
+    uint16_t single_num_tables;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_StrikePurgeTargets_DEFINED
+#define SKIA_RS_TYPE_StrikePurgeTargets_DEFINED
+struct StrikePurgeTargets {
+    size_t bytes_needed;
+    int32_t count_needed;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_TableRangeResult_DEFINED
+#define SKIA_RS_TYPE_TableRangeResult_DEFINED
+struct TableRangeResult {
+    bool found;
+    size_t stream_offset;
+    size_t clamped_length;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_TextFontStyle_DEFINED
+#define SKIA_RS_TYPE_TextFontStyle_DEFINED
+struct TextFontStyle {
+    int32_t weight;
+    int32_t width;
+    uint8_t slant;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_TextPathSegment_DEFINED
+#define SKIA_RS_TYPE_TextPathSegment_DEFINED
+struct TextPathSegment {
+    uint8_t verb;
+    uint8_t _pad[3];
+    SkiaRsPoint pts[4];
+};
 #endif
 
 float skia_rs_text_font_valid_size(float size);
 uint8_t skia_rs_text_font_set_clear_mask(uint8_t bits, bool cond, uint8_t mask);
 bool skia_rs_text_font_has_some_aa(uint8_t edging);
-void skia_rs_text_font_setup_for_as_paths(uint8_t flags, uint8_t edging, float size, SetupForAsPathsResult* out);
+SetupForAsPathsResult skia_rs_text_font_setup_for_as_paths(uint8_t flags, uint8_t edging, float size);
 void skia_rs_text_font_get_bounds(float size, float scale_x, float skew_x, const Rect* typeface_bounds, Rect* out);
-float skia_rs_text_font_approx_transformed_size(float font_size, const Matrix* matrix, const Point* text_location);
+float skia_rs_text_font_approx_transformed_size(float font_size, const Matrix* matrix, const SkiaRsPoint* text_location);
 size_t skia_rs_text_count_elements(const uint8_t* text, size_t byte_length, int32_t encoding);
 size_t skia_rs_text_decode_to_utf32(const uint8_t* text, size_t byte_length, int32_t encoding, int32_t* out, size_t out_len);
 float skia_rs_text_measure_glyphs(const float* advances_x, const Rect* rects, size_t count, float strike_to_source_scale, Rect* out_bounds);
-void skia_rs_text_scale_rect(const Rect* r, float s, Rect* out);
-void skia_rs_text_accumulate_positions(const Point* advances, size_t count, float scale, const Point* origin, Point* out_pos);
+void skia_rs_text_scale_rects(Rect* rects, size_t count, float s);
+void skia_rs_text_accumulate_positions(const SkiaRsPoint* advances, size_t count, float scale, const SkiaRsPoint* origin, SkiaRsPoint* out_pos);
 void skia_rs_text_accumulate_x_positions(const float* advances_x, size_t count, float scale, float origin, float* out_xpos);
 void skia_rs_text_glyphs_to_unichars(const uint16_t* glyphs, size_t count, const int32_t* glyph_to_unicode, size_t num_glyphs_in_typeface, int32_t* out_unichars);
 void skia_rs_text_scale_font_metrics(FontMetrics* metrics, float scale);
 float skia_rs_text_font_metrics_spacing(const FontMetrics* metrics);
-void skia_rs_text_font_pack_serial(float size, float scale_x, float skew_x, uint8_t flags, uint8_t edging, uint8_t hinting, bool has_typeface, FontSerialPackResult* out);
-void skia_rs_text_font_unpack_serial(uint32_t packed, FontSerialUnpackResult* out);
+FontSerialPackResult skia_rs_text_font_pack_serial(float size, float scale_x, float skew_x, uint8_t flags, uint8_t edging, uint8_t hinting, bool has_typeface);
+FontSerialUnpackResult skia_rs_text_font_unpack_serial(uint32_t packed);
 int32_t skia_rs_text_sfnt_count_ttc_entries(const uint8_t* header_bytes, size_t len);
-bool skia_rs_text_sfnt_probe_shared_header(const uint8_t* header_bytes, size_t len, SharedHeaderProbe* out);
+SfntHeaderProbeResult skia_rs_text_sfnt_probe_shared_header(const uint8_t* header_bytes, size_t len);
 bool skia_rs_text_sfnt_parse_num_tables(const uint8_t* sfnt_header_bytes, size_t len, uint16_t* out_count);
 bool skia_rs_text_sfnt_parse_ttc_offset(const uint8_t* ttc_header_bytes, size_t len, size_t ttc_index, uint32_t* out_offset);
 size_t skia_rs_text_sfnt_extract_tags(const uint8_t* dir_bytes, size_t dir_len, size_t count, uint32_t* out_tags, size_t out_len);
-void skia_rs_text_sfnt_find_table_range(const uint8_t* dir_bytes, size_t dir_len, size_t count, uint32_t tag, size_t offset, size_t length, TableRangeResult* out);
+TableRangeResult skia_rs_text_sfnt_find_table_range(const uint8_t* dir_bytes, size_t dir_len, size_t count, uint32_t tag, size_t offset, size_t length);
 int32_t skia_rs_text_font_style_width_for_axis(float width);
 float skia_rs_text_font_width_axis_for_style(int32_t width);
-void skia_rs_text_descriptor_unpack_style_bits(size_t style_bits, DescriptorStyleAxes* out);
-void skia_rs_text_descriptor_pack_style(int32_t weight, int32_t width, uint8_t slant, uint32_t* out_style_bits, DescriptorStyleAxes* out_axes);
-void skia_rs_text_font_style_from_axes(const DescriptorStyleAxes* axes, FontStyle* out);
-void skia_rs_text_font_style_from_model(const VariationCoordinate* coords, size_t count, FontStyle* out);
+DescriptorStyleAxes skia_rs_text_descriptor_unpack_style_bits(size_t style_bits);
+DescriptorStylePackResult skia_rs_text_descriptor_pack_style(int32_t weight, int32_t width, uint8_t slant);
+TextFontStyle skia_rs_text_font_style_from_axes(DescriptorStyleAxes axes);
+TextFontStyle skia_rs_text_font_style_from_model(const VariationCoordinate* coords, size_t count);
 void skia_rs_text_set_model_from_style(int32_t weight, int32_t width, uint8_t slant, VariationCoordinate* out_model);
-size_t skia_rs_text_css3_match_best_index(int32_t pattern_weight, int32_t pattern_width, uint8_t pattern_slant, const FontStyle* candidates, size_t count);
+size_t skia_rs_text_css3_match_best_index(int32_t pattern_weight, int32_t pattern_width, uint8_t pattern_slant, const TextFontStyle* candidates, size_t count);
 bool skia_rs_text_should_serialize_typeface_data(int32_t behavior, bool is_local_data);
 uint8_t skia_rs_text_os2_fstype_to_advanced_flags(uint8_t b0, uint8_t b1);
 bool skia_rs_text_next_typeface_id_checked(uint64_t id, uint32_t* out_id);
@@ -167,48 +406,49 @@ int32_t skia_rs_text_typeface_cache_purge_count(int32_t current_size, int32_t li
 size_t skia_rs_text_glyph_format_alignment(uint8_t format);
 size_t skia_rs_text_glyph_row_bytes(int32_t width, uint8_t format);
 size_t skia_rs_text_glyph_image_size(uint16_t width, uint16_t height, uint8_t format);
-void skia_rs_text_glyph_pack_metrics(uint32_t packed_id, float advance_x, float advance_y, uint16_t width, uint16_t height, int16_t left, int16_t top, uint8_t mask_format, PackedGlyphMetrics* out);
-bool skia_rs_text_glyph_unpack_metrics(const PackedGlyphMetrics* packed, UnpackedGlyphMetrics* out);
+PackedGlyphMetrics skia_rs_text_glyph_pack_metrics(uint32_t packed_id, float advance_x, float advance_y, uint16_t width, uint16_t height, int16_t left, int16_t top, uint8_t mask_format);
+GlyphUnpackResult skia_rs_text_glyph_unpack_metrics(PackedGlyphMetrics packed);
 bool skia_rs_text_glyph_drawable_tag_allowed(uint32_t tag);
 uint32_t skia_rs_text_glyph_digest_init_actions(bool is_empty);
 bool skia_rs_text_glyph_fits_in_atlas(uint16_t width, uint16_t height);
-void skia_rs_text_glyph_rounding_spec(bool is_subpixel, uint32_t axis_alignment, GlyphPositionRoundingSpec* out);
-void skia_rs_text_glyph_calculate_path_gap(float top_offset, float bottom_offset, const PathSegment* segments, size_t count, float* out_interval);
+GlyphPositionRoundingSpec skia_rs_text_glyph_rounding_spec(bool is_subpixel, uint32_t axis_alignment);
+void skia_rs_text_glyph_calculate_path_gap(float top_offset, float bottom_offset, const TextPathSegment* segments, size_t count, float* out_interval);
 void skia_rs_text_scaler_rec_preprocess_post_filter(ScalerContextRec* rec, bool has_mask_filter);
-void skia_rs_text_scaler_rec_make(const MakeRecParams* params, const Matrix* device_matrix, ScalerContextRec* out_rec);
+void skia_rs_text_scaler_rec_make(MakeRecParams params, const Matrix* device_matrix, ScalerContextRec* out_rec);
 void skia_rs_text_scaler_rec_get_matrix_from_2x2(const ScalerContextRec* rec, Matrix* out);
 void skia_rs_text_scaler_rec_get_local_matrix(const ScalerContextRec* rec, Matrix* out);
 void skia_rs_text_scaler_rec_get_single_matrix(const ScalerContextRec* rec, Matrix* out);
-bool skia_rs_text_scaler_rec_compute_matrices(const ScalerContextRec* rec, int32_t pre_matrix_scale, Vector* out_s, Matrix* out_s_a, Matrix* out_gs_a, Matrix* out_g_inv, Matrix* out_a);
+bool skia_rs_text_scaler_rec_compute_matrices(const ScalerContextRec* rec, int32_t pre_matrix_scale, SkiaRsPoint* out_s, Matrix* out_s_a, Matrix* out_gs_a, Matrix* out_g_inv, Matrix* out_a);
 uint32_t skia_rs_text_scaler_rec_axis_alignment(const ScalerContextRec* rec);
 void skia_rs_text_scaler_rec_set_luminance_color(ScalerContextRec* rec, uint32_t color);
 void skia_rs_text_scaler_rec_use_stroke_for_fake_bold(ScalerContextRec* rec);
-void skia_rs_text_scaler_saturate_bounds_rect(const Rect* rect, SaturatedGlyphBounds* out);
-void skia_rs_text_scaler_saturate_bounds_irect(const IRect* irect, SaturatedGlyphBounds* out);
-void skia_rs_text_scaler_generate_metrics_from_path_bounds(uint8_t mask_format, const Rect* bounds, bool vertical_lcd, bool a8_from_lcd, bool hairline, SaturatedGlyphBounds* out);
-void skia_rs_text_scaler_plan_image_from_path(const IRect* bounds, uint8_t format, bool vertical_lcd, bool a8_from_lcd, int32_t samples_per_pixel, PathMaskRasterPlan* out);
+SaturatedGlyphBounds skia_rs_text_scaler_saturate_bounds_rect(const Rect* rect);
+SaturatedGlyphBounds skia_rs_text_scaler_saturate_bounds_irect(const IRect* irect);
+SaturatedGlyphBounds skia_rs_text_scaler_generate_metrics_from_path_bounds(uint8_t mask_format, const Rect* bounds, bool vertical_lcd, bool a8_from_lcd, bool hairline);
+PathMaskRasterPlan skia_rs_text_scaler_plan_image_from_path(const IRect* bounds, uint8_t format, bool vertical_lcd, bool a8_from_lcd, int32_t samples_per_pixel);
 void skia_rs_text_scaler_apply_lut_a8(uint8_t* dst, size_t row_bytes, size_t width, size_t height, const uint8_t* lut);
 void skia_rs_text_scaler_pack_a8_to_a1(uint8_t* dst, size_t dst_rb, const uint8_t* src, size_t src_rb, size_t width, size_t height);
 void skia_rs_text_scaler_pack_4xh_to_mask(const uint8_t* src, size_t src_width, size_t src_height, size_t src_rb, uint8_t* dst, size_t dst_rb, size_t dst_byte_size, bool to_a8, const uint8_t* preblend_r, const uint8_t* preblend_g, const uint8_t* preblend_b, bool do_bgr, bool do_vert);
 void skia_rs_text_scaler_pack_3xh_to_mask(const uint8_t* src, size_t src_width, size_t src_height, size_t src_rb, uint8_t* dst, size_t dst_rb, size_t dst_byte_size, const uint8_t* preblend_r, const uint8_t* preblend_g, const uint8_t* preblend_b, bool do_bgr, bool do_vert);
 void skia_rs_text_scaler_clip_copy_filtered_mask(const uint8_t* src, size_t src_total_bytes, const IRect* src_bounds, size_t src_rb, uint8_t src_format, size_t src_plane_bytes, uint8_t* dst, size_t dst_total_bytes, const IRect* dst_bounds, size_t dst_rb, uint8_t dst_format, size_t dst_plane_bytes);
 bool skia_rs_text_strike_should_draw_as_path(uint8_t paint_style, float stroke_width, float font_size, float font_scale_x, float font_skew_x, const Matrix* view_matrix);
-void skia_rs_text_strike_purge_targets(size_t total_memory_used, size_t cache_size_limit, size_t min_bytes_needed, int32_t cache_count, int32_t cache_count_limit, int32_t pinner_count, bool check_pinners, StrikePurgeTargets* out);
+StrikePurgeTargets skia_rs_text_strike_purge_targets(size_t total_memory_used, size_t cache_size_limit, size_t min_bytes_needed, int32_t cache_count, int32_t cache_count_limit, int32_t pinner_count, bool check_pinners);
 void skia_rs_text_strike_sanitize_font_name(uint8_t* bytes, size_t len);
 size_t skia_rs_text_strike_strided_span_len(uint32_t count, uint32_t stride_32);
 uint32_t skia_rs_text_blob_scalars_per_glyph(uint8_t positioning);
 size_t skia_rs_text_blob_run_pos_count(uint32_t glyph_count, uint8_t positioning, bool* out_ok);
 size_t skia_rs_text_blob_run_storage_size(size_t run_record_size, size_t ptr_size, uint32_t glyph_count, uint32_t text_size, uint8_t positioning, bool* out_ok);
-void skia_rs_text_blob_tight_run_bounds(uint8_t positioning, const Rect* glyph_bounds, size_t glyph_count, const float* scalars, const Point* offset, Rect* out);
-void skia_rs_text_blob_conservative_run_bounds(uint8_t positioning, size_t glyph_count, const float* scalars, const Rect* font_bounds, const Point* offset, Rect* out);
-void skia_rs_text_blob_validate_deserial_run_sizes(int32_t glyph_count, uint8_t positioning, bool extended, int32_t text_size, size_t available_bytes, RunDeserialSizes* out);
+void skia_rs_text_blob_tight_run_bounds(uint8_t positioning, const Rect* glyph_bounds, size_t glyph_count, const float* scalars, const SkiaRsPoint* offset, Rect* out);
+void skia_rs_text_blob_conservative_run_bounds(uint8_t positioning, size_t glyph_count, const float* scalars, const Rect* font_bounds, const SkiaRsPoint* offset, Rect* out);
+RunDeserialSizes skia_rs_text_blob_validate_deserial_run_sizes(int32_t glyph_count, uint8_t positioning, bool extended, int32_t text_size, size_t available_bytes);
 bool skia_rs_text_blob_validate_clusters(const uint32_t* clusters, size_t count, uint32_t text_size);
-void skia_rs_text_glyphrun_conservative_bounds(const Rect* font_bounds, const Point* positions, size_t pos_count, const Vector* scaled_rotations, size_t sr_count, Rect* out);
-void skia_rs_text_glyphrun_tight_bounds(const Rect* glyph_rects, const Point* positions, size_t count, const Vector* scaled_rotations, size_t sr_count, float strike_to_source_scale, Rect* out);
+void skia_rs_text_glyphrun_conservative_bounds(const Rect* font_bounds, const SkiaRsPoint* positions, size_t pos_count, const SkiaRsPoint* scaled_rotations, size_t sr_count, Rect* out);
+void skia_rs_text_glyphrun_tight_bounds(const Rect* glyph_rects, const SkiaRsPoint* positions, size_t count, const SkiaRsPoint* scaled_rotations, size_t sr_count, float strike_to_source_scale, Rect* out);
 uint32_t skia_rs_text_painter_scaler_flags(bool gamma_is_linear);
-void skia_rs_text_painter_quantize_direct_mask(uint16_t glyph_id, const Point* pos, const Matrix* pos_matrix_with_rounding, const IPoint* ignore_pos_field_mask, DirectMaskQuantized* out);
-float skia_rs_text_painter_perspective_max_scale(const Rect* glyph_rects, const Point* positions, size_t count, const Point* draw_origin, const Matrix* position_matrix, float font_size);
-void skia_rs_text_intercept_setup(bool has_path_effect, float font_size, uint8_t paint_style, float stroke_width, InterceptSetup* out);
+DirectMaskQuantized skia_rs_text_painter_quantize_direct_mask(uint16_t glyph_id, const SkiaRsPoint* pos, const Matrix* pos_matrix_with_rounding, const IPoint* ignore_pos_field_mask);
+void skia_rs_text_painter_quantize_direct_mask_batch(const uint16_t* glyph_ids, const SkiaRsPoint* positions, size_t count, const Matrix* pos_matrix_with_rounding, const IPoint* ignore_pos_field_mask, DirectMaskQuantized* out);
+float skia_rs_text_painter_perspective_max_scale(const Rect* glyph_rects, const SkiaRsPoint* positions, size_t count, const SkiaRsPoint* draw_origin, const Matrix* position_matrix, float font_size);
+InterceptSetup skia_rs_text_intercept_setup(bool has_path_effect, float font_size, uint8_t paint_style, float stroke_width);
 float skia_rs_text_utils_align_x(float x, float width, int32_t align);
 
 #ifdef __cplusplus

@@ -96,10 +96,6 @@ typedef struct PaintingDataTables PaintingDataTables;
 #define SKIA_RS_FWD_PictureCachedImageParams_DEFINED
 typedef struct PictureCachedImageParams PictureCachedImageParams;
 #endif
-#ifndef SKIA_RS_FWD_Point_DEFINED
-#define SKIA_RS_FWD_Point_DEFINED
-typedef struct Point Point;
-#endif
 #ifndef SKIA_RS_FWD_PreparedStopsMeta_DEFINED
 #define SKIA_RS_FWD_PreparedStopsMeta_DEFINED
 typedef struct PreparedStopsMeta PreparedStopsMeta;
@@ -115,6 +111,10 @@ typedef struct SamplingOptions SamplingOptions;
 #ifndef SKIA_RS_FWD_Size_DEFINED
 #define SKIA_RS_FWD_Size_DEFINED
 typedef struct Size Size;
+#endif
+#ifndef SKIA_RS_FWD_SkiaRsPoint_DEFINED
+#define SKIA_RS_FWD_SkiaRsPoint_DEFINED
+typedef struct SkiaRsPoint SkiaRsPoint;
 #endif
 #ifndef SKIA_RS_FWD_SweepAngles_DEFINED
 #define SKIA_RS_FWD_SweepAngles_DEFINED
@@ -355,14 +355,6 @@ struct InterpolatedToDstPlan {
 };
 #endif
 
-#ifndef SKIA_RS_TYPE_Point_DEFINED
-#define SKIA_RS_TYPE_Point_DEFINED
-struct Point {
-    int32_t x;
-    int32_t y;
-};
-#endif
-
 #ifndef SKIA_RS_TYPE_PreparedStopsMeta_DEFINED
 #define SKIA_RS_TYPE_PreparedStopsMeta_DEFINED
 struct PreparedStopsMeta {
@@ -389,6 +381,14 @@ struct Rect {
 struct Size {
     float width;
     float height;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsPoint_DEFINED
+#define SKIA_RS_TYPE_SkiaRsPoint_DEFINED
+struct SkiaRsPoint {
+    float x;
+    float y;
 };
 #endif
 
@@ -438,7 +438,6 @@ struct XformColorsResult {
 #endif
 
 void skia_rs_shader_concat_local_matrices(const Matrix* parent_lm, const Matrix* child_lm, bool android_framework_order, Matrix* out);
-void skia_rs_matrix_rec_init(const Matrix* ctm, MatrixRec* out);
 void skia_rs_matrix_rec_apply(const MatrixRec* rec, const Matrix* post_inv, MatrixRecApplyResult* out);
 void skia_rs_matrix_rec_apply_for_fp(const MatrixRec* rec, const Matrix* post_inv, MatrixRecFpResult* out);
 void skia_rs_matrix_rec_applied(const MatrixRec* rec, MatrixRec* out);
@@ -458,7 +457,7 @@ CoordClampCtx skia_rs_coord_clamp_make_ctx(Rect subset);
 WorkingColorSpaceAction skia_rs_working_cs_shader_classify(bool has_shader, bool has_input_cs, bool has_output_cs, bool work_in_unpremul);
 Color4f skia_rs_working_cs_make_opaque(Color4f color);
 bool skia_rs_transform_shader_update(bool allow_perspective, const Matrix* matrix, float* out_storage);
-void skia_rs_tri_color_shader_update(bool use_persp, const Matrix* ctm_inv, Point p0, Point p1, Point p2, Color4f c0, Color4f c1, Color4f c2, TriColorUpdateResult* out);
+void skia_rs_tri_color_shader_update(bool use_persp, const Matrix* ctm_inv, SkiaRsPoint p0, SkiaRsPoint p1, SkiaRsPoint p2, Color4f c0, Color4f c1, Color4f c2, TriColorUpdateResult* out);
 void skia_rs_image_shader_cubic_matrix(float b, float c, M44* out);
 void skia_rs_image_shader_cubic_weights(float b, float c, float* out_weights);
 int32_t skia_rs_image_shader_optimize_tile_mode(int32_t tm, int32_t dimension, bool android_framework);
@@ -496,21 +495,21 @@ float skia_rs_gradient_decal_limit_x(void);
 IntermediateColorSpaceKind skia_rs_gradient_intermediate_cs_kind(uint8_t color_space);
 XformColorsResult skia_rs_gradient_xform_colors(const Color4f* in_colors, size_t in_count, const float* orig_positions, GradientInterpolation interp, bool first_stop_is_implicit, bool last_stop_is_implicit, bool force_explicit_positions, Color4f* out_colors, float* out_positions, size_t out_capacity);
 DegenerateGradientResult skia_rs_gradient_classify_degenerate(const Color4f* colors, size_t color_count, const float* pos, size_t pos_count, int32_t tile_mode);
-void skia_rs_linear_gradient_unit_matrix(Point p0, Point p1, Matrix* out);
-LinearGradientAction skia_rs_linear_gradient_classify(bool has_pts, Point p0, Point p1, bool has_colors_data, size_t color_count, uint32_t tile_mode, GradientInterpolation interp, bool has_lm, bool lm_invertible);
-void skia_rs_radial_gradient_unit_matrix(Point center, float radius, Matrix* out);
+void skia_rs_linear_gradient_unit_matrix(SkiaRsPoint p0, SkiaRsPoint p1, Matrix* out);
+LinearGradientAction skia_rs_linear_gradient_classify(bool has_pts, SkiaRsPoint p0, SkiaRsPoint p1, bool has_colors_data, size_t color_count, uint32_t tile_mode, GradientInterpolation interp, bool has_lm, bool lm_invertible);
+void skia_rs_radial_gradient_unit_matrix(SkiaRsPoint center, float radius, Matrix* out);
 RadialGradientAction skia_rs_radial_gradient_classify(float radius, bool has_colors_data, size_t color_count, uint32_t tile_mode, GradientInterpolation interp, bool has_lm, bool lm_invertible);
-void skia_rs_sweep_gradient_unit_matrix(Point center, Matrix* out);
+void skia_rs_sweep_gradient_unit_matrix(SkiaRsPoint center, Matrix* out);
 SweepTCoeff skia_rs_sweep_gradient_t_coeff(float t0, float t1);
 SweepAngles skia_rs_sweep_gradient_angles_from_t(float t_bias, float t_scale);
 void skia_rs_sweep_gradient_stage_matrix(float t_bias, float t_scale, Matrix* out);
 SweepGradientPlan skia_rs_sweep_gradient_classify(float start_angle, float end_angle, bool has_colors_data, size_t color_count, uint32_t tile_mode, GradientInterpolation interp, bool has_lm, bool lm_invertible);
 bool skia_rs_conical_focal_data_set(FocalData* focal_data, float r0, float r1, Matrix* matrix);
-bool skia_rs_conical_map_to_unit_x(Point start_center, Point end_center, Matrix* out);
-void skia_rs_conical_create_params(Point c0, float r0, Point c1, float r1, ConicalCreateResult* out);
-TwoPointConicalAction skia_rs_conical_classify_two_point(Point start, float start_radius, Point end, float end_radius, bool has_colors_data, size_t color_count, uint32_t tile_mode, GradientInterpolation interp, bool has_lm, bool lm_invertible);
+bool skia_rs_conical_map_to_unit_x(SkiaRsPoint start_center, SkiaRsPoint end_center, Matrix* out);
+void skia_rs_conical_create_params(SkiaRsPoint c0, float r0, SkiaRsPoint c1, float r1, ConicalCreateResult* out);
+TwoPointConicalAction skia_rs_conical_classify_two_point(SkiaRsPoint start, float start_radius, SkiaRsPoint end, float end_radius, bool has_colors_data, size_t color_count, uint32_t tile_mode, GradientInterpolation interp, bool has_lm, bool lm_invertible);
 void skia_rs_conical_radial_stage_matrix(float r1, float r2, Matrix* out);
-float skia_rs_conical_strip_p0(float r1, Point c1, Point c2);
+float skia_rs_conical_strip_p0(float r1, SkiaRsPoint c1, SkiaRsPoint c2);
 void skia_rs_conical_plan_focal_stages(const FocalData* focal_data, ConicalFocalStagePlan* out);
 
 #ifdef __cplusplus

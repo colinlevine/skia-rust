@@ -20,10 +20,6 @@ typedef struct IRect IRect;
 #define SKIA_RS_FWD_M44_DEFINED
 typedef struct M44 M44;
 #endif
-#ifndef SKIA_RS_FWD_Point_DEFINED
-#define SKIA_RS_FWD_Point_DEFINED
-typedef struct Point Point;
-#endif
 #ifndef SKIA_RS_FWD_Point3_DEFINED
 #define SKIA_RS_FWD_Point3_DEFINED
 typedef struct Point3 Point3;
@@ -35,6 +31,10 @@ typedef struct RSXform RSXform;
 #ifndef SKIA_RS_FWD_Rect_DEFINED
 #define SKIA_RS_FWD_Rect_DEFINED
 typedef struct Rect Rect;
+#endif
+#ifndef SKIA_RS_FWD_SkiaRsPoint_DEFINED
+#define SKIA_RS_FWD_SkiaRsPoint_DEFINED
+typedef struct SkiaRsPoint SkiaRsPoint;
 #endif
 #ifndef SKIA_RS_FWD_V3_DEFINED
 #define SKIA_RS_FWD_V3_DEFINED
@@ -55,14 +55,6 @@ struct IRect {
 };
 #endif
 
-#ifndef SKIA_RS_TYPE_Point_DEFINED
-#define SKIA_RS_TYPE_Point_DEFINED
-struct Point {
-    int32_t x;
-    int32_t y;
-};
-#endif
-
 #ifndef SKIA_RS_TYPE_Rect_DEFINED
 #define SKIA_RS_TYPE_Rect_DEFINED
 struct Rect {
@@ -70,6 +62,14 @@ struct Rect {
     float top;
     float right;
     float bottom;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsPoint_DEFINED
+#define SKIA_RS_TYPE_SkiaRsPoint_DEFINED
+struct SkiaRsPoint {
+    float x;
+    float y;
 };
 #endif
 
@@ -93,24 +93,24 @@ struct V4 {
 #endif
 
 float skia_rs_point_length(float dx, float dy);
-bool skia_rs_point_set_length(Point* pt, float x, float y, float length);
-float skia_rs_point_normalize_with_length(Point* pt);
-float skia_rs_point_distance_to_line_between_sqd(Point pt, Point a, Point b, int32_t* side_out);
-float skia_rs_point_distance_to_line_segment_between_sqd(Point pt, Point a, Point b);
+bool skia_rs_point_set_length(SkiaRsPoint* pt, float x, float y, float length);
+float skia_rs_point_normalize_with_length(SkiaRsPoint* pt);
+float skia_rs_point_distance_to_line_between_sqd(SkiaRsPoint pt, SkiaRsPoint a, SkiaRsPoint b, int32_t* side_out);
+float skia_rs_point_distance_to_line_segment_between_sqd(SkiaRsPoint pt, SkiaRsPoint a, SkiaRsPoint b);
 float skia_rs_point3_length(float x, float y, float z);
 bool skia_rs_point3_normalize(Point3* pt);
 bool skia_rs_irect_intersect(IRect* dst, const IRect* a, const IRect* b);
 void skia_rs_irect_join(IRect* dst, const IRect* r);
 bool skia_rs_irect_subtract(const IRect* a, const IRect* b, IRect* out);
 IRect skia_rs_irect_closest_disjoint_edge(const IRect* src, const IRect* dst);
-bool skia_rs_rect_bounds(const Point* pts, size_t count, Rect* out);
+bool skia_rs_rect_bounds(const SkiaRsPoint* pts, size_t count, Rect* out);
 bool skia_rs_rect_intersect(Rect* dst, const Rect* r);
 bool skia_rs_rect_intersect_pair(Rect* dst, const Rect* a, const Rect* b);
 void skia_rs_rect_join(Rect* dst, const Rect* r);
 bool skia_rs_rect_subtract(const Rect* a, const Rect* b, Rect* out);
 void skia_rs_rect_quad_contains_rect_mask(const M44* m, const Rect* a, const Rect* b, float tol, int32_t* out_mask);
-void skia_rs_rsxform_to_quad(const RSXform* xform, float width, float height, Point* quad);
-void skia_rs_rsxform_to_tri_strip(const RSXform* xform, float width, float height, Point* strip);
+void skia_rs_rsxform_to_quad(const RSXform* xform, float width, float height, SkiaRsPoint* quad);
+void skia_rs_rsxform_to_tri_strip(const RSXform* xform, float width, float height, SkiaRsPoint* strip);
 float skia_rs_invert_2x2_matrix(const float* in_mat, float* out_mat);
 float skia_rs_invert_3x3_matrix(const float* in_mat, float* out_mat);
 float skia_rs_invert_4x4_matrix(const float* in_mat, float* out_mat);
@@ -132,7 +132,7 @@ void skia_rs_m44_set_rotate(M44* dst, V3 axis, float radians);
 void skia_rs_m44_rect_to_rect(const Rect* src, const Rect* dst, M44* out);
 void skia_rs_m44_look_at(const V3* eye, const V3* center, const V3* up, M44* out);
 void skia_rs_m44_perspective(float near, float far, float angle, M44* out);
-void skia_rs_compute_givens_rotation(Point h, float* sin_out, float* cos_out);
+void skia_rs_compute_givens_rotation(SkiaRsPoint h, float* sin_out, float* cos_out);
 bool skia_rs_vert_state_step(int32_t mode, const uint16_t* indices, int32_t count, int32_t* curr_index, int32_t* f0, int32_t* f1, int32_t* f2);
 
 #ifdef __cplusplus

@@ -34,16 +34,18 @@
 #include "src/core/SkRasterPipelineOpList.h"
 #include "src/core/SkReadBuffer.h"
 #include "src/core/SkWriteBuffer.h"
+#include "src/rust_bridge/gen/skia_rs_color.h"
 
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <utility>
 
-static_assert(sizeof(SkColor4f) == 16);
-static_assert(sizeof(SkPMColor4f) == 16);
+static_assert(sizeof(SkColor4f) == sizeof(Color4f));
+static_assert(sizeof(SkPMColor4f) == sizeof(Color4f));
 static_assert(sizeof(SkMasks::MaskInfo) == 12);
-static_assert(sizeof(SkMasks::InputMasks) == 16);
+static_assert(sizeof(SkMasks::InputMasks) == sizeof(InputMasks));
 static_assert(sizeof(SkMasks) == 48);
 
 #if defined(SK_PMCOLOR_IS_BGRA)
@@ -52,140 +54,39 @@ static constexpr bool kPMColorIsBGRA = true;
 static constexpr bool kPMColorIsBGRA = false;
 #endif
 
-extern "C" {
-// SkColor
-uint32_t skia_rs_color_premultiply_argb(uint32_t a, uint32_t r, uint32_t g, uint32_t b,
-                                        bool is_bgra);
-uint32_t skia_rs_color_premultiply_color(uint32_t c, bool is_bgra);
-uint32_t skia_rs_pmcolor_set_argb(uint8_t a, uint8_t r, uint8_t g, uint8_t b, bool is_bgra);
-uint8_t skia_rs_pmcolor_get_a(uint32_t c);
-uint8_t skia_rs_pmcolor_get_r(uint32_t c, bool is_bgra);
-uint8_t skia_rs_pmcolor_get_g(uint32_t c);
-uint8_t skia_rs_pmcolor_get_b(uint32_t c, bool is_bgra);
-void skia_rs_color_rgb_to_hsv(uint32_t r, uint32_t g, uint32_t b, float* out_hsv);
-uint32_t skia_rs_color_hsv_to_color(uint32_t a, const float* hsv);
-SkColor4f skia_rs_color4f_from_color(uint32_t bgra);
-uint32_t skia_rs_color4f_to_sk_color(const SkColor4f* c);
-uint32_t skia_rs_color4f_to_bytes_rgba(const SkColor4f* c);
-SkColor4f skia_rs_color4f_from_bytes_rgba(uint32_t c);
-SkPMColor4f skia_rs_pmcolor4f_from_pmcolor(uint32_t c, bool is_bgra);
-void skia_rs_color_convert_to_4f(const uint32_t* src, SkColor4f* dst, size_t count);
-
-// SkUnPreMultiply
-uint32_t skia_rs_unpremultiply_pmcolor_to_color(uint32_t c, bool is_bgra);
-
-// SkColorTable
-bool skia_rs_color_table_fill(const uint8_t* table_a, const uint8_t* table_r,
-                              const uint8_t* table_g, const uint8_t* table_b,
-                              uint8_t* out_argb);
-
-// SkMasks
-bool skia_rs_masks_create(SkMasks::InputMasks masks, int bytes_per_pixel, SkMasks* out);
-uint8_t skia_rs_masks_get_red(const SkMasks* m, uint32_t pixel);
-uint8_t skia_rs_masks_get_green(const SkMasks* m, uint32_t pixel);
-uint8_t skia_rs_masks_get_blue(const SkMasks* m, uint32_t pixel);
-uint8_t skia_rs_masks_get_alpha(const SkMasks* m, uint32_t pixel);
-
-// SkImageInfo
-int skia_rs_color_type_bytes_per_pixel(int ct);
-bool skia_rs_color_type_is_always_opaque(int ct);
-size_t skia_rs_color_type_compute_offset(int ct, int x, int y, size_t row_bytes);
-size_t skia_rs_image_info_compute_byte_size(int width, int height, int ct, size_t row_bytes);
-bool skia_rs_color_type_validate_alpha_type(int ct, int at, int* canonical_out);
-
-// SkBlendMode & SkBlendModeBlender
-bool skia_rs_blend_mode_should_pre_scale_coverage(int mode, bool rgb_coverage);
-bool skia_rs_blend_mode_supports_coverage_as_alpha(int mode);
-bool skia_rs_blend_mode_as_coeff(int mode, int* src_out, int* dst_out);
-const char* skia_rs_blend_mode_name(int mode);
-int skia_rs_blend_mode_check_fast_path(bool has_mode, int mode, bool just_solid_color,
-                                       bool dst_is_opaque);
-bool skia_rs_blend_mode_apply_fast(int mode, const SkPMColor4f* src, const SkPMColor4f* dst,
-                                   SkPMColor4f* out);
-bool skia_rs_blend_mode_affects_transparent_black(bool has_mode, int mode);
-}  // extern "C"
+namespace {
+inline const Color4f* rs(const SkColor4f* c) { return reinterpret_cast<const Color4f*>(c); }
+inline Color4f* rs(SkColor4f* c) { return reinterpret_cast<Color4f*>(c); }
+inline const Color4f* rs(const SkPMColor4f* c) { return reinterpret_cast<const Color4f*>(c); }
+inline Color4f* rs(SkPMColor4f* c) { return reinterpret_cast<Color4f*>(c); }
+inline const Masks* rs(const SkMasks* m) { return reinterpret_cast<const Masks*>(m); }
+}  // namespace
 
 // ============================================================================
 // SkColor.cpp
 // ============================================================================
 
-SkPMColor SkPreMultiplyARGB(U8CPU a, U8CPU r, U8CPU g, U8CPU b) {
-    return skia_rs_color_premultiply_argb(a, r, g, b, kPMColorIsBGRA);
-}
+SkPMColor SkPreMultiplyARGB(U8CPU a, U8CPU r, U8CPU g, U8CPU b) { return skia_rs_color_premultiply_argb(a, r, g, b, kPMColorIsBGRA); }
+SkPMColor SkPreMultiplyColor(SkColor c) { return skia_rs_color_premultiply_color(c, kPMColorIsBGRA); }
+SkPMColor SkPMColorSetARGB(uint8_t a, uint8_t r, uint8_t g, uint8_t b) { return skia_rs_pmcolor_set_argb(a, r, g, b, kPMColorIsBGRA); }
+SkAlpha SkPMColorGetA(SkPMColor c) { return skia_rs_pmcolor_get_a(c); }
+uint8_t SkPMColorGetR(SkPMColor c) { return skia_rs_pmcolor_get_r(c, kPMColorIsBGRA); }
+uint8_t SkPMColorGetG(SkPMColor c) { return skia_rs_pmcolor_get_g(c); }
+uint8_t SkPMColorGetB(SkPMColor c) { return skia_rs_pmcolor_get_b(c, kPMColorIsBGRA); }
+void SkRGBToHSV(U8CPU r, U8CPU g, U8CPU b, SkScalar hsv[3]) { SkASSERT(hsv); skia_rs_color_rgb_to_hsv(r, g, b, hsv); }
+SkColor SkHSVToColor(U8CPU a, const SkScalar hsv[3]) { SkASSERT(hsv); return skia_rs_color_hsv_to_color(a, hsv); }
 
-SkPMColor SkPreMultiplyColor(SkColor c) {
-    return skia_rs_color_premultiply_color(c, kPMColorIsBGRA);
-}
-
-SkPMColor SkPMColorSetARGB(uint8_t a, uint8_t r, uint8_t g, uint8_t b) {
-    return skia_rs_pmcolor_set_argb(a, r, g, b, kPMColorIsBGRA);
-}
-
-SkAlpha SkPMColorGetA(SkPMColor c) {
-    return skia_rs_pmcolor_get_a(c);
-}
-
-uint8_t SkPMColorGetR(SkPMColor c) {
-    return skia_rs_pmcolor_get_r(c, kPMColorIsBGRA);
-}
-
-uint8_t SkPMColorGetG(SkPMColor c) {
-    return skia_rs_pmcolor_get_g(c);
-}
-
-uint8_t SkPMColorGetB(SkPMColor c) {
-    return skia_rs_pmcolor_get_b(c, kPMColorIsBGRA);
-}
-
-void SkRGBToHSV(U8CPU r, U8CPU g, U8CPU b, SkScalar hsv[3]) {
-    SkASSERT(hsv);
-    skia_rs_color_rgb_to_hsv(r, g, b, hsv);
-}
-
-SkColor SkHSVToColor(U8CPU a, const SkScalar hsv[3]) {
-    SkASSERT(hsv);
-    return skia_rs_color_hsv_to_color(a, hsv);
-}
-
-template <>
-SkColor4f SkColor4f::FromColor(SkColor bgra) {
-    return skia_rs_color4f_from_color(bgra);
-}
-
-template <>
-SkColor SkColor4f::toSkColor() const {
-    return skia_rs_color4f_to_sk_color(this);
-}
-
-template <>
-uint32_t SkColor4f::toBytes_RGBA() const {
-    return skia_rs_color4f_to_bytes_rgba(this);
-}
-
-template <>
-SkColor4f SkColor4f::FromBytes_RGBA(uint32_t c) {
-    return skia_rs_color4f_from_bytes_rgba(c);
-}
-
-template <>
-SkPMColor4f SkPMColor4f::FromPMColor(SkPMColor c) {
-    return skia_rs_pmcolor4f_from_pmcolor(c, kPMColorIsBGRA);
-}
-
-template <>
-uint32_t SkPMColor4f::toBytes_RGBA() const {
-    return skia_rs_color4f_to_bytes_rgba(reinterpret_cast<const SkColor4f*>(this));
-}
-
-template <>
-SkPMColor4f SkPMColor4f::FromBytes_RGBA(uint32_t c) {
-    SkColor4f tmp = skia_rs_color4f_from_bytes_rgba(c);
-    return {tmp.fR, tmp.fG, tmp.fB, tmp.fA};
-}
+template <> SkColor4f SkColor4f::FromColor(SkColor bgra) { return std::bit_cast<SkColor4f>(skia_rs_color4f_from_color(bgra)); }
+template <> SkColor SkColor4f::toSkColor() const { return skia_rs_color4f_to_sk_color(rs(this)); }
+template <> uint32_t SkColor4f::toBytes_RGBA() const { return skia_rs_color4f_to_bytes_rgba(rs(this)); }
+template <> SkColor4f SkColor4f::FromBytes_RGBA(uint32_t c) { return std::bit_cast<SkColor4f>(skia_rs_color4f_from_bytes_rgba(c)); }
+template <> SkPMColor4f SkPMColor4f::FromPMColor(SkPMColor c) { return std::bit_cast<SkPMColor4f>(skia_rs_pmcolor4f_from_pmcolor(c, kPMColorIsBGRA)); }
+template <> uint32_t SkPMColor4f::toBytes_RGBA() const { return skia_rs_color4f_to_bytes_rgba(rs(this)); }
+template <> SkPMColor4f SkPMColor4f::FromBytes_RGBA(uint32_t c) { return std::bit_cast<SkPMColor4f>(skia_rs_color4f_from_bytes_rgba(c)); }
 
 SkColorConverter::SkColorConverter(SkSpan<const SkColor> src) {
     fColors4f.resize(src.size());
-    skia_rs_color_convert_to_4f(src.data(), fColors4f.data(), src.size());
+    skia_rs_color_convert_to_4f(src.data(), rs(fColors4f.data()), src.size());
 }
 
 // ============================================================================
@@ -270,30 +171,18 @@ sk_sp<SkColorTable> SkColorTable::Deserialize(SkReadBuffer& buffer) {
 // SkMasks.cpp
 // ============================================================================
 
-uint8_t SkMasks::getRed(uint32_t pixel) const {
-    return skia_rs_masks_get_red(this, pixel);
-}
-
-uint8_t SkMasks::getGreen(uint32_t pixel) const {
-    return skia_rs_masks_get_green(this, pixel);
-}
-
-uint8_t SkMasks::getBlue(uint32_t pixel) const {
-    return skia_rs_masks_get_blue(this, pixel);
-}
-
-uint8_t SkMasks::getAlpha(uint32_t pixel) const {
-    return skia_rs_masks_get_alpha(this, pixel);
-}
+uint8_t SkMasks::getRed(uint32_t pixel) const { return skia_rs_masks_get_red(rs(this), pixel); }
+uint8_t SkMasks::getGreen(uint32_t pixel) const { return skia_rs_masks_get_green(rs(this), pixel); }
+uint8_t SkMasks::getBlue(uint32_t pixel) const { return skia_rs_masks_get_blue(rs(this), pixel); }
+uint8_t SkMasks::getAlpha(uint32_t pixel) const { return skia_rs_masks_get_alpha(rs(this), pixel); }
 
 SkMasks* SkMasks::CreateMasks(InputMasks masks, int bytesPerPixel) {
     SkASSERT(0 < bytesPerPixel && bytesPerPixel <= 4);
-    struct RawMasks {
-        MaskInfo red, green, blue, alpha;
-    };
+    struct RawMasks { MaskInfo red, green, blue, alpha; };
     static_assert(sizeof(RawMasks) == sizeof(SkMasks));
     RawMasks out;
-    if (!skia_rs_masks_create(masks, bytesPerPixel, reinterpret_cast<SkMasks*>(&out))) {
+    if (!skia_rs_masks_create(std::bit_cast<::InputMasks>(masks), bytesPerPixel,
+                              reinterpret_cast<Masks*>(&out))) {
         return nullptr;
     }
     return new SkMasks(out.red, out.green, out.blue, out.alpha);
@@ -478,51 +367,31 @@ bool SkBlendMode_AsCoeff(SkBlendMode mode, SkBlendModeCoeff* src, SkBlendModeCoe
 }
 
 void SkBlendMode_AppendStages(SkBlendMode mode, SkRasterPipeline* p) {
-    switch (mode) {
-        case SkBlendMode::kClear:      p->append(SkRasterPipelineOp::clear); return;
-        case SkBlendMode::kSrc:        return;
-        case SkBlendMode::kDst:        p->append(SkRasterPipelineOp::move_dst_src); return;
-        case SkBlendMode::kSrcOver:    p->append(SkRasterPipelineOp::srcover); return;
-        case SkBlendMode::kDstOver:    p->append(SkRasterPipelineOp::dstover); return;
-        case SkBlendMode::kSrcIn:      p->append(SkRasterPipelineOp::srcin); return;
-        case SkBlendMode::kDstIn:      p->append(SkRasterPipelineOp::dstin); return;
-        case SkBlendMode::kSrcOut:     p->append(SkRasterPipelineOp::srcout); return;
-        case SkBlendMode::kDstOut:     p->append(SkRasterPipelineOp::dstout); return;
-        case SkBlendMode::kSrcATop:    p->append(SkRasterPipelineOp::srcatop); return;
-        case SkBlendMode::kDstATop:    p->append(SkRasterPipelineOp::dstatop); return;
-        case SkBlendMode::kXor:        p->append(SkRasterPipelineOp::xor_); return;
-        case SkBlendMode::kPlus:       p->append(SkRasterPipelineOp::plus_); return;
-        case SkBlendMode::kModulate:   p->append(SkRasterPipelineOp::modulate); return;
-        case SkBlendMode::kScreen:     p->append(SkRasterPipelineOp::screen); return;
-        case SkBlendMode::kOverlay:    p->append(SkRasterPipelineOp::overlay); return;
-        case SkBlendMode::kDarken:     p->append(SkRasterPipelineOp::darken); return;
-        case SkBlendMode::kLighten:    p->append(SkRasterPipelineOp::lighten); return;
-        case SkBlendMode::kColorDodge: p->append(SkRasterPipelineOp::colordodge); return;
-        case SkBlendMode::kColorBurn:  p->append(SkRasterPipelineOp::colorburn); return;
-        case SkBlendMode::kHardLight:  p->append(SkRasterPipelineOp::hardlight); return;
-        case SkBlendMode::kSoftLight:  p->append(SkRasterPipelineOp::softlight); return;
-        case SkBlendMode::kDifference: p->append(SkRasterPipelineOp::difference); return;
-        case SkBlendMode::kExclusion:  p->append(SkRasterPipelineOp::exclusion); return;
-        case SkBlendMode::kMultiply:   p->append(SkRasterPipelineOp::multiply); return;
-        case SkBlendMode::kHue:        p->append(SkRasterPipelineOp::hue); return;
-        case SkBlendMode::kSaturation: p->append(SkRasterPipelineOp::saturation); return;
-        case SkBlendMode::kColor:      p->append(SkRasterPipelineOp::color); return;
-        case SkBlendMode::kLuminosity: p->append(SkRasterPipelineOp::luminosity); return;
-        default:                       p->append(SkRasterPipelineOp::srcover); return;
-    }
-    SkUNREACHABLE;
+    if (mode == SkBlendMode::kSrc) { return; }
+    static constexpr SkRasterPipelineOp kOps[] = {
+        SkRasterPipelineOp::clear,      SkRasterPipelineOp::srcover,      SkRasterPipelineOp::move_dst_src,
+        SkRasterPipelineOp::srcover,    SkRasterPipelineOp::dstover,      SkRasterPipelineOp::srcin,
+        SkRasterPipelineOp::dstin,      SkRasterPipelineOp::srcout,       SkRasterPipelineOp::dstout,
+        SkRasterPipelineOp::srcatop,    SkRasterPipelineOp::dstatop,      SkRasterPipelineOp::xor_,
+        SkRasterPipelineOp::plus_,      SkRasterPipelineOp::modulate,     SkRasterPipelineOp::screen,
+        SkRasterPipelineOp::overlay,    SkRasterPipelineOp::darken,       SkRasterPipelineOp::lighten,
+        SkRasterPipelineOp::colordodge, SkRasterPipelineOp::colorburn,    SkRasterPipelineOp::hardlight,
+        SkRasterPipelineOp::softlight,  SkRasterPipelineOp::difference,   SkRasterPipelineOp::exclusion,
+        SkRasterPipelineOp::multiply,   SkRasterPipelineOp::hue,          SkRasterPipelineOp::saturation,
+        SkRasterPipelineOp::color,      SkRasterPipelineOp::luminosity,
+    };
+    unsigned idx = static_cast<unsigned>(mode);
+    p->append(idx < std::size(kOps) ? kOps[idx] : SkRasterPipelineOp::srcover);
 }
 
 SkPMColor4f SkBlendMode_Apply(SkBlendMode mode, const SkPMColor4f& src, const SkPMColor4f& dst) {
     SkPMColor4f fast_res;
-    if (skia_rs_blend_mode_apply_fast(static_cast<int>(mode), &src, &dst, &fast_res)) {
+    if (skia_rs_blend_mode_apply_fast(static_cast<int>(mode), rs(&src), rs(&dst), rs(&fast_res))) {
         return fast_res;
     }
 
     SkRasterPipeline_<256> p;
-    SkPMColor4f src_storage = src;
-    SkPMColor4f dst_storage = dst;
-    SkPMColor4f res_storage;
+    SkPMColor4f src_storage = src, dst_storage = dst, res_storage;
     SkRasterPipelineContexts::MemoryCtx src_ctx = {&src_storage, 0};
     SkRasterPipelineContexts::MemoryCtx dst_ctx = {&dst_storage, 0};
     SkRasterPipelineContexts::MemoryCtx res_ctx = {&res_storage, 0};
@@ -544,12 +413,9 @@ SkBlendFastPath CheckFastPath(const SkPaint& paint, bool dstIsOpaque) {
     const auto bm = paint.asBlendMode();
     const bool justSolidColor =
             (SK_AlphaOPAQUE == paint.getAlpha() && !paint.getColorFilter() && !paint.getShader());
-    int res = skia_rs_blend_mode_check_fast_path(
-            bm.has_value(),
-            bm.has_value() ? static_cast<int>(bm.value()) : 0,
-            justSolidColor,
-            dstIsOpaque);
-    return static_cast<SkBlendFastPath>(res);
+    return static_cast<SkBlendFastPath>(skia_rs_blend_mode_check_fast_path(
+            bm.has_value(), bm.has_value() ? static_cast<int>(bm.value()) : 0,
+            justSolidColor, dstIsOpaque));
 }
 
 // ============================================================================
@@ -557,48 +423,43 @@ SkBlendFastPath CheckFastPath(const SkPaint& paint, bool dstIsOpaque) {
 // ============================================================================
 
 const SkBlender* GetBlendModeSingleton(SkBlendMode mode) {
-#define RETURN_SINGLETON_BLENDER(m)                            \
-    case m: {                                                  \
-        static SkNoDestructor<SkBlendModeBlender> sBlender(m); \
-        return sBlender.get();                                 \
+    constexpr size_t kCount = static_cast<size_t>(SkBlendMode::kLastMode) + 1;
+    if (static_cast<size_t>(mode) >= kCount) {
+        SkDEBUGFAILF("invalid blend mode %d", (int)mode);
+        return nullptr;
     }
-
-    switch (mode) {
-        RETURN_SINGLETON_BLENDER(SkBlendMode::kClear)
-        RETURN_SINGLETON_BLENDER(SkBlendMode::kSrc)
-        RETURN_SINGLETON_BLENDER(SkBlendMode::kDst)
-        RETURN_SINGLETON_BLENDER(SkBlendMode::kSrcOver)
-        RETURN_SINGLETON_BLENDER(SkBlendMode::kDstOver)
-        RETURN_SINGLETON_BLENDER(SkBlendMode::kSrcIn)
-        RETURN_SINGLETON_BLENDER(SkBlendMode::kDstIn)
-        RETURN_SINGLETON_BLENDER(SkBlendMode::kSrcOut)
-        RETURN_SINGLETON_BLENDER(SkBlendMode::kDstOut)
-        RETURN_SINGLETON_BLENDER(SkBlendMode::kSrcATop)
-        RETURN_SINGLETON_BLENDER(SkBlendMode::kDstATop)
-        RETURN_SINGLETON_BLENDER(SkBlendMode::kXor)
-        RETURN_SINGLETON_BLENDER(SkBlendMode::kPlus)
-        RETURN_SINGLETON_BLENDER(SkBlendMode::kModulate)
-        RETURN_SINGLETON_BLENDER(SkBlendMode::kScreen)
-        RETURN_SINGLETON_BLENDER(SkBlendMode::kOverlay)
-        RETURN_SINGLETON_BLENDER(SkBlendMode::kDarken)
-        RETURN_SINGLETON_BLENDER(SkBlendMode::kLighten)
-        RETURN_SINGLETON_BLENDER(SkBlendMode::kColorDodge)
-        RETURN_SINGLETON_BLENDER(SkBlendMode::kColorBurn)
-        RETURN_SINGLETON_BLENDER(SkBlendMode::kHardLight)
-        RETURN_SINGLETON_BLENDER(SkBlendMode::kSoftLight)
-        RETURN_SINGLETON_BLENDER(SkBlendMode::kDifference)
-        RETURN_SINGLETON_BLENDER(SkBlendMode::kExclusion)
-        RETURN_SINGLETON_BLENDER(SkBlendMode::kMultiply)
-        RETURN_SINGLETON_BLENDER(SkBlendMode::kHue)
-        RETURN_SINGLETON_BLENDER(SkBlendMode::kSaturation)
-        RETURN_SINGLETON_BLENDER(SkBlendMode::kColor)
-        RETURN_SINGLETON_BLENDER(SkBlendMode::kLuminosity)
-    }
-
-    SkDEBUGFAILF("invalid blend mode %d", (int)mode);
-    return nullptr;
-
-#undef RETURN_SINGLETON_BLENDER
+    static SkNoDestructor<SkBlendModeBlender> gBlenders[kCount] = {
+        SkNoDestructor<SkBlendModeBlender>(SkBlendMode::kClear),
+        SkNoDestructor<SkBlendModeBlender>(SkBlendMode::kSrc),
+        SkNoDestructor<SkBlendModeBlender>(SkBlendMode::kDst),
+        SkNoDestructor<SkBlendModeBlender>(SkBlendMode::kSrcOver),
+        SkNoDestructor<SkBlendModeBlender>(SkBlendMode::kDstOver),
+        SkNoDestructor<SkBlendModeBlender>(SkBlendMode::kSrcIn),
+        SkNoDestructor<SkBlendModeBlender>(SkBlendMode::kDstIn),
+        SkNoDestructor<SkBlendModeBlender>(SkBlendMode::kSrcOut),
+        SkNoDestructor<SkBlendModeBlender>(SkBlendMode::kDstOut),
+        SkNoDestructor<SkBlendModeBlender>(SkBlendMode::kSrcATop),
+        SkNoDestructor<SkBlendModeBlender>(SkBlendMode::kDstATop),
+        SkNoDestructor<SkBlendModeBlender>(SkBlendMode::kXor),
+        SkNoDestructor<SkBlendModeBlender>(SkBlendMode::kPlus),
+        SkNoDestructor<SkBlendModeBlender>(SkBlendMode::kModulate),
+        SkNoDestructor<SkBlendModeBlender>(SkBlendMode::kScreen),
+        SkNoDestructor<SkBlendModeBlender>(SkBlendMode::kOverlay),
+        SkNoDestructor<SkBlendModeBlender>(SkBlendMode::kDarken),
+        SkNoDestructor<SkBlendModeBlender>(SkBlendMode::kLighten),
+        SkNoDestructor<SkBlendModeBlender>(SkBlendMode::kColorDodge),
+        SkNoDestructor<SkBlendModeBlender>(SkBlendMode::kColorBurn),
+        SkNoDestructor<SkBlendModeBlender>(SkBlendMode::kHardLight),
+        SkNoDestructor<SkBlendModeBlender>(SkBlendMode::kSoftLight),
+        SkNoDestructor<SkBlendModeBlender>(SkBlendMode::kDifference),
+        SkNoDestructor<SkBlendModeBlender>(SkBlendMode::kExclusion),
+        SkNoDestructor<SkBlendModeBlender>(SkBlendMode::kMultiply),
+        SkNoDestructor<SkBlendModeBlender>(SkBlendMode::kHue),
+        SkNoDestructor<SkBlendModeBlender>(SkBlendMode::kSaturation),
+        SkNoDestructor<SkBlendModeBlender>(SkBlendMode::kColor),
+        SkNoDestructor<SkBlendModeBlender>(SkBlendMode::kLuminosity),
+    };
+    return gBlenders[static_cast<size_t>(mode)].get();
 }
 
 sk_sp<SkBlender> SkBlender::Mode(SkBlendMode mode) {

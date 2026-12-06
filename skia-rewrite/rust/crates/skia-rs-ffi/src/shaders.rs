@@ -5,7 +5,7 @@ use skia_rs_color::{
     color::Color4f,
     image_info::{AlphaType, ColorType},
 };
-use skia_rs_geometry::{ISize, Matrix, Point, Rect, Size, M44};
+use skia_rs_geometry::{ISize, Matrix, Rect, Size, SkiaRsPoint, M44};
 use skia_rs_shaders::{
     blend_shader::{self, BlendShaderAction},
     compose_shaders::{
@@ -45,14 +45,6 @@ pub unsafe extern "C" fn skia_rs_shader_concat_local_matrices(
         return;
     }
     *out = shader_base::concat_local_matrices(&*parent_lm, &*child_lm, android_framework_order);
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn skia_rs_matrix_rec_init(ctm: *const Matrix, out: *mut MatrixRec) {
-    if ctm.is_null() || out.is_null() {
-        return;
-    }
-    *out = MatrixRec::from_ctm(*ctm);
 }
 
 #[no_mangle]
@@ -249,9 +241,9 @@ pub unsafe extern "C" fn skia_rs_transform_shader_update(
 pub unsafe extern "C" fn skia_rs_tri_color_shader_update(
     use_persp: bool,
     ctm_inv: *const Matrix,
-    p0: Point,
-    p1: Point,
-    p2: Point,
+    p0: SkiaRsPoint,
+    p1: SkiaRsPoint,
+    p2: SkiaRsPoint,
     c0: Color4f,
     c1: Color4f,
     c2: Color4f,
@@ -260,7 +252,9 @@ pub unsafe extern "C" fn skia_rs_tri_color_shader_update(
     if ctm_inv.is_null() || out.is_null() {
         return;
     }
-    *out = compose_shaders::tri_color_update(use_persp, &*ctm_inv, p0, p1, p2, c0, c1, c2);
+    *out = compose_shaders::tri_color_update(
+        use_persp, &*ctm_inv, p0.into(), p1.into(), p2.into(), c0, c1, c2,
+    );
 }
 
 // ============================================================================
@@ -936,21 +930,21 @@ pub unsafe extern "C" fn skia_rs_gradient_classify_degenerate(
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_linear_gradient_unit_matrix(
-    p0: Point,
-    p1: Point,
+    p0: SkiaRsPoint,
+    p1: SkiaRsPoint,
     out: *mut Matrix,
 ) {
     if out.is_null() {
         return;
     }
-    *out = gradients::linear_pts_to_unit_matrix(p0, p1);
+    *out = gradients::linear_pts_to_unit_matrix(p0.into(), p1.into());
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_linear_gradient_classify(
     has_pts: bool,
-    p0: Point,
-    p1: Point,
+    p0: SkiaRsPoint,
+    p1: SkiaRsPoint,
     has_colors_data: bool,
     color_count: usize,
     tile_mode: u32,
@@ -960,8 +954,8 @@ pub unsafe extern "C" fn skia_rs_linear_gradient_classify(
 ) -> LinearGradientAction {
     gradients::classify_linear_gradient(
         has_pts,
-        p0,
-        p1,
+        p0.into(),
+        p1.into(),
         has_colors_data,
         color_count,
         tile_mode,
@@ -973,14 +967,14 @@ pub unsafe extern "C" fn skia_rs_linear_gradient_classify(
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_radial_gradient_unit_matrix(
-    center: Point,
+    center: SkiaRsPoint,
     radius: f32,
     out: *mut Matrix,
 ) {
     if out.is_null() {
         return;
     }
-    *out = gradients::radial_to_unit_matrix(center, radius);
+    *out = gradients::radial_to_unit_matrix(center.into(), radius);
 }
 
 #[no_mangle]
@@ -1005,11 +999,11 @@ pub unsafe extern "C" fn skia_rs_radial_gradient_classify(
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_sweep_gradient_unit_matrix(center: Point, out: *mut Matrix) {
+pub unsafe extern "C" fn skia_rs_sweep_gradient_unit_matrix(center: SkiaRsPoint, out: *mut Matrix) {
     if out.is_null() {
         return;
     }
-    *out = gradients::sweep_to_unit_matrix(center);
+    *out = gradients::sweep_to_unit_matrix(center.into());
 }
 
 #[no_mangle]
@@ -1075,14 +1069,14 @@ pub unsafe extern "C" fn skia_rs_conical_focal_data_set(
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_conical_map_to_unit_x(
-    start_center: Point,
-    end_center: Point,
+    start_center: SkiaRsPoint,
+    end_center: SkiaRsPoint,
     out: *mut Matrix,
 ) -> bool {
     if out.is_null() {
         return false;
     }
-    match gradients::conical_map_to_unit_x(start_center, end_center) {
+    match gradients::conical_map_to_unit_x(start_center.into(), end_center.into()) {
         Some(m) => {
             *out = m;
             true
@@ -1093,23 +1087,23 @@ pub unsafe extern "C" fn skia_rs_conical_map_to_unit_x(
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_conical_create_params(
-    c0: Point,
+    c0: SkiaRsPoint,
     r0: f32,
-    c1: Point,
+    c1: SkiaRsPoint,
     r1: f32,
     out: *mut ConicalCreateResult,
 ) {
     if out.is_null() {
         return;
     }
-    *out = gradients::conical_create_params(c0, r0, c1, r1);
+    *out = gradients::conical_create_params(c0.into(), r0, c1.into(), r1);
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_conical_classify_two_point(
-    start: Point,
+    start: SkiaRsPoint,
     start_radius: f32,
-    end: Point,
+    end: SkiaRsPoint,
     end_radius: f32,
     has_colors_data: bool,
     color_count: usize,
@@ -1119,9 +1113,9 @@ pub unsafe extern "C" fn skia_rs_conical_classify_two_point(
     lm_invertible: bool,
 ) -> TwoPointConicalAction {
     gradients::classify_two_point_conical(
-        start,
+        start.into(),
         start_radius,
-        end,
+        end.into(),
         end_radius,
         has_colors_data,
         color_count,
@@ -1145,8 +1139,8 @@ pub unsafe extern "C" fn skia_rs_conical_radial_stage_matrix(
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_conical_strip_p0(r1: f32, c1: Point, c2: Point) -> f32 {
-    gradients::conical_strip_p0(r1, c1, c2)
+pub unsafe extern "C" fn skia_rs_conical_strip_p0(r1: f32, c1: SkiaRsPoint, c2: SkiaRsPoint) -> f32 {
+    gradients::conical_strip_p0(r1, c1.into(), c2.into())
 }
 
 #[no_mangle]

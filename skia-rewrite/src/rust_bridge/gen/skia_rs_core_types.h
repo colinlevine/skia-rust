@@ -75,7 +75,7 @@ bool skia_rs_data_table_copy_arrays_size(size_t dir_size, const size_t* sizes, s
 bool skia_rs_data_table_copy_array_size(size_t elem_size, size_t count, size_t* out_size);
 bool skia_rs_data_table_uniform_offset(size_t index, size_t elem_size, size_t* out_offset);
 int32_t skia_rs_stream_size_of_packed_uint(size_t value);
-size_t skia_rs_stream_encode_packed_uint(size_t value, uint8_t (*out)[5]);
+size_t skia_rs_stream_encode_packed_uint(size_t value, uint8_t* out);
 bool skia_rs_stream_decode_packed_uint(const uint8_t* bytes, size_t len, size_t* out_value, size_t* out_consumed);
 void skia_rs_stream_file_clamp_init(size_t end, size_t start, size_t current, size_t* out_start, size_t* out_current);
 size_t skia_rs_stream_file_seek(size_t start, size_t end, size_t position);
@@ -100,7 +100,7 @@ uint32_t skia_rs_decode_flattenable_dict_index(uint32_t word);
 size_t skia_rs_writer32_string_size(size_t len);
 size_t skia_rs_writer32_grow_capacity(size_t current_capacity, size_t needed_size);
 size_t skia_rs_writer32_format_string(const uint8_t* src, size_t src_len, uint8_t* dst, size_t dst_cap);
-size_t skia_rs_writer32_encode_sampling(int32_t max_aniso, bool use_cubic, float cubic_b, float cubic_c, uint32_t filter, uint32_t mipmap, uint32_t (*out_words)[4]);
+size_t skia_rs_writer32_encode_sampling(int32_t max_aniso, bool use_cubic, float cubic_b, float cubic_c, uint32_t filter, uint32_t mipmap, uint32_t* out_words);
 bool skia_rs_str_ends_with(const uint8_t* s, size_t s_len, const uint8_t* suffix, size_t suffix_len);
 bool skia_rs_str_ends_with_char(const uint8_t* s, size_t s_len, uint8_t suffix_char);
 int32_t skia_rs_str_starts_with_one_of(const uint8_t* s, size_t s_len, const uint8_t* prefixes);
@@ -109,7 +109,7 @@ size_t skia_rs_str_append_s32(uint8_t* out, int32_t dec);
 size_t skia_rs_str_append_u64(uint8_t* out, uint64_t dec, int32_t min_digits);
 size_t skia_rs_str_append_s64(uint8_t* out, int64_t dec, int32_t min_digits);
 size_t skia_rs_str_append_scalar(uint8_t* out, float value);
-size_t skia_rs_string_format_hex_u32(uint32_t hex, int32_t min_digits, uint8_t (*out)[8]);
+size_t skia_rs_string_format_hex_u32(uint32_t hex, int32_t min_digits, uint8_t* out);
 size_t skia_rs_string_format_append_scalar(float value, bool as_hex, uint8_t* out, size_t out_cap);
 uint32_t skia_rs_trim_size_t_to_u32(size_t value);
 size_t skia_rs_check_add32(size_t base, size_t extra);
@@ -143,7 +143,7 @@ size_t skia_rs_mask_compute_total_image_size(const IRect* bounds, uint32_t row_b
 size_t skia_rs_mask_alloc_image_aligned_size(size_t size);
 bool skia_rs_mask_get_addr_offset(const IRect* bounds, uint32_t row_bytes, uint8_t format, int32_t x, int32_t y, ptrdiff_t* out_offset);
 PreparedMaskDest skia_rs_mask_prepare_destination(int32_t radius_x, int32_t radius_y, const IRect* src_bounds);
-void skia_rs_mask_rects_blur_key_sizes(const Rect* rects, size_t count, Size (*out_sizes)[4]);
+void skia_rs_mask_rects_blur_key_sizes(const Rect* rects, size_t count, Size* out_sizes);
 float skia_rs_blur_mask_convert_radius_to_sigma(float radius);
 float skia_rs_blur_mask_convert_sigma_to_radius(float sigma);
 void skia_rs_blur_mask_merge_src_with_blur(uint8_t* dst, size_t dst_rb, const uint8_t* src, size_t src_rb, uint8_t src_format, const uint8_t* blur, size_t blur_rb, size_t sw, size_t sh, uint32_t a32_shift);
@@ -156,12 +156,12 @@ void skia_rs_blur_mask_blur_rect_render_full(uint8_t* dst, size_t dst_w, size_t 
 void skia_rs_blur_mask_crop_inner_blur_rect(const uint8_t* full_blur, size_t dst_w, size_t dst_h, size_t pad, uint8_t* inner_dst, size_t sw, size_t sh);
 int32_t skia_rs_blur_mask_ground_truth_pad(float sigma);
 void skia_rs_blur_mask_ground_truth_convolve(float sigma, const uint8_t* src, size_t src_w, size_t src_h, size_t src_rb, uint8_t* dst, size_t dst_w, size_t dst_h, int32_t style);
-int32_t skia_rs_gauss_filter_calculate_bessel_factors(double sigma, double (*basis)[6]);
+int32_t skia_rs_gauss_filter_calculate_bessel_factors(double sigma, double* basis);
 uint8_t skia_rs_mask_gamma_mode_from_gamma(float gamma);
 float skia_rs_mask_gamma_to_luma(uint8_t mode, float gamma, float luminance);
 float skia_rs_mask_gamma_from_luma(uint8_t mode, float gamma, float luma);
 float skia_rs_mask_gamma_apply_contrast(float srca, float contrast);
-void skia_rs_mask_gamma_build_correcting_lut(uint8_t (*table)[256], uint8_t src_i, float contrast, uint8_t mode, float dst_gamma);
+void skia_rs_mask_gamma_build_correcting_lut(uint8_t* table, uint8_t src_i, float contrast, uint8_t mode, float dst_gamma);
 
 #ifdef __cplusplus
 }  // extern "C"

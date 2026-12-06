@@ -3,7 +3,7 @@
 use std::ffi::c_void;
 
 use skia_rs_color::blend_mode::BlendMode;
-use skia_rs_geometry::{IPoint, IRect, ISize, Matrix, Point, Point3, Rect, Size, M44};
+use skia_rs_geometry::{IPoint, IRect, ISize, Matrix, Point3, Rect, Size, SkiaRsPoint, M44};
 use skia_rs_imagefilters::{
     cache::{CacheKey, CacheKeyBytes, LruCacheIndex},
     core_filter::{self, LegacyCropResult, LocalMatrixDecision},
@@ -76,7 +76,7 @@ pub unsafe extern "C" fn skia_rs_if_mapping_decompose_ctm(
     mapping: *mut Mapping,
     ctm: *const M44,
     capability: i32,
-    representative_pt: Point,
+    representative_pt: SkiaRsPoint,
 ) -> bool {
     if mapping.is_null() || ctm.is_null() {
         return false;
@@ -84,7 +84,7 @@ pub unsafe extern "C" fn skia_rs_if_mapping_decompose_ctm(
     let Some(cap) = MatrixCapability::from_i32(capability) else {
         return false;
     };
-    (*mapping).decompose_ctm(&*ctm, cap, representative_pt)
+    (*mapping).decompose_ctm(&*ctm, cap, representative_pt.into())
 }
 
 #[no_mangle]
@@ -130,13 +130,13 @@ pub unsafe extern "C" fn skia_rs_if_mapping_map_ipoint(
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_if_mapping_map_point(
-    geom: Point,
+    geom: SkiaRsPoint,
     matrix: *const Matrix,
-) -> Point {
+) -> SkiaRsPoint {
     if matrix.is_null() {
-        return Point::new(0.0, 0.0);
+        return SkiaRsPoint { x: 0.0, y: 0.0 };
     }
-    types::map_point(geom, &*matrix)
+    types::map_point(geom.into(), &*matrix).into()
 }
 
 #[no_mangle]
@@ -977,7 +977,7 @@ pub unsafe extern "C" fn skia_rs_if_lighting_validate(
     k: f32,
     shininess: f32,
     surface_depth: f32,
-    loc_xy: Point,
+    loc_xy: SkiaRsPoint,
     loc_z: f32,
     dir_xy: FVector,
     dir_z: f32,
@@ -988,7 +988,7 @@ pub unsafe extern "C" fn skia_rs_if_lighting_validate(
         k,
         shininess,
         surface_depth,
-        loc_xy,
+        loc_xy.into(),
         loc_z,
         dir_xy,
         dir_z,
@@ -1031,7 +1031,7 @@ pub unsafe extern "C" fn skia_rs_if_lighting_compute_uniforms(
     clamp_rect: IRect,
     light_type: i32,
     light_color_argb: u32,
-    loc_xy: Point,
+    loc_xy: SkiaRsPoint,
     loc_z: f32,
     dir_xy: FVector,
     dir_z: f32,
@@ -1061,7 +1061,7 @@ pub unsafe extern "C" fn skia_rs_if_lighting_compute_uniforms(
         clamp_rect,
         lt,
         light_color_argb,
-        loc_xy,
+        loc_xy.into(),
         loc_z,
         dir_xy,
         dir_z,

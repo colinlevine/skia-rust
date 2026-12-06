@@ -163,9 +163,9 @@ pub unsafe extern "C" fn skia_rs_quads_roots_real(
     a: f64,
     b: f64,
     c: f64,
-    solution: *mut [f64; 2],
+    solution: *mut f64,
 ) -> i32 {
-    quads::roots_real(a, b, c, &mut *solution) as i32
+    quads::roots_real(a, b, c, &mut *(solution as *mut [f64; 2])) as i32
 }
 
 #[no_mangle]
@@ -181,9 +181,9 @@ pub unsafe extern "C" fn skia_rs_cubics_roots_real(
     b: f64,
     c: f64,
     d: f64,
-    solution: *mut [f64; 3],
+    solution: *mut f64,
 ) -> i32 {
-    cubics::roots_real(a, b, c, d, &mut *solution) as i32
+    cubics::roots_real(a, b, c, d, &mut *(solution as *mut [f64; 3])) as i32
 }
 
 #[no_mangle]
@@ -192,9 +192,9 @@ pub unsafe extern "C" fn skia_rs_cubics_roots_valid_t(
     b: f64,
     c: f64,
     d: f64,
-    solution: *mut [f64; 3],
+    solution: *mut f64,
 ) -> i32 {
-    cubics::roots_valid_t(a, b, c, d, &mut *solution) as i32
+    cubics::roots_valid_t(a, b, c, d, &mut *(solution as *mut [f64; 3])) as i32
 }
 
 #[no_mangle]
@@ -203,47 +203,52 @@ pub unsafe extern "C" fn skia_rs_cubics_binary_search_roots_valid_t(
     b: f64,
     c: f64,
     d: f64,
-    solution: *mut [f64; 3],
+    solution: *mut f64,
 ) -> i32 {
-    cubics::binary_search_roots_valid_t(a, b, c, d, &mut *solution) as i32
+    cubics::binary_search_roots_valid_t(a, b, c, d, &mut *(solution as *mut [f64; 3])) as i32
 }
 
 // --- SkBezierCurves ---
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_bezier_cubic_eval_at(
-    curve: *const [f64; 8],
+    curve: *const f64,
     t: f64,
-    out: *mut [f64; 2],
+    out: *mut f64,
 ) {
-    *out = bezier::cubic_eval_at(&*curve, t);
+    *(out as *mut [f64; 2]) = bezier::cubic_eval_at(&*(curve as *const [f64; 8]), t);
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_bezier_cubic_subdivide(
-    curve: *const [f64; 8],
+    curve: *const f64,
     t: f64,
-    out: *mut [f64; 14],
+    out: *mut f64,
 ) {
-    bezier::cubic_subdivide(&*curve, t, &mut *out);
+    bezier::cubic_subdivide(&*(curve as *const [f64; 8]), t, &mut *(out as *mut [f64; 14]));
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_bezier_cubic_convert_to_poly(
-    curve: *const [f64; 8],
+    curve: *const f64,
     y_values: bool,
-    out: *mut [f64; 4],
+    out: *mut f64,
 ) {
-    *out = bezier::cubic_convert_to_polynomial(&*curve, y_values);
+    *(out as *mut [f64; 4]) =
+        bezier::cubic_convert_to_polynomial(&*(curve as *const [f64; 8]), y_values);
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_bezier_cubic_intersect_horiz(
-    pts: *const [[f32; 2]; 4],
+    pts: *const f32,
     y_intercept: f32,
-    storage: *mut [f32; 3],
+    storage: *mut f32,
 ) -> usize {
-    bezier::cubic_intersect_with_horizontal_line(&*pts, y_intercept, &mut *storage)
+    bezier::cubic_intersect_with_horizontal_line(
+        &*(pts as *const [[f32; 2]; 4]),
+        y_intercept,
+        &mut *(storage as *mut [f32; 3]),
+    )
 }
 
 #[no_mangle]
@@ -257,18 +262,33 @@ pub unsafe extern "C" fn skia_rs_bezier_cubic_intersect(
     cy: f64,
     dy: f64,
     to_intersect: f32,
-    storage: *mut [f32; 3],
+    storage: *mut f32,
 ) -> usize {
-    bezier::cubic_intersect(ax, bx, cx, dx, ay, by, cy, dy, to_intersect, &mut *storage)
+    bezier::cubic_intersect(
+        ax,
+        bx,
+        cx,
+        dx,
+        ay,
+        by,
+        cy,
+        dy,
+        to_intersect,
+        &mut *(storage as *mut [f32; 3]),
+    )
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_bezier_quad_intersect_horiz(
-    pts: *const [[f32; 2]; 3],
+    pts: *const f32,
     y_intercept: f32,
-    storage: *mut [f32; 2],
+    storage: *mut f32,
 ) -> usize {
-    bezier::quad_intersect_with_horizontal_line(&*pts, y_intercept, &mut *storage)
+    bezier::quad_intersect_with_horizontal_line(
+        &*(pts as *const [[f32; 2]; 3]),
+        y_intercept,
+        &mut *(storage as *mut [f32; 2]),
+    )
 }
 
 #[no_mangle]
@@ -280,9 +300,18 @@ pub unsafe extern "C" fn skia_rs_bezier_quad_intersect(
     by: f64,
     cy: f64,
     y_intercept: f64,
-    storage: *mut [f32; 2],
+    storage: *mut f32,
 ) -> usize {
-    bezier::quad_intersect(ax, bx, cx, ay, by, cy, y_intercept, &mut *storage)
+    bezier::quad_intersect(
+        ax,
+        bx,
+        cx,
+        ay,
+        by,
+        cy,
+        y_intercept,
+        &mut *(storage as *mut [f32; 2]),
+    )
 }
 
 // --- SkCubicMap ---
@@ -325,14 +354,14 @@ pub unsafe extern "C" fn skia_rs_cubic_map_y_from_x(raw: *const SkiaRsCubicMap, 
 pub unsafe extern "C" fn skia_rs_cubic_map_from_t(
     raw: *const SkiaRsCubicMap,
     t: f32,
-    out: *mut [f32; 2],
+    out: *mut f32,
 ) {
     let r = &*raw;
     let m = cubic_map::CubicMap {
         coeff: r.coeff,
         map_type: cubic_map::CubicMapType::Solver,
     };
-    *out = m.compute_from_t(t);
+    *(out as *mut [f32; 2]) = m.compute_from_t(t);
 }
 
 // --- SkUTF ---
@@ -410,20 +439,20 @@ pub unsafe extern "C" fn skia_rs_utf_next_utf32(
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_utf_to_utf8(uni: i32, dst: *mut [u8; 4]) -> usize {
+pub unsafe extern "C" fn skia_rs_utf_to_utf8(uni: i32, dst: *mut u8) -> usize {
     if dst.is_null() {
         utf::to_utf8(uni, None)
     } else {
-        utf::to_utf8(uni, Some(&mut *dst))
+        utf::to_utf8(uni, Some(&mut *(dst as *mut [u8; 4])))
     }
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_utf_to_utf16(uni: i32, dst: *mut [u16; 2]) -> usize {
+pub unsafe extern "C" fn skia_rs_utf_to_utf16(uni: i32, dst: *mut u16) -> usize {
     if dst.is_null() {
         utf::to_utf16(uni, None)
     } else {
-        utf::to_utf16(uni, Some(&mut *dst))
+        utf::to_utf16(uni, Some(&mut *(dst as *mut [u16; 2])))
     }
 }
 
@@ -470,9 +499,9 @@ pub unsafe extern "C" fn skia_rs_utf_utf16_to_utf8(
 // --- SkFloatToDecimal ---
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_float_to_decimal(
-    value: f32,
-    output: *mut [u8; float_to_decimal::MAX_FLOAT_TO_DECIMAL_LEN],
-) -> u32 {
-    float_to_decimal::float_to_decimal(value, &mut *output)
+pub unsafe extern "C" fn skia_rs_float_to_decimal(value: f32, output: *mut u8) -> u32 {
+    float_to_decimal::float_to_decimal(
+        value,
+        &mut *(output as *mut [u8; float_to_decimal::MAX_FLOAT_TO_DECIMAL_LEN]),
+    )
 }

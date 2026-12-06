@@ -24,32 +24,13 @@
 #include "src/core/SkRectMemcpy.h"
 #include "src/core/SkSwizzlePriv.h"
 
+#include "src/rust_bridge/gen/skia_rs_color.h"
+
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 
-extern "C" {
-void skia_rs_swizzle_rgba_to_bgra(uint32_t* dst, const uint32_t* src, int count);
-void skia_rs_swizzle_rgba_to_rgba_premul(uint32_t* dst, const uint32_t* src, int count);
-void skia_rs_swizzle_rgba_to_bgra_premul(uint32_t* dst, const uint32_t* src, int count);
-void skia_rs_swizzle_rgba_premul_to_rgba(uint32_t* dst, const uint32_t* src, int count);
-void skia_rs_swizzle_rgba_premul_to_rgba_fast(uint32_t* dst, const uint32_t* src, int count);
-void skia_rs_swizzle_rgba_premul_to_bgra(uint32_t* dst, const uint32_t* src, int count);
-void skia_rs_swizzle_rgba_premul_to_bgra_fast(uint32_t* dst, const uint32_t* src, int count);
-void skia_rs_swizzle_inverted_cmyk_to_rgb1(uint32_t* dst, const uint32_t* src, int count);
-void skia_rs_swizzle_inverted_cmyk_to_bgr1(uint32_t* dst, const uint32_t* src, int count);
-void skia_rs_swizzle_rgb_to_rgb1(uint32_t* dst, const uint8_t* src, int count);
-void skia_rs_swizzle_rgb_to_bgr1(uint32_t* dst, const uint8_t* src, int count);
-void skia_rs_swizzle_gray_to_rgb1(uint32_t* dst, const uint8_t* src, int count);
-void skia_rs_swizzle_graya_to_rgba(uint32_t* dst, const uint8_t* src, int count);
-void skia_rs_swizzle_graya_to_rgba_premul(uint32_t* dst, const uint8_t* src, int count);
-
-bool skia_rs_convert_validate_strides(int src_ct, size_t src_rb, int dst_ct, size_t dst_rb,
-                                      bool same_buffer, int* out_src_stride, int* out_dst_stride);
-int skia_rs_convert_select_fast_path(int src_ct, int dst_ct, SkColorSpaceXformSteps::Flags flags,
-                                     bool allow_unpremul_swizzle);
-bool skia_rs_convert_row_to_alpha8(int src_ct, const uint8_t* src_row, size_t src_row_len,
-                                   uint8_t* dst_row, size_t width);
-}  // extern "C"
+static_assert(sizeof(XformStepsFlags) == sizeof(SkColorSpaceXformSteps::Flags));
 
 // ============================================================================
 // SkSwizzler_opts.cpp & SkSwizzle.cpp
@@ -159,32 +140,25 @@ static bool convert_pixels_common(const SkImageInfo& srcInfo,
 #else
         constexpr bool kAllowUnpremulSwizzle = false;
 #endif
+        XformStepsFlags xflags;
+        memcpy(&xflags, &steps.fFlags, sizeof(xflags));
         int kind = skia_rs_convert_select_fast_path(static_cast<int>(srcInfo.colorType()),
                                                     static_cast<int>(dstInfo.colorType()),
-                                                    steps.fFlags,
+                                                    xflags,
                                                     kAllowUnpremulSwizzle);
         switch (kind) {
-            case 1: {  // RectMemcpy
+            case 1:  // RectMemcpy
                 if (srcPixels != dstPixels) {
                     SkRectMemcpy(dstPixels, dstRB,
                                  srcPixels, srcRB, dstInfo.minRowBytes(), dstInfo.height());
                 }
                 return true;
-            }
-            case 2:    // SwizzleRgbaToBgra
-            case 3:    // SwizzleRgbaToRgbaPremul
-            case 4:    // SwizzleRgbaToBgraPremul
-            case 5:    // SwizzleRgbaPremulToRgba
-            case 6: {  // SwizzleRgbaPremulToBgra
-                SkOpts::Swizzle_8888_u32 fn = nullptr;
-                switch (kind) {
-                    case 2: fn = SkOpts::RGBA_to_BGRA; break;
-                    case 3: fn = SkOpts::RGBA_to_rgbA; break;
-                    case 4: fn = SkOpts::RGBA_to_bgrA; break;
-                    case 5: fn = SkOpts::rgbA_to_RGBA; break;
-                    case 6: fn = SkOpts::rgbA_to_BGRA; break;
-                    default: SkUNREACHABLE;
-                }
+            case 2: case 3: case 4: case 5: case 6: {
+                static const SkOpts::Swizzle_8888_u32 kFns[] = {
+                    SkOpts::RGBA_to_BGRA, SkOpts::RGBA_to_rgbA, SkOpts::RGBA_to_bgrA,
+                    SkOpts::rgbA_to_RGBA, SkOpts::rgbA_to_BGRA,
+                };
+                SkOpts::Swizzle_8888_u32 fn = kFns[kind - 2];
                 for (int y = 0; y < dstInfo.height(); ++y) {
                     fn(static_cast<uint32_t*>(dstPixels),
                        static_cast<const uint32_t*>(srcPixels),

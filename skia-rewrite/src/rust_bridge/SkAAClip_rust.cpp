@@ -21,6 +21,7 @@
 #include "src/core/SkMask.h"
 #include "src/core/SkPathPriv.h"
 #include "src/core/SkScan.h"
+#include "src/rust_bridge/gen/skia_rs_region.h"
 
 #include <algorithm>
 #include <atomic>
@@ -30,128 +31,39 @@
 
 static_assert(sizeof(SkIRect) == 16);
 
-namespace {
-
-struct YOffset {
-    int32_t fY;
-    uint32_t fOffset;
-};
+struct YOffset { int32_t fY; uint32_t fOffset; };
 static_assert(sizeof(YOffset) == 8);
 
+namespace {
+inline IRect* rs(SkIRect* r) { return reinterpret_cast<IRect*>(r); }
+inline const IRect* rs(const SkIRect* r) { return reinterpret_cast<const IRect*>(r); }
+
 #ifdef SK_DEBUG
-class AutoAAClipValidate {
-public:
+struct AutoAAClipValidate {
     SK_ONLY_STACK_ALLOCATABLE;
+    const SkAAClip& fClip;
     AutoAAClipValidate(const SkAAClip& clip) : fClip(clip) { fClip.validate(); }
     ~AutoAAClipValidate() { fClip.validate(); }
-private:
-    const SkAAClip& fClip;
 };
 #define AUTO_AACLIP_VALIDATE(clip) AutoAAClipValidate acv(clip)
 #else
 #define AUTO_AACLIP_VALIDATE(clip)
 #endif
-
 }  // namespace
-
-extern "C" {
-struct SkiaRsAAClipBuf;
-struct SkiaRsAAClipBuilder;
-
-bool skia_rs_aaclip_buf_info(
-        const SkiaRsAAClipBuf* buf, SkIRect* out_bounds, const YOffset** out_yoffsets,
-        size_t* out_row_count, const uint8_t** out_data, size_t* out_data_len);
-void skia_rs_aaclip_buf_free(SkiaRsAAClipBuf* buf);
-
-size_t skia_rs_aaclip_compute_row_size_for_width(int32_t width);
-bool skia_rs_aaclip_validate(
-        const SkIRect* bounds, const YOffset* yoffsets, size_t row_count,
-        const uint8_t* data, size_t data_len);
-bool skia_rs_aaclip_is_rect(
-        const SkIRect* bounds, const YOffset* yoffsets, size_t row_count,
-        const uint8_t* data, size_t data_len);
-bool skia_rs_aaclip_find_row(
-        const SkIRect* bounds, const YOffset* yoffsets, size_t row_count, int32_t y,
-        size_t* out_offset, int32_t* out_last_y);
-void skia_rs_aaclip_find_x(
-        const SkIRect* bounds, const uint8_t* row_data, size_t row_len, int32_t x,
-        size_t* out_offset, int32_t* out_initial_count);
-bool skia_rs_aaclip_quick_contains(
-        const SkIRect* bounds, const YOffset* yoffsets, size_t row_count,
-        const uint8_t* data, size_t data_len,
-        int32_t left, int32_t top, int32_t right, int32_t bottom);
-bool skia_rs_aaclip_trim_top_bottom(
-        SkIRect* bounds, YOffset* yoffsets, int32_t* row_count,
-        const uint8_t* data, size_t data_len);
-bool skia_rs_aaclip_trim_left_right(
-        SkIRect* bounds, YOffset* yoffsets, size_t row_count,
-        uint8_t* data, size_t data_len);
-SkiaRsAAClipBuf* skia_rs_aaclip_from_region_rects(
-        const SkIRect* bounds, const SkIRect* rects, size_t rect_count);
-SkiaRsAAClipBuf* skia_rs_aaclip_operate(
-        const SkIRect* target_bounds,
-        const SkIRect* a_bounds, const YOffset* a_yoff, size_t a_rows,
-        const uint8_t* a_data, size_t a_data_len,
-        const SkIRect* b_bounds, const YOffset* b_yoff, size_t b_rows,
-        const uint8_t* b_data, size_t b_data_len,
-        int32_t op);
-void skia_rs_aaclip_expand_to_mask(
-        const SkIRect* bounds, const YOffset* yoffsets, size_t row_count,
-        const uint8_t* data, size_t data_len, uint8_t* dst, size_t row_bytes);
-
-SkiaRsAAClipBuilder* skia_rs_aaclip_builder_new(const SkIRect* bounds);
-void skia_rs_aaclip_builder_free(SkiaRsAAClipBuilder* b);
-void skia_rs_aaclip_builder_blit_h(SkiaRsAAClipBuilder* b, int32_t x, int32_t y, int32_t width);
-void skia_rs_aaclip_builder_blit_v(
-        SkiaRsAAClipBuilder* b, int32_t x, int32_t y, int32_t height, uint8_t alpha);
-void skia_rs_aaclip_builder_blit_rect(
-        SkiaRsAAClipBuilder* b, int32_t x, int32_t y, int32_t width, int32_t height);
-void skia_rs_aaclip_builder_blit_anti_rect(
-        SkiaRsAAClipBuilder* b, int32_t x, int32_t y, int32_t width, int32_t height,
-        uint8_t left_alpha, uint8_t right_alpha);
-void skia_rs_aaclip_builder_blit_anti_h(
-        SkiaRsAAClipBuilder* b, int32_t x, int32_t y, const uint8_t* alphas, const int16_t* runs);
-SkiaRsAAClipBuf* skia_rs_aaclip_builder_finish(SkiaRsAAClipBuilder* b);
-
-void skia_rs_aaclip_expand_to_runs(
-        const uint8_t* row, size_t row_len, int32_t initial_count, int32_t width,
-        int16_t* runs, uint8_t* aa);
-void skia_rs_aaclip_merge_anti_h(
-        const uint8_t* row, size_t row_len, int32_t row_n,
-        const uint8_t* src_aa, const int16_t* src_runs,
-        uint8_t* dst_aa, int16_t* dst_runs, int32_t max_width);
-void skia_rs_aaclip_merge_mask_row_u8(
-        const uint8_t* src, int32_t width, const uint8_t* row, size_t row_len,
-        int32_t row_n, uint8_t* dst);
-void skia_rs_aaclip_merge_mask_row_u16(
-        const uint16_t* src, int32_t width, const uint8_t* row, size_t row_len,
-        int32_t row_n, uint16_t* dst);
-void skia_rs_aaclip_upscale_bw_to_a8(
-        const uint8_t* src, size_t src_rb, uint8_t* dst, size_t dst_rb,
-        int32_t width, int32_t height);
-}  // extern "C"
 
 struct SkAAClip::RunHead {
     std::atomic<int32_t> fRefCnt;
     int32_t fRowCount;
     size_t  fDataSize;
 
-    YOffset* yoffsets() {
-        return reinterpret_cast<YOffset*>(reinterpret_cast<char*>(this) + sizeof(RunHead));
-    }
-    const YOffset* yoffsets() const {
-        return reinterpret_cast<const YOffset*>(reinterpret_cast<const char*>(this) + sizeof(RunHead));
-    }
-    uint8_t* data() {
-        return reinterpret_cast<uint8_t*>(this->yoffsets() + fRowCount);
-    }
-    const uint8_t* data() const {
-        return reinterpret_cast<const uint8_t*>(this->yoffsets() + fRowCount);
-    }
+    YOffset* yoffsets() { return reinterpret_cast<YOffset*>(reinterpret_cast<char*>(this) + sizeof(RunHead)); }
+    const YOffset* yoffsets() const { return reinterpret_cast<const YOffset*>(reinterpret_cast<const char*>(this) + sizeof(RunHead)); }
+    uint8_t* data() { return reinterpret_cast<uint8_t*>(this->yoffsets() + fRowCount); }
+    const uint8_t* data() const { return reinterpret_cast<const uint8_t*>(this->yoffsets() + fRowCount); }
 
     static RunHead* Alloc(int rowCount, size_t dataSize) {
-        size_t size = sizeof(RunHead) + static_cast<size_t>(rowCount) * sizeof(YOffset) + dataSize;
-        RunHead* head = static_cast<RunHead*>(sk_malloc_throw(size));
+        RunHead* head = static_cast<RunHead*>(sk_malloc_throw(
+                sizeof(RunHead) + static_cast<size_t>(rowCount) * sizeof(YOffset) + dataSize));
         head->fRefCnt.store(1);
         head->fRowCount = rowCount;
         head->fDataSize = dataSize;
@@ -161,11 +73,9 @@ struct SkAAClip::RunHead {
     static RunHead* AllocRect(const SkIRect& bounds) {
         SkASSERT(!bounds.isEmpty());
         int width = bounds.width();
-        size_t rowSize = skia_rs_aaclip_compute_row_size_for_width(width);
-        RunHead* head = RunHead::Alloc(1, rowSize);
-        YOffset* yoff = head->yoffsets();
-        yoff->fY = bounds.height() - 1;
-        yoff->fOffset = 0;
+        RunHead* head = RunHead::Alloc(1, skia_rs_aaclip_compute_row_size_for_width(width));
+        head->yoffsets()->fY = bounds.height() - 1;
+        head->yoffsets()->fOffset = 0;
         uint8_t* row = head->data();
         while (width > 0) {
             int n = std::min(width, 255);
@@ -185,40 +95,27 @@ public:
     class Blitter final : public SkBlitter {
     public:
         SK_ONLY_STACK_ALLOCATABLE;
-        explicit Blitter(SkiaRsAAClipBuilder* b) : fBuilder(b) {}
-
-        void blitV(int x, int y, int height, SkAlpha alpha) override {
-            skia_rs_aaclip_builder_blit_v(fBuilder, x, y, height, alpha);
+        explicit Blitter(AAClipBuilder* b) : fBuilder(b) {}
+        void blitV(int x, int y, int h, SkAlpha a) override { skia_rs_aaclip_builder_blit_v(fBuilder, x, y, h, a); }
+        void blitRect(int x, int y, int w, int h) override { skia_rs_aaclip_builder_blit_rect(fBuilder, x, y, w, h); }
+        void blitAntiRect(int x, int y, int w, int h, SkAlpha la, SkAlpha ra) override {
+            skia_rs_aaclip_builder_blit_anti_rect(fBuilder, x, y, w, h, la, ra);
         }
-        void blitRect(int x, int y, int width, int height) override {
-            skia_rs_aaclip_builder_blit_rect(fBuilder, x, y, width, height);
+        void blitMask(const SkMask&, const SkIRect&) override { SK_ABORT("unexpected"); }
+        void blitH(int x, int y, int w) override { skia_rs_aaclip_builder_blit_h(fBuilder, x, y, w); }
+        void blitAntiH(int x, int y, const SkAlpha a[], const int16_t r[]) override {
+            skia_rs_aaclip_builder_blit_anti_h(fBuilder, x, y, a, r);
         }
-        void blitAntiRect(int x, int y, int width, int height,
-                          SkAlpha leftAlpha, SkAlpha rightAlpha) override {
-            skia_rs_aaclip_builder_blit_anti_rect(fBuilder, x, y, width, height, leftAlpha, rightAlpha);
-        }
-        void blitMask(const SkMask&, const SkIRect&) override {
-            SK_ABORT("---- did not expect to get called here");
-        }
-        void blitH(int x, int y, int width) override {
-            skia_rs_aaclip_builder_blit_h(fBuilder, x, y, width);
-        }
-        void blitAntiH(int x, int y, const SkAlpha alpha[], const int16_t runs[]) override {
-            skia_rs_aaclip_builder_blit_anti_h(fBuilder, x, y, alpha, runs);
-        }
-
     private:
-        SkiaRsAAClipBuilder* fBuilder;
+        AAClipBuilder* fBuilder;
     };
 
-    static bool InstallBuf(SkAAClip* target, SkiaRsAAClipBuf* buf) {
+    static bool InstallBuf(SkAAClip* target, AAClipBuf* buf) {
         SkIRect bounds;
         const YOffset* yoffs = nullptr;
-        size_t rowCount = 0;
         const uint8_t* data = nullptr;
-        size_t dataLen = 0;
-        bool nonEmpty = skia_rs_aaclip_buf_info(
-                buf, &bounds, &yoffs, &rowCount, &data, &dataLen);
+        size_t rowCount = 0, dataLen = 0;
+        bool nonEmpty = skia_rs_aaclip_buf_info(buf, rs(&bounds), &yoffs, &rowCount, &data, &dataLen);
         if (!nonEmpty || rowCount == 0) {
             skia_rs_aaclip_buf_free(buf);
             return target->setEmpty();
@@ -227,7 +124,6 @@ public:
         memcpy(head->yoffsets(), yoffs, rowCount * sizeof(YOffset));
         memcpy(head->data(), data, dataLen);
         skia_rs_aaclip_buf_free(buf);
-
         target->setEmpty();
         target->fBounds = bounds;
         target->fRunHead = head;
@@ -236,19 +132,14 @@ public:
     }
 
     static bool BlitPath(SkAAClip* target, const SkIRect& bounds, const SkPath& path, bool doAA) {
-        SkiaRsAAClipBuilder* b = skia_rs_aaclip_builder_new(&bounds);
+        AAClipBuilder* b = skia_rs_aaclip_builder_new(rs(&bounds));
         Blitter blitter(b);
         SkRegion clip(bounds);
-
-        const auto rc = SkResolveConvexity::kYes;
-        SkPathRaw raw = SkPathPriv::Raw(path, rc).value_or(SkPathRaw::Empty(path.getFillType()));
-        if (doAA) {
-            SkScan::AntiFillPath(raw, clip, &blitter, true);
-        } else {
-            SkScan::FillPath(raw, clip, &blitter);
-        }
-        SkiaRsAAClipBuf* buf = skia_rs_aaclip_builder_finish(b);
-        return InstallBuf(target, buf);
+        SkPathRaw raw = SkPathPriv::Raw(path, SkResolveConvexity::kYes)
+                                .value_or(SkPathRaw::Empty(path.getFillType()));
+        if (doAA) { SkScan::AntiFillPath(raw, clip, &blitter, true); }
+        else      { SkScan::FillPath(raw, clip, &blitter); }
+        return InstallBuf(target, skia_rs_aaclip_builder_finish(b));
     }
 };
 
@@ -256,32 +147,21 @@ public:
 // SkAAClip
 // ===========================================================================
 
-SkAAClip::SkAAClip() {
-    fBounds.setEmpty();
-    fRunHead = nullptr;
-}
-
-SkAAClip::SkAAClip(const SkAAClip& src) {
+SkAAClip::SkAAClip() : fBounds(SkIRect::MakeEmpty()), fRunHead(nullptr) {}
+SkAAClip::SkAAClip(const SkAAClip& src) : fRunHead(nullptr) {
     SkDEBUGCODE(fBounds.setEmpty();)
-    fRunHead = nullptr;
     *this = src;
 }
-
-SkAAClip::~SkAAClip() {
-    this->freeRuns();
-}
+SkAAClip::~SkAAClip() { this->freeRuns(); }
 
 SkAAClip& SkAAClip::operator=(const SkAAClip& src) {
     AUTO_AACLIP_VALIDATE(*this);
     src.validate();
-
     if (this != &src) {
         this->freeRuns();
         fBounds = src.fBounds;
         fRunHead = src.fRunHead;
-        if (fRunHead) {
-            fRunHead->fRefCnt++;
-        }
+        if (fRunHead) { fRunHead->fRefCnt++; }
     }
     return *this;
 }
@@ -294,9 +174,7 @@ bool SkAAClip::setEmpty() {
 }
 
 bool SkAAClip::setRect(const SkIRect& bounds) {
-    if (bounds.isEmpty()) {
-        return this->setEmpty();
-    }
+    if (bounds.isEmpty()) { return this->setEmpty(); }
     AUTO_AACLIP_VALIDATE(*this);
     this->freeRuns();
     fBounds = bounds;
@@ -305,145 +183,87 @@ bool SkAAClip::setRect(const SkIRect& bounds) {
 }
 
 bool SkAAClip::isRect() const {
-    if (this->isEmpty()) {
-        return false;
-    }
-    const RunHead* head = fRunHead;
-    return skia_rs_aaclip_is_rect(
-            &fBounds, head->yoffsets(), static_cast<size_t>(head->fRowCount),
-            head->data(), head->fDataSize);
+    return !this->isEmpty() && skia_rs_aaclip_is_rect(
+            rs(&fBounds), fRunHead->yoffsets(), static_cast<size_t>(fRunHead->fRowCount),
+            fRunHead->data(), fRunHead->fDataSize);
 }
 
 bool SkAAClip::setRegion(const SkRegion& rgn) {
-    if (rgn.isEmpty()) {
-        return this->setEmpty();
-    }
-    if (rgn.isRect()) {
-        return this->setRect(rgn.getBounds());
-    }
-
-    const SkIRect& bounds = rgn.getBounds();
+    if (rgn.isEmpty()) { return this->setEmpty(); }
+    if (rgn.isRect())  { return this->setRect(rgn.getBounds()); }
     SkTDArray<SkIRect> rects;
-    for (SkRegion::Iterator iter(rgn); !iter.done(); iter.next()) {
-        rects.push_back(iter.rect());
-    }
-    SkiaRsAAClipBuf* buf = skia_rs_aaclip_from_region_rects(
-            &bounds, rects.begin(), static_cast<size_t>(rects.size()));
-    return Builder::InstallBuf(this, buf);
+    for (SkRegion::Iterator iter(rgn); !iter.done(); iter.next()) { rects.push_back(iter.rect()); }
+    const SkIRect& bounds = rgn.getBounds();
+    return Builder::InstallBuf(this, skia_rs_aaclip_from_region_rects(
+            rs(&bounds), rs(rects.begin()), static_cast<size_t>(rects.size())));
 }
 
 bool SkAAClip::setPath(const SkPath& path, const SkIRect& clip, bool doAA) {
     AUTO_AACLIP_VALIDATE(*this);
-
-    if (clip.isEmpty()) {
-        return this->setEmpty();
-    }
-
+    if (clip.isEmpty()) { return this->setEmpty(); }
     SkIRect ibounds;
     if (path.isInverseFillType()) {
         ibounds = clip;
     } else {
         path.getBounds().roundOut(&ibounds);
-        if (ibounds.isEmpty64() || !ibounds.intersect(clip)) {
-            return this->setEmpty();
-        }
+        if (ibounds.isEmpty64() || !ibounds.intersect(clip)) { return this->setEmpty(); }
     }
-
     return Builder::BlitPath(this, ibounds, path, doAA);
 }
 
 bool SkAAClip::op(const SkAAClip& other, SkClipOp op) {
     AUTO_AACLIP_VALIDATE(*this);
-
-    if (this->isEmpty()) {
-        return false;
-    }
-
+    if (this->isEmpty()) { return false; }
     SkIRect bounds = fBounds;
-    switch (op) {
-        case SkClipOp::kDifference:
-            if (other.isEmpty() || !SkIRect::Intersects(fBounds, other.fBounds)) {
-                return true;
-            }
-            break;
-        case SkClipOp::kIntersect:
-            if (other.isEmpty() || !bounds.intersect(other.fBounds)) {
-                return this->setEmpty();
-            }
-            break;
+    if (op == SkClipOp::kDifference) {
+        if (other.isEmpty() || !SkIRect::Intersects(fBounds, other.fBounds)) { return true; }
+    } else {
+        if (other.isEmpty() || !bounds.intersect(other.fBounds)) { return this->setEmpty(); }
     }
-
-    const RunHead* aHead = fRunHead;
-    const RunHead* bHead = other.fRunHead;
-    SkiaRsAAClipBuf* buf = skia_rs_aaclip_operate(
-            &bounds,
-            &fBounds, aHead->yoffsets(), static_cast<size_t>(aHead->fRowCount),
-            aHead->data(), aHead->fDataSize,
-            &other.fBounds, bHead->yoffsets(), static_cast<size_t>(bHead->fRowCount),
-            bHead->data(), bHead->fDataSize,
-            static_cast<int32_t>(op));
-    return Builder::InstallBuf(this, buf);
+    return Builder::InstallBuf(this, skia_rs_aaclip_operate(
+            rs(&bounds), rs(&fBounds), fRunHead->yoffsets(), static_cast<size_t>(fRunHead->fRowCount),
+            fRunHead->data(), fRunHead->fDataSize,
+            rs(&other.fBounds), other.fRunHead->yoffsets(), static_cast<size_t>(other.fRunHead->fRowCount),
+            other.fRunHead->data(), other.fRunHead->fDataSize, static_cast<int32_t>(op)));
 }
 
 bool SkAAClip::op(const SkIRect& rect, SkClipOp op) {
     SkIRect pixelBounds = fBounds;
     if (!pixelBounds.intersect(rect)) {
-        switch (op) {
-            case SkClipOp::kDifference: return !this->isEmpty();
-            case SkClipOp::kIntersect:  return this->setEmpty();
-        }
-        SkUNREACHABLE;
-    } else if (pixelBounds == fBounds) {
-        switch (op) {
-            case SkClipOp::kDifference: return this->setEmpty();
-            case SkClipOp::kIntersect:  return !this->isEmpty();
-        }
-        SkUNREACHABLE;
-    } else if (op == SkClipOp::kIntersect && this->quickContains(pixelBounds)) {
-        return this->setRect(pixelBounds);
-    } else {
-        SkAAClip clip;
-        clip.setRect(rect);
-        return this->op(clip, op);
+        return op == SkClipOp::kDifference ? !this->isEmpty() : this->setEmpty();
     }
+    if (pixelBounds == fBounds) {
+        return op == SkClipOp::kDifference ? this->setEmpty() : !this->isEmpty();
+    }
+    if (op == SkClipOp::kIntersect && this->quickContains(pixelBounds)) {
+        return this->setRect(pixelBounds);
+    }
+    SkAAClip clip;
+    clip.setRect(rect);
+    return this->op(clip, op);
 }
 
 bool SkAAClip::op(const SkRect& rect, SkClipOp op, bool doAA) {
-    if (!doAA) {
-        return this->op(rect.round(), op);
-    } else {
-        SkIRect pixelBounds = fBounds;
-        if (!pixelBounds.intersect(rect.roundOut())) {
-            switch (op) {
-                case SkClipOp::kDifference: return !this->isEmpty();
-                case SkClipOp::kIntersect:  return this->setEmpty();
-            }
-            SkUNREACHABLE;
-        } else if (rect.contains(SkRect::Make(fBounds))) {
-            switch (op) {
-                case SkClipOp::kDifference: return this->setEmpty();
-                case SkClipOp::kIntersect:  return !this->isEmpty();
-            }
-            SkUNREACHABLE;
-        } else if (op == SkClipOp::kIntersect && this->quickContains(pixelBounds)) {
-            return this->setPath(SkPath::Rect(rect), pixelBounds, /*doAA=*/true);
-        } else {
-            SkAAClip rectClip;
-            rectClip.setPath(SkPath::Rect(rect),
-                             op == SkClipOp::kDifference ? fBounds : pixelBounds,
-                             /*doAA=*/true);
-            return this->op(rectClip, op);
-        }
+    if (!doAA) { return this->op(rect.round(), op); }
+    SkIRect pixelBounds = fBounds;
+    if (!pixelBounds.intersect(rect.roundOut())) {
+        return op == SkClipOp::kDifference ? !this->isEmpty() : this->setEmpty();
     }
+    if (rect.contains(SkRect::Make(fBounds))) {
+        return op == SkClipOp::kDifference ? this->setEmpty() : !this->isEmpty();
+    }
+    if (op == SkClipOp::kIntersect && this->quickContains(pixelBounds)) {
+        return this->setPath(SkPath::Rect(rect), pixelBounds, /*doAA=*/true);
+    }
+    SkAAClip rectClip;
+    rectClip.setPath(SkPath::Rect(rect),
+                     op == SkClipOp::kDifference ? fBounds : pixelBounds, /*doAA=*/true);
+    return this->op(rectClip, op);
 }
 
 bool SkAAClip::translate(int dx, int dy, SkAAClip* dst) const {
-    if (nullptr == dst) {
-        return !this->isEmpty();
-    }
-    if (this->isEmpty()) {
-        return dst->setEmpty();
-    }
+    if (!dst) { return !this->isEmpty(); }
+    if (this->isEmpty()) { return dst->setEmpty(); }
     if (this != dst) {
         fRunHead->fRefCnt++;
         dst->freeRuns();
@@ -457,9 +277,7 @@ bool SkAAClip::translate(int dx, int dy, SkAAClip* dst) const {
 void SkAAClip::freeRuns() {
     if (fRunHead) {
         SkASSERT(fRunHead->fRefCnt.load() >= 1);
-        if (1 == fRunHead->fRefCnt--) {
-            sk_free(fRunHead);
-        }
+        if (1 == fRunHead->fRefCnt--) { sk_free(fRunHead); }
     }
 }
 
@@ -471,67 +289,51 @@ void SkAAClip::copyToMask(SkMaskBuilder* mask) const {
         mask->rowBytes() = 0;
         return;
     }
-
     mask->bounds() = fBounds;
     mask->rowBytes() = fBounds.width();
-    size_t size = mask->computeImageSize();
-    mask->image() = SkMaskBuilder::AllocImage(size);
-
-    const RunHead* head = fRunHead;
+    mask->image() = SkMaskBuilder::AllocImage(mask->computeImageSize());
     skia_rs_aaclip_expand_to_mask(
-            &fBounds, head->yoffsets(), static_cast<size_t>(head->fRowCount),
-            head->data(), head->fDataSize, mask->image(), mask->fRowBytes);
+            rs(&fBounds), fRunHead->yoffsets(), static_cast<size_t>(fRunHead->fRowCount),
+            fRunHead->data(), fRunHead->fDataSize, mask->image(), mask->fRowBytes);
 }
 
 const uint8_t* SkAAClip::findRow(int y, int* lastYForRow) const {
     SkASSERT(fRunHead);
     size_t offset = 0;
     int32_t lastY = 0;
-    if (!skia_rs_aaclip_find_row(
-                &fBounds, fRunHead->yoffsets(), static_cast<size_t>(fRunHead->fRowCount),
-                y, &offset, &lastY)) {
+    if (!skia_rs_aaclip_find_row(rs(&fBounds), fRunHead->yoffsets(),
+                                 static_cast<size_t>(fRunHead->fRowCount), y, &offset, &lastY)) {
         return nullptr;
     }
-    if (lastYForRow) {
-        *lastYForRow = lastY;
-    }
+    if (lastYForRow) { *lastYForRow = lastY; }
     return fRunHead->data() + offset;
 }
 
 const uint8_t* SkAAClip::findX(const uint8_t data[], int x, int* initialCount) const {
     SkASSERT(x >= fBounds.fLeft && x < fBounds.fRight);
-    const uint8_t* end = fRunHead->data() + fRunHead->fDataSize;
-    size_t rowLen = static_cast<size_t>(end - data);
     size_t offset = 0;
     int32_t initCount = 0;
-    skia_rs_aaclip_find_x(&fBounds, data, rowLen, x, &offset, &initCount);
-    if (initialCount) {
-        *initialCount = initCount;
-    }
+    skia_rs_aaclip_find_x(rs(&fBounds), data,
+                          static_cast<size_t>((fRunHead->data() + fRunHead->fDataSize) - data),
+                          x, &offset, &initCount);
+    if (initialCount) { *initialCount = initCount; }
     return data + offset;
 }
 
 bool SkAAClip::quickContains(int left, int top, int right, int bottom) const {
-    if (this->isEmpty()) {
-        return false;
-    }
-    const RunHead* head = fRunHead;
-    return skia_rs_aaclip_quick_contains(
-            &fBounds, head->yoffsets(), static_cast<size_t>(head->fRowCount),
-            head->data(), head->fDataSize, left, top, right, bottom);
+    return !this->isEmpty() && skia_rs_aaclip_quick_contains(
+            rs(&fBounds), fRunHead->yoffsets(), static_cast<size_t>(fRunHead->fRowCount),
+            fRunHead->data(), fRunHead->fDataSize, left, top, right, bottom);
 }
 
 bool SkAAClip::trimTopBottom() {
-    if (this->isEmpty()) {
-        return false;
-    }
+    if (this->isEmpty()) { return false; }
     this->validate();
     RunHead* head = fRunHead;
     const int32_t oldRowCount = head->fRowCount;
     const uint8_t* oldData = head->data();
     int32_t rowCount = oldRowCount;
-    if (!skia_rs_aaclip_trim_top_bottom(
-                &fBounds, head->yoffsets(), &rowCount, oldData, head->fDataSize)) {
+    if (!skia_rs_aaclip_trim_top_bottom(rs(&fBounds), head->yoffsets(), &rowCount, oldData, head->fDataSize)) {
         return this->setEmpty();
     }
     if (rowCount < oldRowCount) {
@@ -543,27 +345,20 @@ bool SkAAClip::trimTopBottom() {
 }
 
 bool SkAAClip::trimLeftRight() {
-    if (this->isEmpty()) {
-        return false;
-    }
+    if (this->isEmpty()) { return false; }
     AUTO_AACLIP_VALIDATE(*this);
-    RunHead* head = fRunHead;
-    if (!skia_rs_aaclip_trim_left_right(
-                &fBounds, head->yoffsets(), static_cast<size_t>(head->fRowCount),
-                head->data(), head->fDataSize)) {
+    if (!skia_rs_aaclip_trim_left_right(rs(&fBounds), fRunHead->yoffsets(),
+                                        static_cast<size_t>(fRunHead->fRowCount),
+                                        fRunHead->data(), fRunHead->fDataSize)) {
         return this->setEmpty();
     }
     return true;
 }
 
 bool SkAAClip::trimBounds() {
-    if (this->isEmpty()) {
-        return false;
-    }
-    const RunHead* head = fRunHead;
-    const YOffset* yoff = head->yoffsets();
-    SkASSERT(head->fRowCount > 0);
-    const YOffset& lastY = yoff[head->fRowCount - 1];
+    if (this->isEmpty()) { return false; }
+    SkASSERT(fRunHead->fRowCount > 0);
+    const YOffset& lastY = fRunHead->yoffsets()[fRunHead->fRowCount - 1];
     SkASSERT(lastY.fY + 1 <= fBounds.height());
     fBounds.fBottom = fBounds.fTop + lastY.fY + 1;
     SkASSERT(!fBounds.isEmpty());
@@ -572,50 +367,30 @@ bool SkAAClip::trimBounds() {
 
 #ifdef SK_DEBUG
 void SkAAClip::validate() const {
-    if (nullptr == fRunHead) {
-        SkASSERT(fBounds.isEmpty());
-        return;
-    }
-    SkASSERT(skia_rs_aaclip_validate(
-            &fBounds, fRunHead->yoffsets(), static_cast<size_t>(fRunHead->fRowCount),
-            fRunHead->data(), fRunHead->fDataSize));
+    if (!fRunHead) { SkASSERT(fBounds.isEmpty()); return; }
+    SkASSERT(skia_rs_aaclip_validate(rs(&fBounds), fRunHead->yoffsets(),
+                                     static_cast<size_t>(fRunHead->fRowCount),
+                                     fRunHead->data(), fRunHead->fDataSize));
 }
 
 void SkAAClip::debug(bool compress_y) const {
-    if (this->isEmpty()) {
-        return;
-    }
-    const RunHead* head = fRunHead;
+    if (this->isEmpty()) { return; }
     const int width = fBounds.width();
-    const YOffset* yoffs = head->yoffsets();
+    const YOffset* yoffs = fRunHead->yoffsets();
     int top = fBounds.fTop;
-    for (int r = 0; r < head->fRowCount; ++r) {
+    for (int r = 0; r < fRunHead->fRowCount; ++r) {
         int bot = fBounds.fTop + yoffs[r].fY + 1;
-        const uint8_t* row = head->data() + yoffs[r].fOffset;
+        const uint8_t* row = fRunHead->data() + yoffs[r].fOffset;
         auto dumpRow = [&](int repeat) {
-            if (repeat) {
-                SkDebugf("*%d ", repeat);
-            }
-            int w = width;
-            const uint8_t* p = row;
-            while (w > 0) {
-                int n = p[0];
-                int val = p[1];
-                for (int i = 0; i < n; ++i) {
-                    SkDebugf("%02X ", val);
-                }
-                p += 2;
-                w -= n;
+            if (repeat) { SkDebugf("*%d ", repeat); }
+            for (int w = width; w > 0; row += 2) {
+                for (int i = 0; i < row[0]; ++i) { SkDebugf("%02X ", row[1]); }
+                w -= row[0];
             }
             SkDebugf("\n");
         };
-        if (compress_y) {
-            dumpRow(bot - top + 1);
-        } else {
-            for (int y = top; y < bot; ++y) {
-                dumpRow(0);
-            }
-        }
+        if (compress_y) { dumpRow(bot - top + 1); }
+        else { for (int y = top; y < bot; ++y) { const uint8_t* saved = row; dumpRow(0); row = saved; } }
         top = bot;
     }
 }
@@ -628,7 +403,7 @@ void SkAAClip::debug(bool compress_y) const {
 SkAAClipBlitter::~SkAAClipBlitter() = default;
 
 void SkAAClipBlitter::ensureRunsAndAA() {
-    if (nullptr == fScanlineScratch) {
+    if (!fScanlineScratch) {
         int count = fAAClipBounds.width() + 1;
         fScanlineScratch.reset(sk_malloc_throw(static_cast<size_t>(count) * sizeof(SkPMColor)));
         fRuns = static_cast<int16_t*>(fScanlineScratch.get());
@@ -637,42 +412,26 @@ void SkAAClipBlitter::ensureRunsAndAA() {
 }
 
 void SkAAClipBlitter::blitH(int x, int y, int width) {
-    SkASSERT(width > 0);
-    SkASSERT(fAAClipBounds.contains(x, y));
-    SkASSERT(fAAClipBounds.contains(x + width - 1, y));
-
-    const uint8_t* row = fAAClip->findRow(y);
+    SkASSERT(width > 0 && fAAClipBounds.contains(x, y) && fAAClipBounds.contains(x + width - 1, y));
     int initialCount;
-    row = fAAClip->findX(row, x, &initialCount);
-
+    const uint8_t* row = fAAClip->findX(fAAClip->findRow(y), x, &initialCount);
     if (initialCount >= width) {
-        SkAlpha alpha = row[1];
-        if (0 == alpha) {
-            return;
-        }
-        if (0xFF == alpha) {
-            fBlitter->blitH(x, y, width);
-            return;
-        }
+        if (row[1] == 0)    { return; }
+        if (row[1] == 0xFF) { fBlitter->blitH(x, y, width); return; }
     }
-
     this->ensureRunsAndAA();
     const uint8_t* end = fAAClip->fRunHead->data() + fAAClip->fRunHead->fDataSize;
-    skia_rs_aaclip_expand_to_runs(
-            row, static_cast<size_t>(end - row), initialCount, width, fRuns, fAA);
+    skia_rs_aaclip_expand_to_runs(row, static_cast<size_t>(end - row), initialCount, width, fRuns, fAA);
     fBlitter->blitAntiH(x, y, fAA, fRuns);
 }
 
 void SkAAClipBlitter::blitAntiH(int x, int y, const SkAlpha aa[], const int16_t runs[]) {
-    const uint8_t* row = fAAClip->findRow(y);
     int initialCount;
-    row = fAAClip->findX(row, x, &initialCount);
-
+    const uint8_t* row = fAAClip->findX(fAAClip->findRow(y), x, &initialCount);
     this->ensureRunsAndAA();
     const uint8_t* end = fAAClip->fRunHead->data() + fAAClip->fRunHead->fDataSize;
-    skia_rs_aaclip_merge_anti_h(
-            row, static_cast<size_t>(end - row), initialCount,
-            aa, runs, fAA, fRuns, fAAClipBounds.width());
+    skia_rs_aaclip_merge_anti_h(row, static_cast<size_t>(end - row), initialCount,
+                                aa, runs, fAA, fRuns, fAAClipBounds.width());
     fBlitter->blitAntiH(x, y, fAA, fRuns);
 }
 
@@ -681,25 +440,15 @@ void SkAAClipBlitter::blitV(int x, int y, int height, SkAlpha alpha) {
         fBlitter->blitV(x, y, height, alpha);
         return;
     }
-
     for (;;) {
         int lastY SK_INIT_TO_AVOID_WARNING;
         const uint8_t* row = fAAClip->findRow(y, &lastY);
-        int dy = lastY - y + 1;
-        if (dy > height) {
-            dy = height;
-        }
+        int dy = std::min(lastY - y + 1, height);
         height -= dy;
-
-        row = fAAClip->findX(row, x);
-        SkAlpha newAlpha = SkMulDiv255Round(alpha, row[1]);
-        if (newAlpha) {
-            fBlitter->blitV(x, y, dy, newAlpha);
-        }
+        SkAlpha newAlpha = SkMulDiv255Round(alpha, fAAClip->findX(row, x)[1]);
+        if (newAlpha) { fBlitter->blitV(x, y, dy, newAlpha); }
         SkASSERT(height >= 0);
-        if (height <= 0) {
-            break;
-        }
+        if (height <= 0) { break; }
         y = lastY + 1;
     }
 }
@@ -709,40 +458,27 @@ void SkAAClipBlitter::blitRect(int x, int y, int width, int height) {
         fBlitter->blitRect(x, y, width, height);
         return;
     }
-    while (--height >= 0) {
-        this->blitH(x, y, width);
-        y += 1;
-    }
+    while (--height >= 0) { this->blitH(x, y++, width); }
 }
 
 void SkAAClipBlitter::blitMask(const SkMask& origMask, const SkIRect& clip) {
     SkASSERT(fAAClip->getBounds().contains(clip));
-
-    if (fAAClip->quickContains(clip)) {
-        fBlitter->blitMask(origMask, clip);
-        return;
-    }
+    if (fAAClip->quickContains(clip)) { fBlitter->blitMask(origMask, clip); return; }
 
     const SkMask* mask = &origMask;
-
     SkMaskBuilder grayMask;
     if (SkMask::kBW_Format == origMask.fFormat) {
         grayMask.format() = SkMask::kA8_Format;
         grayMask.bounds() = origMask.fBounds;
         grayMask.rowBytes() = origMask.fBounds.width();
-        size_t size = grayMask.computeImageSize();
         grayMask.image() = reinterpret_cast<uint8_t*>(
-                fGrayMaskScratch.reset(size, SkAutoMalloc::kReuse_OnShrink));
-
-        skia_rs_aaclip_upscale_bw_to_a8(
-                origMask.fImage, origMask.fRowBytes,
-                grayMask.image(), grayMask.fRowBytes,
-                origMask.fBounds.width(), origMask.fBounds.height());
+                fGrayMaskScratch.reset(grayMask.computeImageSize(), SkAutoMalloc::kReuse_OnShrink));
+        skia_rs_aaclip_upscale_bw_to_a8(origMask.fImage, origMask.fRowBytes, grayMask.image(),
+                                        grayMask.fRowBytes, origMask.fBounds.width(), origMask.fBounds.height());
         mask = &grayMask;
     }
 
     this->ensureRunsAndAA();
-
     const void* src = mask->getAddr(clip.fLeft, clip.fTop);
     const size_t srcRB = mask->fRowBytes;
     const int width = clip.width();
@@ -758,29 +494,26 @@ void SkAAClipBlitter::blitMask(const SkMask& origMask, const SkIRect& clip) {
 
     int y = clip.fTop;
     const int stopY = y + clip.height();
-
     do {
         int localStopY SK_INIT_TO_AVOID_WARNING;
         const uint8_t* row = fAAClip->findRow(y, &localStopY);
         localStopY = std::min(localStopY + 1, stopY);
-
         int initialCount;
         row = fAAClip->findX(row, clip.fLeft, &initialCount);
         const size_t rowLen = static_cast<size_t>(dataEnd - row);
         do {
             if (isLCD16) {
-                skia_rs_aaclip_merge_mask_row_u16(
-                        static_cast<const uint16_t*>(src), width, row, rowLen, initialCount,
-                        reinterpret_cast<uint16_t*>(rowMask.image()));
+                skia_rs_aaclip_merge_mask_row_u16(static_cast<const uint16_t*>(src), width, row,
+                                                  rowLen, initialCount,
+                                                  reinterpret_cast<uint16_t*>(rowMask.image()));
             } else {
-                skia_rs_aaclip_merge_mask_row_u8(
-                        static_cast<const uint8_t*>(src), width, row, rowLen, initialCount,
-                        rowMask.image());
+                skia_rs_aaclip_merge_mask_row_u8(static_cast<const uint8_t*>(src), width, row,
+                                                 rowLen, initialCount, rowMask.image());
             }
             rowMask.bounds().fTop = y;
             rowMask.bounds().fBottom = y + 1;
             fBlitter->blitMask(rowMask, rowMask.fBounds);
-            src = static_cast<const void*>(static_cast<const char*>(src) + srcRB);
+            src = static_cast<const char*>(src) + srcRB;
         } while (++y < localStopY);
     } while (y < stopY);
 }

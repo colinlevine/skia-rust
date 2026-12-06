@@ -45,20 +45,18 @@
 #include "src/core/SkTypefaceCache.h"
 #include "src/core/SkTypeface_remote.h"
 #include "src/core/SkWriteBuffer.h"
+#include "src/rust_bridge/gen/skia_rs_text.h"
 #include "src/sfnt/SkOTTable_OS_2.h"
 
 #if defined(SK_TYPEFACE_FACTORY_FREETYPE)
 #include "src/ports/SkTypeface_FreeType.h"
 #endif
-
 #if defined(SK_TYPEFACE_FACTORY_CORETEXT)
 #include "src/ports/SkTypeface_mac_ct.h"
 #endif
-
 #if defined(SK_TYPEFACE_FACTORY_DIRECTWRITE)
 #include "src/ports/SkTypeface_win_dw.h"
 #endif
-
 #if defined(SK_TYPEFACE_FACTORY_FONTATIONS)
 #include "include/ports/SkTypeface_fontations.h"
 #include "src/ports/SkTypeface_fontations_factory.h"
@@ -76,47 +74,8 @@
 using namespace skia_private;
 
 namespace {
-
-struct RsFontStyle {
-    int32_t weight;
-    int32_t width;
-    uint8_t slant;
-};
-
 static_assert(sizeof(SkFontArguments::VariationPosition::Coordinate) == 8,
-              "VariationPosition::Coordinate layout must match Rust VariationCoordinate");
-
-extern "C" {
-size_t skia_rs_text_decode_to_utf32(
-        const uint8_t* text, size_t byte_length, int32_t encoding,
-        int32_t* out, size_t out_len);
-void skia_rs_text_font_style_from_model(
-        const SkFontArguments::VariationPosition::Coordinate* coords, size_t count,
-        RsFontStyle* out);
-void skia_rs_text_set_model_from_style(
-        int32_t weight, int32_t width, uint8_t slant,
-        SkFontArguments::VariationPosition::Coordinate* out_model);
-size_t skia_rs_text_css3_match_best_index(
-        int32_t pattern_weight, int32_t pattern_width, uint8_t pattern_slant,
-        const RsFontStyle* candidates, size_t count);
-bool skia_rs_text_should_serialize_typeface_data(int32_t behavior, bool is_local_data);
-uint8_t skia_rs_text_os2_fstype_to_advanced_flags(uint8_t b0, uint8_t b1);
-bool skia_rs_text_next_typeface_id_checked(uint64_t id, uint32_t* out_id);
-int32_t skia_rs_text_typeface_cache_purge_count(int32_t current_size, int32_t limit);
-}
-
-}  // namespace
-
-// ============================================================================
-// SkTypeface.cpp
-// ============================================================================
-
-SkTypeface::SkTypeface(const SkFontStyle& style, bool isFixedPitch)
-    : fUniqueID(SkTypefaceCache::NewTypefaceID()), fStyle(style), fIsFixedPitch(isFixedPitch) {}
-
-SkTypeface::~SkTypeface() {}
-
-namespace {
+              "VariationPosition::Coordinate layout");
 
 class SkEmptyTypeface : public SkTypeface {
 public:
@@ -124,71 +83,50 @@ public:
         static SkNoDestructor<SkEmptyTypeface> instance;
         return sk_ref_sp(instance.get());
     }
-
-    static constexpr SkTypeface::FactoryId FactoryId = SkSetFourByteTag('e','m','t','y');
+    static constexpr SkTypeface::FactoryId FactoryId = SkSetFourByteTag('e', 'm', 't', 'y');
     static sk_sp<SkTypeface> MakeFromStream(std::unique_ptr<SkStreamAsset> stream,
                                             const SkFontArguments&) {
-        if (stream->getLength() == 0) {
-            return SkEmptyTypeface::Make();
-        }
-        return nullptr;
+        return stream->getLength() == 0 ? SkEmptyTypeface::Make() : nullptr;
     }
+
 protected:
     friend SkNoDestructor<SkEmptyTypeface>;
     SkEmptyTypeface() : SkTypeface(SkFontStyle(), true) {}
 
-    std::unique_ptr<SkStreamAsset> onOpenStream(int* ttcIndex) const override { return nullptr; }
-    sk_sp<SkTypeface> onMakeClone(const SkFontArguments& args) const override {
-        return sk_ref_sp(this);
-    }
+    std::unique_ptr<SkStreamAsset> onOpenStream(int*) const override { return nullptr; }
+    sk_sp<SkTypeface> onMakeClone(const SkFontArguments&) const override { return sk_ref_sp(this); }
     std::unique_ptr<SkScalerContext> onCreateScalerContext(
-        const SkScalerContextEffects& effects, const SkDescriptor* desc) const override {
+            const SkScalerContextEffects& effects, const SkDescriptor* desc) const override {
         return SkScalerContext::MakeEmpty(*const_cast<SkEmptyTypeface*>(this), effects, desc);
     }
     void onFilterRec(SkScalerContextRec*) const override {}
-    std::unique_ptr<SkAdvancedTypefaceMetrics> onGetAdvancedMetrics() const override {
-        return nullptr;
-    }
+    std::unique_ptr<SkAdvancedTypefaceMetrics> onGetAdvancedMetrics() const override { return nullptr; }
     void onGetFontDescriptor(SkFontDescriptor* desc, bool* serialize) const override {
         desc->setFactoryId(FactoryId);
         *serialize = false;
     }
-    void onCharsToGlyphs(SkSpan<const SkUnichar> chars, SkSpan<SkGlyphID> glyphs) const override {
+    void onCharsToGlyphs(SkSpan<const SkUnichar>, SkSpan<SkGlyphID> glyphs) const override {
         sk_bzero(glyphs.data(), glyphs.size_bytes());
     }
     int onCountGlyphs() const override { return 0; }
     void getPostScriptGlyphNames(SkString*) const override {}
     void getGlyphToUnicodeMap(SkSpan<SkUnichar>) const override {}
     int onGetUPEM() const override { return 0; }
-    bool onComputeBounds(SkRect* bounds) const override { return false; }
+    bool onComputeBounds(SkRect*) const override { return false; }
 
-    class EmptyLocalizedStrings : public SkTypeface::LocalizedStrings {
-    public:
+    struct EmptyLocalizedStrings : public SkTypeface::LocalizedStrings {
         bool next(SkTypeface::LocalizedString*) override { return false; }
     };
-    void onGetFamilyName(SkString* familyName) const override {
-        familyName->reset();
-    }
-    bool onGetPostScriptName(SkString*) const override {
-        return false;
-    }
+    void onGetFamilyName(SkString* familyName) const override { familyName->reset(); }
+    bool onGetPostScriptName(SkString*) const override { return false; }
     SkTypeface::LocalizedStrings* onCreateFamilyNameIterator() const override {
         return new EmptyLocalizedStrings;
     }
-    bool onGlyphMaskNeedsCurrentColor() const override {
-        return false;
-    }
-    int onGetVariationDesignPosition(
-            SkSpan<SkFontArguments::VariationPosition::Coordinate>) const override {
-        return 0;
-    }
-    int onGetVariationDesignParameters(SkSpan<SkFontParameters::Variation::Axis>) const override {
-        return 0;
-    }
+    bool onGlyphMaskNeedsCurrentColor() const override { return false; }
+    int onGetVariationDesignPosition(SkSpan<SkFontArguments::VariationPosition::Coordinate>) const override { return 0; }
+    int onGetVariationDesignParameters(SkSpan<SkFontParameters::Variation::Axis>) const override { return 0; }
     int onGetTableTags(SkSpan<SkFontTableTag>) const override { return 0; }
-    size_t onGetTableData(SkFontTableTag, size_t, size_t, void*) const override {
-        return 0;
-    }
+    size_t onGetTableData(SkFontTableTag, size_t, size_t, void*) const override { return 0; }
 };
 
 struct DecoderProc {
@@ -197,39 +135,38 @@ struct DecoderProc {
 };
 
 std::vector<DecoderProc>* decoders() {
-    static SkNoDestructor<std::vector<DecoderProc>> decoders{{
-        { SkEmptyTypeface::FactoryId, SkEmptyTypeface::MakeFromStream },
-        { SkCustomTypefaceBuilder::FactoryId, SkCustomTypefaceBuilder::MakeFromStream },
+    static SkNoDestructor<std::vector<DecoderProc>> list{{
+        {SkEmptyTypeface::FactoryId, SkEmptyTypeface::MakeFromStream},
+        {SkCustomTypefaceBuilder::FactoryId, SkCustomTypefaceBuilder::MakeFromStream},
 #ifdef SK_TYPEFACE_FACTORY_CORETEXT
-        { SkTypeface_Mac::FactoryId, SkTypeface_Mac::MakeFromStream },
+        {SkTypeface_Mac::FactoryId, SkTypeface_Mac::MakeFromStream},
 #endif
 #ifdef SK_TYPEFACE_FACTORY_DIRECTWRITE
-        { DWriteFontTypeface::FactoryId, DWriteFontTypeface::MakeFromStream },
+        {DWriteFontTypeface::FactoryId, DWriteFontTypeface::MakeFromStream},
 #endif
 #ifdef SK_TYPEFACE_FACTORY_FREETYPE
-        { SkTypeface_FreeType::FactoryId, SkTypeface_FreeType::MakeFromStream },
+        {SkTypeface_FreeType::FactoryId, SkTypeface_FreeType::MakeFromStream},
 #endif
 #ifdef SK_TYPEFACE_FACTORY_FONTATIONS
-        { SkTypefaces::Fontations::FactoryId, SkTypeface_Make_Fontations },
+        {SkTypefaces::Fontations::FactoryId, SkTypeface_Make_Fontations},
 #endif
     }};
-    return decoders.get();
+    return list.get();
 }
-
 }  // namespace
 
-sk_sp<SkTypeface> SkTypeface::MakeEmpty() {
-    return SkEmptyTypeface::Make();
-}
+// ============================================================================
+// SkTypeface.cpp
+// ============================================================================
+
+SkTypeface::SkTypeface(const SkFontStyle& style, bool isFixedPitch)
+    : fUniqueID(SkTypefaceCache::NewTypefaceID()), fStyle(style), fIsFixedPitch(isFixedPitch) {}
+SkTypeface::~SkTypeface() {}
+
+sk_sp<SkTypeface> SkTypeface::MakeEmpty() { return SkEmptyTypeface::Make(); }
 
 bool SkTypeface::Equal(const SkTypeface* facea, const SkTypeface* faceb) {
-    if (facea == faceb) {
-        return true;
-    }
-    if (!facea || !faceb) {
-        return false;
-    }
-    return facea->uniqueID() == faceb->uniqueID();
+    return facea == faceb || (facea && faceb && facea->uniqueID() == faceb->uniqueID());
 }
 
 sk_sp<SkTypeface> SkTypeface::makeClone(const SkFontArguments& args) const {
@@ -249,24 +186,15 @@ bool SkTypeface::serialize(SkWStream* wstream, SerializeBehavior behavior) const
     if (desc.getFactoryId() == 0) {
         SkDEBUGF("Factory was not set for %s.\n", desc.getFamilyName());
     }
-
-    const bool shouldSerializeData = skia_rs_text_should_serialize_typeface_data(
-            static_cast<int32_t>(behavior), isLocalData);
-
-    if (shouldSerializeData) {
+    if (skia_rs_text_should_serialize_typeface_data(static_cast<int32_t>(behavior), isLocalData)) {
         int index;
         desc.setStream(this->openStream(&index));
-        if (desc.hasStream()) {
-            desc.setCollectionIndex(index);
-        }
-
+        if (desc.hasStream()) { desc.setCollectionIndex(index); }
         int numAxes = this->getVariationDesignPosition({});
         if (0 < numAxes) {
-            numAxes = this->getVariationDesignPosition({desc.setVariationCoordinates(numAxes),
-                                                        static_cast<size_t>(numAxes)});
-            if (numAxes <= 0) {
-                desc.setVariationCoordinates(0);
-            }
+            numAxes = this->getVariationDesignPosition(
+                    {desc.setVariationCoordinates(numAxes), static_cast<size_t>(numAxes)});
+            if (numAxes <= 0) { desc.setVariationCoordinates(0); }
         }
     }
     return desc.serialize(wstream);
@@ -277,34 +205,23 @@ sk_sp<SkData> SkTypeface::serialize(SerializeBehavior behavior) const {
     return this->serialize(&stream, behavior) ? stream.detachAsData() : nullptr;
 }
 
-sk_sp<SkTypeface> SkTypeface::MakeDeserialize(SkStream* stream,
-                                              sk_sp<SkFontMgr> lastResortMgr,
+sk_sp<SkTypeface> SkTypeface::MakeDeserialize(SkStream* stream, sk_sp<SkFontMgr> lastResortMgr,
                                               SkTypefaceStreamSanitizerProc sanitizer) {
     SkFontDescriptor desc;
-    if (!SkFontDescriptor::Deserialize(stream, &desc, sanitizer)) {
-        return nullptr;
-    }
-
+    if (!SkFontDescriptor::Deserialize(stream, &desc, sanitizer)) { return nullptr; }
     if (desc.hasStream()) {
         for (const DecoderProc& proc : *decoders()) {
             if (proc.id == desc.getFactoryId()) {
                 return proc.makeFromStream(desc.detachStream(), desc.getFontArguments());
             }
         }
-
         [[maybe_unused]] FactoryId id = desc.getFactoryId();
         SkDEBUGF("Could not find factory %c%c%c%c for %s.\n",
-                 (char)((id >> 24) & 0xFF),
-                 (char)((id >> 16) & 0xFF),
-                 (char)((id >> 8) & 0xFF),
-                 (char)((id >> 0) & 0xFF),
-                 desc.getFamilyName());
-
+                 (char)((id >> 24) & 0xFF), (char)((id >> 16) & 0xFF),
+                 (char)((id >> 8) & 0xFF), (char)(id & 0xFF), desc.getFamilyName());
         if (lastResortMgr) {
-            sk_sp<SkTypeface> typeface = lastResortMgr->makeFromStream(desc.detachStream(),
-                                                                       desc.getFontArguments());
-            if (typeface) {
-                return typeface;
+            if (auto tf = lastResortMgr->makeFromStream(desc.detachStream(), desc.getFontArguments())) {
+                return tf;
             }
         }
     }
@@ -314,44 +231,23 @@ sk_sp<SkTypeface> SkTypeface::MakeDeserialize(SkStream* stream,
     return SkEmptyTypeface::Make();
 }
 
-bool SkTypeface::glyphMaskNeedsCurrentColor() const {
-    return this->onGlyphMaskNeedsCurrentColor();
+bool SkTypeface::glyphMaskNeedsCurrentColor() const { return this->onGlyphMaskNeedsCurrentColor(); }
+int SkTypeface::getVariationDesignPosition(SkSpan<SkFontArguments::VariationPosition::Coordinate> c) const {
+    return this->onGetVariationDesignPosition(c);
 }
-
-int SkTypeface::getVariationDesignPosition(
-        SkSpan<SkFontArguments::VariationPosition::Coordinate> coordinates) const {
-    return this->onGetVariationDesignPosition(coordinates);
+int SkTypeface::getVariationDesignParameters(SkSpan<SkFontParameters::Variation::Axis> p) const {
+    return this->onGetVariationDesignParameters(p);
 }
-
-int SkTypeface::getVariationDesignParameters(
-        SkSpan<SkFontParameters::Variation::Axis> parameters) const {
-    return this->onGetVariationDesignParameters(parameters);
-}
-
-int SkTypeface::countTables() const {
-    return this->onGetTableTags({});
-}
-
-int SkTypeface::readTableTags(SkSpan<SkFontTableTag> tags) const {
-    return this->onGetTableTags(tags);
-}
-
-size_t SkTypeface::getTableSize(SkFontTableTag tag) const {
-    return this->onGetTableData(tag, 0, ~0U, nullptr);
-}
-
-size_t SkTypeface::getTableData(SkFontTableTag tag, size_t offset, size_t length,
-                                void* data) const {
+int SkTypeface::countTables() const { return this->onGetTableTags({}); }
+int SkTypeface::readTableTags(SkSpan<SkFontTableTag> tags) const { return this->onGetTableTags(tags); }
+size_t SkTypeface::getTableSize(SkFontTableTag tag) const { return this->onGetTableData(tag, 0, ~0U, nullptr); }
+size_t SkTypeface::getTableData(SkFontTableTag tag, size_t offset, size_t length, void* data) const {
     return this->onGetTableData(tag, offset, length, data);
 }
-
-sk_sp<SkData> SkTypeface::copyTableData(SkFontTableTag tag) const {
-    return this->onCopyTableData(tag);
-}
+sk_sp<SkData> SkTypeface::copyTableData(SkFontTableTag tag) const { return this->onCopyTableData(tag); }
 
 sk_sp<SkData> SkTypeface::onCopyTableData(SkFontTableTag tag) const {
-    size_t size = this->getTableSize(tag);
-    if (size) {
+    if (size_t size = this->getTableSize(tag)) {
         sk_sp<SkData> data = SkData::MakeUninitialized(size);
         (void)this->getTableData(tag, 0, size, data->writable_data());
         return data;
@@ -360,28 +256,19 @@ sk_sp<SkData> SkTypeface::onCopyTableData(SkFontTableTag tag) const {
 }
 
 std::unique_ptr<SkStreamAsset> SkTypeface::openStream(int* ttcIndex) const {
-    int ttcIndexStorage;
-    if (nullptr == ttcIndex) {
-        ttcIndex = &ttcIndexStorage;
-    }
-    return this->onOpenStream(ttcIndex);
+    int storage;
+    return this->onOpenStream(ttcIndex ? ttcIndex : &storage);
 }
-
 std::unique_ptr<SkStreamAsset> SkTypeface::openExistingStream(int* ttcIndex) const {
-    int ttcIndexStorage;
-    if (nullptr == ttcIndex) {
-        ttcIndex = &ttcIndexStorage;
-    }
-    return this->onOpenExistingStream(ttcIndex);
+    int storage;
+    return this->onOpenExistingStream(ttcIndex ? ttcIndex : &storage);
 }
-
 std::unique_ptr<SkScalerContext> SkTypeface::createScalerContext(
         const SkScalerContextEffects& effects, const SkDescriptor* desc) const {
-    std::unique_ptr<SkScalerContext> scalerContext = this->onCreateScalerContext(effects, desc);
-    SkASSERT(scalerContext);
-    return scalerContext;
+    auto ctx = this->onCreateScalerContext(effects, desc);
+    SkASSERT(ctx);
+    return ctx;
 }
-
 std::unique_ptr<SkScalerContext> SkTypeface::onCreateScalerContextAsProxyTypeface(
         const SkScalerContextEffects&, const SkDescriptor*, SkTypeface*) const {
     SK_ABORT("Not implemented.");
@@ -392,7 +279,6 @@ void SkTypeface::unicharsToGlyphs(SkSpan<const SkUnichar> uni, SkSpan<SkGlyphID>
         this->onCharsToGlyphs(uni.first(n), glyphs.first(n));
     }
 }
-
 SkGlyphID SkTypeface::unicharToGlyph(SkUnichar uni) const {
     SkGlyphID glyphs[1] = {0};
     this->onCharsToGlyphs({&uni, 1}, glyphs);
@@ -401,27 +287,18 @@ SkGlyphID SkTypeface::unicharToGlyph(SkUnichar uni) const {
 
 size_t SkTypeface::textToGlyphs(const void* text, size_t byteLength, SkTextEncoding encoding,
                                 SkSpan<SkGlyphID> glyphs) const {
-    if (0 == byteLength) {
-        return 0;
-    }
-
+    if (byteLength == 0) { return 0; }
     SkASSERT(text);
-
-    size_t count = SkFontPriv::CountTextElements(text, byteLength, encoding);
-    if (count > glyphs.size()) {
-        return count;
-    }
-
+    const size_t count = SkFontPriv::CountTextElements(text, byteLength, encoding);
+    if (count > glyphs.size()) { return count; }
     if (encoding == SkTextEncoding::kGlyphID) {
         memcpy(glyphs.data(), text, count << 1);
         return count;
     }
-
     if (encoding == SkTextEncoding::kUTF32) {
         this->unicharsToGlyphs({static_cast<const SkUnichar*>(text), count}, glyphs);
         return count;
     }
-
     AutoSTMalloc<256, SkUnichar> storage(byteLength);
     skia_rs_text_decode_to_utf32(
             static_cast<const uint8_t*>(text), byteLength,
@@ -430,20 +307,14 @@ size_t SkTypeface::textToGlyphs(const void* text, size_t byteLength, SkTextEncod
     return count;
 }
 
-int SkTypeface::countGlyphs() const {
-    return this->onCountGlyphs();
-}
-
-int SkTypeface::getUnitsPerEm() const {
-    return this->onGetUPEM();
-}
+int SkTypeface::countGlyphs() const { return this->onCountGlyphs(); }
+int SkTypeface::getUnitsPerEm() const { return this->onGetUPEM(); }
 
 bool SkTypeface::getKerningPairAdjustments(SkSpan<const SkGlyphID> glyphs,
                                            SkSpan<int32_t> adjustments) const {
     if (glyphs.size() <= 1 || adjustments.empty()) {
         return this->onGetKerningPairAdjustments({}, {});
     }
-
     const size_t n = std::min(glyphs.size() - 1, adjustments.size());
     return this->onGetKerningPairAdjustments(glyphs.first(n + 1), adjustments.first(n));
 }
@@ -451,63 +322,28 @@ bool SkTypeface::getKerningPairAdjustments(SkSpan<const SkGlyphID> glyphs,
 SkTypeface::LocalizedStrings* SkTypeface::createFamilyNameIterator() const {
     return this->onCreateFamilyNameIterator();
 }
-
-void SkTypeface::getFamilyName(SkString* name) const {
-    SkASSERT(name);
-    this->onGetFamilyName(name);
-}
-
-bool SkTypeface::getPostScriptName(SkString* name) const {
-    return this->onGetPostScriptName(name);
-}
-
-int SkTypeface::getResourceName(SkString* resourceName) const {
-    return this->onGetResourceName(resourceName);
-}
-
-int SkTypeface::onGetResourceName(SkString* resourceName) const {
-    return 0;
-}
-
-SkFontStyle SkTypeface::fontStyle() const {
-    return this->onGetFontStyle();
-}
-
-SkFontStyle SkTypeface::onGetFontStyle() const {
-    return fStyle;
-}
-
-bool SkTypeface::isBold() const {
-    return this->onGetFontStyle().weight() >= SkFontStyle::kSemiBold_Weight;
-}
-
-bool SkTypeface::isItalic() const {
-    return this->onGetFontStyle().slant() != SkFontStyle::kUpright_Slant;
-}
-
-bool SkTypeface::isFixedPitch() const {
-    return this->onGetFixedPitch();
-}
-
-bool SkTypeface::onGetFixedPitch() const {
-    return fIsFixedPitch;
-}
-
+void SkTypeface::getFamilyName(SkString* name) const { SkASSERT(name); this->onGetFamilyName(name); }
+bool SkTypeface::getPostScriptName(SkString* name) const { return this->onGetPostScriptName(name); }
+int SkTypeface::getResourceName(SkString* resourceName) const { return this->onGetResourceName(resourceName); }
+int SkTypeface::onGetResourceName(SkString*) const { return 0; }
+SkFontStyle SkTypeface::fontStyle() const { return this->onGetFontStyle(); }
+SkFontStyle SkTypeface::onGetFontStyle() const { return fStyle; }
+bool SkTypeface::isBold() const { return this->onGetFontStyle().weight() >= SkFontStyle::kSemiBold_Weight; }
+bool SkTypeface::isItalic() const { return this->onGetFontStyle().slant() != SkFontStyle::kUpright_Slant; }
+bool SkTypeface::isFixedPitch() const { return this->onGetFixedPitch(); }
+bool SkTypeface::onGetFixedPitch() const { return fIsFixedPitch; }
 bool SkTypeface::isSyntheticBold() const { return this->onIsSyntheticBold(); }
 bool SkTypeface::isSyntheticOblique() const { return this->onIsSyntheticOblique(); }
 bool SkTypeface::onIsSyntheticBold() const { return false; }
 bool SkTypeface::onIsSyntheticOblique() const { return false; }
-
-void SkTypeface::getGlyphToUnicodeMap(SkSpan<SkUnichar> dst) const {
-    sk_bzero(dst.data(), dst.size_bytes());
-}
+void SkTypeface::getGlyphToUnicodeMap(SkSpan<SkUnichar> dst) const { sk_bzero(dst.data(), dst.size_bytes()); }
+bool SkTypeface::onGetKerningPairAdjustments(SkSpan<const SkGlyphID>, SkSpan<int32_t>) const { return false; }
+std::unique_ptr<SkStreamAsset> SkTypeface::onOpenExistingStream(int* ttcIndex) const { return this->onOpenStream(ttcIndex); }
 
 std::unique_ptr<SkAdvancedTypefaceMetrics> SkTypeface::getAdvancedMetrics() const {
-    std::unique_ptr<SkAdvancedTypefaceMetrics> result = this->onGetAdvancedMetrics();
-    if (result && result->fPostScriptName.isEmpty()) {
-        if (!this->getPostScriptName(&result->fPostScriptName)) {
-            this->getFamilyName(&result->fPostScriptName);
-        }
+    auto result = this->onGetAdvancedMetrics();
+    if (result && result->fPostScriptName.isEmpty() && !this->getPostScriptName(&result->fPostScriptName)) {
+        this->getFamilyName(&result->fPostScriptName);
     }
     if (result && (result->fType == SkAdvancedTypefaceMetrics::kTrueType_Font ||
                    result->fType == SkAdvancedTypefaceMetrics::kCFF_Font)) {
@@ -515,55 +351,34 @@ std::unique_ptr<SkAdvancedTypefaceMetrics> SkTypeface::getAdvancedMetrics() cons
         constexpr SkFontTableTag os2Tag = SkTEndian_SwapBE32(SkOTTableOS2::TAG);
         constexpr size_t fsTypeOffset = offsetof(SkOTTableOS2::Version::V2, fsType);
         if (this->getTableData(os2Tag, fsTypeOffset, sizeof(fsTypeRaw), fsTypeRaw) == sizeof(fsTypeRaw)) {
-            uint8_t addFlags = skia_rs_text_os2_fstype_to_advanced_flags(fsTypeRaw[0], fsTypeRaw[1]);
-            result->fFlags |= static_cast<SkAdvancedTypefaceMetrics::FontFlags>(addFlags);
+            result->fFlags |= static_cast<SkAdvancedTypefaceMetrics::FontFlags>(
+                    skia_rs_text_os2_fstype_to_advanced_flags(fsTypeRaw[0], fsTypeRaw[1]));
         }
     }
     return result;
 }
 
-bool SkTypeface::onGetKerningPairAdjustments(SkSpan<const SkGlyphID>, SkSpan<int32_t>) const {
-    return false;
-}
-
-std::unique_ptr<SkStreamAsset> SkTypeface::onOpenExistingStream(int* ttcIndex) const {
-    return this->onOpenStream(ttcIndex);
-}
-
 SkRect SkTypeface::getBounds() const {
     fBoundsOnce([this] {
-        if (!this->onComputeBounds(&fBounds)) {
-            fBounds.setEmpty();
-        }
+        if (!this->onComputeBounds(&fBounds)) { fBounds.setEmpty(); }
     });
     return fBounds;
 }
 
 bool SkTypeface::onComputeBounds(SkRect* bounds) const {
-    const SkScalar textSize = 2048;
-    const SkScalar invTextSize = 1 / textSize;
-
-    SkFont font;
-    font.setTypeface(sk_ref_sp(const_cast<SkTypeface*>(this)));
-    font.setSize(textSize);
+    const SkScalar textSize = 2048, invTextSize = 1 / textSize;
+    SkFont font(sk_ref_sp(const_cast<SkTypeface*>(this)), textSize);
     font.setLinearMetrics(true);
 
     SkScalerContextRec rec;
-    SkScalerContextEffects effects;
-
+    SkScalerContextEffects effects, noeffects;
     SkScalerContext::MakeRecAndEffectsFromFont(font, &rec, &effects);
-
     SkAutoDescriptor ad;
-    SkScalerContextEffects noeffects;
     SkScalerContext::AutoDescriptorGivenRecAndEffects(rec, noeffects, &ad);
 
-    std::unique_ptr<SkScalerContext> ctx = this->createScalerContext(noeffects, ad.getDesc());
-
     SkFontMetrics fm;
-    ctx->getFontMetrics(&fm);
-    if (!fm.hasBounds()) {
-        return false;
-    }
+    this->createScalerContext(noeffects, ad.getDesc())->getFontMetrics(&fm);
+    if (!fm.hasBounds()) { return false; }
     bounds->setLTRB(fm.fXMin * invTextSize, fm.fTop * invTextSize,
                     fm.fXMax * invTextSize, fm.fBottom * invTextSize);
     return true;
@@ -578,46 +393,36 @@ SkTypefaceCache::SkTypefaceCache() {}
 void SkTypefaceCache::add(sk_sp<SkTypeface> face) {
     SkASSERT_RELEASE(face);
     const auto limit = SkGraphics::GetTypefaceCacheCountLimit();
-
     const int toPurge = skia_rs_text_typeface_cache_purge_count(fTypefaces.size(), limit);
     if (toPurge > 0) {
         this->purge(toPurge);
     } else if (fTypefaces.size() >= limit) {
         this->purge(limit >> 2);
     }
-    if (limit > 0) {
-        fTypefaces.emplace_back(std::move(face));
-    }
+    if (limit > 0) { fTypefaces.emplace_back(std::move(face)); }
 }
 
 sk_sp<SkTypeface> SkTypefaceCache::findByProcAndRef(FindProc proc, void* ctx) const {
     for (const sk_sp<SkTypeface>& typeface : fTypefaces) {
-        if (proc(typeface.get(), ctx)) {
-            return typeface;
-        }
+        if (proc(typeface.get(), ctx)) { return typeface; }
     }
     return nullptr;
 }
 
 void SkTypefaceCache::purge(int numToPurge) {
-    int count = fTypefaces.size();
-    int i = 0;
+    int count = fTypefaces.size(), i = 0;
     while (i < count) {
         if (fTypefaces[i]->unique()) {
             fTypefaces.removeShuffle(i);
             --count;
-            if (--numToPurge == 0) {
-                return;
-            }
+            if (--numToPurge == 0) { return; }
         } else {
             ++i;
         }
     }
 }
 
-void SkTypefaceCache::purgeAll() {
-    this->purge(fTypefaces.size());
-}
+void SkTypefaceCache::purgeAll() { this->purge(fTypefaces.size()); }
 
 SkTypefaceCache& SkTypefaceCache::Get() {
     return *SkContexts::GetGlobalSkContext()->priv().sharedState()->typefaceCache();
@@ -625,15 +430,14 @@ SkTypefaceCache& SkTypefaceCache::Get() {
 
 SkTypefaceID SkTypefaceCache::NewTypefaceID() {
     static std::atomic<uint64_t> nextID{1};
-    std::optional<SkTypefaceID> id = NextTypefaceID(&nextID);
+    auto id = NextTypefaceID(&nextID);
     SkASSERT_RELEASE(id.has_value());
     return *id;
 }
 
 std::optional<SkTypefaceID> SkTypefaceCache::NextTypefaceID(std::atomic<uint64_t>* counter) {
-    uint64_t id = counter->fetch_add(1, std::memory_order_relaxed);
     uint32_t outId = 0;
-    if (!skia_rs_text_next_typeface_id_checked(id, &outId)) {
+    if (!skia_rs_text_next_typeface_id_checked(counter->fetch_add(1, std::memory_order_relaxed), &outId)) {
         return std::nullopt;
     }
     return static_cast<SkTypefaceID>(outId);
@@ -648,32 +452,25 @@ void SkTypefaceCache::Add(sk_sp<SkTypeface> face) {
     SkAutoMutexExclusive ama(typeface_cache_mutex());
     Get().add(std::move(face));
 }
-
 sk_sp<SkTypeface> SkTypefaceCache::FindByProcAndRef(FindProc proc, void* ctx) {
     SkAutoMutexExclusive ama(typeface_cache_mutex());
     return Get().findByProcAndRef(proc, ctx);
 }
-
 void SkTypefaceCache::PurgeAll() {
     SkAutoMutexExclusive ama(typeface_cache_mutex());
     Get().purgeAll();
 }
 
-#ifdef SK_DEBUG
-static bool DumpProc(SkTypeface* face, void* ctx) {
-    SkString n;
-    face->getFamilyName(&n);
-    SkFontStyle s = face->fontStyle();
-    SkTypefaceID id = face->uniqueID();
-    SkDebugf("SkTypefaceCache: face %p typefaceID %u weight %d width %d style %d name %s\n",
-             face, id, s.weight(), s.width(), s.slant(), n.c_str());
-    return false;
-}
-#endif
-
 void SkTypefaceCache::Dump() {
 #ifdef SK_DEBUG
-    (void)Get().findByProcAndRef(DumpProc, nullptr);
+    (void)Get().findByProcAndRef([](SkTypeface* face, void*) {
+        SkString n;
+        face->getFamilyName(&n);
+        SkFontStyle s = face->fontStyle();
+        SkDebugf("SkTypefaceCache: face %p typefaceID %u weight %d width %d style %d name %s\n",
+                 face, face->uniqueID(), s.weight(), s.width(), s.slant(), n.c_str());
+        return false;
+    }, nullptr);
 #endif
 }
 
@@ -681,12 +478,10 @@ void SkTypefaceCache::Dump() {
 // SkTypeface_remote.cpp
 // ============================================================================
 
-SkScalerContextProxy::SkScalerContextProxy(SkTypeface& tf,
-                                           const SkScalerContextEffects& effects,
+SkScalerContextProxy::SkScalerContextProxy(SkTypeface& tf, const SkScalerContextEffects& effects,
                                            const SkDescriptor* desc,
                                            sk_sp<SkStrikeClient::DiscardableHandleManager> manager)
-        : SkScalerContext{tf, effects, desc}
-        , fDiscardableManager{std::move(manager)} {}
+        : SkScalerContext{tf, effects, desc}, fDiscardableManager{std::move(manager)} {}
 
 SkScalerContext::GlyphMetrics SkScalerContextProxy::generateMetrics(const SkGlyph& glyph,
                                                                     SkArenaAlloc*) {
@@ -695,10 +490,7 @@ SkScalerContext::GlyphMetrics SkScalerContextProxy::generateMetrics(const SkGlyp
         SkDebugf("GlyphCacheMiss generateMetrics looking for glyph: %x\n  generateMetrics: %s\n",
                  glyph.getPackedID().value(), this->getRec().dump().c_str());
     }
-
-    fDiscardableManager->notifyCacheMiss(
-            SkStrikeClient::CacheMissType::kGlyphMetrics, fRec.fTextSize);
-
+    fDiscardableManager->notifyCacheMiss(SkStrikeClient::CacheMissType::kGlyphMetrics, fRec.fTextSize);
     return {glyph.maskFormat()};
 }
 
@@ -707,9 +499,7 @@ void SkScalerContextProxy::generateImage(const SkGlyph& glyph, void* imageBuffer
     if (this->getProxyTypeface()->isLogging()) {
         SkDebugf("GlyphCacheMiss generateImage: %s\n", this->getRec().dump().c_str());
     }
-
-    fDiscardableManager->notifyCacheMiss(
-            SkStrikeClient::CacheMissType::kGlyphImage, fRec.fTextSize);
+    fDiscardableManager->notifyCacheMiss(SkStrikeClient::CacheMissType::kGlyphImage, fRec.fTextSize);
     sk_bzero(imageBuffer, glyph.imageSize());
 }
 
@@ -718,9 +508,7 @@ std::optional<SkScalerContext::GeneratedPath> SkScalerContextProxy::generatePath
     if (this->getProxyTypeface()->isLogging()) {
         SkDebugf("GlyphCacheMiss generatePath: %s\n", this->getRec().dump().c_str());
     }
-
-    fDiscardableManager->notifyCacheMiss(
-            SkStrikeClient::CacheMissType::kGlyphPath, fRec.fTextSize);
+    fDiscardableManager->notifyCacheMiss(SkStrikeClient::CacheMissType::kGlyphPath, fRec.fTextSize);
     return {};
 }
 
@@ -729,21 +517,16 @@ sk_sp<SkDrawable> SkScalerContextProxy::generateDrawable(const SkGlyph&) {
     if (this->getProxyTypeface()->isLogging()) {
         SkDebugf("GlyphCacheMiss generateDrawable: %s\n", this->getRec().dump().c_str());
     }
-
-    fDiscardableManager->notifyCacheMiss(
-            SkStrikeClient::CacheMissType::kGlyphDrawable, fRec.fTextSize);
+    fDiscardableManager->notifyCacheMiss(SkStrikeClient::CacheMissType::kGlyphDrawable, fRec.fTextSize);
     return nullptr;
 }
 
 void SkScalerContextProxy::generateFontMetrics(SkFontMetrics* metrics) {
-    TRACE_EVENT1(
-            "skia", "generateFontMetrics", "rec", TRACE_STR_COPY(this->getRec().dump().c_str()));
+    TRACE_EVENT1("skia", "generateFontMetrics", "rec", TRACE_STR_COPY(this->getRec().dump().c_str()));
     if (this->getProxyTypeface()->isLogging()) {
         SkDebugf("GlyphCacheMiss generateFontMetrics: %s\n", this->getRec().dump().c_str());
     }
-
-    fDiscardableManager->notifyCacheMiss(
-            SkStrikeClient::CacheMissType::kFontMetrics, fRec.fTextSize);
+    fDiscardableManager->notifyCacheMiss(SkStrikeClient::CacheMissType::kFontMetrics, fRec.fTextSize);
     sk_bzero(metrics, sizeof(*metrics));
 }
 
@@ -755,13 +538,9 @@ SkTypefaceProxyPrototype::MakeFromBuffer(SkReadBuffer& buffer) {
     const int32_t styleValue = buffer.read32();
     const bool isFixedPitch = buffer.readBool();
     const bool glyphMaskNeedsCurrentColor = buffer.readBool();
-
-    if (buffer.isValid()) {
-        return SkTypefaceProxyPrototype{
+    if (!buffer.isValid()) { return std::nullopt; }
+    return SkTypefaceProxyPrototype{
             typefaceID, glyphCount, styleValue, isFixedPitch, glyphMaskNeedsCurrentColor};
-    }
-
-    return std::nullopt;
 }
 
 SkTypefaceProxyPrototype::SkTypefaceProxyPrototype(const SkTypeface& typeface)
@@ -774,11 +553,8 @@ SkTypefaceProxyPrototype::SkTypefaceProxyPrototype(const SkTypeface& typeface)
 SkTypefaceProxyPrototype::SkTypefaceProxyPrototype(SkTypefaceID typefaceID, int glyphCount,
                                                    int32_t styleValue, bool isFixedPitch,
                                                    bool glyphMaskNeedsCurrentColor)
-        : fServerTypefaceID{typefaceID}
-        , fGlyphCount{glyphCount}
-        , fStyleValue{styleValue}
-        , fIsFixedPitch{isFixedPitch}
-        , fGlyphMaskNeedsCurrentColor{glyphMaskNeedsCurrentColor} {}
+        : fServerTypefaceID{typefaceID}, fGlyphCount{glyphCount}, fStyleValue{styleValue}
+        , fIsFixedPitch{isFixedPitch}, fGlyphMaskNeedsCurrentColor{glyphMaskNeedsCurrentColor} {}
 
 void SkTypefaceProxyPrototype::flatten(SkWriteBuffer& buffer) const {
     buffer.writeUInt(fServerTypefaceID);
@@ -788,128 +564,92 @@ void SkTypefaceProxyPrototype::flatten(SkWriteBuffer& buffer) const {
     buffer.writeBool(fGlyphMaskNeedsCurrentColor);
 }
 
-SkTypefaceProxy::SkTypefaceProxy(const SkTypefaceProxyPrototype& prototype,
+SkTypefaceProxy::SkTypefaceProxy(const SkTypefaceProxyPrototype& p,
                                  sk_sp<SkStrikeClient::DiscardableHandleManager> manager,
                                  bool isLogging)
-        : SkTypeface{prototype.style(), prototype.fIsFixedPitch}
-        , fTypefaceID{prototype.fServerTypefaceID}
-        , fGlyphCount{prototype.fGlyphCount}
-        , fIsLogging{isLogging}
-        , fGlyphMaskNeedsCurrentColor{prototype.fGlyphMaskNeedsCurrentColor}
+        : SkTypeface{p.style(), p.fIsFixedPitch}, fTypefaceID{p.fServerTypefaceID}
+        , fGlyphCount{p.fGlyphCount}, fIsLogging{isLogging}
+        , fGlyphMaskNeedsCurrentColor{p.fGlyphMaskNeedsCurrentColor}
         , fDiscardableManager{std::move(manager)} {}
 
-SkTypefaceProxy::SkTypefaceProxy(SkTypefaceID typefaceID,
-                                 int glyphCount,
-                                 const SkFontStyle& style,
-                                 bool isFixedPitch,
-                                 bool glyphMaskNeedsCurrentColor,
+SkTypefaceProxy::SkTypefaceProxy(SkTypefaceID typefaceID, int glyphCount, const SkFontStyle& style,
+                                 bool isFixedPitch, bool glyphMaskNeedsCurrentColor,
                                  sk_sp<SkStrikeClient::DiscardableHandleManager> manager,
                                  bool isLogging)
-        : SkTypeface{style, isFixedPitch}
-        , fTypefaceID{typefaceID}
-        , fGlyphCount{glyphCount}
-        , fIsLogging{isLogging}
-        , fGlyphMaskNeedsCurrentColor(glyphMaskNeedsCurrentColor)
+        : SkTypeface{style, isFixedPitch}, fTypefaceID{typefaceID}, fGlyphCount{glyphCount}
+        , fIsLogging{isLogging}, fGlyphMaskNeedsCurrentColor(glyphMaskNeedsCurrentColor)
         , fDiscardableManager{std::move(manager)} {}
 
 SkTypefaceProxy* SkScalerContextProxy::getProxyTypeface() const {
-    return (SkTypefaceProxy*)this->getTypeface();
+    return static_cast<SkTypefaceProxy*>(this->getTypeface());
 }
 
 // ============================================================================
 // SkFontMgr.cpp
 // ============================================================================
 
+namespace {
 class SkEmptyFontStyleSet : public SkFontStyleSet {
 public:
     int count() override { return 0; }
     void getStyle(int, SkFontStyle*, SkString*) override {
         SkDEBUGFAIL("SkFontStyleSet::getStyle called on empty set");
     }
-    sk_sp<SkTypeface> createTypeface(int index) override {
+    sk_sp<SkTypeface> createTypeface(int) override {
         SkDEBUGFAIL("SkFontStyleSet::createTypeface called on empty set");
         return nullptr;
     }
-    sk_sp<SkTypeface> matchStyle(const SkFontStyle&) override {
-        return nullptr;
-    }
+    sk_sp<SkTypeface> matchStyle(const SkFontStyle&) override { return nullptr; }
 };
-
-sk_sp<SkFontStyleSet> SkFontStyleSet::CreateEmpty() {
-    return sk_sp<SkFontStyleSet>(new SkEmptyFontStyleSet);
-}
 
 class SkEmptyFontMgr : public SkFontMgr {
 protected:
     int onCountFamilies() const override { return 0; }
-    void onGetFamilyName(int index, SkString* familyName) const override {
+    void onGetFamilyName(int, SkString*) const override {
         SkDEBUGFAIL("onGetFamilyName called with bad index");
     }
-    sk_sp<SkFontStyleSet> onCreateStyleSet(int index) const override {
+    sk_sp<SkFontStyleSet> onCreateStyleSet(int) const override {
         SkDEBUGFAIL("onCreateStyleSet called with bad index");
         return nullptr;
     }
     sk_sp<SkFontStyleSet> onMatchFamily(const char[]) const override {
         return SkFontStyleSet::CreateEmpty();
     }
-    sk_sp<SkTypeface> onMatchFamilyStyle(const char[], const SkFontStyle&) const override {
-        return nullptr;
-    }
+    sk_sp<SkTypeface> onMatchFamilyStyle(const char[], const SkFontStyle&) const override { return nullptr; }
     sk_sp<SkTypeface> onMatchFamilyStyleCharacter(const char[], const SkFontStyle&,
-                                                  const char*[], int, SkUnichar) const override {
-        return nullptr;
-    }
+                                                  const char*[], int, SkUnichar) const override { return nullptr; }
     sk_sp<SkTypeface> onMakeFromData(sk_sp<SkData>, int) const override { return nullptr; }
-    sk_sp<SkTypeface> onMakeFromStreamIndex(std::unique_ptr<SkStreamAsset>, int) const override {
-        return nullptr;
-    }
-    sk_sp<SkTypeface> onMakeFromStreamArgs(std::unique_ptr<SkStreamAsset>,
-                                           const SkFontArguments&) const override {
-        return nullptr;
-    }
+    sk_sp<SkTypeface> onMakeFromStreamIndex(std::unique_ptr<SkStreamAsset>, int) const override { return nullptr; }
+    sk_sp<SkTypeface> onMakeFromStreamArgs(std::unique_ptr<SkStreamAsset>, const SkFontArguments&) const override { return nullptr; }
     sk_sp<SkTypeface> onMakeFromFile(const char[], int) const override { return nullptr; }
-    sk_sp<SkTypeface> onLegacyMakeTypeface(const char[], SkFontStyle) const override {
-        return nullptr;
-    }
+    sk_sp<SkTypeface> onLegacyMakeTypeface(const char[], SkFontStyle) const override { return nullptr; }
 };
 
-static sk_sp<SkFontStyleSet> emptyOnNull(sk_sp<SkFontStyleSet>&& fsset) {
-    if (!fsset) {
-        fsset = SkFontStyleSet::CreateEmpty();
-    }
-    return std::move(fsset);
+sk_sp<SkFontStyleSet> emptyOnNull(sk_sp<SkFontStyleSet>&& fsset) {
+    return fsset ? std::move(fsset) : SkFontStyleSet::CreateEmpty();
 }
+}  // namespace
+
+sk_sp<SkFontStyleSet> SkFontStyleSet::CreateEmpty() { return sk_make_sp<SkEmptyFontStyleSet>(); }
 
 int SkFontMgr::countFamilies() const { return this->onCountFamilies(); }
-void SkFontMgr::getFamilyName(int index, SkString* familyName) const {
-    this->onGetFamilyName(index, familyName);
+void SkFontMgr::getFamilyName(int index, SkString* name) const { this->onGetFamilyName(index, name); }
+sk_sp<SkFontStyleSet> SkFontMgr::createStyleSet(int index) const { return emptyOnNull(this->onCreateStyleSet(index)); }
+sk_sp<SkFontStyleSet> SkFontMgr::matchFamily(const char name[]) const { return emptyOnNull(this->onMatchFamily(name)); }
+sk_sp<SkTypeface> SkFontMgr::matchFamilyStyle(const char name[], const SkFontStyle& fs) const {
+    return this->onMatchFamilyStyle(name, fs);
 }
-sk_sp<SkFontStyleSet> SkFontMgr::createStyleSet(int index) const {
-    return emptyOnNull(this->onCreateStyleSet(index));
-}
-sk_sp<SkFontStyleSet> SkFontMgr::matchFamily(const char familyName[]) const {
-    return emptyOnNull(this->onMatchFamily(familyName));
-}
-sk_sp<SkTypeface> SkFontMgr::matchFamilyStyle(const char familyName[],
-                                              const SkFontStyle& fs) const {
-    return this->onMatchFamilyStyle(familyName, fs);
-}
-sk_sp<SkTypeface> SkFontMgr::matchFamilyStyleCharacter(const char familyName[],
-                                                       const SkFontStyle& style,
+sk_sp<SkTypeface> SkFontMgr::matchFamilyStyleCharacter(const char name[], const SkFontStyle& style,
                                                        const char* bcp47[], int bcp47Count,
                                                        SkUnichar character) const {
-    return this->onMatchFamilyStyleCharacter(familyName, style, bcp47, bcp47Count, character);
+    return this->onMatchFamilyStyleCharacter(name, style, bcp47, bcp47Count, character);
 }
-sk_sp<SkTypeface> SkFontMgr::match(const Request& request) const {
-    return this->onMatch(request);
-}
-sk_sp<SkTypeface> SkFontMgr::fallback(const Request& request) const {
-    return this->onFallback(request);
-}
+sk_sp<SkTypeface> SkFontMgr::match(const Request& r) const { return this->onMatch(r); }
+sk_sp<SkTypeface> SkFontMgr::fallback(const Request& r) const { return this->onFallback(r); }
 
 SkFontStyle SkFontMgr::Request::fontStyleFromModel() const {
-    RsFontStyle out;
-    skia_rs_text_font_style_from_model(model.data(), model.size(), &out);
+    const TextFontStyle out = skia_rs_text_font_style_from_model(
+            reinterpret_cast<const VariationCoordinate*>(model.data()), model.size());
     return SkFontStyle(out.weight,
                        static_cast<SkFontStyle::Width>(out.width),
                        static_cast<SkFontStyle::Slant>(out.slant));
@@ -918,48 +658,33 @@ SkFontStyle SkFontMgr::Request::fontStyleFromModel() const {
 void SkFontMgr::Request::SetModel(SkFontStyle fontStyle,
                                   SkFontArguments::VariationPosition::Coordinate(&model)[4]) {
     skia_rs_text_set_model_from_style(
-            fontStyle.weight(), fontStyle.width(), static_cast<uint8_t>(fontStyle.slant()), model);
+            fontStyle.weight(), fontStyle.width(), static_cast<uint8_t>(fontStyle.slant()),
+            reinterpret_cast<VariationCoordinate*>(model));
 }
 
-sk_sp<SkTypeface> SkFontMgr::onMatch(const Request& request) const {
-    SkFontStyle style = request.fontStyleFromModel();
-    return this->matchFamilyStyle(request.familyName, style);
+sk_sp<SkTypeface> SkFontMgr::onMatch(const Request& r) const {
+    return this->matchFamilyStyle(r.familyName, r.fontStyleFromModel());
+}
+sk_sp<SkTypeface> SkFontMgr::onFallback(const Request& r) const {
+    const SkUnichar ch = r.cmapEntries.empty() ? 0x20 : r.cmapEntries[0].character;
+    return this->matchFamilyStyleCharacter(
+            r.familyName, r.fontStyleFromModel(), r.bcp47.data(), r.bcp47.size(), ch);
 }
 
-sk_sp<SkTypeface> SkFontMgr::onFallback(const Request& request) const {
-    SkFontStyle style = request.fontStyleFromModel();
-    SkUnichar character = 0x20;
-    if (!request.cmapEntries.empty()) {
-        character = request.cmapEntries[0].character;
-    }
-    return this->matchFamilyStyleCharacter(request.familyName, style,
-                                           request.bcp47.data(), request.bcp47.size(), character);
+sk_sp<SkTypeface> SkFontMgr::makeFromData(sk_sp<SkData> d, int i) const {
+    return d ? this->onMakeFromData(std::move(d), i) : nullptr;
 }
-
-sk_sp<SkTypeface> SkFontMgr::makeFromData(sk_sp<SkData> data, int ttcIndex) const {
-    if (nullptr == data) { return nullptr; }
-    return this->onMakeFromData(std::move(data), ttcIndex);
+sk_sp<SkTypeface> SkFontMgr::makeFromStream(std::unique_ptr<SkStreamAsset> s, int i) const {
+    return s ? this->onMakeFromStreamIndex(std::move(s), i) : nullptr;
 }
-
-sk_sp<SkTypeface> SkFontMgr::makeFromStream(std::unique_ptr<SkStreamAsset> stream,
-                                            int ttcIndex) const {
-    if (nullptr == stream) { return nullptr; }
-    return this->onMakeFromStreamIndex(std::move(stream), ttcIndex);
+sk_sp<SkTypeface> SkFontMgr::makeFromStream(std::unique_ptr<SkStreamAsset> s, const SkFontArguments& a) const {
+    return s ? this->onMakeFromStreamArgs(std::move(s), a) : nullptr;
 }
-
-sk_sp<SkTypeface> SkFontMgr::makeFromStream(std::unique_ptr<SkStreamAsset> stream,
-                                            const SkFontArguments& args) const {
-    if (nullptr == stream) { return nullptr; }
-    return this->onMakeFromStreamArgs(std::move(stream), args);
+sk_sp<SkTypeface> SkFontMgr::makeFromFile(const char p[], int i) const {
+    return p ? this->onMakeFromFile(p, i) : nullptr;
 }
-
-sk_sp<SkTypeface> SkFontMgr::makeFromFile(const char path[], int ttcIndex) const {
-    if (nullptr == path) { return nullptr; }
-    return this->onMakeFromFile(path, ttcIndex);
-}
-
-sk_sp<SkTypeface> SkFontMgr::legacyMakeTypeface(const char familyName[], SkFontStyle style) const {
-    return this->onLegacyMakeTypeface(familyName, style);
+sk_sp<SkTypeface> SkFontMgr::legacyMakeTypeface(const char name[], SkFontStyle style) const {
+    return this->onLegacyMakeTypeface(name, style);
 }
 
 sk_sp<SkFontMgr> SkFontMgr::RefEmpty() {
@@ -968,21 +693,15 @@ sk_sp<SkFontMgr> SkFontMgr::RefEmpty() {
 }
 
 sk_sp<SkTypeface> SkFontStyleSet::matchStyleCSS3(const SkFontStyle& pattern) {
-    int count = this->count();
-    if (0 == count) {
-        return nullptr;
-    }
-
-    AutoSTArray<16, RsFontStyle> candidates(count);
+    const int count = this->count();
+    if (count == 0) { return nullptr; }
+    AutoSTArray<16, TextFontStyle> candidates(count);
     for (int i = 0; i < count; ++i) {
-        SkFontStyle current;
-        this->getStyle(i, &current, nullptr);
-        candidates[i] = RsFontStyle{
-            current.weight(), current.width(), static_cast<uint8_t>(current.slant())
-        };
+        SkFontStyle cur;
+        this->getStyle(i, &cur, nullptr);
+        candidates[i] = TextFontStyle{cur.weight(), cur.width(), static_cast<uint8_t>(cur.slant())};
     }
-
-    size_t bestIdx = skia_rs_text_css3_match_best_index(
+    const size_t bestIdx = skia_rs_text_css3_match_best_index(
             pattern.weight(), pattern.width(), static_cast<uint8_t>(pattern.slant()),
             candidates.data(), static_cast<size_t>(count));
     return this->createTypeface(static_cast<int>(bestIdx));

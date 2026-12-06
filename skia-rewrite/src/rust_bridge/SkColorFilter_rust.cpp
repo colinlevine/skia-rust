@@ -16,18 +16,16 @@
 #include "src/core/SkColorFilterPriv.h"
 #include "src/core/SkColorSpaceXformSteps.h"
 #include "src/effects/colorfilters/SkColorFilterBase.h"
+#include "src/rust_bridge/gen/skia_rs_colorfilters.h"
 
+#include <bit>
 #include <cstddef>
 
 enum class SkBlendMode;
 struct SkDeserialProcs;
 
-static_assert(sizeof(SkColor4f) == 16);
-static_assert(sizeof(SkPMColor4f) == 16);
-
-extern "C" {
-SkColor4f skia_rs_color_filter_finalize_color4f(SkPMColor4f pm);
-}  // extern "C"
+static_assert(sizeof(SkColor4f) == sizeof(Color4f));
+static_assert(sizeof(SkPMColor4f) == sizeof(Color4f));
 
 bool SkColorFilter::asAColorMode(SkColor* color, SkBlendMode* mode) const {
     return as_CFB(this)->onAsAColorMode(color, mode);
@@ -54,8 +52,8 @@ SkColor4f SkColorFilter::filterColor4f(const SkColor4f& origSrcColor, SkColorSpa
     SkColorSpaceXformSteps(srcCS, kUnpremul_SkAlphaType,
                            dstCS, kPremul_SkAlphaType).apply(color.vec());
 
-    // SkColor4f will assert if we allow alpha outside [0,1]. (SkSL color filters might do this).
-    return skia_rs_color_filter_finalize_color4f(as_CFB(this)->onFilterColor4f(color, dstCS));
+    return std::bit_cast<SkColor4f>(skia_rs_color_filter_finalize_color4f(
+            std::bit_cast<Color4f>(as_CFB(this)->onFilterColor4f(color, dstCS))));
 }
 
 sk_sp<SkColorFilter> SkColorFilter::makeWithWorkingColorSpace(

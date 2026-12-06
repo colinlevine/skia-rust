@@ -40,10 +40,6 @@ typedef struct EdgeBase EdgeBase;
 #define SKIA_RS_FWD_IRect_DEFINED
 typedef struct IRect IRect;
 #endif
-#ifndef SKIA_RS_FWD_Point_DEFINED
-#define SKIA_RS_FWD_Point_DEFINED
-typedef struct Point Point;
-#endif
 #ifndef SKIA_RS_FWD_QuadEdgeState_DEFINED
 #define SKIA_RS_FWD_QuadEdgeState_DEFINED
 typedef struct QuadEdgeState QuadEdgeState;
@@ -64,9 +60,18 @@ typedef struct SkiaRsEdgeSinkVTable SkiaRsEdgeSinkVTable;
 #define SKIA_RS_FWD_SkiaRsPathRawView_DEFINED
 typedef struct SkiaRsPathRawView SkiaRsPathRawView;
 #endif
+#ifndef SKIA_RS_FWD_SkiaRsPoint_DEFINED
+#define SKIA_RS_FWD_SkiaRsPoint_DEFINED
+typedef struct SkiaRsPoint SkiaRsPoint;
+#endif
 #ifndef SKIA_RS_FWD_SkiaRsRegionClipVTable_DEFINED
 #define SKIA_RS_FWD_SkiaRsRegionClipVTable_DEFINED
 typedef struct SkiaRsRegionClipVTable SkiaRsRegionClipVTable;
+#endif
+
+#ifndef SKIA_RS_TYPE_FDot8_DEFINED
+#define SKIA_RS_TYPE_FDot8_DEFINED
+typedef int32_t FDot8;
 #endif
 
 #ifndef SKIA_RS_TYPE_IRect_DEFINED
@@ -76,6 +81,19 @@ struct IRect {
     int32_t top;
     int32_t right;
     int32_t bottom;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_AntiFrameRectParams_DEFINED
+#define SKIA_RS_TYPE_AntiFrameRectParams_DEFINED
+struct AntiFrameRectParams {
+    IRect outer_rect;
+    FDot8 outer_l;
+    FDot8 outer_t;
+    FDot8 outer_r;
+    FDot8 outer_b;
+    float rx;
+    float ry;
 };
 #endif
 
@@ -112,16 +130,16 @@ struct SkiaRsBlitterVTable {
 #define SKIA_RS_TYPE_SkiaRsEdgeSinkVTable_DEFINED
 struct SkiaRsEdgeSinkVTable {
     void* ctx;
-    void (*add_line)(void*, const Point*);
-    void (*add_quad)(void*, const Point*);
-    void (*add_cubic)(void*, const Point*);
+    void (*add_line)(void*, const SkiaRsPoint*);
+    void (*add_quad)(void*, const SkiaRsPoint*);
+    void (*add_cubic)(void*, const SkiaRsPoint*);
 };
 #endif
 
 #ifndef SKIA_RS_TYPE_SkiaRsPathRawView_DEFINED
 #define SKIA_RS_TYPE_SkiaRsPathRawView_DEFINED
 struct SkiaRsPathRawView {
-    const Point* points;
+    const SkiaRsPoint* points;
     size_t point_count;
     const uint8_t* verbs;
     size_t verb_count;
@@ -148,20 +166,20 @@ struct SkiaRsRegionClipVTable {
 };
 #endif
 
-bool skia_rs_edge_set_line(EdgeBase* state, const Point* p0, const Point* p1, const IRect* clip);
+bool skia_rs_edge_set_line(EdgeBase* state, const SkiaRsPoint* p0, const SkiaRsPoint* p1, const IRect* clip);
 bool skia_rs_edge_update_line(EdgeBase* state, int32_t x_start, int32_t y_start, int32_t x_end, int32_t y_end);
 void skia_rs_edge_chop_line_with_clip(EdgeBase* state, const IRect* clip);
-bool skia_rs_quad_edge_set_quadratic(QuadEdgeState* state, const Point* pts);
+bool skia_rs_quad_edge_set_quadratic(QuadEdgeState* state, const SkiaRsPoint* pts);
 bool skia_rs_quad_edge_next_segment(QuadEdgeState* state);
-bool skia_rs_cubic_edge_set_cubic(CubicEdgeState* state, const Point* pts);
+bool skia_rs_cubic_edge_set_cubic(CubicEdgeState* state, const SkiaRsPoint* pts);
 bool skia_rs_cubic_edge_next_segment(CubicEdgeState* state);
-bool skia_rs_analytic_edge_set_line(AnalyticEdgeBase* state, const Point* p0, const Point* p1);
+bool skia_rs_analytic_edge_set_line(AnalyticEdgeBase* state, const SkiaRsPoint* p0, const SkiaRsPoint* p1);
 bool skia_rs_analytic_edge_update_line(AnalyticEdgeBase* state, int32_t x0, int32_t y0, int32_t x1, int32_t y1, int32_t slope);
-bool skia_rs_analytic_quad_set_without_update(AnalyticQuadState* state, const Point* pts, int32_t shift);
-bool skia_rs_analytic_quad_set(AnalyticQuadState* state, const Point* pts);
+bool skia_rs_analytic_quad_set_without_update(AnalyticQuadState* state, const SkiaRsPoint* pts, int32_t shift);
+bool skia_rs_analytic_quad_set(AnalyticQuadState* state, const SkiaRsPoint* pts);
 bool skia_rs_analytic_quad_update(AnalyticQuadState* state);
-bool skia_rs_analytic_cubic_set_without_update(AnalyticCubicState* state, const Point* pts, int32_t shift);
-bool skia_rs_analytic_cubic_set(AnalyticCubicState* state, const Point* pts);
+bool skia_rs_analytic_cubic_set_without_update(AnalyticCubicState* state, const SkiaRsPoint* pts, int32_t shift);
+bool skia_rs_analytic_cubic_set(AnalyticCubicState* state, const SkiaRsPoint* pts);
 bool skia_rs_analytic_cubic_update(AnalyticCubicState* state);
 int32_t skia_rs_edge_builder_combine_vertical_basic(const EdgeBase* edge, EdgeBase* last, bool can_cull_to_the_right);
 int32_t skia_rs_edge_builder_combine_vertical_analytic(const AnalyticEdgeBase* edge, AnalyticEdgeBase* last, bool can_cull_to_the_right);
@@ -173,24 +191,24 @@ void skia_rs_scan_fill_irect(const IRect* r, const SkiaRsRegionClipVTable* clip,
 void skia_rs_scan_fill_xrect(const IRect* xr, const SkiaRsRegionClipVTable* clip, const SkiaRsBlitterVTable* blitter);
 void skia_rs_scan_fill_rect(const Rect* r, const SkiaRsRegionClipVTable* clip, const SkiaRsBlitterVTable* blitter);
 bool skia_rs_scan_path_requires_tiling(const IRect* bounds);
-void skia_rs_scan_clip_limit_rect(IRect* out);
+IRect skia_rs_scan_clip_limit_rect(void);
 void skia_rs_scan_compute_fill_path_bounds(const Rect* raw_bounds, IRect* out_ir, bool* out_pre_clipped);
-void skia_rs_scan_conservative_round_to_int(const Rect* src, IRect* out_ir);
+IRect skia_rs_scan_conservative_round_to_int(const Rect* src);
 void skia_rs_scan_fill_path_clipped(const SkiaRsPathRawView* raw, const IRect* clip_rect, const SkiaRsBlitterVTable* blitter, int32_t start_y, int32_t stop_y, bool path_contained_in_clip);
-void skia_rs_scan_fill_triangle_clipped(const Point* pts, const IRect* clip_rect, const SkiaRsBlitterVTable* blitter, const IRect* ir);
+void skia_rs_scan_fill_triangle_clipped(const SkiaRsPoint* pts, const IRect* clip_rect, const SkiaRsBlitterVTable* blitter, const IRect* ir);
 int32_t skia_rs_scan_classify_anti_fill_path(const Rect* path_bounds, const IRect* clip_bounds, bool is_inverse, IRect* out_ir);
 void skia_rs_scan_aaa_fill_path(const SkiaRsPathRawView* raw, const SkiaRsBlitterVTable* blitter, const IRect* ir, const IRect* clip_bounds, bool force_rle);
-void skia_rs_scan_hair_line_rgn(const Point* pts, size_t count, const SkiaRsRegionClipVTable* clip, const SkiaRsBlitterVTable* orig_blitter, const SkiaRsBlitterVTable* clipped_blitter);
+void skia_rs_scan_hair_line_rgn(const SkiaRsPoint* pts, size_t count, const SkiaRsRegionClipVTable* clip, const SkiaRsBlitterVTable* orig_blitter, const SkiaRsBlitterVTable* clipped_blitter);
 bool skia_rs_scan_hair_rect_bounds(const Rect* rect, const IRect* clip_bounds, IRect* out_r);
 void skia_rs_scan_hair_rect_emit(const IRect* r, const SkiaRsBlitterVTable* blitter);
-void skia_rs_scan_hair_path_bounds(const Rect* raw_bounds, uint8_t cap_style, IRect* out_ir);
+IRect skia_rs_scan_hair_path_bounds(const Rect* raw_bounds, uint8_t cap_style);
 void skia_rs_scan_hair_path_clipped(const SkiaRsPathRawView* raw, const SkiaRsRegionClipVTable* clip, bool clip_is_rect, const SkiaRsBlitterVTable* orig_blitter, const SkiaRsBlitterVTable* clipped_blitter, uint8_t cap_style, bool is_anti);
-void skia_rs_scan_frame_rect(const Rect* r, const Point* stroke_size, const SkiaRsRegionClipVTable* clip, const SkiaRsBlitterVTable* blitter);
-void skia_rs_scan_anti_hair_line_rgn(const Point* pts, size_t count, const SkiaRsRegionClipVTable* clip, const SkiaRsBlitterVTable* blitter);
+void skia_rs_scan_frame_rect(const Rect* r, const SkiaRsPoint* stroke_size, const SkiaRsRegionClipVTable* clip, const SkiaRsBlitterVTable* blitter);
+void skia_rs_scan_anti_hair_line_rgn(const SkiaRsPoint* pts, size_t count, const SkiaRsRegionClipVTable* clip, const SkiaRsBlitterVTable* blitter);
 void skia_rs_scan_anti_fill_xrect(const IRect* xr, const SkiaRsRegionClipVTable* clip, const SkiaRsBlitterVTable* blitter);
 void skia_rs_scan_anti_fill_rect(const Rect* r, const SkiaRsRegionClipVTable* clip, const SkiaRsBlitterVTable* blitter);
-void skia_rs_scan_anti_frame_rect_setup(const Rect* r, const Point* stroke_size, AntiFrameRectParams* out_params);
-void skia_rs_scan_anti_frame_rect_draw(const Rect* r, const Point* stroke_size, const AntiFrameRectParams* params, const SkiaRsBlitterVTable* blitter);
+AntiFrameRectParams skia_rs_scan_anti_frame_rect_setup(const Rect* r, const SkiaRsPoint* stroke_size);
+void skia_rs_scan_anti_frame_rect_draw(const Rect* r, const SkiaRsPoint* stroke_size, const AntiFrameRectParams* params, const SkiaRsBlitterVTable* blitter);
 size_t skia_rs_compute_distance_field_size(int32_t w, int32_t h);
 bool skia_rs_generate_distance_field_a8(uint8_t* distance_field, const uint8_t* image, int32_t w, int32_t h, size_t row_bytes);
 bool skia_rs_generate_distance_field_lcd16(uint8_t* distance_field, const uint8_t* image, int32_t w, int32_t h, size_t row_bytes);

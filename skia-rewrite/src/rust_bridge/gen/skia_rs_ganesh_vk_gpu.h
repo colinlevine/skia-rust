@@ -32,10 +32,6 @@ typedef struct AttachmentTransition AttachmentTransition;
 #define SKIA_RS_FWD_BackendSurfaceImagePlan_DEFINED
 typedef struct BackendSurfaceImagePlan BackendSurfaceImagePlan;
 #endif
-#ifndef SKIA_RS_FWD_BeginRenderPassPlan_DEFINED
-#define SKIA_RS_FWD_BeginRenderPassPlan_DEFINED
-typedef struct BeginRenderPassPlan BeginRenderPassPlan;
-#endif
 #ifndef SKIA_RS_FWD_BufferImageCopyPlan_DEFINED
 #define SKIA_RS_FWD_BufferImageCopyPlan_DEFINED
 typedef struct BufferImageCopyPlan BufferImageCopyPlan;
@@ -44,29 +40,13 @@ typedef struct BufferImageCopyPlan BufferImageCopyPlan;
 #define SKIA_RS_FWD_BufferTransferBarrierPlan_DEFINED
 typedef struct BufferTransferBarrierPlan BufferTransferBarrierPlan;
 #endif
-#ifndef SKIA_RS_FWD_CmdBufferCachedState_DEFINED
-#define SKIA_RS_FWD_CmdBufferCachedState_DEFINED
-typedef struct CmdBufferCachedState CmdBufferCachedState;
-#endif
-#ifndef SKIA_RS_FWD_ColorBlendStatePlan_DEFINED
-#define SKIA_RS_FWD_ColorBlendStatePlan_DEFINED
-typedef struct ColorBlendStatePlan ColorBlendStatePlan;
-#endif
 #ifndef SKIA_RS_FWD_CompileRenderPassPlan_DEFINED
 #define SKIA_RS_FWD_CompileRenderPassPlan_DEFINED
 typedef struct CompileRenderPassPlan CompileRenderPassPlan;
 #endif
-#ifndef SKIA_RS_FWD_DepthStencilStatePlan_DEFINED
-#define SKIA_RS_FWD_DepthStencilStatePlan_DEFINED
-typedef struct DepthStencilStatePlan DepthStencilStatePlan;
-#endif
 #ifndef SKIA_RS_FWD_DynamicBlendConstantsResult_DEFINED
 #define SKIA_RS_FWD_DynamicBlendConstantsResult_DEFINED
 typedef struct DynamicBlendConstantsResult DynamicBlendConstantsResult;
-#endif
-#ifndef SKIA_RS_FWD_IRect_DEFINED
-#define SKIA_RS_FWD_IRect_DEFINED
-typedef struct IRect IRect;
 #endif
 #ifndef SKIA_RS_FWD_IndirectDrawChunk_DEFINED
 #define SKIA_RS_FWD_IndirectDrawChunk_DEFINED
@@ -75,14 +55,6 @@ typedef struct IndirectDrawChunk IndirectDrawChunk;
 #ifndef SKIA_RS_FWD_LinearUploadPlan_DEFINED
 #define SKIA_RS_FWD_LinearUploadPlan_DEFINED
 typedef struct LinearUploadPlan LinearUploadPlan;
-#endif
-#ifndef SKIA_RS_FWD_MipLevelRange_DEFINED
-#define SKIA_RS_FWD_MipLevelRange_DEFINED
-typedef struct MipLevelRange MipLevelRange;
-#endif
-#ifndef SKIA_RS_FWD_MipmapBlitStep_DEFINED
-#define SKIA_RS_FWD_MipmapBlitStep_DEFINED
-typedef struct MipmapBlitStep MipmapBlitStep;
 #endif
 #ifndef SKIA_RS_FWD_MsaaLoadDrawParams_DEFINED
 #define SKIA_RS_FWD_MsaaLoadDrawParams_DEFINED
@@ -100,53 +72,45 @@ typedef struct OpsRenderPassSetupPlan OpsRenderPassSetupPlan;
 #define SKIA_RS_FWD_OptimalUploadMipPlan_DEFINED
 typedef struct OptimalUploadMipPlan OptimalUploadMipPlan;
 #endif
-#ifndef SKIA_RS_FWD_PipelineLayoutPlan_DEFINED
-#define SKIA_RS_FWD_PipelineLayoutPlan_DEFINED
-typedef struct PipelineLayoutPlan PipelineLayoutPlan;
-#endif
-#ifndef SKIA_RS_FWD_PlannedStencilOpState_DEFINED
-#define SKIA_RS_FWD_PlannedStencilOpState_DEFINED
-typedef struct PlannedStencilOpState PlannedStencilOpState;
-#endif
-#ifndef SKIA_RS_FWD_PlannedVertexAttrib_DEFINED
-#define SKIA_RS_FWD_PlannedVertexAttrib_DEFINED
-typedef struct PlannedVertexAttrib PlannedVertexAttrib;
-#endif
-#ifndef SKIA_RS_FWD_PlannedVertexBinding_DEFINED
-#define SKIA_RS_FWD_PlannedVertexBinding_DEFINED
-typedef struct PlannedVertexBinding PlannedVertexBinding;
-#endif
-#ifndef SKIA_RS_FWD_QueueSubmitPNextPlan_DEFINED
-#define SKIA_RS_FWD_QueueSubmitPNextPlan_DEFINED
-typedef struct QueueSubmitPNextPlan QueueSubmitPNextPlan;
-#endif
-#ifndef SKIA_RS_FWD_QueuedImageBarrierRange_DEFINED
-#define SKIA_RS_FWD_QueuedImageBarrierRange_DEFINED
-typedef struct QueuedImageBarrierRange QueuedImageBarrierRange;
-#endif
-#ifndef SKIA_RS_FWD_RasterStatePlan_DEFINED
-#define SKIA_RS_FWD_RasterStatePlan_DEFINED
-typedef struct RasterStatePlan RasterStatePlan;
-#endif
-#ifndef SKIA_RS_FWD_ReadPixelsPlan_DEFINED
-#define SKIA_RS_FWD_ReadPixelsPlan_DEFINED
-typedef struct ReadPixelsPlan ReadPixelsPlan;
-#endif
 #ifndef SKIA_RS_FWD_RenderTargetUniformVectors_DEFINED
 #define SKIA_RS_FWD_RenderTargetUniformVectors_DEFINED
 typedef struct RenderTargetUniformVectors RenderTargetUniformVectors;
 #endif
+#ifndef SKIA_RS_FWD_SkiaRsVkBeginRenderPassPlan_DEFINED
+#define SKIA_RS_FWD_SkiaRsVkBeginRenderPassPlan_DEFINED
+typedef struct SkiaRsVkBeginRenderPassPlan SkiaRsVkBeginRenderPassPlan;
+#endif
+#ifndef SKIA_RS_FWD_SkiaRsVkDeviceCtx_DEFINED
+#define SKIA_RS_FWD_SkiaRsVkDeviceCtx_DEFINED
+typedef struct SkiaRsVkDeviceCtx SkiaRsVkDeviceCtx;
+#endif
+#ifndef SKIA_RS_FWD_SkiaRsVkGraphicsPipelineDesc_DEFINED
+#define SKIA_RS_FWD_SkiaRsVkGraphicsPipelineDesc_DEFINED
+typedef struct SkiaRsVkGraphicsPipelineDesc SkiaRsVkGraphicsPipelineDesc;
+#endif
+#ifndef SKIA_RS_FWD_SkiaRsVkIRect_DEFINED
+#define SKIA_RS_FWD_SkiaRsVkIRect_DEFINED
+typedef struct SkiaRsVkIRect SkiaRsVkIRect;
+#endif
+#ifndef SKIA_RS_FWD_SkiaRsVkMipLevelRange_DEFINED
+#define SKIA_RS_FWD_SkiaRsVkMipLevelRange_DEFINED
+typedef struct SkiaRsVkMipLevelRange SkiaRsVkMipLevelRange;
+#endif
+#ifndef SKIA_RS_FWD_SkiaRsVkMipmapBlitStep_DEFINED
+#define SKIA_RS_FWD_SkiaRsVkMipmapBlitStep_DEFINED
+typedef struct SkiaRsVkMipmapBlitStep SkiaRsVkMipmapBlitStep;
+#endif
+#ifndef SKIA_RS_FWD_SkiaRsVkReadPixelsPlan_DEFINED
+#define SKIA_RS_FWD_SkiaRsVkReadPixelsPlan_DEFINED
+typedef struct SkiaRsVkReadPixelsPlan SkiaRsVkReadPixelsPlan;
+#endif
+#ifndef SKIA_RS_FWD_SkiaRsVkVertexAttribInput_DEFINED
+#define SKIA_RS_FWD_SkiaRsVkVertexAttribInput_DEFINED
+typedef struct SkiaRsVkVertexAttribInput SkiaRsVkVertexAttribInput;
+#endif
 #ifndef SKIA_RS_FWD_StencilFaceInput_DEFINED
 #define SKIA_RS_FWD_StencilFaceInput_DEFINED
 typedef struct StencilFaceInput StencilFaceInput;
-#endif
-#ifndef SKIA_RS_FWD_SubmitErrorPlan_DEFINED
-#define SKIA_RS_FWD_SubmitErrorPlan_DEFINED
-typedef struct SubmitErrorPlan SubmitErrorPlan;
-#endif
-#ifndef SKIA_RS_FWD_VertexAttribInput_DEFINED
-#define SKIA_RS_FWD_VertexAttribInput_DEFINED
-typedef struct VertexAttribInput VertexAttribInput;
 #endif
 #ifndef SKIA_RS_FWD_VertexInstanceBindings_DEFINED
 #define SKIA_RS_FWD_VertexInstanceBindings_DEFINED
@@ -218,25 +182,6 @@ struct BackendSurfaceImagePlan {
 };
 #endif
 
-#ifndef SKIA_RS_TYPE_IRect_DEFINED
-#define SKIA_RS_TYPE_IRect_DEFINED
-struct IRect {
-    int32_t left;
-    int32_t top;
-    int32_t right;
-    int32_t bottom;
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_BeginRenderPassPlan_DEFINED
-#define SKIA_RS_TYPE_BeginRenderPassPlan_DEFINED
-struct BeginRenderPassPlan {
-    bool first_subpass_uses_secondary_cb;
-    IRect adjusted_bounds;
-    bool should_load_resolve_into_msaa;
-};
-#endif
-
 #ifndef SKIA_RS_TYPE_BufferImageCopyPlan_DEFINED
 #define SKIA_RS_TYPE_BufferImageCopyPlan_DEFINED
 struct BufferImageCopyPlan {
@@ -262,86 +207,11 @@ struct BufferTransferBarrierPlan {
 };
 #endif
 
-#ifndef SKIA_RS_TYPE_VkRect2DData_DEFINED
-#define SKIA_RS_TYPE_VkRect2DData_DEFINED
-struct VkRect2DData {
-    int32_t offset_x;
-    int32_t offset_y;
-    uint32_t extent_width;
-    uint32_t extent_height;
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_VkViewportData_DEFINED
-#define SKIA_RS_TYPE_VkViewportData_DEFINED
-struct VkViewportData {
-    float x;
-    float y;
-    float width;
-    float height;
-    float min_depth;
-    float max_depth;
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_CmdBufferCachedState_DEFINED
-#define SKIA_RS_TYPE_CmdBufferCachedState_DEFINED
-struct CmdBufferCachedState {
-    uint64_t bound_input_buffers[2];
-    uint64_t bound_index_buffer;
-    VkViewportData cached_viewport;
-    VkRect2DData cached_scissor;
-    float cached_blend_constant[4];
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_ColorBlendStatePlan_DEFINED
-#define SKIA_RS_TYPE_ColorBlendStatePlan_DEFINED
-struct ColorBlendStatePlan {
-    uint32_t blend_enable;
-    uint32_t src_color_blend_factor;
-    uint32_t dst_color_blend_factor;
-    uint32_t color_blend_op;
-    uint32_t src_alpha_blend_factor;
-    uint32_t dst_alpha_blend_factor;
-    uint32_t alpha_blend_op;
-    uint32_t color_write_mask;
-};
-#endif
-
 #ifndef SKIA_RS_TYPE_CompileRenderPassPlan_DEFINED
 #define SKIA_RS_TYPE_CompileRenderPassPlan_DEFINED
 struct CompileRenderPassPlan {
     uint32_t self_dep_flags;
     uint32_t load_from_resolve;
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_PlannedStencilOpState_DEFINED
-#define SKIA_RS_TYPE_PlannedStencilOpState_DEFINED
-struct PlannedStencilOpState {
-    uint32_t fail_op;
-    uint32_t pass_op;
-    uint32_t depth_fail_op;
-    uint32_t compare_op;
-    uint32_t compare_mask;
-    uint32_t write_mask;
-    uint32_t reference;
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_DepthStencilStatePlan_DEFINED
-#define SKIA_RS_TYPE_DepthStencilStatePlan_DEFINED
-struct DepthStencilStatePlan {
-    uint32_t depth_test_enable;
-    uint32_t depth_write_enable;
-    uint32_t depth_compare_op;
-    uint32_t depth_bounds_test_enable;
-    uint32_t stencil_test_enable;
-    PlannedStencilOpState front;
-    PlannedStencilOpState back;
-    float min_depth_bounds;
-    float max_depth_bounds;
 };
 #endif
 
@@ -369,6 +239,28 @@ struct LinearUploadPlan {
     uint64_t offset;
     uint64_t size;
     size_t trim_row_bytes;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_VkRect2DData_DEFINED
+#define SKIA_RS_TYPE_VkRect2DData_DEFINED
+struct VkRect2DData {
+    int32_t offset_x;
+    int32_t offset_y;
+    uint32_t extent_width;
+    uint32_t extent_height;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_VkViewportData_DEFINED
+#define SKIA_RS_TYPE_VkViewportData_DEFINED
+struct VkViewportData {
+    float x;
+    float y;
+    float width;
+    float height;
+    float min_depth;
+    float max_depth;
 };
 #endif
 
@@ -417,60 +309,36 @@ struct OptimalUploadMipPlan {
 };
 #endif
 
-#ifndef SKIA_RS_TYPE_PipelineLayoutPlan_DEFINED
-#define SKIA_RS_TYPE_PipelineLayoutPlan_DEFINED
-struct PipelineLayoutPlan {
-    uint32_t set_layout_count;
-    uint32_t push_constant_range_count;
-    uint32_t push_constant_stage_flags;
-    uint32_t push_constant_offset;
-    uint32_t push_constant_size;
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_QueueSubmitPNextPlan_DEFINED
-#define SKIA_RS_TYPE_QueueSubmitPNextPlan_DEFINED
-struct QueueSubmitPNextPlan {
-    bool use_protected_submit;
-    bool use_frame_boundary;
-    uint32_t frame_boundary_flags;
-    uint32_t wait_stage_mask;
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_RasterStatePlan_DEFINED
-#define SKIA_RS_TYPE_RasterStatePlan_DEFINED
-struct RasterStatePlan {
-    uint32_t polygon_mode;
-    uint32_t cull_mode;
-    uint32_t front_face;
-    float line_width;
-    bool use_conservative_raster;
-    uint32_t conservative_mode;
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_ReadPixelsPlan_DEFINED
-#define SKIA_RS_TYPE_ReadPixelsPlan_DEFINED
-struct ReadPixelsPlan {
-    bool valid;
-    size_t tight_row_bytes;
-    size_t trans_buffer_row_bytes;
-    size_t total_buffer_size;
-    uint32_t buffer_row_length;
-    int32_t image_offset_x;
-    int32_t image_offset_y;
-    uint32_t image_extent_w;
-    uint32_t image_extent_h;
-};
-#endif
-
 #ifndef SKIA_RS_TYPE_RenderTargetUniformVectors_DEFINED
 #define SKIA_RS_TYPE_RenderTargetUniformVectors_DEFINED
 struct RenderTargetUniformVectors {
     float rt_adjust[4];
     float rt_flip[2];
 };
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsVkIRect_DEFINED
+#define SKIA_RS_TYPE_SkiaRsVkIRect_DEFINED
+struct SkiaRsVkIRect {
+    int32_t left;
+    int32_t top;
+    int32_t right;
+    int32_t bottom;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsVkBeginRenderPassPlan_DEFINED
+#define SKIA_RS_TYPE_SkiaRsVkBeginRenderPassPlan_DEFINED
+struct SkiaRsVkBeginRenderPassPlan {
+    bool first_subpass_uses_secondary_cb;
+    SkiaRsVkIRect adjusted_bounds;
+    bool should_load_resolve_into_msaa;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsVkCacheDataEmitCb_DEFINED
+#define SKIA_RS_TYPE_SkiaRsVkCacheDataEmitCb_DEFINED
+typedef void (*SkiaRsVkCacheDataEmitCb)(void* ctx, const uint8_t* data, size_t len);
 #endif
 
 #ifndef SKIA_RS_TYPE_StencilFaceInput_DEFINED
@@ -485,13 +353,69 @@ struct StencilFaceInput {
 };
 #endif
 
-#ifndef SKIA_RS_TYPE_SubmitErrorPlan_DEFINED
-#define SKIA_RS_TYPE_SubmitErrorPlan_DEFINED
-struct SubmitErrorPlan {
-    bool succeeded;
-    bool wait_queue_idle;
-    bool sleep_after_wait;
-    bool destroy_fence;
+#ifndef SKIA_RS_TYPE_SkiaRsVkGraphicsPipelineDesc_DEFINED
+#define SKIA_RS_TYPE_SkiaRsVkGraphicsPipelineDesc_DEFINED
+struct SkiaRsVkGraphicsPipelineDesc {
+    uint32_t vertex_stride;
+    uint32_t instance_stride;
+    uint8_t primitive_type;
+    bool stencil_disabled;
+    bool stencil_is_two_sided;
+    uint8_t blend_equation;
+    uint8_t blend_src_coeff;
+    uint8_t blend_dst_coeff;
+    bool blend_writes_color;
+    bool is_wireframe;
+    bool caps_wireframe_mode;
+    bool use_conservative_raster;
+    bool supports_cache_control;
+    int32_t num_samples;
+    uint32_t subpass;
+    StencilFaceInput front_face;
+    StencilFaceInput back_face;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsVkMipLevelRange_DEFINED
+#define SKIA_RS_TYPE_SkiaRsVkMipLevelRange_DEFINED
+struct SkiaRsVkMipLevelRange {
+    uint32_t base_mip_level;
+    uint32_t level_count;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsVkMipmapBlitStep_DEFINED
+#define SKIA_RS_TYPE_SkiaRsVkMipmapBlitStep_DEFINED
+struct SkiaRsVkMipmapBlitStep {
+    uint32_t src_mip_level;
+    uint32_t dst_mip_level;
+    int32_t src_width;
+    int32_t src_height;
+    int32_t dst_width;
+    int32_t dst_height;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsVkReadPixelsPlan_DEFINED
+#define SKIA_RS_TYPE_SkiaRsVkReadPixelsPlan_DEFINED
+struct SkiaRsVkReadPixelsPlan {
+    bool valid;
+    size_t tight_row_bytes;
+    size_t trans_buffer_row_bytes;
+    size_t total_buffer_size;
+    uint32_t buffer_row_length;
+    int32_t image_offset_x;
+    int32_t image_offset_y;
+    uint32_t image_extent_w;
+    uint32_t image_extent_h;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsVkVertexAttribInput_DEFINED
+#define SKIA_RS_TYPE_SkiaRsVkVertexAttribInput_DEFINED
+struct SkiaRsVkVertexAttribInput {
+    uint32_t cpu_type;
+    uint32_t offset;
 };
 #endif
 
@@ -516,53 +440,72 @@ struct XferBarrierPlan {
 };
 #endif
 
-CmdBufferCachedState skia_rs_ganesh_vk_gpu_cmd_cached_state_invalidated(void);
-bool skia_rs_ganesh_vk_gpu_cmd_viewport_bits_eq(const VkViewportData* a, const VkViewportData* b);
-bool skia_rs_ganesh_vk_gpu_cmd_blend_constants_bits_eq(const float* a, const float* b);
+void skia_rs_ganesh_vk_gpu_cmd_invalidate_state(void* out_viewport, void* out_scissor, float* out_blend_constants);
 bool skia_rs_ganesh_vk_gpu_cmd_is_valid_subpass_barrier(bool is_image_barrier, uint32_t old_layout, uint32_t new_layout, uint32_t src_queue_family, uint32_t dst_queue_family, bool by_region);
-bool skia_rs_ganesh_vk_gpu_cmd_image_barrier_overlaps_batch(const QueuedImageBarrierRange* existing, size_t existing_count, const QueuedImageBarrierRange* candidate);
-uint32_t skia_rs_ganesh_vk_gpu_cmd_barrier_dependency_flags(bool barriers_by_region);
-uint32_t skia_rs_ganesh_vk_gpu_cmd_classify_fence_status(int32_t vk_result);
-bool skia_rs_ganesh_vk_gpu_cmd_should_retry_wait_for_fences(int32_t vk_result);
-SubmitErrorPlan skia_rs_ganesh_vk_gpu_cmd_plan_submit_result(int32_t submit_result, bool sleep_after_lost_device_wait);
-QueueSubmitPNextPlan skia_rs_ganesh_vk_gpu_cmd_plan_queue_submit_pnext(bool is_protected, bool mark_frame_boundary, bool supports_frame_boundary);
-uint32_t skia_rs_ganesh_vk_gpu_cmd_pool_create_flags(bool is_protected);
+bool skia_rs_ganesh_vk_gpu_cmd_image_barrier_overlaps_raw(const void* existing_vk_barriers, size_t existing_count, const void* candidate_vk_barrier);
+void skia_rs_ganesh_vk_gpu_cmd_pipeline_barrier(const SkiaRsVkDeviceCtx* ctx, void* cb, uint32_t src_stage, uint32_t dst_stage, bool by_region, const void* buf_barriers, uint32_t buf_count, const void* img_barriers, uint32_t img_count);
+void skia_rs_ganesh_vk_gpu_cmd_bind_vertex_buffer(const SkiaRsVkDeviceCtx* ctx, void* cb, uint32_t binding, uint64_t vk_buffer);
+void skia_rs_ganesh_vk_gpu_cmd_bind_index_buffer(const SkiaRsVkDeviceCtx* ctx, void* cb, uint64_t vk_buffer);
+void skia_rs_ganesh_vk_gpu_cmd_clear_attachments(const SkiaRsVkDeviceCtx* ctx, void* cb, uint32_t num_attachments, const void* attachments, uint32_t num_rects, const void* clear_rects);
+void skia_rs_ganesh_vk_gpu_cmd_bind_descriptor_sets(const SkiaRsVkDeviceCtx* ctx, void* cb, uint64_t layout, uint32_t first_set, uint32_t set_count, const void* descriptor_sets, uint32_t dyn_offset_count, const uint32_t* dyn_offsets);
+void skia_rs_ganesh_vk_gpu_cmd_bind_pipeline(const SkiaRsVkDeviceCtx* ctx, void* cb, uint64_t pipeline);
+void skia_rs_ganesh_vk_gpu_cmd_push_constants(const SkiaRsVkDeviceCtx* ctx, void* cb, uint64_t layout, uint32_t stage_flags, uint32_t offset, uint32_t size, const void* values);
+void skia_rs_ganesh_vk_gpu_cmd_draw(const SkiaRsVkDeviceCtx* ctx, void* cb, uint32_t vertex_count, uint32_t instance_count, uint32_t first_vertex, uint32_t first_instance);
+void skia_rs_ganesh_vk_gpu_cmd_draw_indexed(const SkiaRsVkDeviceCtx* ctx, void* cb, uint32_t index_count, uint32_t instance_count, uint32_t first_index, int32_t vertex_offset, uint32_t first_instance);
+void skia_rs_ganesh_vk_gpu_cmd_draw_indirect(const SkiaRsVkDeviceCtx* ctx, void* cb, uint64_t vk_buffer, uint64_t offset, uint32_t draw_count, uint32_t stride, bool is_indexed);
+void skia_rs_ganesh_vk_gpu_cmd_set_viewport(const SkiaRsVkDeviceCtx* ctx, void* cb, uint32_t first_viewport, uint32_t viewport_count, const void* viewports, void* cached_viewport_io);
+void skia_rs_ganesh_vk_gpu_cmd_set_scissor(const SkiaRsVkDeviceCtx* ctx, void* cb, uint32_t first_scissor, uint32_t scissor_count, const void* scissors, void* cached_scissor_io);
+void skia_rs_ganesh_vk_gpu_cmd_set_blend_constants(const SkiaRsVkDeviceCtx* ctx, void* cb, const float* blend_constants, float* cached_blend_io);
+bool skia_rs_ganesh_vk_gpu_cmd_allocate_buffer(const SkiaRsVkDeviceCtx* ctx, uint64_t cmd_pool, bool is_secondary, void**out_cb);
+void skia_rs_ganesh_vk_gpu_cmd_free_buffer(const SkiaRsVkDeviceCtx* ctx, uint64_t cmd_pool, void* cb);
+void skia_rs_ganesh_vk_gpu_cmd_begin_primary(const SkiaRsVkDeviceCtx* ctx, void* cb);
+void skia_rs_ganesh_vk_gpu_cmd_begin_secondary(const SkiaRsVkDeviceCtx* ctx, void* cb, uint64_t render_pass, uint64_t framebuffer);
+void skia_rs_ganesh_vk_gpu_cmd_end(const SkiaRsVkDeviceCtx* ctx, void* cb);
+void skia_rs_ganesh_vk_gpu_cmd_begin_render_pass(const SkiaRsVkDeviceCtx* ctx, void* cb, uint64_t render_pass, uint64_t framebuffer, SkiaRsVkIRect bounds, uint32_t clear_value_count, const void* clear_values, bool for_secondary_cb);
+void skia_rs_ganesh_vk_gpu_cmd_end_render_pass(const SkiaRsVkDeviceCtx* ctx, void* cb);
+void skia_rs_ganesh_vk_gpu_cmd_next_subpass(const SkiaRsVkDeviceCtx* ctx, void* cb, bool for_secondary_cb);
+void skia_rs_ganesh_vk_gpu_cmd_execute_commands(const SkiaRsVkDeviceCtx* ctx, void* cb, void* secondary_cb);
+bool skia_rs_ganesh_vk_gpu_cmd_submit_to_queue(const SkiaRsVkDeviceCtx* ctx, void* queue, void* cb, uint64_t* fence_io, const void* wait_sems, uint32_t wait_count, const void* signal_sems, uint32_t signal_count, bool is_protected, bool mark_frame_boundary, bool supports_frame_boundary, uint64_t frame_id, bool sleep_after_lost_device_wait);
+int32_t skia_rs_ganesh_vk_gpu_cmd_force_sync(const SkiaRsVkDeviceCtx* ctx, uint64_t fence);
+uint32_t skia_rs_ganesh_vk_gpu_cmd_fence_finished(const SkiaRsVkDeviceCtx* ctx, uint64_t fence, int32_t* out_vk_err);
+void skia_rs_ganesh_vk_gpu_cmd_copy_image(const SkiaRsVkDeviceCtx* ctx, void* cb, uint64_t src_image, uint32_t src_layout, uint64_t dst_image, uint32_t dst_layout, uint32_t region_count, const void* regions);
+void skia_rs_ganesh_vk_gpu_cmd_blit_image(const SkiaRsVkDeviceCtx* ctx, void* cb, uint64_t src_image, uint32_t src_layout, uint64_t dst_image, uint32_t dst_layout, uint32_t region_count, const void* regions, uint32_t filter);
+void skia_rs_ganesh_vk_gpu_cmd_copy_image_to_buffer(const SkiaRsVkDeviceCtx* ctx, void* cb, uint64_t src_image, uint32_t src_layout, uint64_t dst_buffer, uint32_t region_count, const void* regions);
+void skia_rs_ganesh_vk_gpu_cmd_copy_buffer_to_image(const SkiaRsVkDeviceCtx* ctx, void* cb, uint64_t src_buffer, uint64_t dst_image, uint32_t dst_layout, uint32_t region_count, const void* regions);
+void skia_rs_ganesh_vk_gpu_cmd_fill_buffer(const SkiaRsVkDeviceCtx* ctx, void* cb, uint64_t dst_buffer, uint64_t offset, uint64_t size, uint32_t data);
+void skia_rs_ganesh_vk_gpu_cmd_copy_buffer(const SkiaRsVkDeviceCtx* ctx, void* cb, uint64_t src_buffer, uint64_t dst_buffer, uint32_t region_count, const void* regions);
+void skia_rs_ganesh_vk_gpu_cmd_update_buffer(const SkiaRsVkDeviceCtx* ctx, void* cb, uint64_t dst_buffer, uint64_t dst_offset, uint64_t data_size, const void* data);
+void skia_rs_ganesh_vk_gpu_cmd_clear_color_image(const SkiaRsVkDeviceCtx* ctx, void* cb, uint64_t image, uint32_t layout, const void* color, uint32_t range_count, const void* ranges);
+void skia_rs_ganesh_vk_gpu_cmd_clear_depth_stencil_image(const SkiaRsVkDeviceCtx* ctx, void* cb, uint64_t image, uint32_t layout, const void* depth_stencil, uint32_t range_count, const void* ranges);
+void skia_rs_ganesh_vk_gpu_cmd_resolve_image(const SkiaRsVkDeviceCtx* ctx, void* cb, uint64_t src_image, uint32_t src_layout, uint64_t dst_image, uint32_t dst_layout, uint32_t region_count, const void* regions);
+bool skia_rs_ganesh_vk_gpu_cmd_pool_create(const SkiaRsVkDeviceCtx* ctx, bool is_protected, uint32_t queue_family_index, uint64_t* out_pool);
+int32_t skia_rs_ganesh_vk_gpu_cmd_pool_reset(const SkiaRsVkDeviceCtx* ctx, uint64_t pool);
 bool skia_rs_ganesh_vk_gpu_cmd_pool_should_cache_secondary(size_t current_cached, size_t max_cached);
-uint32_t skia_rs_ganesh_vk_gpu_cmd_subpass_contents(bool for_secondary_cb);
-uint32_t skia_rs_ganesh_vk_gpu_cmd_primary_begin_flags(void);
-uint32_t skia_rs_ganesh_vk_gpu_cmd_secondary_begin_flags(void);
-VkRect2DData skia_rs_ganesh_vk_gpu_cmd_render_pass_begin_area(IRect bounds);
 bool skia_rs_ganesh_vk_gpu_cmd_validate_push_constants(uint32_t offset, uint32_t size);
 bool skia_rs_ganesh_vk_gpu_cmd_validate_update_buffer(uint64_t dst_offset, uint64_t data_size);
 bool skia_rs_ganesh_vk_gpu_cmd_validate_buffer_copy_region(uint64_t src_offset, uint64_t dst_offset, uint64_t size, uint64_t src_size, uint64_t dst_size);
 uint32_t skia_rs_ganesh_vk_gpu_ops_load_op_to_vk(uint32_t load_op);
 uint32_t skia_rs_ganesh_vk_gpu_ops_store_op_to_vk(uint32_t store_op);
 AttachmentLayoutPlan skia_rs_ganesh_vk_gpu_ops_plan_attachment_layouts(uint32_t self_dep_flags, bool with_resolve, bool with_stencil, uint32_t load_from_resolve);
-IRect skia_rs_ganesh_vk_gpu_ops_adjust_bounds_to_granularity(IRect src_bounds, uint32_t granularity_w, uint32_t granularity_h, int32_t max_width, int32_t max_height);
-BeginRenderPassPlan skia_rs_ganesh_vk_gpu_ops_plan_begin_render_pass(int32_t origin, int32_t surface_w, int32_t surface_h, IRect bounds, uint32_t granularity_w, uint32_t granularity_h, bool has_resolve_attachment, bool must_load_full_image_with_discardable_msaa, uint32_t load_from_resolve, bool has_secondary_cb);
-VkRect2DData skia_rs_ganesh_vk_gpu_ops_compute_clear_rect(int32_t origin, int32_t surface_w, int32_t surface_h, bool scissor_enabled, IRect scissor_rect);
+SkiaRsVkIRect skia_rs_ganesh_vk_gpu_ops_adjust_bounds_to_granularity(SkiaRsVkIRect src_bounds, uint32_t granularity_w, uint32_t granularity_h, int32_t max_width, int32_t max_height);
+SkiaRsVkBeginRenderPassPlan skia_rs_ganesh_vk_gpu_ops_plan_begin_render_pass(int32_t origin, int32_t surface_w, int32_t surface_h, SkiaRsVkIRect bounds, uint32_t granularity_w, uint32_t granularity_h, bool has_resolve_attachment, bool must_load_full_image_with_discardable_msaa, uint32_t load_from_resolve, bool has_secondary_cb);
+VkRect2DData skia_rs_ganesh_vk_gpu_ops_compute_clear_rect(int32_t origin, int32_t surface_w, int32_t surface_h, bool scissor_enabled, SkiaRsVkIRect scissor_rect);
 uint32_t skia_rs_ganesh_vk_gpu_ops_compute_stencil_clear_value(bool inside_stencil_mask, int32_t stencil_bit_count);
 AdditionalRenderPassPlan skia_rs_ganesh_vk_gpu_ops_plan_additional_render_pass(bool with_resolve, uint32_t current_load_from_resolve, bool prev_override, bool prefer_primary, bool must_use_secondary);
-IRect skia_rs_ganesh_vk_gpu_ops_compute_pipeline_bounds(IRect rp_bounds, float draw_left, float draw_top, float draw_right, float draw_bottom, IRect dst_read_bounds);
-IRect skia_rs_ganesh_vk_gpu_ops_compute_combined_scissor(IRect pipeline_bounds, IRect scissor);
+SkiaRsVkIRect skia_rs_ganesh_vk_gpu_ops_compute_pipeline_bounds(SkiaRsVkIRect rp_bounds, float draw_left, float draw_top, float draw_right, float draw_bottom, SkiaRsVkIRect dst_read_bounds);
+SkiaRsVkIRect skia_rs_ganesh_vk_gpu_ops_compute_combined_scissor(SkiaRsVkIRect pipeline_bounds, SkiaRsVkIRect scissor);
 VertexInstanceBindings skia_rs_ganesh_vk_gpu_ops_compute_vertex_instance_bindings(bool has_vertex, bool has_instance);
 IndirectDrawChunk skia_rs_ganesh_vk_gpu_ops_next_indirect_draw_chunk(uint32_t remaining_draws, uint32_t max_draw_count, size_t offset, size_t stride);
-bool skia_rs_ganesh_vk_gpu_pipeline_plan_vertex_input(const VertexAttribInput* vertex_attribs, size_t vertex_count, uint32_t vertex_stride, const VertexAttribInput* instance_attribs, size_t instance_count, uint32_t instance_stride, PlannedVertexBinding* out_bindings, uint32_t* out_binding_count, PlannedVertexAttrib* out_attribs);
-uint32_t skia_rs_ganesh_vk_gpu_pipeline_primitive_topology(uint8_t prim_type);
-DepthStencilStatePlan skia_rs_ganesh_vk_gpu_pipeline_plan_depth_stencil(bool stencil_disabled, bool is_two_sided, StencilFaceInput front_face, StencilFaceInput back_face);
-ColorBlendStatePlan skia_rs_ganesh_vk_gpu_pipeline_plan_color_blend(uint8_t equation_code, uint8_t src_coeff_code, uint8_t dst_coeff_code, bool writes_color);
-RasterStatePlan skia_rs_ganesh_vk_gpu_pipeline_plan_raster(bool is_wireframe, bool caps_wireframe_mode, bool use_conservative_raster);
-uint32_t skia_rs_ganesh_vk_gpu_pipeline_sample_count_bits(int32_t num_samples);
-uint32_t skia_rs_ganesh_vk_gpu_pipeline_dynamic_states(uint32_t* out_states);
-VkRect2DData skia_rs_ganesh_vk_gpu_pipeline_dynamic_scissor(int32_t dims_w, int32_t dims_h, int32_t origin, IRect scissor_rect);
+int32_t skia_rs_ganesh_vk_gpu_create_graphics_pipeline(const SkiaRsVkDeviceCtx* ctx, const SkiaRsVkGraphicsPipelineDesc* desc, const SkiaRsVkVertexAttribInput* vertex_attribs, size_t vertex_count, const SkiaRsVkVertexAttribInput* instance_attribs, size_t instance_count, const void* shader_stages, uint32_t shader_stage_count, uint64_t compatible_render_pass, uint64_t layout, uint64_t cache, uint64_t* out_pipeline, bool* out_compile_required);
+bool skia_rs_ganesh_vk_gpu_create_pipeline_layout(const SkiaRsVkDeviceCtx* ctx, const void* ds_layouts, uint32_t raw_set_count, uint32_t render_pass_barriers, bool use_push_constants, uint32_t current_uniform_offset, uint32_t push_constant_stage_flags, uint64_t* out_layout);
+void skia_rs_ganesh_vk_gpu_write_sampler_descriptor_set(const SkiaRsVkDeviceCtx* ctx, uint64_t dst_set, uint32_t dst_binding, uint64_t sampler, uint64_t image_view);
+VkRect2DData skia_rs_ganesh_vk_gpu_pipeline_dynamic_scissor(int32_t dims_w, int32_t dims_h, int32_t origin, SkiaRsVkIRect scissor_rect);
 VkViewportData skia_rs_ganesh_vk_gpu_pipeline_dynamic_viewport(int32_t dims_w, int32_t dims_h);
 DynamicBlendConstantsResult skia_rs_ganesh_vk_gpu_pipeline_dynamic_blend_constants(uint8_t src_coeff_code, uint8_t dst_coeff_code, uint16_t swizzle_key, const float* blend_const);
-bool skia_rs_ganesh_vk_gpu_pipeline_needs_compile_after_cache(int32_t first_pass_err);
 AlignedOffsetResult skia_rs_ganesh_vk_gpu_uniform_aligned_offset(uint32_t current_offset, uint8_t type_code, int32_t array_count, uint32_t layout);
 uint32_t skia_rs_ganesh_vk_gpu_uniform_rt_flip_offset(uint32_t std140_current_offset, uint32_t std430_current_offset, bool use_push_constants);
 bool skia_rs_ganesh_vk_gpu_uniform_should_use_push_constants(uint32_t std430_current_offset, uint32_t max_push_constants_size);
 uint8_t skia_rs_ganesh_vk_gpu_uniform_name_prefix(const uint8_t* raw_name, size_t raw_name_len);
-int32_t skia_rs_ganesh_vk_gpu_varying_location_size(uint8_t type_code);
 bool skia_rs_ganesh_vk_gpu_varying_assign_locations(const uint8_t* types, const int32_t* array_counts, size_t count, uint32_t* out_locations, uint32_t* out_total);
 uint32_t skia_rs_ganesh_vk_gpu_data_mgr_select_layout(bool use_push_constants);
 uint32_t skia_rs_ganesh_vk_gpu_data_mgr_plan_upload(uint32_t uniform_size, bool use_push_constants, bool uniforms_dirty);
@@ -572,16 +515,18 @@ uint32_t skia_rs_ganesh_vk_gpu_ps_plan_sampler_binding(int32_t num_samplers, boo
 uint32_t skia_rs_ganesh_vk_gpu_psb_classify_cache_tag(uint32_t tag);
 size_t skia_rs_ganesh_vk_gpu_psb_cache_key_length(size_t initial_key_length);
 uint32_t skia_rs_ganesh_vk_gpu_psb_select_store_tag(bool is_binary);
-PipelineLayoutPlan skia_rs_ganesh_vk_gpu_psb_plan_pipeline_layout(uint32_t render_pass_barriers, bool use_push_constants, uint32_t current_uniform_offset, uint32_t push_constant_stage_flags);
 uint32_t skia_rs_ganesh_vk_gpu_psb_compute_subpass(bool override_subpass_for_resolve_load, uint32_t color_load_op, bool will_use_discardable_msaa);
 uint32_t skia_rs_ganesh_vk_gpu_psc_override_flags(bool override_subpass_for_resolve_load);
-MsaaLoadDrawParams skia_rs_ganesh_vk_gpu_msaa_load_draw_params(int32_t dst_w, int32_t dst_h, IRect rect);
+MsaaLoadDrawParams skia_rs_ganesh_vk_gpu_msaa_load_draw_params(int32_t dst_w, int32_t dst_h, SkiaRsVkIRect rect);
 void skia_rs_ganesh_vk_gpu_msaa_load_vert_sksl(const uint8_t**out_ptr, size_t* out_len);
 void skia_rs_ganesh_vk_gpu_msaa_load_frag_sksl(const uint8_t**out_ptr, size_t* out_len);
-bool skia_rs_ganesh_vk_gpu_rp_validate_pipeline_cache_header(const uint8_t* data, size_t data_len, uint32_t vendor_id, uint32_t device_id, const uint8_t* uuid);
-size_t skia_rs_ganesh_vk_gpu_rp_clamp_pipeline_cache_size(size_t driver_size, size_t max_size);
-bool skia_rs_ganesh_vk_gpu_rp_pipeline_cache_read_ok(int32_t vk_result);
+bool skia_rs_ganesh_vk_gpu_rp_create_pipeline_cache(const SkiaRsVkDeviceCtx* ctx, const uint8_t* cached_data, size_t cached_len, uint32_t vendor_id, uint32_t device_id, const uint8_t* uuid, uint64_t* out_cache);
+int32_t skia_rs_ganesh_vk_gpu_rp_get_pipeline_cache_data(const SkiaRsVkDeviceCtx* ctx, uint64_t cache, size_t max_size, SkiaRsVkCacheDataEmitCb emit_cb, void* emit_ctx);
 size_t skia_rs_ganesh_vk_gpu_rp_compatible_probe_index(size_t offset, size_t last_returned_index, size_t count);
+int32_t skia_rs_ganesh_vk_gpu_queue_wait_idle(const SkiaRsVkDeviceCtx* ctx, void* queue);
+void skia_rs_ganesh_vk_gpu_maybe_sleep_after_queue_wait(bool sleep_after_lost_device_wait, int32_t wait_result, bool is_device_lost);
+LinearUploadPlan skia_rs_ganesh_vk_gpu_plan_linear_upload_with_layout(const SkiaRsVkDeviceCtx* ctx, uint64_t image, size_t bpp, SkiaRsVkIRect rect, uint64_t* out_row_pitch);
+bool skia_rs_ganesh_vk_gpu_is_testing_only_tex(const SkiaRsVkDeviceCtx* ctx, uint64_t image);
 bool skia_rs_ganesh_vk_gpu_is_valid_characterization(bool is_textureable, bool is_mipmapped, bool is_protected, bool vk_rt_supports_input_attachment, bool for_vulkan_secondary_cb, bool caps_supports_protected_content);
 bool skia_rs_ganesh_vk_gpu_validate_backend_handles(bool has_instance, bool has_physical_device, bool has_device, bool has_queue, bool has_get_proc);
 bool skia_rs_ganesh_vk_gpu_validate_protected_support(bool is_protected_context, bool caps_supports_protected_content);
@@ -590,13 +535,11 @@ CompileRenderPassPlan skia_rs_ganesh_vk_gpu_plan_compile_rp(uint32_t render_pass
 size_t skia_rs_ganesh_vk_gpu_rp_stencil_clear_index(bool has_resolve_attachment);
 bool skia_rs_ganesh_vk_gpu_should_skip_empty_submit(bool cb_has_work, bool sync_cpu, size_t signal_sem_count, size_t wait_sem_count);
 uint32_t skia_rs_ganesh_vk_gpu_classify_vk_result(int32_t vk_result, bool already_device_lost);
-bool skia_rs_ganesh_vk_gpu_should_sleep_after_queue_wait(bool sleep_after_lost_device_wait, int32_t wait_result, bool is_device_lost);
 bool skia_rs_ganesh_vk_gpu_validate_buffer_access(uint32_t buffer_type, uint32_t access_pattern);
 BufferTransferBarrierPlan skia_rs_ganesh_vk_gpu_plan_buffer_transfer_barrier(uint32_t intended_type, bool after);
-BufferImageCopyPlan skia_rs_ganesh_vk_gpu_plan_transfer_pixels_to(size_t bpp, size_t backend_bpp, size_t row_bytes_alignment, size_t buffer_offset, size_t row_bytes, IRect rect);
-BufferImageCopyPlan skia_rs_ganesh_vk_gpu_plan_transfer_pixels_from(size_t bpp, size_t row_bytes_alignment, size_t offset, IRect rect);
-ReadPixelsPlan skia_rs_ganesh_vk_gpu_plan_read_pixels(size_t bpp, size_t format_bytes_per_block, size_t row_bytes_alignment, IRect rect);
-LinearUploadPlan skia_rs_ganesh_vk_gpu_plan_linear_upload(size_t bpp, uint64_t row_pitch, IRect rect);
+BufferImageCopyPlan skia_rs_ganesh_vk_gpu_plan_transfer_pixels_to(size_t bpp, size_t backend_bpp, size_t row_bytes_alignment, size_t buffer_offset, size_t row_bytes, SkiaRsVkIRect rect);
+BufferImageCopyPlan skia_rs_ganesh_vk_gpu_plan_transfer_pixels_from(size_t bpp, size_t row_bytes_alignment, size_t offset, SkiaRsVkIRect rect);
+SkiaRsVkReadPixelsPlan skia_rs_ganesh_vk_gpu_plan_read_pixels(size_t bpp, size_t format_bytes_per_block, size_t row_bytes_alignment, SkiaRsVkIRect rect);
 OptimalUploadMipPlan skia_rs_ganesh_vk_gpu_plan_optimal_upload_mip(size_t bpp, size_t row_alignment, int32_t current_width, int32_t current_height, size_t slice_offset, size_t individual_mip_offset);
 size_t skia_rs_ganesh_vk_gpu_checked_lcm(size_t a, size_t b);
 int32_t skia_rs_ganesh_vk_gpu_compute_total_mip_levels(int32_t width, int32_t height, bool mipmapped);
@@ -604,12 +547,11 @@ bool skia_rs_ganesh_vk_gpu_check_image_info(bool has_image, bool has_memory, boo
 bool skia_rs_ganesh_vk_gpu_check_tex_image_info(uint32_t sample_count, bool has_ycbcr_external_format, uint32_t image_tiling, bool format_texturable_optimal, bool format_texturable_linear, bool supports_drm_format_modifiers, uint32_t image_usage_flags);
 bool skia_rs_ganesh_vk_gpu_check_rt_image_info(bool format_renderable, bool resolve_only, uint32_t image_usage_flags);
 BackendSurfaceImagePlan skia_rs_ganesh_vk_gpu_plan_backend_surface_image(bool context_is_protected, bool requested_is_protected, bool texturable, bool renderable, bool format_texturable, int32_t requested_sample_cnt, int32_t resolved_rt_sample_cnt, int32_t width, int32_t height, bool mipmapped);
-size_t skia_rs_ganesh_vk_gpu_compute_level_clear_ranges(uint32_t mip_levels, uint32_t level_clear_mask, MipLevelRange* out_ranges, size_t max_ranges);
-size_t skia_rs_ganesh_vk_gpu_plan_mipmap_steps(int32_t base_width, int32_t base_height, uint32_t level_count, MipmapBlitStep* out_steps, size_t max_steps);
-uint32_t skia_rs_ganesh_vk_gpu_select_copy_strategy(IRect src_rect, IRect dst_rect, bool can_resolve, bool can_copy_image, bool can_blit);
+size_t skia_rs_ganesh_vk_gpu_compute_level_clear_ranges(uint32_t mip_levels, uint32_t level_clear_mask, SkiaRsVkMipLevelRange* out_ranges, size_t max_ranges);
+size_t skia_rs_ganesh_vk_gpu_plan_mipmap_steps(int32_t base_width, int32_t base_height, uint32_t level_count, SkiaRsVkMipmapBlitStep* out_steps, size_t max_steps);
+uint32_t skia_rs_ganesh_vk_gpu_select_copy_strategy(SkiaRsVkIRect src_rect, SkiaRsVkIRect dst_rect, bool can_resolve, bool can_copy_image, bool can_blit);
 XferBarrierPlan skia_rs_ganesh_vk_gpu_plan_xfer_barrier(uint32_t barrier_type);
 MutableStateTransitionPlan skia_rs_ganesh_vk_gpu_plan_mutable_state_transition(uint32_t current_layout, uint32_t current_queue_family, uint32_t new_layout, uint32_t new_queue_family);
-bool skia_rs_ganesh_vk_gpu_is_testing_only_tex_size(uint64_t mem_req_size);
 
 #ifdef __cplusplus
 }  // extern "C"

@@ -1,8 +1,6 @@
 /*
  * Safe Rust bridge for:
- *   src/core/SkImageFilter.cpp
- *   src/core/SkImageFilterCache.cpp
- *   src/core/SkLocalMatrixImageFilter.cpp
+ *   src/core/SkImageFilter.cpp, SkImageFilterCache.cpp, SkLocalMatrixImageFilter.cpp
  * (Phase 1 Layer 4.4 skia-rs-imagefilters, GN target :core).
  */
 
@@ -31,81 +29,42 @@
 #include "src/core/SkTHash.h"
 #include "src/core/SkWriteBuffer.h"
 #include "src/effects/colorfilters/SkColorFilterBase.h"
+#include "src/rust_bridge/gen/skia_rs_imagefilters.h"
 
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <utility>
 
-static_assert(sizeof(SkMatrix) == 40);
-static_assert(sizeof(SkRect) == 16);
-static_assert(sizeof(SkIRect) == 16);
-static_assert(sizeof(SkImageFilterCacheKey) == 88);
-
-namespace {
-
-struct SkiaRsIfCache;
-
-enum class RsLegacyCropResult : int32_t {
-    kInvalid = 0,
-    kNoCrop = 1,
-    kHasCrop = 2,
-};
-
-enum class RsLocalMatrixAction : int32_t {
-    kReject = 0,
-    kReturnInput = 1,
-    kCreate = 2,
-};
-
-struct RsLocalMatrixDecision {
-    RsLocalMatrixAction action;
+struct LocalMatrixDecision {
+    int32_t action;  // 0=Reject, 1=ReturnInput, 2=Create
     SkMatrix invLocal;
 };
 
-using RsCacheEvictFn = void (*)(void*, uint64_t);
+static_assert(sizeof(SkMatrix) == 40);
+static_assert(sizeof(SkRect) == sizeof(Rect));
+static_assert(sizeof(SkIRect) == sizeof(IRect));
+static_assert(sizeof(SkImageFilterCacheKey) == 88);
 
+namespace {
+inline const Matrix* as_mat(const SkMatrix* m) { return reinterpret_cast<const Matrix*>(m); }
+inline const CacheKey* as_key(const SkImageFilterCacheKey* k) { return reinterpret_cast<const CacheKey*>(k); }
+inline Rect to_rect(SkRect r) { return std::bit_cast<Rect>(r); }
+inline SkRect from_rect(Rect r) { return std::bit_cast<SkRect>(r); }
+inline IRect to_irect(SkIRect r) { return std::bit_cast<IRect>(r); }
+inline SkIRect from_irect(IRect r) { return std::bit_cast<SkIRect>(r); }
 }  // namespace
 
-extern "C" {
-uint64_t skia_rs_if_next_unique_id();
-bool skia_rs_if_validate_common_input_count(int32_t count, int32_t expected_count);
-RsLegacyCropResult skia_rs_if_validate_legacy_crop(SkRect rect, uint32_t flags);
-SkIRect skia_rs_if_child_input_layer_bounds_null(
-        SkIRect desired_output, bool has_content_bounds, SkIRect content_bounds);
-int32_t skia_rs_if_combine_ctm_capability(int32_t a, int32_t b);
-void skia_rs_if_validate_local_matrix(
-        const SkMatrix* local_matrix, int32_t input_capability, RsLocalMatrixDecision* out);
-SkRect skia_rs_if_local_matrix_map_rect(const SkMatrix* m, SkRect r);
-
-SkiaRsIfCache* skia_rs_if_cache_create(size_t max_bytes);
-void skia_rs_if_cache_destroy(SkiaRsIfCache* cache);
-int32_t skia_rs_if_cache_count(const SkiaRsIfCache* cache);
-bool skia_rs_if_cache_get(
-        SkiaRsIfCache* cache, const SkImageFilterCacheKey* key, uint64_t* out_handle);
-uint64_t skia_rs_if_cache_set(
-        SkiaRsIfCache* cache,
-        const SkImageFilterCacheKey* key,
-        size_t filter_tag,
-        size_t bytes,
-        RsCacheEvictFn evict_cb,
-        void* user_data);
-void skia_rs_if_cache_purge(SkiaRsIfCache* cache, RsCacheEvictFn evict_cb, void* user_data);
-void skia_rs_if_cache_purge_by_filter(
-        SkiaRsIfCache* cache, size_t filter_tag, RsCacheEvictFn evict_cb, void* user_data);
-}  // extern "C"
-
-///////////////////////////////////////////////////////////////////////////////////////////////////
+// ============================================================================
 // SkImageFilter & SkImageFilter_Base
-///////////////////////////////////////////////////////////////////////////////////////////////////
+// ============================================================================
 
 int SkImageFilter::countInputs() const { return as_IFB(this)->fInputs.count(); }
-
 const SkImageFilter* SkImageFilter::getInput(int i) const {
     SkASSERT(i < this->countInputs());
     return as_IFB(this)->fInputs[i].get();
 }
-
 bool SkImageFilter::isColorFilterNode(SkColorFilter** filterPtr) const {
     return as_IFB(this)->onIsColorFilterNode(filterPtr);
 }
@@ -114,49 +73,32 @@ SkIRect SkImageFilter::filterBounds(const SkIRect& src, const SkMatrix& ctm,
                                     MapDirection direction, const SkIRect* inputRect) const {
     skif::Mapping mapping{SkM44(ctm)};
     if (kReverse_MapDirection == direction) {
-        skif::LayerSpace<SkIRect> targetOutput(src);
         std::optional<skif::LayerSpace<SkIRect>> content;
-        if (inputRect) {
-            content = skif::LayerSpace<SkIRect>(*inputRect);
-        }
-        return SkIRect(as_IFB(this)->onGetInputLayerBounds(mapping, targetOutput, content));
-    } else {
-        SkASSERT(!inputRect);
-        skif::LayerSpace<SkIRect> content(src);
-        auto output = as_IFB(this)->onGetOutputLayerBounds(mapping, content);
-        return output ? SkIRect(*output) : SkRectPriv::MakeILarge();
+        if (inputRect) content = skif::LayerSpace<SkIRect>(*inputRect);
+        return SkIRect(as_IFB(this)->onGetInputLayerBounds(mapping, skif::LayerSpace<SkIRect>(src), content));
     }
+    SkASSERT(!inputRect);
+    auto output = as_IFB(this)->onGetOutputLayerBounds(mapping, skif::LayerSpace<SkIRect>(src));
+    return output ? SkIRect(*output) : SkRectPriv::MakeILarge();
 }
 
 SkRect SkImageFilter::computeFastBounds(const SkRect& src) const {
-    if (0 == this->countInputs()) {
-        return src;
-    }
-    SkRect combinedBounds = this->getInput(0) ? this->getInput(0)->computeFastBounds(src) : src;
+    if (0 == this->countInputs()) return src;
+    SkRect combined = this->getInput(0) ? this->getInput(0)->computeFastBounds(src) : src;
     for (int i = 1; i < this->countInputs(); i++) {
         const SkImageFilter* input = this->getInput(i);
-        if (input) {
-            combinedBounds.join(input->computeFastBounds(src));
-        } else {
-            combinedBounds.join(src);
-        }
+        combined.join(input ? input->computeFastBounds(src) : src);
     }
-    return combinedBounds;
+    return combined;
 }
 
-bool SkImageFilter::canComputeFastBounds() const {
-    return !as_IFB(this)->affectsTransparentBlack();
-}
+bool SkImageFilter::canComputeFastBounds() const { return !as_IFB(this)->affectsTransparentBlack(); }
 
 bool SkImageFilter_Base::affectsTransparentBlack() const {
-    if (this->onAffectsTransparentBlack()) {
-        return true;
-    } else if (this->ignoreInputsAffectsTransparentBlack()) {
-        return false;
-    }
+    if (this->onAffectsTransparentBlack()) return true;
+    if (this->ignoreInputsAffectsTransparentBlack()) return false;
     for (int i = 0; i < this->countInputs(); i++) {
-        const SkImageFilter* input = this->getInput(i);
-        if (input && as_IFB(input)->affectsTransparentBlack()) {
+        if (const SkImageFilter* input = this->getInput(i); input && as_IFB(input)->affectsTransparentBlack()) {
             return true;
         }
     }
@@ -164,11 +106,9 @@ bool SkImageFilter_Base::affectsTransparentBlack() const {
 }
 
 bool SkImageFilter::asAColorFilter(SkColorFilter** filterPtr) const {
-    SkASSERT(nullptr != filterPtr);
-    if (!this->isColorFilterNode(filterPtr)) {
-        return false;
-    }
-    if (nullptr != this->getInput(0) || as_CFB(*filterPtr)->affectsTransparentBlack()) {
+    SkASSERT(filterPtr);
+    if (!this->isColorFilterNode(filterPtr)) return false;
+    if (this->getInput(0) || as_CFB(*filterPtr)->affectsTransparentBlack()) {
         (*filterPtr)->unref();
         return false;
     }
@@ -181,77 +121,49 @@ sk_sp<SkImageFilter> SkImageFilter::makeWithLocalMatrix(const SkMatrix& matrix) 
 
 SkImageFilter_Base::SkImageFilter_Base(SkSpan<const sk_sp<SkImageFilter>> inputs,
                                        std::optional<bool> usesSrc)
-        : fUsesSrcInput(usesSrc.has_value() ? *usesSrc : false)
-        , fUniqueID(skia_rs_if_next_unique_id()) {
-    const int inputCount = SkToInt(inputs.size());
-    fInputs.reset(inputCount);
-
-    for (int i = 0; i < inputCount; ++i) {
-        if (!usesSrc.has_value() && (!inputs[i] || as_IFB(inputs[i])->usesSource())) {
-            fUsesSrcInput = true;
-        }
+        : fUsesSrcInput(usesSrc.value_or(false)), fUniqueID(skia_rs_if_next_unique_id()) {
+    const int n = SkToInt(inputs.size());
+    fInputs.reset(n);
+    for (int i = 0; i < n; ++i) {
+        if (!usesSrc.has_value() && (!inputs[i] || as_IFB(inputs[i])->usesSource())) fUsesSrcInput = true;
         fInputs[i] = inputs[i];
     }
 }
 
-SkImageFilter_Base::SkImageFilter_Base(sk_sp<SkImageFilter> const* inputs,
-                                       int inputCount,
+SkImageFilter_Base::SkImageFilter_Base(sk_sp<SkImageFilter> const* inputs, int inputCount,
                                        std::optional<bool> usesSrc)
-        : SkImageFilter_Base(
-                  SK_UNSAFE_TODO(SkSpan<const sk_sp<SkImageFilter>>(inputs, SkToSizeT(inputCount))),
-                  usesSrc) {}
+        : SkImageFilter_Base(SK_UNSAFE_TODO(SkSpan<const sk_sp<SkImageFilter>>(inputs, SkToSizeT(inputCount))),
+                             usesSrc) {}
 
-SkImageFilter_Base::~SkImageFilter_Base() {
-    SkImageFilterCache::Get()->purgeByImageFilter(this);
-}
+SkImageFilter_Base::~SkImageFilter_Base() { SkImageFilterCache::Get()->purgeByImageFilter(this); }
 
 std::pair<sk_sp<SkImageFilter>, std::optional<SkRect>>
 SkImageFilter_Base::Unflatten(SkReadBuffer& buffer) {
     Common common;
-    if (!common.unflatten(buffer, 1)) {
-        return {nullptr, std::nullopt};
-    } else {
-        return {common.getInput(0), common.cropRect()};
-    }
+    return common.unflatten(buffer, 1) ? std::pair{common.getInput(0), common.cropRect()}
+                                       : std::pair<sk_sp<SkImageFilter>, std::optional<SkRect>>{nullptr, std::nullopt};
 }
 
 bool SkImageFilter_Base::Common::unflatten(SkReadBuffer& buffer, int expectedCount) {
     const int count = buffer.readInt();
-    if (!buffer.validate(skia_rs_if_validate_common_input_count(count, expectedCount))) {
-        return false;
-    }
-
+    if (!buffer.validate(skia_rs_if_validate_common_input_count(count, expectedCount))) return false;
 #if defined(SK_BUILD_FOR_FUZZER)
-    if (count > 4) {
-        return false;
-    }
+    if (count > 4) return false;
 #endif
-
     SkASSERT(fInputs.empty());
     for (int i = 0; i < count; i++) {
         fInputs.push_back(buffer.readBool() ? buffer.readImageFilter() : nullptr);
-        if (!buffer.isValid()) {
-            return false;
-        }
+        if (!buffer.isValid()) return false;
     }
-
     if (buffer.isVersionLT(SkPicturePriv::kRemoveDeprecatedCropRect)) {
         SkRect rect;
         buffer.readRect(&rect);
-        if (!buffer.isValid()) {
-            return false;
-        }
+        if (!buffer.isValid()) return false;
         uint32_t flags = buffer.readUInt();
-        if (!buffer.isValid()) {
-            return false;
-        }
-        RsLegacyCropResult res = skia_rs_if_validate_legacy_crop(rect, flags);
-        if (!buffer.validate(res != RsLegacyCropResult::kInvalid)) {
-            return false;
-        }
-        if (res == RsLegacyCropResult::kHasCrop) {
-            fCropRect = rect;
-        }
+        if (!buffer.isValid()) return false;
+        LegacyCropResult res = skia_rs_if_validate_legacy_crop(to_rect(rect), flags);
+        if (!buffer.validate(res != LegacyCropResult_Invalid)) return false;
+        if (res == LegacyCropResult_HasCrop) fCropRect = rect;
     }
     return buffer.isValid();
 }
@@ -261,141 +173,89 @@ void SkImageFilter_Base::flatten(SkWriteBuffer& buffer) const {
     for (int i = 0; i < fInputs.count(); i++) {
         const SkImageFilter* input = this->getInput(i);
         buffer.writeBool(input != nullptr);
-        if (input != nullptr) {
-            buffer.writeFlattenable(input);
-        }
+        if (input) buffer.writeFlattenable(input);
     }
 }
 
 skif::FilterResult SkImageFilter_Base::filterImage(const skif::Context& context) const {
     context.markVisitedImageFilter();
-
     skif::FilterResult result;
-    if (context.desiredOutput().isEmpty() || !context.mapping().layerMatrix().isFinite()) {
-        return result;
-    }
+    if (context.desiredOutput().isEmpty() || !context.mapping().layerMatrix().isFinite()) return result;
 
     const bool srcInKey = fUsesSrcInput && context.source();
-    uint32_t srcGenID = srcInKey ? context.source().image()->uniqueID() : SK_InvalidUniqueID;
-    const SkIRect srcSubset = srcInKey ? context.source().image()->subset() : SkIRect::MakeWH(0, 0);
-
-    SkImageFilterCacheKey key(fUniqueID,
-                              context.mapping().layerMatrix().asM33(),
+    SkImageFilterCacheKey key(fUniqueID, context.mapping().layerMatrix().asM33(),
                               SkIRect(context.desiredOutput()),
-                              srcGenID, srcSubset);
+                              srcInKey ? context.source().image()->uniqueID() : SK_InvalidUniqueID,
+                              srcInKey ? context.source().image()->subset() : SkIRect::MakeWH(0, 0));
     if (context.backend()->cache() && context.backend()->cache()->get(key, &result)) {
         context.markCacheHit();
         return result;
     }
-
     result = this->onFilterImage(context);
-
-    if (context.backend()->cache()) {
-        context.backend()->cache()->set(key, this, result);
-    }
-
+    if (context.backend()->cache()) context.backend()->cache()->set(key, this, result);
     return result;
 }
 
-sk_sp<SkImage> SkImageFilter_Base::makeImageWithFilter(sk_sp<skif::Backend> backend,
-                                                       sk_sp<SkImage> src,
-                                                       const SkIRect& subset,
-                                                       const SkIRect& clipBounds,
-                                                       SkIRect* outSubset,
-                                                       SkIPoint* offset) const {
-    if (!outSubset || !offset || !src->bounds().contains(subset)) {
-        return nullptr;
-    }
-
-    auto srcSpecialImage = backend->makeImage(subset, src);
-    if (!srcSpecialImage) {
-        return nullptr;
-    }
-
+sk_sp<SkImage> SkImageFilter_Base::makeImageWithFilter(
+        sk_sp<skif::Backend> backend, sk_sp<SkImage> src, const SkIRect& subset,
+        const SkIRect& clipBounds, SkIRect* outSubset, SkIPoint* offset) const {
+    if (!outSubset || !offset || !src->bounds().contains(subset)) return nullptr;
+    auto srcSpecial = backend->makeImage(subset, src);
+    if (!srcSpecial) return nullptr;
     skif::Stats stats;
-    const skif::Context context{std::move(backend),
-                                skif::Mapping(SkM44()),
-                                skif::LayerSpace<SkIRect>(clipBounds),
-                                skif::FilterResult(std::move(srcSpecialImage),
-                                                   skif::LayerSpace<SkIPoint>(subset.topLeft())),
-                                src->imageInfo().colorSpace(),
-                                &stats};
-
-    sk_sp<SkSpecialImage> result = this->filterImage(context).imageAndOffset(context, offset);
+    const skif::Context ctx{std::move(backend), skif::Mapping(SkM44()),
+                            skif::LayerSpace<SkIRect>(clipBounds),
+                            skif::FilterResult(std::move(srcSpecial), skif::LayerSpace<SkIPoint>(subset.topLeft())),
+                            src->imageInfo().colorSpace(), &stats};
+    sk_sp<SkSpecialImage> result = this->filterImage(ctx).imageAndOffset(ctx, offset);
     stats.reportStats();
-
-    if (!result) {
-        return nullptr;
-    }
-
-    SkASSERT(clipBounds.contains(SkIRect::MakeXYWH(offset->fX, offset->fY,
-                                                   result->width(), result->height())));
+    if (!result) return nullptr;
+    SkASSERT(clipBounds.contains(SkIRect::MakeXYWH(offset->fX, offset->fY, result->width(), result->height())));
     *outSubset = result->subset();
     return result->asImage();
 }
 
 skif::LayerSpace<SkIRect> SkImageFilter_Base::getInputBounds(
-        const skif::Mapping& mapping,
-        const skif::DeviceSpace<SkIRect>& desiredOutput,
+        const skif::Mapping& mapping, const skif::DeviceSpace<SkIRect>& desiredOutput,
         std::optional<skif::ParameterSpace<SkRect>> knownContentBounds) const {
-    skif::LayerSpace<SkIRect> desiredBounds = mapping.deviceToLayer(desiredOutput);
-
-    std::optional<skif::LayerSpace<SkIRect>> contentBounds;
-    if (knownContentBounds) {
-        contentBounds = mapping.paramToLayer(*knownContentBounds).roundOut();
-    }
-
-    return this->onGetInputLayerBounds(mapping, desiredBounds, contentBounds);
+    std::optional<skif::LayerSpace<SkIRect>> content;
+    if (knownContentBounds) content = mapping.paramToLayer(*knownContentBounds).roundOut();
+    return this->onGetInputLayerBounds(mapping, mapping.deviceToLayer(desiredOutput), content);
 }
 
 std::optional<skif::DeviceSpace<SkIRect>> SkImageFilter_Base::getOutputBounds(
-        const skif::Mapping& mapping,
-        const skif::ParameterSpace<SkRect>& contentBounds) const {
-    skif::LayerSpace<SkRect> layerContent = mapping.paramToLayer(contentBounds);
-    std::optional<skif::LayerSpace<SkIRect>> filterOutput =
-            this->onGetOutputLayerBounds(mapping, layerContent.roundOut());
-    if (filterOutput) {
-        return mapping.layerToDevice(*filterOutput);
-    } else {
-        return {};
-    }
+        const skif::Mapping& mapping, const skif::ParameterSpace<SkRect>& contentBounds) const {
+    auto out = this->onGetOutputLayerBounds(mapping, mapping.paramToLayer(contentBounds).roundOut());
+    return out ? std::optional{mapping.layerToDevice(*out)} : std::nullopt;
 }
 
 SkImageFilter_Base::MatrixCapability SkImageFilter_Base::getCTMCapability() const {
     MatrixCapability result = this->onGetCTMCapability();
-    const int count = this->countInputs();
-    for (int i = 0; i < count; ++i) {
-        if (const SkImageFilter_Base* input = as_IFB(this->getInput(i))) {
+    for (int i = 0; i < this->countInputs(); ++i) {
+        if (const auto* input = as_IFB(this->getInput(i))) {
             result = static_cast<MatrixCapability>(skia_rs_if_combine_ctm_capability(
-                    static_cast<int32_t>(result),
-                    static_cast<int32_t>(input->getCTMCapability())));
+                    static_cast<int32_t>(result), static_cast<int32_t>(input->getCTMCapability())));
         }
     }
     return result;
 }
 
 skif::LayerSpace<SkIRect> SkImageFilter_Base::getChildInputLayerBounds(
-        int index,
-        const skif::Mapping& mapping,
-        const skif::LayerSpace<SkIRect>& desiredOutput,
+        int index, const skif::Mapping& mapping, const skif::LayerSpace<SkIRect>& desiredOutput,
         std::optional<skif::LayerSpace<SkIRect>> contentBounds) const {
-    const SkImageFilter* childFilter = this->getInput(index);
-    if (childFilter) {
-        return as_IFB(childFilter)->onGetInputLayerBounds(mapping, desiredOutput, contentBounds);
-    } else {
-        SkIRect cb = contentBounds ? SkIRect(*contentBounds) : SkIRect::MakeEmpty();
-        return skif::LayerSpace<SkIRect>(skia_rs_if_child_input_layer_bounds_null(
-                SkIRect(desiredOutput), contentBounds.has_value(), cb));
+    if (const SkImageFilter* child = this->getInput(index)) {
+        return as_IFB(child)->onGetInputLayerBounds(mapping, desiredOutput, contentBounds);
     }
+    SkIRect cb = contentBounds ? SkIRect(*contentBounds) : SkIRect::MakeEmpty();
+    return skif::LayerSpace<SkIRect>(from_irect(skia_rs_if_child_input_layer_bounds_null(
+            to_irect(SkIRect(desiredOutput)), contentBounds.has_value(), to_irect(cb))));
 }
 
 std::optional<skif::LayerSpace<SkIRect>> SkImageFilter_Base::getChildOutputLayerBounds(
-        int index,
-        const skif::Mapping& mapping,
+        int index, const skif::Mapping& mapping,
         std::optional<skif::LayerSpace<SkIRect>> contentBounds) const {
-    const SkImageFilter* childFilter = this->getInput(index);
-    return childFilter ? as_IFB(childFilter)->onGetOutputLayerBounds(mapping, contentBounds)
-                       : contentBounds;
+    const SkImageFilter* child = this->getInput(index);
+    return child ? as_IFB(child)->onGetOutputLayerBounds(mapping, contentBounds) : contentBounds;
 }
 
 skif::FilterResult SkImageFilter_Base::getChildOutput(int index, const skif::Context& ctx) const {
@@ -404,18 +264,14 @@ skif::FilterResult SkImageFilter_Base::getChildOutput(int index, const skif::Con
 }
 
 void SkImageFilter_Base::PurgeCache() {
-    auto cache = SkImageFilterCache::Get(SkImageFilterCache::CreateIfNecessary::kNo);
-    if (cache) {
-        cache->purge();
-    }
+    if (auto cache = SkImageFilterCache::Get(SkImageFilterCache::CreateIfNecessary::kNo)) cache->purge();
 }
 
-///////////////////////////////////////////////////////////////////////////////////////////////////
+// ============================================================================
 // SkImageFilterCache (backed by safe Rust LRU index)
-///////////////////////////////////////////////////////////////////////////////////////////////////
+// ============================================================================
 
 namespace {
-
 #ifdef SK_BUILD_FOR_IOS
 enum { kDefaultCacheSize = 2 * 1024 * 1024 };
 #else
@@ -425,21 +281,14 @@ enum { kDefaultCacheSize = 128 * 1024 * 1024 };
 class CacheImpl final : public SkImageFilterCache {
 public:
     explicit CacheImpl(size_t maxBytes) : fIndex(skia_rs_if_cache_create(maxBytes)) {}
-
-    ~CacheImpl() override {
-        skia_rs_if_cache_destroy(fIndex);
-        fValues.reset();
-    }
+    ~CacheImpl() override { skia_rs_if_cache_destroy(fIndex); fValues.reset(); }
 
     bool get(const SkImageFilterCacheKey& key, skif::FilterResult* result) const override {
         SkASSERT(result);
         SkAutoMutexExclusive mutex(fMutex);
         uint64_t handle = 0;
-        if (skia_rs_if_cache_get(fIndex, &key, &handle)) {
-            if (const skif::FilterResult* found = fValues.find(handle)) {
-                *result = *found;
-                return true;
-            }
+        if (skia_rs_if_cache_get(fIndex, as_key(&key), &handle)) {
+            if (const auto* found = fValues.find(handle)) { *result = *found; return true; }
         }
         return false;
     }
@@ -448,83 +297,63 @@ public:
              const skif::FilterResult& result) override {
         SkAutoMutexExclusive mutex(fMutex);
         const size_t bytes = result.image() ? result.image()->getSize() : 0;
-        const size_t filterTag = reinterpret_cast<size_t>(filter);
         uint64_t handle = skia_rs_if_cache_set(
-                fIndex, &key, filterTag, bytes, &CacheImpl::OnEvict, this);
+                fIndex, as_key(&key), reinterpret_cast<size_t>(filter), bytes, &OnEvict, this);
         fValues.set(handle, result);
     }
 
     void purge() override {
         SkAutoMutexExclusive mutex(fMutex);
-        skia_rs_if_cache_purge(fIndex, &CacheImpl::OnEvict, this);
+        skia_rs_if_cache_purge(fIndex, &OnEvict, this);
     }
 
     void purgeByImageFilter(const SkImageFilter* filter) override {
         SkAutoMutexExclusive mutex(fMutex);
-        skia_rs_if_cache_purge_by_filter(
-                fIndex, reinterpret_cast<size_t>(filter), &CacheImpl::OnEvict, this);
+        skia_rs_if_cache_purge_by_filter(fIndex, reinterpret_cast<size_t>(filter), &OnEvict, this);
     }
 
     SkDEBUGCODE(int count() const override { return skia_rs_if_cache_count(fIndex); })
 
 private:
     static void OnEvict(void* userData, uint64_t handle) {
-        auto* self = static_cast<CacheImpl*>(userData);
-        self->fValues.remove(handle);
+        static_cast<CacheImpl*>(userData)->fValues.remove(handle);
     }
-
     mutable SkiaRsIfCache* fIndex;
     skia_private::THashMap<uint64_t, skif::FilterResult> fValues;
     mutable SkMutex fMutex;
 };
-
 }  // namespace
 
-sk_sp<SkImageFilterCache> SkImageFilterCache::Create(size_t maxBytes) {
-    return sk_make_sp<CacheImpl>(maxBytes);
-}
+sk_sp<SkImageFilterCache> SkImageFilterCache::Create(size_t maxBytes) { return sk_make_sp<CacheImpl>(maxBytes); }
 
 sk_sp<SkImageFilterCache> SkImageFilterCache::Get(CreateIfNecessary createIfNecessary) {
     static SkOnce once;
     static SkImageFilterCache* cache = nullptr;
-
-    if (createIfNecessary == CreateIfNecessary::kNo) {
-        return sk_ref_sp(cache);
-    }
+    if (createIfNecessary == CreateIfNecessary::kNo) return sk_ref_sp(cache);
     once([] { cache = SkImageFilterCache::Create(kDefaultCacheSize).release(); });
     return sk_ref_sp(cache);
 }
 
-///////////////////////////////////////////////////////////////////////////////////////////////////
+// ============================================================================
 // SkLocalMatrixImageFilter
-///////////////////////////////////////////////////////////////////////////////////////////////////
+// ============================================================================
 
 sk_sp<SkImageFilter> SkLocalMatrixImageFilter::Make(const SkMatrix& localMatrix,
                                                     sk_sp<SkImageFilter> input) {
-    if (!input) {
-        return nullptr;
-    }
-
-    MatrixCapability inputCapability = as_IFB(input)->getCTMCapability();
-    RsLocalMatrixDecision decision;
-    skia_rs_if_validate_local_matrix(&localMatrix, static_cast<int32_t>(inputCapability), &decision);
-    switch (decision.action) {
-        case RsLocalMatrixAction::kReturnInput:
-            return input;
-        case RsLocalMatrixAction::kCreate:
-            return sk_sp<SkImageFilter>(
-                    new SkLocalMatrixImageFilter(localMatrix, decision.invLocal, &input));
-        case RsLocalMatrixAction::kReject:
-        default:
-            return nullptr;
-    }
+    if (!input) return nullptr;
+    LocalMatrixDecision d;
+    skia_rs_if_validate_local_matrix(
+            as_mat(&localMatrix), static_cast<int32_t>(as_IFB(input)->getCTMCapability()), &d);
+    if (d.action == 1) return input;
+    if (d.action == 2) return sk_sp<SkImageFilter>(new SkLocalMatrixImageFilter(localMatrix, d.invLocal, &input));
+    return nullptr;
 }
 
 sk_sp<SkFlattenable> SkLocalMatrixImageFilter::CreateProc(SkReadBuffer& buffer) {
     SK_IMAGEFILTER_UNFLATTEN_COMMON(common, 1);
     SkMatrix lm;
     buffer.readMatrix(&lm);
-    return SkLocalMatrixImageFilter::Make(lm, common.getInput(0));
+    return Make(lm, common.getInput(0));
 }
 
 void SkLocalMatrixImageFilter::flatten(SkWriteBuffer& buffer) const {
@@ -533,32 +362,26 @@ void SkLocalMatrixImageFilter::flatten(SkWriteBuffer& buffer) const {
 }
 
 skif::Mapping SkLocalMatrixImageFilter::localMapping(const skif::Mapping& mapping) const {
-    skif::Mapping localMapping = mapping;
-    localMapping.concatLocal(fLocalMatrix);
-    return localMapping;
+    skif::Mapping m = mapping;
+    m.concatLocal(fLocalMatrix);
+    return m;
 }
 
 skif::FilterResult SkLocalMatrixImageFilter::onFilterImage(const skif::Context& ctx) const {
-    skif::Mapping localMapping = this->localMapping(ctx.mapping());
-    return this->getChildOutput(0, ctx.withNewMapping(localMapping));
+    return this->getChildOutput(0, ctx.withNewMapping(this->localMapping(ctx.mapping())));
 }
-
 skif::LayerSpace<SkIRect> SkLocalMatrixImageFilter::onGetInputLayerBounds(
-        const skif::Mapping& mapping,
-        const skif::LayerSpace<SkIRect>& desiredOutput,
+        const skif::Mapping& mapping, const skif::LayerSpace<SkIRect>& desiredOutput,
         std::optional<skif::LayerSpace<SkIRect>> contentBounds) const {
-    return this->getChildInputLayerBounds(0, this->localMapping(mapping),
-                                          desiredOutput, contentBounds);
+    return this->getChildInputLayerBounds(0, this->localMapping(mapping), desiredOutput, contentBounds);
 }
-
 std::optional<skif::LayerSpace<SkIRect>> SkLocalMatrixImageFilter::onGetOutputLayerBounds(
-        const skif::Mapping& mapping,
-        std::optional<skif::LayerSpace<SkIRect>> contentBounds) const {
+        const skif::Mapping& mapping, std::optional<skif::LayerSpace<SkIRect>> contentBounds) const {
     return this->getChildOutputLayerBounds(0, this->localMapping(mapping), contentBounds);
 }
 
 SkRect SkLocalMatrixImageFilter::computeFastBounds(const SkRect& bounds) const {
-    SkRect localBounds = skia_rs_if_local_matrix_map_rect(&fInvLocalMatrix, bounds);
-    return skia_rs_if_local_matrix_map_rect(
-            &fLocalMatrix, this->getInput(0)->computeFastBounds(localBounds));
+    SkRect localBounds = from_rect(skia_rs_if_local_matrix_map_rect(as_mat(&fInvLocalMatrix), to_rect(bounds)));
+    return from_rect(skia_rs_if_local_matrix_map_rect(
+            as_mat(&fLocalMatrix), to_rect(this->getInput(0)->computeFastBounds(localBounds))));
 }

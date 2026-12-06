@@ -92,10 +92,6 @@ typedef struct Matrix Matrix;
 #define SKIA_RS_FWD_MorphPassStep_DEFINED
 typedef struct MorphPassStep MorphPassStep;
 #endif
-#ifndef SKIA_RS_FWD_Point_DEFINED
-#define SKIA_RS_FWD_Point_DEFINED
-typedef struct Point Point;
-#endif
 #ifndef SKIA_RS_FWD_Point3_DEFINED
 #define SKIA_RS_FWD_Point3_DEFINED
 typedef struct Point3 Point3;
@@ -131,6 +127,10 @@ typedef struct Size Size;
 #ifndef SKIA_RS_FWD_SkiaRsIfCache_DEFINED
 #define SKIA_RS_FWD_SkiaRsIfCache_DEFINED
 typedef struct SkiaRsIfCache SkiaRsIfCache;
+#endif
+#ifndef SKIA_RS_FWD_SkiaRsPoint_DEFINED
+#define SKIA_RS_FWD_SkiaRsPoint_DEFINED
+typedef struct SkiaRsPoint SkiaRsPoint;
 #endif
 #ifndef SKIA_RS_FWD_SubsetPlan_DEFINED
 #define SKIA_RS_FWD_SubsetPlan_DEFINED
@@ -300,14 +300,6 @@ struct IVector {
 };
 #endif
 
-#ifndef SKIA_RS_TYPE_Point_DEFINED
-#define SKIA_RS_TYPE_Point_DEFINED
-struct Point {
-    int32_t x;
-    int32_t y;
-};
-#endif
-
 #ifndef SKIA_RS_TYPE_Point3_DEFINED
 #define SKIA_RS_TYPE_Point3_DEFINED
 struct Point3 {
@@ -362,6 +354,14 @@ struct Size {
 typedef void (*SkiaRsIfCacheEvictFn)(void*, uint64_t);
 #endif
 
+#ifndef SKIA_RS_TYPE_SkiaRsPoint_DEFINED
+#define SKIA_RS_TYPE_SkiaRsPoint_DEFINED
+struct SkiaRsPoint {
+    float x;
+    float y;
+};
+#endif
+
 #ifndef SKIA_RS_TYPE_SubsetPlan_DEFINED
 #define SKIA_RS_TYPE_SubsetPlan_DEFINED
 struct SubsetPlan {
@@ -377,12 +377,12 @@ ISize skia_rs_if_size_round(Size s);
 ISize skia_rs_if_size_ceil(Size s);
 ISize skia_rs_if_size_floor(Size s);
 bool skia_rs_if_is_nearly_integer_translation(const Matrix* m, IPoint* out_origin);
-bool skia_rs_if_mapping_decompose_ctm(Mapping* mapping, const M44* ctm, int32_t capability, Point representative_pt);
+bool skia_rs_if_mapping_decompose_ctm(Mapping* mapping, const M44* ctm, int32_t capability, SkiaRsPoint representative_pt);
 bool skia_rs_if_mapping_adjust_layer_space(Mapping* mapping, const M44* layer);
 Rect skia_rs_if_mapping_map_rect(Rect geom, const Matrix* matrix);
 IRect skia_rs_if_mapping_map_irect(IRect geom, const Matrix* matrix);
 IPoint skia_rs_if_mapping_map_ipoint(IPoint geom, const Matrix* matrix);
-Point skia_rs_if_mapping_map_point(Point geom, const Matrix* matrix);
+SkiaRsPoint skia_rs_if_mapping_map_point(SkiaRsPoint geom, const Matrix* matrix);
 FVector skia_rs_if_mapping_map_vector(FVector geom, const Matrix* matrix);
 IVector skia_rs_if_mapping_map_ivector(IVector geom, const Matrix* matrix);
 Size skia_rs_if_mapping_map_size(Size geom, const Matrix* matrix);
@@ -443,11 +443,11 @@ IRect skia_rs_if_displacement_outset_bounds(const Mapping* mapping, float scale,
 FVector skia_rs_if_displacement_layer_scale(const Mapping* mapping, float scale);
 Rect skia_rs_if_displacement_fast_bounds(Rect color_bounds, float scale);
 bool skia_rs_if_image_adjust_rects(ISize image_dims, Rect src_rect, Rect dst_rect, Rect* out_src, Rect* out_dst);
-bool skia_rs_if_lighting_validate(float k, float shininess, float surface_depth, Point loc_xy, float loc_z, FVector dir_xy, float dir_z, float falloff_exponent, float cos_cutoff_angle);
+bool skia_rs_if_lighting_validate(float k, float shininess, float surface_depth, SkiaRsPoint loc_xy, float loc_z, FVector dir_xy, float dir_z, float falloff_exponent, float cos_cutoff_angle);
 float skia_rs_if_lighting_spot_dir_and_cos(Point3 location, Point3 target, float cutoff_angle_deg, Point3* out_dir);
 IRect skia_rs_if_lighting_clamp_rect(IRect child_layer_bounds, IRect required_input, IRect desired_output);
 IRect skia_rs_if_lighting_required_input(IRect desired_output);
-void skia_rs_if_lighting_compute_uniforms(const Mapping* mapping, IRect clamp_rect, int32_t light_type, uint32_t light_color_argb, Point loc_xy, float loc_z, FVector dir_xy, float dir_z, float falloff_exponent, float cos_cutoff_angle, int32_t mat_type, float surface_depth, float k, float shininess, LightingUniforms* out_uniforms);
+void skia_rs_if_lighting_compute_uniforms(const Mapping* mapping, IRect clamp_rect, int32_t light_type, uint32_t light_color_argb, SkiaRsPoint loc_xy, float loc_z, FVector dir_xy, float dir_z, float falloff_exponent, float cos_cutoff_angle, int32_t mat_type, float surface_depth, float k, float shininess, LightingUniforms* out_uniforms);
 MagnifierValidation skia_rs_if_magnifier_validate(Rect lens_bounds, float zoom_amount, float inset);
 void skia_rs_if_magnifier_plan_filter(const Mapping* mapping, IRect desired_output, Rect param_lens_bounds, float zoom_amount, float param_inset, bool has_child_output, IRect child_output, MagnifierFilterPlan* out_plan);
 IRect skia_rs_if_magnifier_output_bounds(const Mapping* mapping, Rect param_lens_bounds, bool has_child_output, IRect child_output);

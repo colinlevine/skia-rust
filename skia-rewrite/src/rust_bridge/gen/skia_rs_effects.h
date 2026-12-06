@@ -36,6 +36,10 @@ typedef struct DrawShadowRec DrawShadowRec;
 #define SKIA_RS_FWD_EmbossLight_DEFINED
 typedef struct EmbossLight EmbossLight;
 #endif
+#ifndef SKIA_RS_FWD_FfiSpotFactoryParams_DEFINED
+#define SKIA_RS_FWD_FfiSpotFactoryParams_DEFINED
+typedef struct FfiSpotFactoryParams FfiSpotFactoryParams;
+#endif
 #ifndef SKIA_RS_FWD_IPoint_DEFINED
 #define SKIA_RS_FWD_IPoint_DEFINED
 typedef struct IPoint IPoint;
@@ -55,10 +59,6 @@ typedef struct Matrix Matrix;
 #ifndef SKIA_RS_FWD_NinePatchLayout_DEFINED
 #define SKIA_RS_FWD_NinePatchLayout_DEFINED
 typedef struct NinePatchLayout NinePatchLayout;
-#endif
-#ifndef SKIA_RS_FWD_Point_DEFINED
-#define SKIA_RS_FWD_Point_DEFINED
-typedef struct Point Point;
 #endif
 #ifndef SKIA_RS_FWD_Point3_DEFINED
 #define SKIA_RS_FWD_Point3_DEFINED
@@ -92,9 +92,9 @@ typedef struct ShadowPolygonState ShadowPolygonState;
 #define SKIA_RS_FWD_Size_DEFINED
 typedef struct Size Size;
 #endif
-#ifndef SKIA_RS_FWD_SpotFactoryParams_DEFINED
-#define SKIA_RS_FWD_SpotFactoryParams_DEFINED
-typedef struct SpotFactoryParams SpotFactoryParams;
+#ifndef SKIA_RS_FWD_SkiaRsPoint_DEFINED
+#define SKIA_RS_FWD_SkiaRsPoint_DEFINED
+typedef struct SkiaRsPoint SkiaRsPoint;
 #endif
 #ifndef SKIA_RS_FWD_TrimSpanPlan_DEFINED
 #define SKIA_RS_FWD_TrimSpanPlan_DEFINED
@@ -127,6 +127,23 @@ struct EmbossLight {
     uint16_t pad;
     uint8_t ambient;
     uint8_t specular;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsPoint_DEFINED
+#define SKIA_RS_TYPE_SkiaRsPoint_DEFINED
+struct SkiaRsPoint {
+    float x;
+    float y;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_FfiSpotFactoryParams_DEFINED
+#define SKIA_RS_TYPE_FfiSpotFactoryParams_DEFINED
+struct FfiSpotFactoryParams {
+    SkiaRsPoint local_center;
+    SkiaRsPoint offset;
+    int32_t occluder_type;
 };
 #endif
 
@@ -166,14 +183,6 @@ struct NinePatchLayout {
     IRect bottom_r;
     IRect left_r;
     IRect right_r;
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_Point_DEFINED
-#define SKIA_RS_TYPE_Point_DEFINED
-struct Point {
-    int32_t x;
-    int32_t y;
 };
 #endif
 
@@ -236,20 +245,6 @@ struct Size {
 };
 #endif
 
-#ifndef SKIA_RS_TYPE_Vector_DEFINED
-#define SKIA_RS_TYPE_Vector_DEFINED
-typedef Point Vector;
-#endif
-
-#ifndef SKIA_RS_TYPE_SpotFactoryParams_DEFINED
-#define SKIA_RS_TYPE_SpotFactoryParams_DEFINED
-struct SpotFactoryParams {
-    Point local_center;
-    Vector offset;
-    int32_t occluder_type;
-};
-#endif
-
 #ifndef SKIA_RS_TYPE_TrimSpanPlan_DEFINED
 #define SKIA_RS_TYPE_TrimSpanPlan_DEFINED
 struct TrimSpanPlan {
@@ -274,23 +269,23 @@ struct V2 {
 
 bool skia_rs_path_1d_is_valid(float advance, float phase, bool path_is_empty);
 float skia_rs_path_1d_initial_offset(float advance, float phase);
-Point skia_rs_path_1d_morph_point(float sx, float sy, Point pos, Vector tangent);
-Point skia_rs_path_1d_line_midpoint(Point p0, Point p1);
+SkiaRsPoint skia_rs_path_1d_morph_point(float sx, float sy, SkiaRsPoint pos, SkiaRsPoint tangent);
+SkiaRsPoint skia_rs_path_1d_line_midpoint(SkiaRsPoint p0, SkiaRsPoint p1);
 bool skia_rs_line_2d_is_valid(float width);
-bool skia_rs_line_2d_span_endpoints(int32_t u, int32_t v, int32_t ucount, const Matrix* mat, Point* out_pts);
-Point skia_rs_path_2d_cell_location(int32_t x, int32_t y, const Matrix* mat);
+bool skia_rs_line_2d_span_endpoints(int32_t u, int32_t v, int32_t ucount, const Matrix* mat, SkiaRsPoint* out_pts);
+SkiaRsPoint skia_rs_path_2d_cell_location(int32_t x, int32_t y, const Matrix* mat);
 bool skia_rs_corner_is_valid(float radius);
 CornerPathState* skia_rs_corner_state_new(float radius);
-size_t skia_rs_corner_state_process(CornerPathState* state, uint8_t verb, const Point* pts, size_t pt_count, float conic_weight, bool is_closed_contour, CornerOutCmd* out_cmds);
-bool skia_rs_corner_state_finish(const CornerPathState* state, Point* out_pt);
+size_t skia_rs_corner_state_process(CornerPathState* state, uint8_t verb, const SkiaRsPoint* pts, size_t pt_count, float conic_weight, bool is_closed_contour, CornerOutCmd* out_cmds);
+bool skia_rs_corner_state_finish(const CornerPathState* state, SkiaRsPoint* out_pt);
 void skia_rs_corner_state_free(CornerPathState* state);
-DashPointsResult* skia_rs_dash_as_points(const float* intervals, size_t interval_count, float initial_dash_length, size_t initial_dash_index, float interval_length, const Point* line_pts, float stroke_width, int32_t cap, bool is_miter_join, float miter, const Matrix* matrix, const Rect* cull_rect, bool populate_results);
-void skia_rs_dash_points_extract(const DashPointsResult* res, Point* out_size, uint32_t* out_flags, const Point**out_pts_ptr, size_t* out_pts_len, bool* out_has_first, Rect* out_first_rect, bool* out_has_last, Rect* out_last_rect);
+DashPointsResult* skia_rs_dash_as_points(const float* intervals, size_t interval_count, float initial_dash_length, size_t initial_dash_index, float interval_length, const SkiaRsPoint* line_pts, float stroke_width, int32_t cap, bool is_miter_join, float miter, const Matrix* matrix, const Rect* cull_rect, bool populate_results);
+void skia_rs_dash_points_extract(const DashPointsResult* res, SkiaRsPoint* out_size, uint32_t* out_flags, const SkiaRsPoint**out_pts_ptr, size_t* out_pts_len, bool* out_has_first, Rect* out_first_rect, bool* out_has_last, Rect* out_last_rect);
 void skia_rs_dash_points_free(DashPointsResult* res);
 bool skia_rs_discrete_is_valid(float seg_length, float deviation);
 uint32_t skia_rs_discrete_rng_init(uint32_t seed_assist, float first_contour_length);
 float skia_rs_discrete_rng_next(uint32_t* seed);
-Point skia_rs_discrete_perturb(Point p, Vector tangent, float scale);
+SkiaRsPoint skia_rs_discrete_perturb(SkiaRsPoint p, SkiaRsPoint tangent, float scale);
 DiscreteContourPlan skia_rs_discrete_contour_plan(float seg_length, float length, bool do_fill, bool is_closed);
 Rect skia_rs_discrete_compute_fast_bounds(Rect bounds, float deviation);
 bool skia_rs_trim_validate_and_pin(float start_t, float stop_t, uint32_t mode, float* out_start, float* out_stop);
@@ -309,7 +304,7 @@ V2 skia_rs_blur_mf_compute_local_sigma(float sigma, bool ignore_xform, const Mat
 V2 skia_rs_blur_mf_as_image_filter_sigma(float sigma, bool ignore_xform, const Matrix* ctm);
 Rect skia_rs_blur_mf_compute_fast_bounds(Rect src, float sigma);
 bool skia_rs_blur_mf_rect_exceeds(Rect r, float v);
-RRectNinePatchPlan skia_rs_blur_mf_plan_rrect_nine_patch(Rect rect, const Vector* radii, IPoint margin);
+RRectNinePatchPlan skia_rs_blur_mf_plan_rrect_nine_patch(Rect rect, const SkiaRsPoint* radii, IPoint margin);
 RectsNinePatchPlan skia_rs_blur_mf_plan_rects_nine_patch(Rect r0, bool has_r1, Rect r1, IRect src_bounds, IRect dst_bounds);
 NinePatchLayout skia_rs_mask_filter_compute_nine_patch_layout(IRect mask_bounds, IRect outer_r, IPoint center);
 double skia_rs_mask_blur_pin_sigma(double sigma);
@@ -331,27 +326,27 @@ Rect skia_rs_shadow_get_local_bounds(Rect path_bounds, const DrawShadowRec* rec,
 bool skia_rs_shadow_validate_ambient_args(Rect bounds, const Matrix* ctm, Point3 z_plane);
 bool skia_rs_shadow_validate_spot_args(Rect bounds, const Matrix* ctm, Point3 z_plane, Point3 light_pos, float light_radius);
 void skia_rs_shadow_ambient_inset_outset(Point3 z_plane, Rect bounds, float* out_inset, float* out_outset);
-Point skia_rs_shadow_spot_clip_quad_mid(Point p0, Point p1, Point p2);
-Point skia_rs_shadow_spot_clip_conic_mid(Point p0, Point p1, Point p2, float w);
-void skia_rs_shadow_spot_clip_cubic_mids(Point p0, Point p1, Point p2, Point p3, Point* out_mids);
+SkiaRsPoint skia_rs_shadow_spot_clip_quad_mid(SkiaRsPoint p0, SkiaRsPoint p1, SkiaRsPoint p2);
+SkiaRsPoint skia_rs_shadow_spot_clip_conic_mid(SkiaRsPoint p0, SkiaRsPoint p1, SkiaRsPoint p2, float w);
+void skia_rs_shadow_spot_clip_cubic_mids(SkiaRsPoint p0, SkiaRsPoint p1, SkiaRsPoint p2, SkiaRsPoint p3, SkiaRsPoint* out_mids);
 ShadowPolygonState* skia_rs_shadow_poly_state_new(void);
-void skia_rs_shadow_poly_state_handle_line(ShadowPolygonState* state, Point p);
-void skia_rs_shadow_poly_state_add_to_clip(ShadowPolygonState* state, Point p);
+void skia_rs_shadow_poly_state_handle_line(ShadowPolygonState* state, SkiaRsPoint p);
+void skia_rs_shadow_poly_state_add_to_clip(ShadowPolygonState* state, SkiaRsPoint p);
 void skia_rs_shadow_poly_state_finish(ShadowPolygonState* state);
-void skia_rs_shadow_poly_state_info(const ShadowPolygonState* state, const Point**out_path_pts, size_t* out_path_len, const Point**out_clip_pts, size_t* out_clip_len, Point* out_centroid, float* out_area, bool* out_is_convex, float* out_direction);
+void skia_rs_shadow_poly_state_info(const ShadowPolygonState* state, const SkiaRsPoint**out_path_pts, size_t* out_path_len, const SkiaRsPoint**out_clip_pts, size_t* out_clip_len, SkiaRsPoint* out_centroid, float* out_area, bool* out_is_convex, float* out_direction);
 void skia_rs_shadow_poly_state_free(ShadowPolygonState* state);
-void skia_rs_shadow_convex_prepare_inset(const Point* path_pts, size_t path_len, Point centroid, float inset, float* out_inset, uint32_t* out_umbra_color);
-ShadowMesh* skia_rs_shadow_build_convex_mesh(const Point* path_pts, size_t path_len, const Point* umbra_pts, size_t umbra_len, bool valid_umbra, const Point* clip_pts, size_t clip_len, Point centroid, float direction, float outset, uint32_t umbra_color, bool transparent, bool do_clip);
+void skia_rs_shadow_convex_prepare_inset(const SkiaRsPoint* path_pts, size_t path_len, SkiaRsPoint centroid, float inset, float* out_inset, uint32_t* out_umbra_color);
+ShadowMesh* skia_rs_shadow_build_convex_mesh(const SkiaRsPoint* path_pts, size_t path_len, const SkiaRsPoint* umbra_pts, size_t umbra_len, bool valid_umbra, const SkiaRsPoint* clip_pts, size_t clip_len, SkiaRsPoint centroid, float direction, float outset, uint32_t umbra_color, bool transparent, bool do_clip);
 float skia_rs_shadow_concave_clamp_inset(float inset, Rect path_bounds);
-ShadowMesh* skia_rs_shadow_stitch_concave_rings(size_t path_poly_len, const Point* umbra_pts, size_t umbra_len, int32_t* umbra_indices, const Point* penumbra_pts, size_t penumbra_len, int32_t* penumbra_indices);
-void skia_rs_shadow_mesh_extract(const ShadowMesh* mesh, const Point**out_pos, const uint32_t**out_colors, size_t* out_vert_count, const uint16_t**out_indices, size_t* out_index_count, const uint16_t**out_index_map, size_t* out_index_map_len);
+ShadowMesh* skia_rs_shadow_stitch_concave_rings(size_t path_poly_len, const SkiaRsPoint* umbra_pts, size_t umbra_len, int32_t* umbra_indices, const SkiaRsPoint* penumbra_pts, size_t penumbra_len, int32_t* penumbra_indices);
+void skia_rs_shadow_mesh_extract(const ShadowMesh* mesh, const SkiaRsPoint**out_pos, const uint32_t**out_colors, size_t* out_vert_count, const uint16_t**out_indices, size_t* out_index_count, const uint16_t**out_index_map, size_t* out_index_map_len);
 void skia_rs_shadow_mesh_free(ShadowMesh* mesh);
 void skia_rs_shadow_compute_tonal_colors(uint32_t in_ambient, uint32_t in_spot, uint32_t* out_ambient, uint32_t* out_spot);
 bool skia_rs_shadow_fill_rec(Point3 z_plane, Point3 light_pos, float light_radius, uint32_t ambient_color, uint32_t spot_color, uint32_t flags, const Matrix* ctm, DrawShadowRec* out_rec);
 bool skia_rs_shadow_validate_rec(const DrawShadowRec* rec);
 bool skia_rs_shadow_is_z_plane_tilted(Point3 z_plane);
 void skia_rs_shadow_ambient_blur_fallback_params(float z_plane_z, float* out_blur_radius, float* out_stroke_width);
-SpotFactoryParams skia_rs_shadow_compute_spot_factory_params(Rect path_bounds, bool path_is_convex, const Matrix* view_matrix, float z_plane_z, Point3 dev_light_pos, float light_radius, bool transparent, bool directional);
+FfiSpotFactoryParams skia_rs_shadow_compute_spot_factory_params(Rect path_bounds, bool path_is_convex, const Matrix* view_matrix, float z_plane_z, Point3 dev_light_pos, float light_radius, bool transparent, bool directional);
 
 #ifdef __cplusplus
 }  // extern "C"

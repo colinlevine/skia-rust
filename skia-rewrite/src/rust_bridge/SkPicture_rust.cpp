@@ -82,8 +82,10 @@
 #include "src/core/SkTextBlobPriv.h"
 #include "src/core/SkVerticesPriv.h"
 #include "src/core/SkWriteBuffer.h"
+#include "src/rust_bridge/gen/skia_rs_picture.h"
 #include "src/utils/SkPatchUtils.h"
 
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -92,65 +94,29 @@
 
 using namespace skia_private;
 
-static_assert(sizeof(SkPictInfo) == 28);
-static_assert(sizeof(SkRect) == 16);
-static_assert(sizeof(SkIRect) == 16);
-static_assert(sizeof(SkPoint) == 8);
+static_assert(sizeof(SkPictInfo) == sizeof(::PictInfo));
+static_assert(sizeof(SkRect) == sizeof(::Rect));
+static_assert(sizeof(SkIRect) == sizeof(::IRect));
+static_assert(sizeof(SkPoint) == sizeof(::SkiaRsPoint));
 static_assert(sizeof(SkMatrix) == 40);
 static_assert(sizeof(SkM44) == 64);
 
 namespace {
 
-struct RsPtrPair {
-    size_t ptr;
-    uint32_t index;
-};
-
-struct RsPtrInsertResult {
-    bool found;
-    size_t pos;
-    uint32_t index;
-};
-
-enum class RsOptionalPaintResult : int32_t {
-    kNone = 0,
-    kValid = 1,
-    kInvalid = 2,
-};
-
-struct RsUnpackedOpHeader {
-    bool valid;
-    bool needs_extra_size;
-    uint32_t op;
-    uint32_t size;
-};
-
-struct RsUnpackedClipRegionOp {
-    bool valid;
-    uint32_t region_op;
-};
-
-enum class RsClipOpAction : int32_t {
-    kIgnore = 0,
-    kDirectDifference = 1,
-    kDirectIntersect = 2,
-    kResetThenIntersect = 3,
-};
-
-struct RsSaveLayerFlatLayout {
-    uint32_t flat_flags;
-    size_t total_bytes;
-};
-
-struct RsDrawPatchFlatLayout {
-    uint32_t flags;
-    size_t total_bytes;
-};
-
-struct RsDrawAtlasFlatLayout {
-    uint32_t flags;
-    size_t total_bytes;
-};
+inline ::Rect to_r(SkRect r) { return std::bit_cast<::Rect>(r); }
+inline SkRect from_r(::Rect r) { return std::bit_cast<SkRect>(r); }
+inline const ::Rect* as_r(const SkRect* r) { return reinterpret_cast<const ::Rect*>(r); }
+inline const ::PictInfo* as_pi(const SkPictInfo* p) {
+    return reinterpret_cast<const ::PictInfo*>(p);
+}
+inline ::PictInfo* as_pim(SkPictInfo* p) { return reinterpret_cast<::PictInfo*>(p); }
+inline SkPictInfo from_pi(::PictInfo p) {
+    SkPictInfo out;
+    std::memcpy(out.fMagic, p.magic, sizeof(out.fMagic));
+    out.setVersion(p.version);
+    out.fCullRect = from_r(p.cull_rect);
+    return out;
+}
 
 enum {
     kFailure_TrailingStreamByteAfterPictInfo = 0,
@@ -165,62 +131,6 @@ enum {
 static constexpr int kUInt32Size = 4;
 
 }  // namespace
-
-extern "C" {
-// SkPtrSet
-bool skia_rs_ptr_set_less(RsPtrPair a, RsPtrPair b);
-uint32_t skia_rs_ptr_set_find(const RsPtrPair* pairs, size_t count, size_t target);
-RsPtrInsertResult skia_rs_ptr_set_find_or_insert(
-        const RsPtrPair* pairs, size_t count, size_t target);
-void skia_rs_ptr_set_copy_to_array(const RsPtrPair* pairs, size_t count, size_t* out);
-
-// SkPicture / SkPictInfo / SkPictureData / SkPicturePlayback / SkPictureRecord / SkPictureRecorder
-uint32_t skia_rs_picture_next_id();
-SkPictInfo skia_rs_picture_create_header(SkRect cull_rect);
-bool skia_rs_picture_is_valid_pict_info(const SkPictInfo* info);
-void skia_rs_picture_encode_pict_info(const SkPictInfo* info, uint8_t* out_bytes);
-bool skia_rs_picture_decode_pict_info(const uint8_t* bytes, SkPictInfo* out_info);
-size_t skia_rs_picture_negate_to_size_t(int32_t val);
-bool skia_rs_picture_validate_custom_serialize_size(size_t size);
-size_t skia_rs_picture_pad32_bytes(size_t size);
-bool skia_rs_picture_should_use_bbh(SkRect local_clip, SkRect cull_rect);
-size_t skia_rs_picture_approx_bytes_used(
-        bool is_placeholder,
-        size_t self_size,
-        size_t record_bytes,
-        size_t sub_pic_bytes,
-        size_t bbh_bytes);
-SkRect skia_rs_picture_normalize_recording_cull_rect(SkRect user_cull);
-SkRect skia_rs_picture_compute_bbh_union(const SkRect* bounds, size_t count);
-size_t skia_rs_picture_compute_factory_chunk_size(const size_t* name_lens, size_t count);
-RsOptionalPaintResult skia_rs_picture_validate_optional_paint_index(
-        int32_t index, int32_t table_len);
-RsUnpackedOpHeader skia_rs_picture_unpack_op_word(uint32_t bits);
-bool skia_rs_picture_validate_op_and_size(uint32_t op, uint32_t size);
-bool skia_rs_picture_validate_offset_to_restore(size_t offset_to_restore, size_t reader_offset);
-uint32_t skia_rs_picture_clip_params_pack(uint32_t op, bool do_aa);
-bool skia_rs_picture_clip_params_unpack_do_aa(uint32_t packed);
-RsUnpackedClipRegionOp skia_rs_picture_clip_params_unpack_region_op(
-        uint32_t packed, uint32_t version);
-RsClipOpAction skia_rs_picture_map_region_op_to_clip_action(uint32_t region_op);
-RsSaveLayerFlatLayout skia_rs_picture_compute_save_layer_flat_layout(
-        bool has_bounds,
-        bool has_paint,
-        bool has_backdrop,
-        uint32_t save_layer_flags,
-        float backdrop_scale,
-        uint32_t filter_count,
-        bool backdrop_tile_mode_is_clamp);
-RsDrawPatchFlatLayout skia_rs_picture_compute_draw_patch_flat_layout(
-        bool has_colors, bool has_tex_coords, bool is_modulate_blend);
-RsDrawAtlasFlatLayout skia_rs_picture_compute_draw_atlas_flat_layout(
-        size_t count, bool has_colors, bool has_cull, size_t sampling_flat_size);
-bool skia_rs_picture_validate_edge_aa_entries_avail(int32_t cnt, size_t available);
-bool skia_rs_picture_validate_edge_aa_matrices_avail(
-        int32_t matrix_count, int32_t max_matrix_index, size_t available);
-bool skia_rs_picture_validate_save_layer_filter_count(int32_t filter_count);
-int32_t skia_rs_picture_find_id_linear(const uint64_t* ids, size_t count, uint64_t target);
-}  // extern "C"
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////
 // SkPtrSet (src/core/SkPtrRecorder.cpp)
@@ -237,26 +147,26 @@ void SkPtrSet::reset() {
 }
 
 bool SkPtrSet::Less(const Pair& a, const Pair& b) {
-    static_assert(sizeof(Pair) == sizeof(RsPtrPair));
-    RsPtrPair ra{reinterpret_cast<size_t>(a.fPtr), a.fIndex};
-    RsPtrPair rb{reinterpret_cast<size_t>(b.fPtr), b.fIndex};
+    static_assert(sizeof(Pair) == sizeof(::PtrPair));
+    ::PtrPair ra{reinterpret_cast<size_t>(a.fPtr), a.fIndex};
+    ::PtrPair rb{reinterpret_cast<size_t>(b.fPtr), b.fIndex};
     return skia_rs_ptr_set_less(ra, rb);
 }
 
 uint32_t SkPtrSet::find(void* ptr) const {
-    static_assert(sizeof(Pair) == sizeof(RsPtrPair));
-    return skia_rs_ptr_set_find(reinterpret_cast<const RsPtrPair*>(fList.begin()),
+    static_assert(sizeof(Pair) == sizeof(::PtrPair));
+    return skia_rs_ptr_set_find(reinterpret_cast<const ::PtrPair*>(fList.begin()),
                                 SkToSizeT(fList.size()),
                                 reinterpret_cast<size_t>(ptr));
 }
 
 uint32_t SkPtrSet::add(void* ptr) {
-    static_assert(sizeof(Pair) == sizeof(RsPtrPair));
+    static_assert(sizeof(Pair) == sizeof(::PtrPair));
     if (nullptr == ptr) {
         return 0;
     }
-    RsPtrInsertResult res = skia_rs_ptr_set_find_or_insert(
-            reinterpret_cast<const RsPtrPair*>(fList.begin()),
+    ::PtrInsertResult res = skia_rs_ptr_set_find_or_insert(
+            reinterpret_cast<const ::PtrPair*>(fList.begin()),
             SkToSizeT(fList.size()),
             reinterpret_cast<size_t>(ptr));
     if (!res.found) {
@@ -268,12 +178,12 @@ uint32_t SkPtrSet::add(void* ptr) {
 }
 
 void SkPtrSet::copyToArray(void* array[]) const {
-    static_assert(sizeof(Pair) == sizeof(RsPtrPair));
+    static_assert(sizeof(Pair) == sizeof(::PtrPair));
     static_assert(sizeof(void*) == sizeof(size_t));
     int count = fList.size();
     if (count > 0) {
         SkASSERT(array);
-        skia_rs_ptr_set_copy_to_array(reinterpret_cast<const RsPtrPair*>(fList.begin()),
+        skia_rs_ptr_set_copy_to_array(reinterpret_cast<const ::PtrPair*>(fList.begin()),
                                       SkToSizeT(count),
                                       reinterpret_cast<size_t*>(array));
     }
@@ -311,11 +221,11 @@ SkPicture::~SkPicture() {
 }
 
 SkPictInfo SkPicture::createHeader() const {
-    return skia_rs_picture_create_header(this->cullRect());
+    return from_pi(skia_rs_picture_create_header(to_r(this->cullRect())));
 }
 
 bool SkPicture::IsValidPictInfo(const SkPictInfo& info) {
-    return skia_rs_picture_is_valid_pict_info(&info);
+    return skia_rs_picture_is_valid_pict_info(as_pi(&info));
 }
 
 bool SkPicture::StreamIsSKP(SkStream* stream, SkPictInfo* pInfo) {
@@ -327,7 +237,7 @@ bool SkPicture::StreamIsSKP(SkStream* stream, SkPictInfo* pInfo) {
         return false;
     }
     SkPictInfo info;
-    bool valid = skia_rs_picture_decode_pict_info(raw, &info);
+    bool valid = skia_rs_picture_decode_pict_info(raw, as_pim(&info));
     if (pInfo) {
         *pInfo = info;
     }
@@ -555,7 +465,7 @@ void SkPicture::serialize(SkWStream* stream,
 
     SkPictInfo info = this->createHeader();
     uint8_t headerBytes[28];
-    skia_rs_picture_encode_pict_info(&info, headerBytes);
+    skia_rs_picture_encode_pict_info(as_pi(&info), headerBytes);
     stream->write(headerBytes, sizeof(headerBytes));
 
     if (auto custom = custom_serialize(this, procs)) {
@@ -624,7 +534,8 @@ void SkPicture::playback(SkCanvas* canvas, AbortCallback* callback) const {
     if (this->isPlaceholder()) {
         return;
     }
-    const bool useBBH = skia_rs_picture_should_use_bbh(canvas->getLocalClipBounds(), this->cullRect());
+    const bool useBBH = skia_rs_picture_should_use_bbh(
+            to_r(canvas->getLocalClipBounds()), to_r(this->cullRect()));
     SkRecordDraw(*fRecord,
                  canvas,
                  fDrawablePicts ? fDrawablePicts->begin() : nullptr,
@@ -1176,12 +1087,12 @@ bool SkPictureData::parseBuffer(SkReadBuffer& buffer) {
 
 const SkPaint* SkPictureData::optionalPaint(SkReadBuffer* reader) const {
     int index = reader->readInt();
-    RsOptionalPaintResult res =
+    ::OptionalPaintResult res =
             skia_rs_picture_validate_optional_paint_index(index, fPaints.size());
-    if (res == RsOptionalPaintResult::kNone) {
+    if (res == OptionalPaintResult_None) {
         return nullptr;
     }
-    return reader->validate(res == RsOptionalPaintResult::kValid) ? &fPaints[index - 1] : nullptr;
+    return reader->validate(res == OptionalPaintResult_Valid) ? &fPaints[index - 1] : nullptr;
 }
 
 const SkPaint& SkPictureData::requiredPaint(SkReadBuffer* reader) const {
@@ -1213,7 +1124,7 @@ void validate_offsetToRestore(SkReadBuffer* reader, size_t offsetToRestore) {
 }
 
 SkRegion::Op unpack_clip_region_op(SkReadBuffer* reader, uint32_t packed) {
-    RsUnpackedClipRegionOp u =
+    ::UnpackedClipRegionOp u =
             skia_rs_picture_clip_params_unpack_region_op(packed, reader->getVersion());
     reader->validate(u.valid);
     return static_cast<SkRegion::Op>(u.region_op);
@@ -1221,18 +1132,18 @@ SkRegion::Op unpack_clip_region_op(SkReadBuffer* reader, uint32_t packed) {
 
 bool do_clip_op(SkReadBuffer* reader, SkCanvas* canvas, SkRegion::Op op, SkClipOp* clipOpToUse) {
     switch (skia_rs_picture_map_region_op_to_clip_action(static_cast<uint32_t>(op))) {
-        case RsClipOpAction::kDirectDifference:
+        case ClipOpAction_DirectDifference:
             *clipOpToUse = SkClipOp::kDifference;
             return true;
-        case RsClipOpAction::kDirectIntersect:
+        case ClipOpAction_DirectIntersect:
             *clipOpToUse = SkClipOp::kIntersect;
             return true;
-        case RsClipOpAction::kResetThenIntersect:
+        case ClipOpAction_ResetThenIntersect:
             SkASSERT(reader->isVersionLT(SkPicturePriv::kNoExpandingClipOps));
             SkCanvasPriv::ResetClip(canvas);
             *clipOpToUse = SkClipOp::kIntersect;
             return true;
-        case RsClipOpAction::kIgnore:
+        case ClipOpAction_Ignore:
         default:
             SkASSERT(reader->isVersionLT(SkPicturePriv::kNoExpandingClipOps));
             return false;
@@ -1261,7 +1172,7 @@ void SkPicturePlayback::draw(SkCanvas* canvas,
         fCurOffset = reader.offset();
 
         uint32_t bits = reader.readInt();
-        RsUnpackedOpHeader hdr = skia_rs_picture_unpack_op_word(bits);
+        ::UnpackedOpHeader hdr = skia_rs_picture_unpack_op_word(bits);
         uint32_t op = hdr.op;
         uint32_t size = hdr.size;
         bool valid = hdr.valid;
@@ -1917,7 +1828,7 @@ bool SkPictureRecord::onDoSaveBehind(const SkRect* subset) {
 void SkPictureRecord::recordSaveLayer(const SaveLayerRec& rec) {
     uint32_t filterCount = SkToU32(rec.fFilters.size());
     SkScalar backdropScale = SkCanvasPriv::GetBackdropScaleFactor(rec);
-    RsSaveLayerFlatLayout layout = skia_rs_picture_compute_save_layer_flat_layout(
+    ::SaveLayerFlatLayout layout = skia_rs_picture_compute_save_layer_flat_layout(
             rec.fBounds != nullptr,
             rec.fPaint != nullptr,
             rec.fBackdrop != nullptr,
@@ -2368,7 +2279,7 @@ void SkPictureRecord::onDrawPatch(const SkPoint cubics[12],
                                   const SkPoint texCoords[4],
                                   SkBlendMode bmode,
                                   const SkPaint& paint) {
-    RsDrawPatchFlatLayout layout = skia_rs_picture_compute_draw_patch_flat_layout(
+    ::DrawPatchFlatLayout layout = skia_rs_picture_compute_draw_patch_flat_layout(
             colors != nullptr, texCoords != nullptr, SkBlendMode::kModulate == bmode);
     size_t size = layout.total_bytes;
     uint32_t flag = layout.flags;
@@ -2399,7 +2310,7 @@ void SkPictureRecord::onDrawAtlas2(const SkImage* atlas,
                                    const SkSamplingOptions& sampling,
                                    const SkRect* cull,
                                    const SkPaint* paint) {
-    RsDrawAtlasFlatLayout layout = skia_rs_picture_compute_draw_atlas_flat_layout(
+    ::DrawAtlasFlatLayout layout = skia_rs_picture_compute_draw_atlas_flat_layout(
             SkToSizeT(count), colors != nullptr, cull != nullptr, SkSamplingPriv::FlatSize(sampling));
     size_t size = layout.total_bytes;
     uint32_t flags = layout.flags;
@@ -2644,7 +2555,7 @@ SkPictureRecorder::~SkPictureRecorder() {}
 
 SkCanvas* SkPictureRecorder::beginRecording(const SkRect& userCullRect,
                                             sk_sp<SkBBoxHierarchy> bbh) {
-    const SkRect cullRect = skia_rs_picture_normalize_recording_cull_rect(userCullRect);
+    const SkRect cullRect = from_r(skia_rs_picture_normalize_recording_cull_rect(to_r(userCullRect)));
     fCullRect = cullRect;
     fBBH = std::move(bbh);
 
@@ -2685,8 +2596,8 @@ sk_sp<SkPicture> SkPictureRecorder::finishRecordingAsPicture() {
 
         fBBH->insert(bounds.data(), meta, fRecord->count());
 
-        SkRect bbhBound = skia_rs_picture_compute_bbh_union(
-                bounds.data(), SkToSizeT(fRecord->count()));
+        SkRect bbhBound = from_r(skia_rs_picture_compute_bbh_union(
+                as_r(bounds.data()), SkToSizeT(fRecord->count())));
         SkASSERT((bbhBound.isEmpty() || fCullRect.contains(bbhBound)) ||
                  (bbhBound.isEmpty() && fCullRect.isEmpty()));
         fCullRect = bbhBound;

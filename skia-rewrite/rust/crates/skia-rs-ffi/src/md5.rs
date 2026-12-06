@@ -39,7 +39,7 @@ pub unsafe extern "C" fn skia_rs_md5_update(
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_md5_finish(raw: *mut SkiaRsMd5, digest_out: *mut [u8; 16]) {
+pub unsafe extern "C" fn skia_rs_md5_finish(raw: *mut SkiaRsMd5, digest_out: *mut u8) {
     let dst = &mut *raw;
     let mut s = Md5State {
         byte_count: dst.byte_count,
@@ -50,5 +50,5 @@ pub unsafe extern "C" fn skia_rs_md5_finish(raw: *mut SkiaRsMd5, digest_out: *mu
     dst.byte_count = s.byte_count;
     dst.state = s.state;
     dst.buffer = s.buffer;
-    *digest_out = digest;
+    *(digest_out as *mut [u8; 16]) = digest;
 }

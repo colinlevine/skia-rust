@@ -4,7 +4,7 @@
 use crate::glyph::pack_glyph_id_point;
 use crate::scaler_context::{SCALER_CONTEXT_FLAG_BOOST_CONTRAST, SCALER_CONTEXT_FLAG_FAKE_GAMMA};
 use crate::{GlyphPositioning, TextAlign};
-use skia_rs_geometry::{cpp_max_f32, cpp_min_f32, IPoint, Matrix, Point, RSXform, Rect, Vector};
+use skia_rs_geometry::{cpp_max_f32, cpp_min_f32, IPoint, Matrix, Point, RSXform, Rect, SkiaRsPoint, Vector};
 
 #[inline]
 fn align_up_checked(x: usize, alignment: usize) -> Option<usize> {
@@ -313,7 +313,7 @@ pub const fn compute_scaler_context_flags(gamma_is_linear: bool) -> u32 {
 pub struct DirectMaskQuantized {
     pub finite: bool,
     pub packed_glyph_id: u32,
-    pub rounded_pos: Point,
+    pub rounded_pos: SkiaRsPoint,
 }
 
 /// Mirrors the per-glyph mapping and rounding in `prepare_for_direct_mask_drawing`.
@@ -333,7 +333,26 @@ pub fn quantize_direct_mask_glyph(
     DirectMaskQuantized {
         finite: true,
         packed_glyph_id: packed,
-        rounded_pos: Point::new(mapped.x.floor(), mapped.y.floor()),
+        rounded_pos: SkiaRsPoint { x: mapped.x.floor(), y: mapped.y.floor() },
+    }
+}
+
+/// Batched quantization for an entire glyph run's direct-mask drawing.
+pub fn quantize_direct_mask_batch(
+    glyph_ids: &[u16],
+    positions: &[Point],
+    position_matrix_with_rounding: &Matrix,
+    ignore_position_field_mask: IPoint,
+    out: &mut [DirectMaskQuantized],
+) {
+    let n = glyph_ids.len().min(positions.len()).min(out.len());
+    for i in 0..n {
+        out[i] = quantize_direct_mask_glyph(
+            glyph_ids[i],
+            positions[i],
+            position_matrix_with_rounding,
+            ignore_position_field_mask,
+        );
     }
 }
 

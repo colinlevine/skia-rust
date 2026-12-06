@@ -47,6 +47,7 @@
 #include "src/effects/colorfilters/SkColorFilterBase.h"
 #include "src/shaders/SkColorFilterShader.h"
 #include "src/shaders/SkShaderBase.h"
+#include "src/rust_bridge/gen/skia_rs_core_types.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -58,60 +59,9 @@
 
 class SkColorSpace;
 
-extern "C" {
-
-// SkFlattenable
-void skia_rs_flattenable_register(const uint8_t* name, size_t name_len, uintptr_t factory_token);
-void skia_rs_flattenable_finalize();
-uintptr_t skia_rs_flattenable_name_to_factory(const uint8_t* name, size_t name_len);
-uintptr_t skia_rs_flattenable_factory_to_name(uintptr_t factory_token);
-
-// SkPaint & SkPaintPriv
-struct SkiaRsPaintUnpackedV68 {
-    bool    anti_alias;
-    bool    dither;
-    bool    has_blend_mode;
-    uint8_t blend_mode;
-    uint8_t stroke_cap;
-    uint8_t stroke_join;
-    uint8_t style;
-    uint8_t flat_flags;
-    bool    safe_ok;
-};
-
-float skia_rs_paint_pin_alphaf(float a);
-bool skia_rs_paint_nothing_to_draw(bool has_blend_mode, uint8_t blend_mode, uint8_t alpha,
-                                   bool cf_affects_alpha, bool imf_affects_alpha);
-bool skia_rs_paint_overwrites(bool has_paint, uint8_t override_opacity, bool changes_alpha,
-                              uint8_t paint_alpha, bool has_shader, bool shader_is_opaque,
-                              bool has_blend_mode, uint8_t blend_mode);
-bool skia_rs_paint_should_dither(bool is_dither, int32_t dst_color_type,
-                                 bool has_image_filter, bool has_mask_filter,
-                                 bool has_shader, bool shader_is_constant);
-uint32_t skia_rs_paint_pack_v68(bool anti_alias, bool dither,
-                                bool has_blend_mode, uint8_t blend_mode,
-                                uint8_t stroke_cap, uint8_t stroke_join,
-                                uint8_t style, uint8_t flat_flags);
-SkiaRsPaintUnpackedV68 skia_rs_paint_unpack_v68(uint32_t packed);
-void skia_rs_paint_outset_rect(const SkRect* src, float radius, SkRect* out);
-
-// SkDescriptor
-uint32_t skia_rs_descriptor_compute_checksum(const uint8_t* desc_bytes, size_t desc_len);
-size_t skia_rs_descriptor_add_entry(uint8_t* buf, size_t buf_cap, uint32_t tag,
-                                    size_t payload_len, const uint8_t* data);
-bool skia_rs_descriptor_find_entry(const uint8_t* buf, size_t buf_len, uint32_t tag,
-                                   size_t* out_data_offset, uint32_t* out_data_len);
-bool skia_rs_descriptor_is_valid(const uint8_t* buf, size_t buf_len,
-                                 uint32_t rec_tag, size_t rec_size);
-bool skia_rs_descriptor_equals(const uint8_t* a, size_t a_len, const uint8_t* b, size_t b_len);
-bool skia_rs_descriptor_validate_header_for_read(uint32_t header_length, size_t available,
-                                                 uint32_t* out_body_len);
-
-}  // extern "C"
-
 static_assert(sizeof(SkRect) == 16, "SkRect layout mismatch");
 static_assert(sizeof(SkDescriptor) == 12, "SkDescriptor header layout mismatch");
-static_assert(sizeof(SkiaRsPaintUnpackedV68) == 9, "PaintUnpackedV68 layout mismatch");
+static_assert(sizeof(PaintUnpackedV68) == 9, "PaintUnpackedV68 layout mismatch");
 
 // ============================================================================
 // SkFlattenable, SkNamedFactorySet, SkRefCntSet
@@ -392,7 +342,8 @@ const SkRect& SkPaint::doComputeFastBounds(const SkRect& origSrc,
     }
 
     SkScalar radius = SkStrokeRec::GetInflationRadius(*this, style);
-    skia_rs_paint_outset_rect(src, radius, storage);
+    skia_rs_paint_outset_rect(
+            reinterpret_cast<const Rect*>(src), radius, reinterpret_cast<Rect*>(storage));
 
     if (this->getMaskFilter()) {
         as_MFB(this->getMaskFilter())->computeFastBounds(*storage, storage);
@@ -556,7 +507,7 @@ SkPaint SkPaintPriv::Unflatten(SkReadBuffer& buffer) {
         paint.setColor(color, sk_srgb_singleton());
     }
 
-    SkiaRsPaintUnpackedV68 unpacked = skia_rs_paint_unpack_v68(buffer.readUInt());
+    PaintUnpackedV68 unpacked = skia_rs_paint_unpack_v68(buffer.readUInt());
     paint.setAntiAlias(unpacked.anti_alias);
     paint.setDither(unpacked.dither);
     if (unpacked.has_blend_mode) {

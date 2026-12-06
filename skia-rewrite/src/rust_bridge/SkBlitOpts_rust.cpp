@@ -32,32 +32,12 @@
 
 #include "src/opts/SkOpts_RestoreTarget.h"
 
+#include "src/rust_bridge/gen/skia_rs_raster.h"
+
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
-
-extern "C" {
-void skia_rs_memset16(uint16_t* dst, uint16_t value, int count);
-void skia_rs_memset32(uint32_t* dst, uint32_t value, int count);
-void skia_rs_memset64(uint64_t* dst, uint64_t value, int count);
-void skia_rs_rect_memset16(uint16_t* dst, uint16_t value, int count, size_t row_bytes, int height);
-void skia_rs_rect_memset32(uint32_t* dst, uint32_t value, int count, size_t row_bytes, int height);
-void skia_rs_rect_memset64(uint64_t* dst, uint64_t value, int count, size_t row_bytes, int height);
-
-void skia_rs_blit_mask_d32_a8_rgba(uint32_t* dst, size_t dst_rb,
-                                   const uint8_t* mask, size_t mask_rb,
-                                   uint32_t color, int w, int h);
-void skia_rs_blit_mask_d32_a8_bgra(uint32_t* dst, size_t dst_rb,
-                                   const uint8_t* mask, size_t mask_rb,
-                                   uint32_t color, int w, int h);
-
-void skia_rs_blit_row_color32(uint32_t* dst, int count, uint32_t color);
-void skia_rs_blit_row_s32_opaque(uint32_t* dst, const uint32_t* src, int count, U8CPU alpha);
-void skia_rs_blit_row_s32_blend(uint32_t* dst, const uint32_t* src, int count, U8CPU alpha);
-void skia_rs_blit_row_s32a_opaque(uint32_t* dst, const uint32_t* src, int count, U8CPU alpha);
-void skia_rs_blit_row_s32a_blend(uint32_t* dst, const uint32_t* src, int count, U8CPU alpha);
-}  // extern "C"
 
 // ============================================================================
 // SkMemset_opts.cpp, SkBlitMask_opts.cpp, SkBlitRow_opts.cpp, SkOpts.cpp

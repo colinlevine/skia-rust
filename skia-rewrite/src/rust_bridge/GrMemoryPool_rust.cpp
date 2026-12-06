@@ -8,6 +8,7 @@
 #include "include/private/SkAssert.h"
 #include "include/private/SkDebug.h"
 #include "src/core/SkBlockAllocator.h"
+#include "src/rust_bridge/gen/skia_rs_ganesh_core.h"
 
 #include <atomic>
 #include <cstddef>
@@ -16,28 +17,6 @@
 #include <memory>
 #include <string>
 #include <vector>
-
-extern "C" {
-void skia_rs_ganesh_core_memory_pool_pin_sizes(
-        size_t prealloc_size,
-        size_t min_alloc_size,
-        size_t min_allowed,
-        size_t max_allowed,
-        size_t* out_prealloc,
-        size_t* out_min_alloc);
-size_t skia_rs_ganesh_core_memory_pool_head_inline_bytes(
-        size_t prealloc_size,
-        size_t allocator_offset,
-        size_t allocator_size);
-uint32_t skia_rs_ganesh_core_memory_pool_plan_release(
-        int32_t current_metadata,
-        int32_t* out_new_metadata);
-void skia_rs_ganesh_core_memory_pool_format_leaks(
-        const int32_t* ids_ptr,
-        size_t ids_len,
-        void (*cb)(const uint8_t*, size_t, void*),
-        void* ctx);
-}
 
 std::unique_ptr<GrMemoryPool> GrMemoryPool::Make(size_t preallocSize, size_t minAllocSize) {
     static_assert(sizeof(GrMemoryPool) < GrMemoryPool::kMinAllocationSize);

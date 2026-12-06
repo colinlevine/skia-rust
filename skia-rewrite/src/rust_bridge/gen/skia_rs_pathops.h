@@ -40,10 +40,6 @@ typedef struct FfiPathInput FfiPathInput;
 #define SKIA_RS_FWD_PathOpsBounds_DEFINED
 typedef struct PathOpsBounds PathOpsBounds;
 #endif
-#ifndef SKIA_RS_FWD_Point_DEFINED
-#define SKIA_RS_FWD_Point_DEFINED
-typedef struct Point Point;
-#endif
 #ifndef SKIA_RS_FWD_Rect_DEFINED
 #define SKIA_RS_FWD_Rect_DEFINED
 typedef struct Rect Rect;
@@ -51,6 +47,10 @@ typedef struct Rect Rect;
 #ifndef SKIA_RS_FWD_SkiaRsPathOpsBuf_DEFINED
 #define SKIA_RS_FWD_SkiaRsPathOpsBuf_DEFINED
 typedef struct SkiaRsPathOpsBuf SkiaRsPathOpsBuf;
+#endif
+#ifndef SKIA_RS_FWD_SkiaRsPoint_DEFINED
+#define SKIA_RS_FWD_SkiaRsPoint_DEFINED
+typedef struct SkiaRsPoint SkiaRsPoint;
 #endif
 
 #ifndef SKIA_RS_TYPE_DPoint_DEFINED
@@ -69,18 +69,18 @@ struct DVector {
 };
 #endif
 
-#ifndef SKIA_RS_TYPE_Point_DEFINED
-#define SKIA_RS_TYPE_Point_DEFINED
-struct Point {
-    int32_t x;
-    int32_t y;
+#ifndef SKIA_RS_TYPE_SkiaRsPoint_DEFINED
+#define SKIA_RS_TYPE_SkiaRsPoint_DEFINED
+struct SkiaRsPoint {
+    float x;
+    float y;
 };
 #endif
 
 #ifndef SKIA_RS_TYPE_FfiAngleDesc_DEFINED
 #define SKIA_RS_TYPE_FfiAngleDesc_DEFINED
 struct FfiAngleDesc {
-    Point pts[4];
+    SkiaRsPoint pts[4];
     float weight;
     uint8_t verb;
     double start_t;
@@ -106,7 +106,7 @@ struct FfiIntersections {
 #ifndef SKIA_RS_TYPE_FfiPathInput_DEFINED
 #define SKIA_RS_TYPE_FfiPathInput_DEFINED
 struct FfiPathInput {
-    const Point* pts;
+    const SkiaRsPoint* pts;
     size_t pt_count;
     const uint8_t* vbs;
     size_t vb_count;
@@ -118,16 +118,16 @@ struct FfiPathInput {
 };
 #endif
 
-const Point* skia_rs_pathops_buf_points(const SkiaRsPathOpsBuf* buf, size_t* out_len);
+const SkiaRsPoint* skia_rs_pathops_buf_points(const SkiaRsPathOpsBuf* buf, size_t* out_len);
 const uint8_t* skia_rs_pathops_buf_verbs(const SkiaRsPathOpsBuf* buf, size_t* out_len);
 const float* skia_rs_pathops_buf_conics(const SkiaRsPathOpsBuf* buf, size_t* out_len);
 uint8_t skia_rs_pathops_buf_fill_type(const SkiaRsPathOpsBuf* buf);
 void skia_rs_pathops_buf_free(SkiaRsPathOpsBuf* buf);
-SkiaRsPathOpsBuf* skia_rs_pathops_op(const Point* p1_pts, size_t p1_pt_count, const uint8_t* p1_vbs, size_t p1_vb_count, const float* p1_cns, size_t p1_cn_count, uint8_t p1_ft, uint8_t p1_conv, const Point* p2_pts, size_t p2_pt_count, const uint8_t* p2_vbs, size_t p2_vb_count, const float* p2_cns, size_t p2_cn_count, uint8_t p2_ft, uint8_t p2_conv, uint8_t path_op);
-SkiaRsPathOpsBuf* skia_rs_pathops_simplify(const Point* pts, size_t pt_count, const uint8_t* vbs, size_t vb_count, const float* cns, size_t cn_count, uint8_t ft, uint8_t conv);
-SkiaRsPathOpsBuf* skia_rs_pathops_as_winding(const Point* pts, size_t pt_count, const uint8_t* vbs, size_t vb_count, const float* cns, size_t cn_count, uint8_t ft, uint8_t conv);
-bool skia_rs_pathops_tight_bounds(const Point* pts, size_t pt_count, const uint8_t* vbs, size_t vb_count, const float* cns, size_t cn_count, uint8_t ft, Rect* out_rect);
-bool skia_rs_pathops_fix_winding(const Point* pts, size_t pt_count, const uint8_t* vbs, size_t vb_count, const float* cns, size_t cn_count, uint8_t ft, uint8_t conv, SkiaRsPathOpsBuf**out_buf);
+SkiaRsPathOpsBuf* skia_rs_pathops_op(const SkiaRsPoint* p1_pts, size_t p1_pt_count, const uint8_t* p1_vbs, size_t p1_vb_count, const float* p1_cns, size_t p1_cn_count, uint8_t p1_ft, uint8_t p1_conv, const SkiaRsPoint* p2_pts, size_t p2_pt_count, const uint8_t* p2_vbs, size_t p2_vb_count, const float* p2_cns, size_t p2_cn_count, uint8_t p2_ft, uint8_t p2_conv, uint8_t path_op);
+SkiaRsPathOpsBuf* skia_rs_pathops_simplify(const SkiaRsPoint* pts, size_t pt_count, const uint8_t* vbs, size_t vb_count, const float* cns, size_t cn_count, uint8_t ft, uint8_t conv);
+SkiaRsPathOpsBuf* skia_rs_pathops_as_winding(const SkiaRsPoint* pts, size_t pt_count, const uint8_t* vbs, size_t vb_count, const float* cns, size_t cn_count, uint8_t ft, uint8_t conv);
+bool skia_rs_pathops_tight_bounds(const SkiaRsPoint* pts, size_t pt_count, const uint8_t* vbs, size_t vb_count, const float* cns, size_t cn_count, uint8_t ft, Rect* out_rect);
+bool skia_rs_pathops_fix_winding(const SkiaRsPoint* pts, size_t pt_count, const uint8_t* vbs, size_t vb_count, const float* cns, size_t cn_count, uint8_t ft, uint8_t conv, SkiaRsPathOpsBuf**out_buf);
 SkiaRsPathOpsBuf* skia_rs_pathops_builder_resolve(const FfiPathInput* inputs, size_t count);
 bool skia_rs_pathops_almost_bequal_ulps(float a, float b);
 bool skia_rs_pathops_almost_pequal_ulps(float a, float b);
@@ -162,7 +162,7 @@ void skia_rs_pathops_dcubic_coefficients(double s0, double s1, double s2, double
 int32_t skia_rs_pathops_dcubic_find_extrema(double s0, double s1, double s2, double s3, double* t_values);
 int32_t skia_rs_pathops_dcubic_roots_valid_t(double a, double b, double c, double d, double* t);
 int32_t skia_rs_pathops_dcubic_roots_real(double a, double b, double c, double d, double* s);
-int32_t skia_rs_pathops_dcubic_complex_break(const Point* points, float* t);
+int32_t skia_rs_pathops_dcubic_complex_break(const SkiaRsPoint* points, float* t);
 int32_t skia_rs_pathops_dcubic_convex_hull(const DPoint* pts, int8_t* order);
 int32_t skia_rs_pathops_dcubic_search_roots(const DPoint* pts, double* extremas, int32_t extrema_count, double axis_intercept, int32_t axis, double* valid_roots);
 double skia_rs_pathops_dcubic_calc_precision(const DPoint* pts);
@@ -177,15 +177,15 @@ void skia_rs_pathops_dcubic_sub_divide(const DPoint* pts, double t1, double t2, 
 void skia_rs_pathops_drect_set_quad_bounds(const DPoint* curve, const DPoint* sub, double t1, double t2, DRect* out_rect);
 void skia_rs_pathops_drect_set_conic_bounds(const DPoint* curve, float cw, const DPoint* sub, float sw, double t1, double t2, DRect* out_rect);
 void skia_rs_pathops_drect_set_cubic_bounds(const DPoint* curve, const DPoint* sub, double t1, double t2, DRect* out_rect);
-void skia_rs_pathops_dcurve_set_quad_bounds(const DPoint* dcurve_pts, const Point* curve, double t_start, double t_end, PathOpsBounds* out_bounds);
-void skia_rs_pathops_dcurve_set_conic_bounds(const DPoint* dcurve_pts, float dcurve_w, const Point* curve, float w, double t_start, double t_end, PathOpsBounds* out_bounds);
-void skia_rs_pathops_dcurve_set_cubic_bounds(const DPoint* dcurve_pts, const Point* curve, double t_start, double t_end, PathOpsBounds* out_bounds);
+void skia_rs_pathops_dcurve_set_quad_bounds(const DPoint* dcurve_pts, const SkiaRsPoint* curve, double t_start, double t_end, PathOpsBounds* out_bounds);
+void skia_rs_pathops_dcurve_set_conic_bounds(const DPoint* dcurve_pts, float dcurve_w, const SkiaRsPoint* curve, float w, double t_start, double t_end, PathOpsBounds* out_bounds);
+void skia_rs_pathops_dcurve_set_cubic_bounds(const DPoint* dcurve_pts, const SkiaRsPoint* curve, double t_start, double t_end, PathOpsBounds* out_bounds);
 int32_t skia_rs_pathops_reduce_line(const DPoint* pts, DPoint* out_pts);
 int32_t skia_rs_pathops_reduce_quad(const DPoint* pts, DPoint* out_pts);
 int32_t skia_rs_pathops_reduce_cubic(const DPoint* pts, int32_t allow_quadratics, DPoint* out_pts);
-uint8_t skia_rs_pathops_reduce_conic_pts(const Point* pts, float w, Point* out_pts);
-uint8_t skia_rs_pathops_reduce_quad_pts(const Point* pts, Point* out_pts);
-uint8_t skia_rs_pathops_reduce_cubic_pts(const Point* pts, Point* out_pts);
+uint8_t skia_rs_pathops_reduce_conic_pts(const SkiaRsPoint* pts, float w, SkiaRsPoint* out_pts);
+uint8_t skia_rs_pathops_reduce_quad_pts(const SkiaRsPoint* pts, SkiaRsPoint* out_pts);
+uint8_t skia_rs_pathops_reduce_cubic_pts(const SkiaRsPoint* pts, SkiaRsPoint* out_pts);
 int32_t skia_rs_pathops_i_horizontal_line(FfiIntersections* io, const DPoint* pts, double left, double right, double y, bool flipped);
 int32_t skia_rs_pathops_i_vertical_line(FfiIntersections* io, const DPoint* pts, double top, double bottom, double x, bool flipped);
 int32_t skia_rs_pathops_i_horizontal_quad(FfiIntersections* io, const DPoint* pts, double left, double right, double y, bool flipped);
@@ -216,10 +216,8 @@ bool skia_rs_pathops_angle_after(const FfiAngleDesc* a, const FfiAngleDesc* b, c
 int32_t skia_rs_pathops_angle_line_on_one_side(const FfiAngleDesc* a, const FfiAngleDesc* b, bool use_original);
 int32_t skia_rs_pathops_angle_convex_hull_overlaps(const FfiAngleDesc* a, const FfiAngleDesc* b);
 bool skia_rs_pathops_angle_ends_intersect(const FfiAngleDesc* a, const FfiAngleDesc* b);
-Point skia_rs_pathops_curve_point_at_t(const Point* pts, float weight, uint8_t verb, double t);
-DPoint skia_rs_pathops_curve_dpoint_at_t(const Point* pts, float weight, uint8_t verb, double t);
-DVector skia_rs_pathops_curve_dslope_at_t(const Point* pts, float weight, uint8_t verb, double t);
-bool skia_rs_pathops_seg_match(const Point* pts, float weight, uint8_t verb, bool same_seg, double base_t, Point base_pt, double test_t, Point test_pt);
+SkiaRsPoint skia_rs_pathops_curve_point_at_t(const SkiaRsPoint* pts, float weight, uint8_t verb, double t);
+bool skia_rs_pathops_seg_match(const SkiaRsPoint* pts, float weight, uint8_t verb, bool same_seg, double base_t, SkiaRsPoint base_pt, double test_t, SkiaRsPoint test_pt);
 
 #ifdef __cplusplus
 }  // extern "C"

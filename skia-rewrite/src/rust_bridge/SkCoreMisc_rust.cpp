@@ -54,8 +54,10 @@
 #include "src/sksl/ir/SkSLVarDeclarations.h"
 #include "src/sksl/ir/SkSLVariable.h"
 #include "src/sksl/ir/SkSLVariableReference.h"
+#include "src/rust_bridge/gen/skia_rs_canvas.h"
 
 #include <algorithm>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -65,44 +67,14 @@
 
 using namespace skia_private;
 
-namespace {
-
-struct SkiaRsMeshAttrDesc {
+struct MeshAttrDesc {
     uint32_t attr_type;
     size_t offset;
 };
 
-struct SkiaRsDocumentTrimResult {
-    bool valid;
-    SkRect inner;
-};
-
-static_assert(sizeof(SkRect) == 16);
-static_assert(sizeof(SkiaRsMeshAttrDesc) == 16);
-static_assert(sizeof(SkiaRsDocumentTrimResult) == 20);
-
-extern "C" {
-bool skia_rs_canvas_mesh_check_name(const uint8_t* name, size_t len);
-int32_t skia_rs_canvas_mesh_check_layout(
-        const SkiaRsMeshAttrDesc* attrs, size_t count, size_t stride);
-size_t skia_rs_canvas_mesh_uniform_size(
-        bool has_uniforms, size_t last_offset, size_t last_size);
-uint32_t skia_rs_canvas_mesh_spec_hash(
-        const uint8_t* vs, size_t vs_len,
-        const uint8_t* fs, size_t fs_len,
-        const SkiaRsMeshAttrDesc* attrs, size_t attr_count,
-        size_t stride, uint64_t cs_hash, uint32_t alpha_type);
-int32_t skia_rs_canvas_mesh_validate_buffers(
-        size_t stride, size_t vcount, size_t voffset, size_t vb_size,
-        size_t spec_uniform_size, bool has_uniforms, size_t uniforms_size,
-        bool has_ib, size_t ib_size, size_t icount, size_t ioffset, int32_t mode);
-bool skia_rs_canvas_mesh_check_update(
-        bool has_data, size_t offset, size_t size, size_t buffer_size);
-bool skia_rs_canvas_doc_can_begin_page(float width, float height, int32_t state);
-SkiaRsDocumentTrimResult skia_rs_canvas_doc_trim_content(float width, float height, SkRect content);
-}
-
-}  // namespace
+static_assert(sizeof(SkRect) == sizeof(Rect));
+static_assert(sizeof(MeshAttrDesc) == 16);
+static_assert(sizeof(DocumentTrimResult) == 20);
 
 // ============================================================================
 // SkDocument.cpp
@@ -117,12 +89,14 @@ SkDocument::~SkDocument() {
 static SkCanvas* trim_doc_canvas(SkCanvas* canvas, SkScalar width, SkScalar height,
                                  const SkRect* content) {
     if (content && canvas) {
-        SkiaRsDocumentTrimResult res = skia_rs_canvas_doc_trim_content(width, height, *content);
+        DocumentTrimResult res = skia_rs_canvas_doc_trim_content(
+                width, height, std::bit_cast<Rect>(*content));
+        SkRect inner = std::bit_cast<SkRect>(res.inner);
         if (!res.valid) {
             return nullptr;
         }
-        canvas->clipRect(res.inner);
-        canvas->translate(res.inner.x(), res.inner.y());
+        canvas->clipRect(inner);
+        canvas->translate(inner.x(), inner.y());
     }
     return canvas;
 }
@@ -471,10 +445,10 @@ check_vertex_offsets_and_stride(SkSpan<const Attribute> attributes,
     static_assert(SkMeshSpecification::kMaxVaryings     <= 6);
     static_assert(SkIsPow2(SkMeshSpecification::kStrideAlignment));
 
-    STArray<SkMeshSpecification::kMaxAttributes + 1, SkiaRsMeshAttrDesc> descs;
+    STArray<SkMeshSpecification::kMaxAttributes + 1, MeshAttrDesc> descs;
     size_t copyCount = std::min(attributes.size(), SkMeshSpecification::kMaxAttributes + 1);
     for (size_t i = 0; i < copyCount; ++i) {
-        descs.push_back(SkiaRsMeshAttrDesc{
+        descs.push_back(MeshAttrDesc{
                 static_cast<uint32_t>(attributes[i].type), attributes[i].offset});
     }
 
@@ -819,9 +793,9 @@ SkMeshSpecification::SkMeshSpecification(
         , fColorType(ct)
         , fColorSpace(std::move(cs))
         , fAlphaType(at) {
-    STArray<kMaxAttributes, SkiaRsMeshAttrDesc> descs;
+    STArray<kMaxAttributes, MeshAttrDesc> descs;
     for (const auto& a : fAttributes) {
-        descs.push_back(SkiaRsMeshAttrDesc{static_cast<uint32_t>(a.type), a.offset});
+        descs.push_back(MeshAttrDesc{static_cast<uint32_t>(a.type), a.offset});
     }
     uint64_t csHash = fColorSpace ? fColorSpace->hash() : 0;
     fHash = skia_rs_canvas_mesh_spec_hash(

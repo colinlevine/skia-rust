@@ -20,93 +20,13 @@
 #include "src/core/SkQuads.h"
 #include "src/core/SkSafeMath.h"
 #include "src/core/SkUTF.h"
+#include "src/rust_bridge/gen/skia_rs_math.h"
 
 #include <array>
 #include <cstddef>
 #include <cstdint>
 
-extern "C" {
-
-// SkBase64
-int32_t skia_rs_base64_decode(const uint8_t* src, size_t src_len, uint8_t* dst, size_t* dst_len_out);
-size_t skia_rs_base64_encode(const uint8_t* src, size_t len, uint8_t* dst, const uint8_t* encode_map);
-
-// SkChecksum
-uint32_t skia_rs_checksum_hash32(const uint8_t* data, size_t bytes, uint32_t seed);
-uint64_t skia_rs_checksum_hash64(const uint8_t* data, size_t bytes, uint64_t seed);
-
-// SkHalf
-uint16_t skia_rs_float_to_half(float f);
-float skia_rs_half_to_float(uint16_t h);
-
-// SkScalar
-float skia_rs_float_interp_func(float search_key, const float* keys, const float* values, int32_t length);
-
-// SkFloatingPoint
-bool skia_rs_doubles_nearly_equal_ulps(double a, double b, uint8_t max_ulps_diff);
-bool skia_rs_double_nearly_zero(double a);
-
-// SkSafeMath & SkMathPriv
-size_t skia_rs_safe_math_add(size_t x, size_t y);
-size_t skia_rs_safe_math_mul(size_t x, size_t y);
-int32_t skia_rs_sqrt_bits(int32_t x, int32_t count);
-
-// SkQuads
-struct SkiaRsQuadRoots {
-    double discriminant;
-    double root0;
-    double root1;
-};
-double skia_rs_quads_discriminant(double a, double b, double c);
-SkiaRsQuadRoots skia_rs_quads_roots(double a, double b, double c);
-int32_t skia_rs_quads_roots_real(double a, double b, double c, double solution[2]);
-double skia_rs_quads_eval_at(double a, double b, double c, double t);
-
-// SkCubics
-int32_t skia_rs_cubics_roots_real(double a, double b, double c, double d, double solution[3]);
-int32_t skia_rs_cubics_roots_valid_t(double a, double b, double c, double d, double solution[3]);
-int32_t skia_rs_cubics_binary_search_roots_valid_t(
-        double a, double b, double c, double d, double solution[3]);
-
-// SkBezierCurves
-void skia_rs_bezier_cubic_eval_at(const double curve[8], double t, double out[2]);
-void skia_rs_bezier_cubic_subdivide(const double curve[8], double t, double out[14]);
-void skia_rs_bezier_cubic_convert_to_poly(const double curve[8], bool y_values, double out[4]);
-size_t skia_rs_bezier_cubic_intersect_horiz(
-        const float pts[4][2], float y_intercept, float storage[3]);
-size_t skia_rs_bezier_cubic_intersect(
-        double ax, double bx, double cx, double dx,
-        double ay, double by, double cy, double dy,
-        float to_intersect, float storage[3]);
-size_t skia_rs_bezier_quad_intersect_horiz(
-        const float pts[3][2], float y_intercept, float storage[2]);
-size_t skia_rs_bezier_quad_intersect(
-        double ax, double bx, double cx,
-        double ay, double by, double cy,
-        double y_intercept, float storage[2]);
-
-// SkCubicMap
-struct SkiaRsCubicMap {
-    float coeff[3][2];
-    int32_t map_type;
-};
-void skia_rs_cubic_map_init(float p1x, float p1y, float p2x, float p2y, SkiaRsCubicMap* out);
-float skia_rs_cubic_map_y_from_x(const SkiaRsCubicMap* raw, float x);
-void skia_rs_cubic_map_from_t(const SkiaRsCubicMap* raw, float t, float out[2]);
-
-// SkUTF
-int32_t skia_rs_utf_count_utf8(const uint8_t* ptr, size_t len);
-int32_t skia_rs_utf_count_utf16(const uint16_t* ptr, size_t count);
-int32_t skia_rs_utf_count_utf32(const int32_t* ptr, size_t count);
-int32_t skia_rs_utf_next_utf8(const uint8_t* ptr, size_t len, size_t* consumed_out);
-int32_t skia_rs_utf_next_utf16(const uint16_t* ptr, size_t len, size_t* consumed_out);
-int32_t skia_rs_utf_next_utf32(const int32_t* ptr, size_t len, size_t* consumed_out);
-size_t skia_rs_utf_to_utf8(int32_t uni, uint8_t dst[4]);
-size_t skia_rs_utf_to_utf16(int32_t uni, uint16_t dst[2]);
-int32_t skia_rs_utf_utf8_to_utf16(uint16_t* dst, int32_t dst_cap, const uint8_t* src, size_t src_len);
-int32_t skia_rs_utf_utf16_to_utf8(uint8_t* dst, int32_t dst_cap, const uint16_t* src, size_t src_len);
-
-}  // extern "C"
+static_assert(sizeof(SkPoint) == 2 * sizeof(float));
 
 // --- SkBase64 ---
 
@@ -233,46 +153,38 @@ std::array<double, 4> SkBezierCubic::ConvertToPolynomial(const double curve[8], 
 
 SkSpan<const float> SkBezierCubic::IntersectWithHorizontalLine(
         SkSpan<const SkPoint> controlPoints, float yIntercept, float* intersectionStorage) {
-    float pts[4][2] = {
-        {controlPoints[0].fX, controlPoints[0].fY},
-        {controlPoints[1].fX, controlPoints[1].fY},
-        {controlPoints[2].fX, controlPoints[2].fY},
-        {controlPoints[3].fX, controlPoints[3].fY},
-    };
-    size_t n = skia_rs_bezier_cubic_intersect_horiz(pts, yIntercept, intersectionStorage);
-    return {intersectionStorage, n};
+    return {intersectionStorage, skia_rs_bezier_cubic_intersect_horiz(
+            &controlPoints[0].fX, yIntercept, intersectionStorage)};
 }
 
 SkSpan<const float> SkBezierCubic::Intersect(
         double AX, double BX, double CX, double DX,
         double AY, double BY, double CY, double DY,
         float toIntersect, float intersectionsStorage[3]) {
-    size_t n = skia_rs_bezier_cubic_intersect(
-            AX, BX, CX, DX, AY, BY, CY, DY, toIntersect, intersectionsStorage);
-    return {intersectionsStorage, n};
+    return {intersectionsStorage, skia_rs_bezier_cubic_intersect(
+            AX, BX, CX, DX, AY, BY, CY, DY, toIntersect, intersectionsStorage)};
 }
 
 SkSpan<const float> SkBezierQuad::IntersectWithHorizontalLine(
         SkSpan<const SkPoint> controlPoints, float yIntercept, float intersectionStorage[2]) {
-    float pts[3][2] = {
-        {controlPoints[0].fX, controlPoints[0].fY},
-        {controlPoints[1].fX, controlPoints[1].fY},
-        {controlPoints[2].fX, controlPoints[2].fY},
-    };
-    size_t n = skia_rs_bezier_quad_intersect_horiz(pts, yIntercept, intersectionStorage);
-    return {intersectionStorage, n};
+    return {intersectionStorage, skia_rs_bezier_quad_intersect_horiz(
+            &controlPoints[0].fX, yIntercept, intersectionStorage)};
 }
 
 SkSpan<const float> SkBezierQuad::Intersect(
         double AX, double BX, double CX,
         double AY, double BY, double CY,
         double yIntercept, float intersectionStorage[2]) {
-    size_t n = skia_rs_bezier_quad_intersect(
-            AX, BX, CX, AY, BY, CY, yIntercept, intersectionStorage);
-    return {intersectionStorage, n};
+    return {intersectionStorage, skia_rs_bezier_quad_intersect(
+            AX, BX, CX, AY, BY, CY, yIntercept, intersectionStorage)};
 }
 
 // --- SkCubicMap ---
+
+static SkiaRsCubicMap pack_cubic_map(const SkPoint coeff[3], int32_t mapType) {
+    return {{{coeff[0].fX, coeff[0].fY}, {coeff[1].fX, coeff[1].fY}, {coeff[2].fX, coeff[2].fY}},
+            mapType};
+}
 
 SkCubicMap::SkCubicMap(SkPoint p1, SkPoint p2) {
     SkiaRsCubicMap raw;
@@ -284,22 +196,12 @@ SkCubicMap::SkCubicMap(SkPoint p1, SkPoint p2) {
 }
 
 float SkCubicMap::computeYFromX(float x) const {
-    SkiaRsCubicMap raw;
-    for (int i = 0; i < 3; ++i) {
-        raw.coeff[i][0] = fCoeff[i].fX;
-        raw.coeff[i][1] = fCoeff[i].fY;
-    }
-    raw.map_type = static_cast<int32_t>(fType);
+    SkiaRsCubicMap raw = pack_cubic_map(fCoeff, static_cast<int32_t>(fType));
     return skia_rs_cubic_map_y_from_x(&raw, x);
 }
 
 SkPoint SkCubicMap::computeFromT(float t) const {
-    SkiaRsCubicMap raw;
-    for (int i = 0; i < 3; ++i) {
-        raw.coeff[i][0] = fCoeff[i].fX;
-        raw.coeff[i][1] = fCoeff[i].fY;
-    }
-    raw.map_type = static_cast<int32_t>(fType);
+    SkiaRsCubicMap raw = pack_cubic_map(fCoeff, static_cast<int32_t>(fType));
     float out[2];
     skia_rs_cubic_map_from_t(&raw, t, out);
     return {out[0], out[1]};

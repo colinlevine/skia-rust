@@ -9,12 +9,9 @@
 #include "include/core/SkPathTypes.h"
 #include "include/pathops/SkPathOps.h"
 #include "src/core/SkClipStack.h"
+#include "src/rust_bridge/gen/skia_rs_region.h"
 
 #include <cstdint>
-
-extern "C" {
-int32_t skia_rs_clip_stack_classify_as_path_step(int32_t dev_type, bool is_replace);
-}  // extern "C"
 
 SkPath SkClipStack_AsPath(const SkClipStack& cs) {
     SkPath path;

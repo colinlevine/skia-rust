@@ -12,35 +12,12 @@
 #include "src/core/SkSafeRange.h"
 #include "src/core/SkVerticesPriv.h"
 #include "src/core/SkWriteBuffer.h"
+#include "src/rust_bridge/gen/skia_rs_geometry_curves.h"
 
 #include <cstddef>
 #include <cstdint>
 #include <new>
 #include <utility>
-
-extern "C" {
-struct SkiaRsVerticesSizes {
-    size_t total;
-    size_t arrays;
-    size_t v_size;
-    size_t t_size;
-    size_t c_size;
-    size_t i_size;
-    size_t builder_tri_fan_i_size;
-};
-
-uint32_t skia_rs_vertices_next_id();
-SkiaRsVerticesSizes skia_rs_vertices_compute_sizes(
-        size_t obj_size, int32_t mode, int32_t vertex_count, int32_t index_count,
-        bool has_texs, bool has_colors);
-int32_t skia_rs_vertices_convert_tri_fan(
-        const uint16_t* src_indices, int32_t src_index_count, int32_t vertex_count,
-        uint16_t* dst_indices, size_t dst_cap);
-void skia_rs_vertices_clamp_indices(
-        const uint16_t* src, uint16_t* dst, size_t count, int32_t vertex_count);
-bool skia_rs_vertices_validate_indices(
-        const uint16_t* indices, size_t count, int32_t vertex_count);
-}  // extern "C"
 
 struct SkVertices::Desc {
     VertexMode fMode;
@@ -52,7 +29,7 @@ struct SkVertices::Desc {
 
 struct SkVertices::Sizes {
     Sizes(const Desc& desc) {
-        SkiaRsVerticesSizes rs = skia_rs_vertices_compute_sizes(
+        VerticesSizes rs = skia_rs_vertices_compute_sizes(
                 sizeof(SkVertices),
                 static_cast<int32_t>(desc.fMode),
                 desc.fVertexCount,

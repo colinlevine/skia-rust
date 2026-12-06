@@ -1,7 +1,5 @@
 /*
- * Safe Rust bridge for:
- *   src/core/SkSpecialImage.cpp
- * (Layer 3.4a skia-rs-bitmap).
+ * Safe Rust bridge for src/core/SkSpecialImage.cpp (Layer 3.4a skia-rs-bitmap).
  */
 
 #include "include/core/SkBitmap.h"
@@ -17,179 +15,116 @@
 #include "src/core/SkNextID.h"
 #include "src/core/SkSpecialImage.h"
 #include "src/image/SkImage_Base.h"
+#include "src/rust_bridge/gen/skia_rs_bitmap.h"
 #include "src/shaders/SkImageShader.h"
 
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 
-static_assert(sizeof(SkIRect) == 16);
-static_assert(sizeof(SkRect) == 16);
+static_assert(sizeof(SkIRect) == sizeof(IRect));
+static_assert(sizeof(SkRect) == sizeof(Rect));
 static_assert(sizeof(SkMatrix) == 40);
 
-extern "C" {
-bool skia_rs_special_image_ganesh_should_downgrade_sampling(bool is_exact_fit,
-                                                            int32_t max_aniso,
-                                                            bool use_cubic,
-                                                            int32_t mipmap_mode);
-SkRect skia_rs_special_image_draw_dst_rect(float x, float y, const SkIRect* subset);
-void skia_rs_special_image_shader_subset_matrix(const SkIRect* subset,
-                                                const SkMatrix* lm,
-                                                SkMatrix* out);
-SkIRect skia_rs_special_image_copy_from_raster_subset(const SkIRect* subset);
-}  // extern "C"
+namespace {
+inline const IRect* as_irect(const SkIRect* r) { return reinterpret_cast<const IRect*>(r); }
+inline SkIRect from_irect(IRect r) { return std::bit_cast<SkIRect>(r); }
+inline SkRect from_rect(Rect r) { return std::bit_cast<SkRect>(r); }
+inline const Matrix* as_mat(const SkMatrix* m) { return reinterpret_cast<const Matrix*>(m); }
+inline Matrix* as_mat(SkMatrix* m) { return reinterpret_cast<Matrix*>(m); }
+}  // namespace
 
-SkSpecialImage::SkSpecialImage(const SkIRect& subset,
-                               uint32_t uniqueID,
-                               const SkColorInfo& colorInfo,
-                               const SkSurfaceProps& props)
+SkSpecialImage::SkSpecialImage(const SkIRect& subset, uint32_t uniqueID,
+                               const SkColorInfo& colorInfo, const SkSurfaceProps& props)
     : fSubset(subset)
     , fUniqueID(kNeedNewImageUniqueID_SpecialImage == uniqueID ? SkNextID::ImageID() : uniqueID)
-    , fColorInfo(colorInfo)
-    , fProps(props) {}
+    , fColorInfo(colorInfo), fProps(props) {}
 
-void SkSpecialImage::draw(SkCanvas* canvas,
-                          SkScalar x, SkScalar y,
-                          const SkSamplingOptions& sampling,
-                          const SkPaint* paint, bool strict) const {
+void SkSpecialImage::draw(SkCanvas* canvas, SkScalar x, SkScalar y,
+                          const SkSamplingOptions& sampling, const SkPaint* paint, bool strict) const {
     const SkIRect& sub = this->subset();
-    SkRect dst = skia_rs_special_image_draw_dst_rect(x, y, &sub);
-
-    canvas->drawImageRect(this->asImage(), SkRect::Make(sub), dst,
-                          sampling, paint, strict ? SkCanvas::kStrict_SrcRectConstraint
-                                                  : SkCanvas::kFast_SrcRectConstraint);
+    SkRect dst = from_rect(skia_rs_special_image_draw_dst_rect(x, y, as_irect(&sub)));
+    canvas->drawImageRect(this->asImage(), SkRect::Make(sub), dst, sampling, paint,
+                          strict ? SkCanvas::kStrict_SrcRectConstraint : SkCanvas::kFast_SrcRectConstraint);
 }
 
 SkSamplingOptions SkSpecialImage::ganeshSafeSampling(const SkSamplingOptions& sampling) const {
-    if (skia_rs_special_image_ganesh_should_downgrade_sampling(
-                this->isExactFit(),
-                sampling.maxAniso,
-                sampling.useCubic,
-                static_cast<int32_t>(sampling.mipmap))) {
-        return SkSamplingOptions(SkFilterMode::kLinear);
-    }
-    return sampling;
+    return skia_rs_special_image_ganesh_should_downgrade_sampling(
+                   this->isExactFit(), sampling.maxAniso, sampling.useCubic,
+                   static_cast<int32_t>(sampling.mipmap))
+                   ? SkSamplingOptions(SkFilterMode::kLinear)
+                   : sampling;
 }
 
-sk_sp<SkShader> SkSpecialImage::asShader(SkTileMode tileMode,
-                                         const SkSamplingOptions& sampling,
-                                         const SkMatrix& lm,
-                                         bool strict) const {
-    const SkSamplingOptions safeSampling = this->isGaneshBacked()
-            ? this->ganeshSafeSampling(sampling)
-            : sampling;
-
+sk_sp<SkShader> SkSpecialImage::asShader(SkTileMode tileMode, const SkSamplingOptions& sampling,
+                                         const SkMatrix& lm, bool strict) const {
+    const SkSamplingOptions safe = this->isGaneshBacked() ? this->ganeshSafeSampling(sampling) : sampling;
     SkMatrix subsetOrigin;
-    skia_rs_special_image_shader_subset_matrix(&this->subset(), &lm, &subsetOrigin);
-
-    if (strict) {
-        const SkRect subset = SkRect::Make(this->subset());
-        return SkImageShader::MakeSubset(
-                this->asImage(), subset, tileMode, tileMode, safeSampling, &subsetOrigin);
-    } else {
-        return this->asImage()->makeShader(tileMode, tileMode, safeSampling, subsetOrigin);
-    }
+    skia_rs_special_image_shader_subset_matrix(as_irect(&this->subset()), as_mat(&lm), as_mat(&subsetOrigin));
+    return strict ? SkImageShader::MakeSubset(this->asImage(), SkRect::Make(this->subset()),
+                                              tileMode, tileMode, safe, &subsetOrigin)
+                  : this->asImage()->makeShader(tileMode, tileMode, safe, subsetOrigin);
 }
 
 class SkSpecialImage_Raster final : public SkSpecialImage {
 public:
     SkSpecialImage_Raster(const SkIRect& subset, const SkBitmap& bm, const SkSurfaceProps& props)
-            : SkSpecialImage(subset, bm.getGenerationID(), bm.info().colorInfo(), props)
-            , fBitmap(bm) {
-        SkASSERT(bm.pixelRef());
-        SkASSERT(fBitmap.getPixels());
+            : SkSpecialImage(subset, bm.getGenerationID(), bm.info().colorInfo(), props), fBitmap(bm) {
+        SkASSERT(bm.pixelRef() && fBitmap.getPixels());
     }
-
-    bool getROPixels(SkBitmap* bm) const {
-        return fBitmap.extractSubset(bm, this->subset());
-    }
-
+    bool getROPixels(SkBitmap* bm) const { return fBitmap.extractSubset(bm, this->subset()); }
     SkISize backingStoreDimensions() const override { return fBitmap.dimensions(); }
-
     size_t getSize() const override { return fBitmap.computeByteSize(); }
-
     sk_sp<SkImage> asImage() const override { return fBitmap.asImage(); }
-
     sk_sp<SkSpecialImage> onMakeBackingStoreSubset(const SkIRect& subset) const override {
         return SkSpecialImages::MakeFromRaster(subset, fBitmap, this->props());
     }
-
-    sk_sp<SkShader> asShader(SkTileMode tileMode,
-                             const SkSamplingOptions& sampling,
-                             const SkMatrix& lm,
-                             bool strict) const override {
+    sk_sp<SkShader> asShader(SkTileMode tileMode, const SkSamplingOptions& sampling,
+                             const SkMatrix& lm, bool strict) const override {
         if (strict) {
             SkBitmap subsetBM;
-            if (!this->getROPixels(&subsetBM)) {
-                return nullptr;
-            }
-            return subsetBM.makeShader(tileMode, tileMode, sampling, lm);
-        } else {
-            SkMatrix subsetOrigin;
-            skia_rs_special_image_shader_subset_matrix(&this->subset(), &lm, &subsetOrigin);
-            return fBitmap.makeShader(tileMode, tileMode, sampling, subsetOrigin);
+            return this->getROPixels(&subsetBM) ? subsetBM.makeShader(tileMode, tileMode, sampling, lm) : nullptr;
         }
+        SkMatrix subsetOrigin;
+        skia_rs_special_image_shader_subset_matrix(as_irect(&this->subset()), as_mat(&lm), as_mat(&subsetOrigin));
+        return fBitmap.makeShader(tileMode, tileMode, sampling, subsetOrigin);
     }
-
 private:
     SkBitmap fBitmap;
 };
 
 namespace SkSpecialImages {
 
-sk_sp<SkSpecialImage> MakeFromRaster(const SkIRect& subset,
-                                     const SkBitmap& bm,
+sk_sp<SkSpecialImage> MakeFromRaster(const SkIRect& subset, const SkBitmap& bm,
                                      const SkSurfaceProps& props) {
     SkASSERT(bm.bounds().contains(subset));
-
-    if (!bm.pixelRef()) {
-        return nullptr;
-    }
-    return sk_make_sp<SkSpecialImage_Raster>(subset, bm, props);
+    return bm.pixelRef() ? sk_make_sp<SkSpecialImage_Raster>(subset, bm, props) : nullptr;
 }
 
-sk_sp<SkSpecialImage> CopyFromRaster(const SkIRect& subset,
-                                     const SkBitmap& bm,
+sk_sp<SkSpecialImage> CopyFromRaster(const SkIRect& subset, const SkBitmap& bm,
                                      const SkSurfaceProps& props) {
     SkASSERT(bm.bounds().contains(subset));
-
-    if (!bm.pixelRef()) {
-        return nullptr;
-    }
+    if (!bm.pixelRef()) return nullptr;
     SkBitmap tmp;
-    SkImageInfo info = bm.info().makeDimensions(subset.size());
-    if (!tmp.tryAllocPixels(info)) {
+    if (!tmp.tryAllocPixels(bm.info().makeDimensions(subset.size())) ||
+        !bm.readPixels(tmp.info(), tmp.getPixels(), tmp.rowBytes(), subset.x(), subset.y())) {
         return nullptr;
     }
-    if (!bm.readPixels(tmp.info(), tmp.getPixels(), tmp.rowBytes(), subset.x(), subset.y())) {
-        return nullptr;
-    }
-    SkIRect copySubset = skia_rs_special_image_copy_from_raster_subset(&subset);
-    return sk_make_sp<SkSpecialImage_Raster>(copySubset, tmp, props);
+    return sk_make_sp<SkSpecialImage_Raster>(
+            from_irect(skia_rs_special_image_copy_from_raster_subset(as_irect(&subset))), tmp, props);
 }
 
-sk_sp<SkSpecialImage> MakeFromRaster(const SkIRect& subset,
-                                     sk_sp<SkImage> image,
+sk_sp<SkSpecialImage> MakeFromRaster(const SkIRect& subset, sk_sp<SkImage> image,
                                      const SkSurfaceProps& props) {
-    if (!image || subset.isEmpty()) {
-        return nullptr;
-    }
-
-    SkASSERT(image->bounds().contains(subset));
-    SkASSERT(!image->isTextureBacked());
-
+    if (!image || subset.isEmpty()) return nullptr;
+    SkASSERT(image->bounds().contains(subset) && !image->isTextureBacked());
     SkBitmap bm;
-    if (as_IB(image)->getROPixels(nullptr, &bm)) {
-        return MakeFromRaster(subset, bm, props);
-    }
-    return nullptr;
+    return as_IB(image)->getROPixels(nullptr, &bm) ? MakeFromRaster(subset, bm, props) : nullptr;
 }
 
 bool AsBitmap(const SkSpecialImage* img, SkBitmap* result) {
-    if (!img || img->isGaneshBacked() || img->isGraphiteBacked()) {
-        return false;
-    }
-    auto rasterImg = static_cast<const SkSpecialImage_Raster*>(img);
-    return rasterImg->getROPixels(result);
+    if (!img || img->isGaneshBacked() || img->isGraphiteBacked()) return false;
+    return static_cast<const SkSpecialImage_Raster*>(img)->getROPixels(result);
 }
 
 }  // namespace SkSpecialImages

@@ -60,10 +60,6 @@ typedef struct PaintOptInfo PaintOptInfo;
 #define SKIA_RS_FWD_PictInfo_DEFINED
 typedef struct PictInfo PictInfo;
 #endif
-#ifndef SKIA_RS_FWD_Point_DEFINED
-#define SKIA_RS_FWD_Point_DEFINED
-typedef struct Point Point;
-#endif
 #ifndef SKIA_RS_FWD_PtrInsertResult_DEFINED
 #define SKIA_RS_FWD_PtrInsertResult_DEFINED
 typedef struct PtrInsertResult PtrInsertResult;
@@ -87,6 +83,10 @@ typedef struct SaveLayerFlatLayout SaveLayerFlatLayout;
 #ifndef SKIA_RS_FWD_Size_DEFINED
 #define SKIA_RS_FWD_Size_DEFINED
 typedef struct Size Size;
+#endif
+#ifndef SKIA_RS_FWD_SkiaRsPoint_DEFINED
+#define SKIA_RS_FWD_SkiaRsPoint_DEFINED
+typedef struct SkiaRsPoint SkiaRsPoint;
 #endif
 #ifndef SKIA_RS_FWD_UnpackedClipRegionOp_DEFINED
 #define SKIA_RS_FWD_UnpackedClipRegionOp_DEFINED
@@ -177,14 +177,6 @@ struct PictInfo {
 };
 #endif
 
-#ifndef SKIA_RS_TYPE_Point_DEFINED
-#define SKIA_RS_TYPE_Point_DEFINED
-struct Point {
-    int32_t x;
-    int32_t y;
-};
-#endif
-
 #ifndef SKIA_RS_TYPE_PtrInsertResult_DEFINED
 #define SKIA_RS_TYPE_PtrInsertResult_DEFINED
 struct PtrInsertResult {
@@ -215,6 +207,14 @@ struct SaveLayerFlatLayout {
 struct Size {
     float width;
     float height;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsPoint_DEFINED
+#define SKIA_RS_TYPE_SkiaRsPoint_DEFINED
+struct SkiaRsPoint {
+    float x;
+    float y;
 };
 #endif
 
@@ -249,7 +249,7 @@ uint32_t skia_rs_drawable_next_generation_id(void);
 const char* skia_rs_annotation_key_url(void);
 const char* skia_rs_annotation_key_define_named_dest(void);
 const char* skia_rs_annotation_key_link_named_dest(void);
-Rect skia_rs_annotate_named_dest_rect(Point point);
+Rect skia_rs_annotate_named_dest_rect(SkiaRsPoint point);
 size_t skia_rs_recorded_drawable_approx_bytes(size_t self_size, size_t record_bytes, size_t bbh_bytes, size_t drawables_bytes);
 bool skia_rs_ptr_set_less(PtrPair a, PtrPair b);
 uint32_t skia_rs_ptr_set_find(const PtrPair* pairs, size_t count, size_t target);
@@ -281,11 +281,11 @@ void skia_rs_fill_bounds_push_control(FillBoundsState* fb);
 void skia_rs_fill_bounds_record_cull_rect_draw(FillBoundsState* fb);
 void skia_rs_fill_bounds_record_noop(FillBoundsState* fb);
 void skia_rs_fill_bounds_record_rect_draw(FillBoundsState* fb, Rect local_rect, size_t paint_token, AdjustPaintCb adjust_fn, void* ctx);
-void skia_rs_fill_bounds_record_points_draw(FillBoundsState* fb, const Point* pts, size_t count, float stroke_width, size_t paint_token, AdjustPaintCb adjust_fn, void* ctx);
+void skia_rs_fill_bounds_record_points_draw(FillBoundsState* fb, const SkiaRsPoint* pts, size_t count, float stroke_width, size_t paint_token, AdjustPaintCb adjust_fn, void* ctx);
 void skia_rs_fill_bounds_record_picture_draw(FillBoundsState* fb, Rect pic_cull, const Matrix* pic_matrix, size_t paint_token, AdjustPaintCb adjust_fn, void* ctx);
 void skia_rs_fill_bounds_record_text_blob_draw(FillBoundsState* fb, Rect blob_bounds, float x, float y, size_t paint_token, AdjustPaintCb adjust_fn, void* ctx);
-void skia_rs_fill_bounds_record_edge_aa_quad_draw(FillBoundsState* fb, Rect rect, const Point* clip_quad, AdjustPaintCb adjust_fn, void* ctx);
-void skia_rs_fill_bounds_record_edge_aa_image_set_draw(FillBoundsState* fb, const EdgeAAImageSetEntryInfo* entries, size_t entry_count, const Point* dst_clips, size_t clip_count, const Matrix* pre_view_matrices, size_t matrix_count, AdjustPaintCb adjust_fn, void* ctx);
+void skia_rs_fill_bounds_record_edge_aa_quad_draw(FillBoundsState* fb, Rect rect, const SkiaRsPoint* clip_quad, AdjustPaintCb adjust_fn, void* ctx);
+void skia_rs_fill_bounds_record_edge_aa_image_set_draw(FillBoundsState* fb, const EdgeAAImageSetEntryInfo* entries, size_t entry_count, const SkiaRsPoint* dst_clips, size_t clip_count, const Matrix* pre_view_matrices, size_t matrix_count, AdjustPaintCb adjust_fn, void* ctx);
 void skia_rs_fill_bounds_finish_and_destroy(FillBoundsState* fb, Rect* out_bounds, bool* out_is_draw, size_t count);
 uint32_t skia_rs_picture_next_id(void);
 PictInfo skia_rs_picture_create_header(Rect cull_rect);

@@ -6,16 +6,89 @@ use skia_rs_color::blend_mode::BlendMode;
 use skia_rs_color::image_info::{AlphaType, ColorType};
 use skia_rs_geometry::rect::{IRect, Rect};
 use skia_rs_raster::{
-    blit_mask,
-    blit_row,
-    blitter::{
-        self, AntiRectDispatch, BwMaskRowParams, ClipAntiSpanPlan, FatAntiRectParams,
-    },
+    blit_mask, blit_row,
+    blitter::{self, AntiRectDispatch, BwMaskRowParams, ClipAntiSpanPlan, FatAntiRectParams},
     blitter_a8::{self, A8BlendOp},
-    blitter_argb32,
-    memset,
+    blitter_argb32, memset,
     raster_pipeline::{self, ConstantColorClassification, MaskPlaneAddress},
 };
+
+#[inline]
+fn opt_blend_mode(has: bool, val: i32) -> Option<BlendMode> {
+    if has {
+        BlendMode::from_i32(val)
+    } else {
+        None
+    }
+}
+
+#[inline]
+unsafe fn for_each_row<T>(
+    dst: *mut T,
+    dst_rb: usize,
+    width: i32,
+    height: i32,
+    mut f: impl FnMut(&mut [T]),
+) {
+    if width <= 0 || height <= 0 || dst.is_null() {
+        return;
+    }
+    let w = width as usize;
+    let mut row = dst as *mut u8;
+    for _ in 0..height {
+        f(slice::from_raw_parts_mut(row as *mut T, w));
+        row = row.add(dst_rb);
+    }
+}
+
+#[inline]
+unsafe fn for_each_row_pair<D, S>(
+    dst: *mut D,
+    dst_rb: usize,
+    src: *const S,
+    src_rb: usize,
+    width: i32,
+    height: i32,
+    mut f: impl FnMut(&mut [D], &[S]),
+) {
+    if width <= 0 || height <= 0 || dst.is_null() || src.is_null() {
+        return;
+    }
+    let w = width as usize;
+    let mut dst_row = dst as *mut u8;
+    let mut src_row = src as *const u8;
+    for _ in 0..height {
+        f(
+            slice::from_raw_parts_mut(dst_row as *mut D, w),
+            slice::from_raw_parts(src_row as *const S, w),
+        );
+        dst_row = dst_row.add(dst_rb);
+        src_row = src_row.add(src_rb);
+    }
+}
+
+#[inline]
+unsafe fn walk_anti_runs<T>(
+    mut dst: *mut T,
+    mut aa: *const u8,
+    mut runs: *const i16,
+    mut f: impl FnMut(&mut [T], u8),
+) {
+    if dst.is_null() || aa.is_null() || runs.is_null() {
+        return;
+    }
+    loop {
+        let count = *runs;
+        if count <= 0 {
+            return;
+        }
+        let n = count as usize;
+        f(slice::from_raw_parts_mut(dst, n), *aa);
+        runs = runs.add(n);
+        aa = aa.add(n);
+        dst = dst.add(n);
+    }
+}
 
 // ============================================================================
 // SkMemset_opts.cpp
@@ -23,26 +96,23 @@ use skia_rs_raster::{
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_memset16(dst: *mut u16, value: u16, count: i32) {
-    if count <= 0 || dst.is_null() {
-        return;
+    if count > 0 && !dst.is_null() {
+        memset::memset16(slice::from_raw_parts_mut(dst, count as usize), value);
     }
-    memset::memset16(slice::from_raw_parts_mut(dst, count as usize), value);
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_memset32(dst: *mut u32, value: u32, count: i32) {
-    if count <= 0 || dst.is_null() {
-        return;
+    if count > 0 && !dst.is_null() {
+        memset::memset32(slice::from_raw_parts_mut(dst, count as usize), value);
     }
-    memset::memset32(slice::from_raw_parts_mut(dst, count as usize), value);
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_memset64(dst: *mut u64, value: u64, count: i32) {
-    if count <= 0 || dst.is_null() {
-        return;
+    if count > 0 && !dst.is_null() {
+        memset::memset64(slice::from_raw_parts_mut(dst, count as usize), value);
     }
-    memset::memset64(slice::from_raw_parts_mut(dst, count as usize), value);
 }
 
 #[no_mangle]
@@ -53,15 +123,9 @@ pub unsafe extern "C" fn skia_rs_rect_memset16(
     row_bytes: usize,
     height: i32,
 ) {
-    if count <= 0 || height <= 0 || dst.is_null() {
-        return;
-    }
-    let mut row = dst as *mut u8;
-    let n = count as usize;
-    for _ in 0..height {
-        memset::memset16(slice::from_raw_parts_mut(row as *mut u16, n), value);
-        row = row.add(row_bytes);
-    }
+    for_each_row(dst, row_bytes, count, height, |row| {
+        memset::memset16(row, value)
+    });
 }
 
 #[no_mangle]
@@ -72,15 +136,9 @@ pub unsafe extern "C" fn skia_rs_rect_memset32(
     row_bytes: usize,
     height: i32,
 ) {
-    if count <= 0 || height <= 0 || dst.is_null() {
-        return;
-    }
-    let mut row = dst as *mut u8;
-    let n = count as usize;
-    for _ in 0..height {
-        memset::memset32(slice::from_raw_parts_mut(row as *mut u32, n), value);
-        row = row.add(row_bytes);
-    }
+    for_each_row(dst, row_bytes, count, height, |row| {
+        memset::memset32(row, value)
+    });
 }
 
 #[no_mangle]
@@ -91,15 +149,9 @@ pub unsafe extern "C" fn skia_rs_rect_memset64(
     row_bytes: usize,
     height: i32,
 ) {
-    if count <= 0 || height <= 0 || dst.is_null() {
-        return;
-    }
-    let mut row = dst as *mut u8;
-    let n = count as usize;
-    for _ in 0..height {
-        memset::memset64(slice::from_raw_parts_mut(row as *mut u64, n), value);
-        row = row.add(row_bytes);
-    }
+    for_each_row(dst, row_bytes, count, height, |row| {
+        memset::memset64(row, value)
+    });
 }
 
 // ============================================================================
@@ -117,20 +169,10 @@ unsafe fn blit_mask_d32_a8_impl(
     h: i32,
     is_bgra: bool,
 ) {
-    if w <= 0 || h <= 0 || dst.is_null() || mask.is_null() {
-        return;
-    }
     let mode = blit_mask::blit_mask_mode(color, is_bgra);
-    let width = w as usize;
-    let mut dst_row = dst as *mut u8;
-    let mut mask_row = mask;
-    for _ in 0..h {
-        let d = slice::from_raw_parts_mut(dst_row as *mut u32, width);
-        let m = slice::from_raw_parts(mask_row, width);
+    for_each_row_pair(dst, dst_rb, mask, mask_rb, w, h, |d, m| {
         blit_mask::blit_mask_d32_a8_row(d, m, mode);
-        dst_row = dst_row.add(dst_rb);
-        mask_row = mask_row.add(mask_rb);
-    }
+    });
 }
 
 #[no_mangle]
@@ -165,10 +207,9 @@ pub unsafe extern "C" fn skia_rs_blit_mask_d32_a8_bgra(
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_blit_row_color32(dst: *mut u32, count: i32, color: u32) {
-    if count <= 0 || dst.is_null() {
-        return;
+    if count > 0 && !dst.is_null() {
+        blit_row::blit_row_color32(slice::from_raw_parts_mut(dst, count as usize), color);
     }
-    blit_row::blit_row_color32(slice::from_raw_parts_mut(dst, count as usize), color);
 }
 
 #[no_mangle]
@@ -178,13 +219,13 @@ pub unsafe extern "C" fn skia_rs_blit_row_s32_opaque(
     count: i32,
     _alpha: u32,
 ) {
-    if count <= 0 || dst.is_null() || src.is_null() {
-        return;
+    if count > 0 && !dst.is_null() && !src.is_null() {
+        let n = count as usize;
+        blit_row::blit_row_s32_opaque(
+            slice::from_raw_parts_mut(dst, n),
+            slice::from_raw_parts(src, n),
+        );
     }
-    blit_row::blit_row_s32_opaque(
-        slice::from_raw_parts_mut(dst, count as usize),
-        slice::from_raw_parts(src, count as usize),
-    );
 }
 
 #[no_mangle]
@@ -194,14 +235,14 @@ pub unsafe extern "C" fn skia_rs_blit_row_s32_blend(
     count: i32,
     alpha: u32,
 ) {
-    if count <= 0 || dst.is_null() || src.is_null() {
-        return;
+    if count > 0 && !dst.is_null() && !src.is_null() {
+        let n = count as usize;
+        blit_row::blit_row_s32_blend(
+            slice::from_raw_parts_mut(dst, n),
+            slice::from_raw_parts(src, n),
+            alpha,
+        );
     }
-    blit_row::blit_row_s32_blend(
-        slice::from_raw_parts_mut(dst, count as usize),
-        slice::from_raw_parts(src, count as usize),
-        alpha,
-    );
 }
 
 #[no_mangle]
@@ -211,13 +252,13 @@ pub unsafe extern "C" fn skia_rs_blit_row_s32a_opaque(
     count: i32,
     _alpha: u32,
 ) {
-    if count <= 0 || dst.is_null() || src.is_null() {
-        return;
+    if count > 0 && !dst.is_null() && !src.is_null() {
+        let n = count as usize;
+        blit_row::blit_row_s32a_opaque(
+            slice::from_raw_parts_mut(dst, n),
+            slice::from_raw_parts(src, n),
+        );
     }
-    blit_row::blit_row_s32a_opaque(
-        slice::from_raw_parts_mut(dst, count as usize),
-        slice::from_raw_parts(src, count as usize),
-    );
 }
 
 #[no_mangle]
@@ -227,14 +268,14 @@ pub unsafe extern "C" fn skia_rs_blit_row_s32a_blend(
     count: i32,
     alpha: u32,
 ) {
-    if count <= 0 || dst.is_null() || src.is_null() {
-        return;
+    if count > 0 && !dst.is_null() && !src.is_null() {
+        let n = count as usize;
+        blit_row::blit_row_s32a_blend(
+            slice::from_raw_parts_mut(dst, n),
+            slice::from_raw_parts(src, n),
+            alpha,
+        );
     }
-    blit_row::blit_row_s32a_blend(
-        slice::from_raw_parts_mut(dst, count as usize),
-        slice::from_raw_parts(src, count as usize),
-        alpha,
-    );
 }
 
 // ============================================================================
@@ -251,14 +292,8 @@ pub unsafe extern "C" fn skia_rs_a8_choose_blitter(
     has_blend_mode: bool,
     blend_mode: i32,
 ) -> i32 {
-    let ct = match ColorType::from_i32(color_type) {
-        Some(ct) => ct,
-        None => return 0,
-    };
-    let bm = if has_blend_mode {
-        BlendMode::from_i32(blend_mode)
-    } else {
-        None
+    let Some(ct) = ColorType::from_i32(color_type) else {
+        return 0;
     };
     blitter_a8::choose_a8_blitter(
         ct,
@@ -266,39 +301,24 @@ pub unsafe extern "C" fn skia_rs_a8_choose_blitter(
         has_color_filter,
         has_clip_shader,
         draw_coverage,
-        bm,
+        opt_blend_mode(has_blend_mode, blend_mode),
     ) as i32
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_a8_coverage_blit_h(dst: *mut u8, width: i32) {
-    if width <= 0 || dst.is_null() {
-        return;
+    if width > 0 && !dst.is_null() {
+        blitter_a8::a8_coverage_blit_h(slice::from_raw_parts_mut(dst, width as usize));
     }
-    blitter_a8::a8_coverage_blit_h(slice::from_raw_parts_mut(dst, width as usize));
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_a8_coverage_blit_anti_h(
-    mut dst: *mut u8,
-    mut aa: *const u8,
-    mut runs: *const i16,
+    dst: *mut u8,
+    aa: *const u8,
+    runs: *const i16,
 ) {
-    if dst.is_null() || aa.is_null() || runs.is_null() {
-        return;
-    }
-    loop {
-        let count = *runs;
-        if count <= 0 {
-            return;
-        }
-        let n = count as usize;
-        let alpha = *aa;
-        blitter_a8::a8_coverage_blit_anti_run(slice::from_raw_parts_mut(dst, n), alpha);
-        runs = runs.add(n);
-        aa = aa.add(n);
-        dst = dst.add(n);
-    }
+    walk_anti_runs(dst, aa, runs, blitter_a8::a8_coverage_blit_anti_run);
 }
 
 #[no_mangle]
@@ -308,13 +328,8 @@ pub unsafe extern "C" fn skia_rs_a8_coverage_blit_v(
     height: i32,
     alpha: u8,
 ) {
-    if alpha == 0 || height <= 0 || dst.is_null() {
-        return;
-    }
-    let mut row = dst;
-    for _ in 0..height {
-        *row = alpha;
-        row = row.add(dst_rb);
+    if alpha != 0 {
+        for_each_row(dst, dst_rb, 1, height, |row| row[0] = alpha);
     }
 }
 
@@ -325,15 +340,7 @@ pub unsafe extern "C" fn skia_rs_a8_coverage_blit_rect(
     width: i32,
     height: i32,
 ) {
-    if width <= 0 || height <= 0 || dst.is_null() {
-        return;
-    }
-    let w = width as usize;
-    let mut row = dst;
-    for _ in 0..height {
-        blitter_a8::a8_coverage_blit_h(slice::from_raw_parts_mut(row, w));
-        row = row.add(dst_rb);
-    }
+    for_each_row(dst, dst_rb, width, height, blitter_a8::a8_coverage_blit_h);
 }
 
 #[no_mangle]
@@ -345,57 +352,34 @@ pub unsafe extern "C" fn skia_rs_a8_coverage_blit_mask_a8(
     width: i32,
     height: i32,
 ) {
-    if width <= 0 || height <= 0 || dst.is_null() || mask.is_null() {
-        return;
-    }
-    let w = width as usize;
-    let mut dst_row = dst;
-    let mut mask_row = mask;
-    for _ in 0..height {
-        slice::from_raw_parts_mut(dst_row, w)
-            .copy_from_slice(slice::from_raw_parts(mask_row, w));
-        dst_row = dst_row.add(dst_rb);
-        mask_row = mask_row.add(mask_rb);
-    }
+    for_each_row_pair(dst, dst_rb, mask, mask_rb, width, height, |d, m| {
+        d.copy_from_slice(m)
+    });
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_a8_blit_h(dst: *mut u8, width: i32, src: u8, op_kind: i32) {
-    if width <= 0 || dst.is_null() {
-        return;
-    }
-    if let Some(op) = A8BlendOp::from_i32(op_kind) {
-        blitter_a8::a8_row_bw(slice::from_raw_parts_mut(dst, width as usize), src, op);
+    if width > 0 && !dst.is_null() {
+        if let Some(op) = A8BlendOp::from_i32(op_kind) {
+            blitter_a8::a8_row_bw(slice::from_raw_parts_mut(dst, width as usize), src, op);
+        }
     }
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_a8_blit_anti_h(
-    mut dst: *mut u8,
-    mut aa: *const u8,
-    mut runs: *const i16,
+    dst: *mut u8,
+    aa: *const u8,
+    runs: *const i16,
     src: u8,
     op_kind: i32,
 ) {
-    if dst.is_null() || aa.is_null() || runs.is_null() {
+    let Some(op) = A8BlendOp::from_i32(op_kind) else {
         return;
-    }
-    let op = match A8BlendOp::from_i32(op_kind) {
-        Some(op) => op,
-        None => return,
     };
-    loop {
-        let count = *runs;
-        if count <= 0 {
-            return;
-        }
-        let n = count as usize;
-        let alpha = *aa;
-        blitter_a8::a8_blit_anti_run(slice::from_raw_parts_mut(dst, n), src, alpha, op);
-        runs = runs.add(n);
-        aa = aa.add(n);
-        dst = dst.add(n);
-    }
+    walk_anti_runs(dst, aa, runs, |row, alpha| {
+        blitter_a8::a8_blit_anti_run(row, src, alpha, op);
+    });
 }
 
 #[no_mangle]
@@ -407,24 +391,20 @@ pub unsafe extern "C" fn skia_rs_a8_blit_v(
     aa: u8,
     op_kind: i32,
 ) {
-    if aa == 0 || height <= 0 || dst.is_null() {
+    if aa == 0 {
         return;
     }
-    let op = match A8BlendOp::from_i32(op_kind) {
-        Some(op) => op,
-        None => return,
+    let Some(op) = A8BlendOp::from_i32(op_kind) else {
+        return;
     };
-    let mut row = dst;
     if aa == 0xFF {
-        for _ in 0..height {
-            *row = op.blend_one(src, *row);
-            row = row.add(dst_rb);
-        }
+        for_each_row(dst, dst_rb, 1, height, |row| {
+            row[0] = op.blend_one(src, row[0])
+        });
     } else {
-        for _ in 0..height {
-            blitter_a8::a8_row_aa(slice::from_raw_parts_mut(row, 1), src, aa, op);
-            row = row.add(dst_rb);
-        }
+        for_each_row(dst, dst_rb, 1, height, |row| {
+            blitter_a8::a8_row_aa(row, src, aa, op)
+        });
     }
 }
 
@@ -437,19 +417,12 @@ pub unsafe extern "C" fn skia_rs_a8_blit_rect(
     src: u8,
     op_kind: i32,
 ) {
-    if width <= 0 || height <= 0 || dst.is_null() {
+    let Some(op) = A8BlendOp::from_i32(op_kind) else {
         return;
-    }
-    let op = match A8BlendOp::from_i32(op_kind) {
-        Some(op) => op,
-        None => return,
     };
-    let w = width as usize;
-    let mut row = dst;
-    for _ in 0..height {
-        blitter_a8::a8_row_bw(slice::from_raw_parts_mut(row, w), src, op);
-        row = row.add(dst_rb);
-    }
+    for_each_row(dst, dst_rb, width, height, |row| {
+        blitter_a8::a8_row_bw(row, src, op)
+    });
 }
 
 #[no_mangle]
@@ -463,61 +436,42 @@ pub unsafe extern "C" fn skia_rs_a8_blit_mask_a8(
     src: u8,
     op_kind: i32,
 ) {
-    if width <= 0 || height <= 0 || dst.is_null() || mask.is_null() {
+    let Some(op) = A8BlendOp::from_i32(op_kind) else {
         return;
-    }
-    let op = match A8BlendOp::from_i32(op_kind) {
-        Some(op) => op,
-        None => return,
     };
-    let w = width as usize;
-    let mut dst_row = dst;
-    let mut mask_row = mask;
-    for _ in 0..height {
-        blitter_a8::a8_blit_mask_row(
-            slice::from_raw_parts_mut(dst_row, w),
-            slice::from_raw_parts(mask_row, w),
-            src,
-            op,
-        );
-        dst_row = dst_row.add(dst_rb);
-        mask_row = mask_row.add(mask_rb);
-    }
+    for_each_row_pair(dst, dst_rb, mask, mask_rb, width, height, |d, m| {
+        blitter_a8::a8_blit_mask_row(d, m, src, op);
+    });
 }
 
 // ============================================================================
 // SkBlitter_ARGB32.cpp
 // ============================================================================
 
+#[inline]
+fn argb32_blend_pixel(pm_color: u32, dst: u32, alpha: u32, mode: i32) -> u32 {
+    match mode {
+        0 => blitter_argb32::argb32_blend_pixel_aa(pm_color, dst, alpha),
+        1 => blitter_argb32::argb32_opaque_blend_pixel_aa(pm_color, dst, alpha),
+        2 => blitter_argb32::argb32_black_blend_pixel_aa(dst, alpha),
+        _ => dst,
+    }
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_argb32_blit_anti_h(
-    mut dst: *mut u32,
-    mut aa: *const u8,
-    mut runs: *const i16,
+    dst: *mut u32,
+    aa: *const u8,
+    runs: *const i16,
     pm_color: u32,
     mode: i32, // 0 = general, 1 = opaque, 2 = black
 ) {
-    if dst.is_null() || aa.is_null() || runs.is_null() {
-        return;
-    }
-    loop {
-        let count = *runs;
-        if count <= 0 {
-            return;
-        }
-        let n = count as usize;
-        let alpha = *aa;
-        let slice_dst = slice::from_raw_parts_mut(dst, n);
-        match mode {
-            0 => blitter_argb32::argb32_blit_anti_run(slice_dst, pm_color, alpha),
-            1 => blitter_argb32::argb32_opaque_blit_anti_run(slice_dst, pm_color, alpha),
-            2 => blitter_argb32::argb32_black_blit_anti_run(slice_dst, alpha),
-            _ => {}
-        }
-        runs = runs.add(n);
-        aa = aa.add(n);
-        dst = dst.add(n);
-    }
+    walk_anti_runs(dst, aa, runs, |row, alpha| match mode {
+        0 => blitter_argb32::argb32_blit_anti_run(row, pm_color, alpha),
+        1 => blitter_argb32::argb32_opaque_blit_anti_run(row, pm_color, alpha),
+        2 => blitter_argb32::argb32_black_blit_anti_run(row, alpha),
+        _ => {}
+    });
 }
 
 #[no_mangle]
@@ -528,24 +482,10 @@ pub unsafe extern "C" fn skia_rs_argb32_blit_anti_h2(
     a1: u32,
     mode: i32,
 ) {
-    if dst.is_null() {
-        return;
-    }
-    let s = slice::from_raw_parts_mut(dst, 2);
-    match mode {
-        0 => {
-            s[0] = blitter_argb32::argb32_blend_pixel_aa(pm_color, s[0], a0);
-            s[1] = blitter_argb32::argb32_blend_pixel_aa(pm_color, s[1], a1);
-        }
-        1 => {
-            s[0] = blitter_argb32::argb32_opaque_blend_pixel_aa(pm_color, s[0], a0);
-            s[1] = blitter_argb32::argb32_opaque_blend_pixel_aa(pm_color, s[1], a1);
-        }
-        2 => {
-            s[0] = blitter_argb32::argb32_black_blend_pixel_aa(s[0], a0);
-            s[1] = blitter_argb32::argb32_black_blend_pixel_aa(s[1], a1);
-        }
-        _ => {}
+    if !dst.is_null() {
+        let s = slice::from_raw_parts_mut(dst, 2);
+        s[0] = argb32_blend_pixel(pm_color, s[0], a0, mode);
+        s[1] = argb32_blend_pixel(pm_color, s[1], a1, mode);
     }
 }
 
@@ -558,25 +498,10 @@ pub unsafe extern "C" fn skia_rs_argb32_blit_anti_v2(
     a1: u32,
     mode: i32,
 ) {
-    if dst.is_null() {
-        return;
-    }
-    let row0 = dst;
-    let row1 = (dst as *mut u8).add(dst_rb) as *mut u32;
-    match mode {
-        0 => {
-            *row0 = blitter_argb32::argb32_blend_pixel_aa(pm_color, *row0, a0);
-            *row1 = blitter_argb32::argb32_blend_pixel_aa(pm_color, *row1, a1);
-        }
-        1 => {
-            *row0 = blitter_argb32::argb32_opaque_blend_pixel_aa(pm_color, *row0, a0);
-            *row1 = blitter_argb32::argb32_opaque_blend_pixel_aa(pm_color, *row1, a1);
-        }
-        2 => {
-            *row0 = blitter_argb32::argb32_black_blend_pixel_aa(*row0, a0);
-            *row1 = blitter_argb32::argb32_black_blend_pixel_aa(*row1, a1);
-        }
-        _ => {}
+    if !dst.is_null() {
+        let row1 = (dst as *mut u8).add(dst_rb) as *mut u32;
+        *dst = argb32_blend_pixel(pm_color, *dst, a0, mode);
+        *row1 = argb32_blend_pixel(pm_color, *row1, a1, mode);
     }
 }
 
@@ -588,16 +513,13 @@ pub unsafe extern "C" fn skia_rs_argb32_blit_v(
     pm_color: u32,
     alpha: u8,
 ) {
-    if height <= 0 || alpha == 0 || dst.is_null() {
+    if alpha == 0 {
         return;
     }
     let (color, dst_scale) = blitter_argb32::argb32_blit_v_params(pm_color, alpha);
-    let mut row = dst as *mut u8;
-    for _ in 0..height {
-        let px = row as *mut u32;
-        *px = blitter_argb32::argb32_blit_v_pixel(*px, color, dst_scale);
-        row = row.add(dst_rb);
-    }
+    for_each_row(dst, dst_rb, 1, height, |row| {
+        row[0] = blitter_argb32::argb32_blit_v_pixel(row[0], color, dst_scale);
+    });
 }
 
 #[no_mangle]
@@ -608,15 +530,9 @@ pub unsafe extern "C" fn skia_rs_argb32_blit_rect(
     height: i32,
     pm_color: u32,
 ) {
-    if width <= 0 || height <= 0 || dst.is_null() {
-        return;
-    }
-    let w = width as usize;
-    let mut row = dst as *mut u8;
-    for _ in 0..height {
-        blit_row::color32(slice::from_raw_parts_mut(row as *mut u32, w), pm_color);
-        row = row.add(dst_rb);
-    }
+    for_each_row(dst, dst_rb, width, height, |row| {
+        blit_row::color32(row, pm_color)
+    });
 }
 
 #[no_mangle]
@@ -630,22 +546,9 @@ pub unsafe extern "C" fn skia_rs_argb32_blit_mask_lcd16(
     height: i32,
     is_bgra: bool,
 ) {
-    if width <= 0 || height <= 0 || dst.is_null() || mask.is_null() {
-        return;
-    }
-    let w = width as usize;
-    let mut dst_row = dst as *mut u8;
-    let mut mask_row = mask as *const u8;
-    for _ in 0..height {
-        blitter_argb32::blit_row_lcd16_auto(
-            slice::from_raw_parts_mut(dst_row as *mut u32, w),
-            slice::from_raw_parts(mask_row as *const u16, w),
-            color,
-            is_bgra,
-        );
-        dst_row = dst_row.add(dst_rb);
-        mask_row = mask_row.add(mask_rb);
-    }
+    for_each_row_pair(dst, dst_rb, mask, mask_rb, width, height, |d, m| {
+        blitter_argb32::blit_row_lcd16_auto(d, m, color, is_bgra);
+    });
 }
 
 #[no_mangle]
@@ -692,21 +595,9 @@ pub unsafe extern "C" fn skia_rs_argb32_blit_mask_argb32(
     height: i32,
     src_color: u32,
 ) {
-    if width <= 0 || height <= 0 || dst.is_null() || src.is_null() {
-        return;
-    }
-    let w = width as usize;
-    let mut dst_row = dst as *mut u8;
-    let mut src_row = src as *const u8;
-    for _ in 0..height {
-        blitter_argb32::blit_mask_argb32_row(
-            slice::from_raw_parts_mut(dst_row as *mut u32, w),
-            slice::from_raw_parts(src_row as *const u32, w),
-            src_color,
-        );
-        dst_row = dst_row.add(dst_rb);
-        src_row = src_row.add(src_rb);
-    }
+    for_each_row_pair(dst, dst_rb, src, src_rb, width, height, |d, s| {
+        blitter_argb32::blit_mask_argb32_row(d, s, src_color);
+    });
 }
 
 #[no_mangle]
@@ -721,9 +612,11 @@ pub unsafe extern "C" fn skia_rs_argb32_shader_blend_row_a8(
         return;
     }
     let len = n as usize;
-    let d = slice::from_raw_parts_mut(dst, len);
-    let m = slice::from_raw_parts(mask, len);
-    let s = slice::from_raw_parts(src, len);
+    let (d, m, s) = (
+        slice::from_raw_parts_mut(dst, len),
+        slice::from_raw_parts(mask, len),
+        slice::from_raw_parts(src, len),
+    );
     if opaque {
         blitter_argb32::shader_blend_row_a8_opaque(d, m, s);
     } else {
@@ -744,9 +637,11 @@ pub unsafe extern "C" fn skia_rs_argb32_shader_blend_row_lcd16(
         return;
     }
     let len = n as usize;
-    let d = slice::from_raw_parts_mut(dst, len);
-    let m = slice::from_raw_parts(mask, len);
-    let s = slice::from_raw_parts(src, len);
+    let (d, m, s) = (
+        slice::from_raw_parts_mut(dst, len),
+        slice::from_raw_parts(mask, len),
+        slice::from_raw_parts(src, len),
+    );
     if opaque {
         blitter_argb32::shader_blend_row_lcd16_opaque(d, m, s, is_bgra);
     } else {
@@ -767,20 +662,39 @@ pub unsafe extern "C" fn skia_rs_argb32_shader_blit_v_interp(
 // SkBlitter.cpp, SkBlitter_Sprite.cpp, SkSpriteBlitter_ARGB32.cpp
 // ============================================================================
 
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct FatAntiRectResult {
+    pub valid: bool,
+    pub params: FatAntiRectParams,
+}
+
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_blitter_compute_fat_anti_rect(
-    rect: Rect,
-    out: *mut FatAntiRectParams,
-) -> bool {
-    if out.is_null() {
-        return false;
-    }
+pub unsafe extern "C" fn skia_rs_blitter_compute_fat_anti_rect(rect: Rect) -> FatAntiRectResult {
     match blitter::compute_fat_anti_rect(rect) {
-        Some(p) => {
-            *out = p;
-            true
-        }
-        None => false,
+        Some(params) => FatAntiRectResult {
+            valid: true,
+            params,
+        },
+        None => FatAntiRectResult {
+            valid: false,
+            params: FatAntiRectParams {
+                bounds: IRect {
+                    left: 0,
+                    top: 0,
+                    right: 0,
+                    bottom: 0,
+                },
+                top_l: 0,
+                top_m: 0,
+                top_r: 0,
+                mid_l: 0,
+                mid_r: 0,
+                bot_l: 0,
+                bot_m: 0,
+                bot_r: 0,
+            },
+        },
     }
 }
 
@@ -809,10 +723,13 @@ pub unsafe extern "C" fn skia_rs_blitter_bw_bits_to_runs(
     if bits.is_null() || row_bytes == 0 {
         return;
     }
-    let slice_bits = slice::from_raw_parts(bits, row_bytes);
-    blitter::bw_bits_to_runs(x, slice_bits, left_mask, right_mask, |rx, rw| {
-        cb(ctx, rx, rw);
-    });
+    blitter::bw_bits_to_runs(
+        x,
+        slice::from_raw_parts(bits, row_bytes),
+        left_mask,
+        right_mask,
+        |rx, rw| cb(ctx, rx, rw),
+    );
 }
 
 #[no_mangle]
@@ -831,13 +748,11 @@ pub unsafe extern "C" fn skia_rs_blitter_clip_anti_span(
     if y < clip.top || y >= clip.bottom || in_x >= clip.right {
         return 0;
     }
-    let runs_ptr = *runs;
-    let aa_ptr = *aa;
+    let (runs_ptr, aa_ptr) = (*runs, *aa);
     if runs_ptr.is_null() || aa_ptr.is_null() {
         return 0;
     }
 
-    // Walk sparse zero-terminated runs to determine span width.
     let mut width: i32 = 0;
     let mut cur = runs_ptr;
     loop {
@@ -887,7 +802,6 @@ pub unsafe extern "C" fn skia_rs_blitter_alpha_runs_break_at(
     if x <= 0 || runs.is_null() || aa.is_null() {
         return;
     }
-    // Walk until we pass x to find exact slice bound without reading past terminator.
     let mut pos = 0usize;
     let target = x as usize;
     while pos < target {
@@ -897,9 +811,11 @@ pub unsafe extern "C" fn skia_rs_blitter_alpha_runs_break_at(
         }
         pos += n;
     }
-    let runs_slice = slice::from_raw_parts_mut(runs, pos + 1);
-    let aa_slice = slice::from_raw_parts_mut(aa, pos);
-    blitter::alpha_runs_break_at(runs_slice, aa_slice, target);
+    blitter::alpha_runs_break_at(
+        slice::from_raw_parts_mut(runs, pos + 1),
+        slice::from_raw_parts_mut(aa, pos),
+        target,
+    );
 }
 
 #[no_mangle]
@@ -909,11 +825,10 @@ pub unsafe extern "C" fn skia_rs_blitter_alpha_runs_break(
     x: i32,
     count: i32,
 ) {
-    if count <= 0 || x < 0 || runs.is_null() || aa.is_null() {
-        return;
+    if count > 0 && x >= 0 && !runs.is_null() && !aa.is_null() {
+        skia_rs_blitter_alpha_runs_break_at(runs, aa, x);
+        skia_rs_blitter_alpha_runs_break_at(runs.add(x as usize), aa.add(x as usize), count);
     }
-    skia_rs_blitter_alpha_runs_break_at(runs, aa, x);
-    skia_rs_blitter_alpha_runs_break_at(runs.add(x as usize), aa.add(x as usize), count);
 }
 
 #[no_mangle]
@@ -923,14 +838,15 @@ pub unsafe extern "C" fn skia_rs_blitter_write_rgn_gap(
     offset: i32,
     gap: i32,
 ) {
-    if offset < 0 || gap <= 0 || runs.is_null() || aa.is_null() {
-        return;
+    if offset >= 0 && gap > 0 && !runs.is_null() && !aa.is_null() {
+        let (off, g) = (offset as usize, gap as usize);
+        blitter::write_rgn_clip_gap(
+            slice::from_raw_parts_mut(runs.add(off), g),
+            slice::from_raw_parts_mut(aa.add(off), g),
+            0,
+            g,
+        );
     }
-    let off = offset as usize;
-    let g = gap as usize;
-    let runs_slice = slice::from_raw_parts_mut(runs.add(off), g);
-    let aa_slice = slice::from_raw_parts_mut(aa.add(off), g);
-    blitter::write_rgn_clip_gap(runs_slice, aa_slice, 0, g);
 }
 
 #[no_mangle]
@@ -1046,18 +962,9 @@ pub unsafe extern "C" fn skia_rs_sprite_memcpy_supports(
     blend_mode: i32,
     src_is_opaque: bool,
 ) -> bool {
-    let d_ct = match ColorType::from_i32(dst_ct) {
-        Some(ct) => ct,
-        None => return false,
-    };
-    let s_ct = match ColorType::from_i32(src_ct) {
-        Some(ct) => ct,
-        None => return false,
-    };
-    let bm = if has_blend_mode {
-        BlendMode::from_i32(blend_mode)
-    } else {
-        None
+    let (Some(d_ct), Some(s_ct)) = (ColorType::from_i32(dst_ct), ColorType::from_i32(src_ct))
+    else {
+        return false;
     };
     blitter::sprite_memcpy_supports(
         d_ct,
@@ -1066,7 +973,7 @@ pub unsafe extern "C" fn skia_rs_sprite_memcpy_supports(
         has_color_filter,
         has_image_filter,
         paint_alpha,
-        bm,
+        opt_blend_mode(has_blend_mode, blend_mode),
         src_is_opaque,
     )
 }
@@ -1177,12 +1084,13 @@ pub unsafe extern "C" fn skia_rs_rp_can_direct_blit(
     blend_mode: i32,
     alphaf: f32,
 ) -> bool {
-    let bm = if has_blend_mode {
-        BlendMode::from_i32(blend_mode)
-    } else {
-        None
-    };
-    raster_pipeline::can_direct_blit(has_shader, has_color_filter, is_dither, bm, alphaf)
+    raster_pipeline::can_direct_blit(
+        has_shader,
+        has_color_filter,
+        is_dither,
+        opt_blend_mode(has_blend_mode, blend_mode),
+        alphaf,
+    )
 }
 
 #[no_mangle]
@@ -1201,17 +1109,17 @@ pub unsafe extern "C" fn skia_rs_rp_can_use_srcover_8888(
     dst_at: i32,
     dither_rate: f32,
 ) -> bool {
-    let bm = if has_blend_mode {
-        BlendMode::from_i32(blend_mode)
-    } else {
-        None
-    };
-    let ct = match ColorType::from_i32(dst_ct) {
-        Some(ct) => ct,
-        None => return false,
+    let Some(ct) = ColorType::from_i32(dst_ct) else {
+        return false;
     };
     let at = AlphaType::from_i32(dst_at).unwrap_or(AlphaType::Unknown);
-    raster_pipeline::can_use_srcover_8888_fast_path(bm, ct, has_dst_cs, at, dither_rate)
+    raster_pipeline::can_use_srcover_8888_fast_path(
+        opt_blend_mode(has_blend_mode, blend_mode),
+        ct,
+        has_dst_cs,
+        at,
+        dither_rate,
+    )
 }
 
 #[no_mangle]
@@ -1220,12 +1128,10 @@ pub unsafe extern "C" fn skia_rs_rp_should_prescale_coverage(
     blend_mode: i32,
     rgb_coverage: bool,
 ) -> bool {
-    let bm = if has_blend_mode {
-        BlendMode::from_i32(blend_mode)
-    } else {
-        None
-    };
-    raster_pipeline::rp_blitter_should_prescale_coverage(bm, rgb_coverage)
+    raster_pipeline::rp_blitter_should_prescale_coverage(
+        opt_blend_mode(has_blend_mode, blend_mode),
+        rgb_coverage,
+    )
 }
 
 #[no_mangle]
@@ -1254,10 +1160,9 @@ pub unsafe extern "C" fn skia_rs_rp_can_use_memset2d(
     blend_mode: i32,
     bytes_per_pixel: i32,
 ) -> bool {
-    let bm = if has_blend_mode {
-        BlendMode::from_i32(blend_mode)
-    } else {
-        None
-    };
-    raster_pipeline::can_use_memset2d(is_constant, bm, bytes_per_pixel)
+    raster_pipeline::can_use_memset2d(
+        is_constant,
+        opt_blend_mode(has_blend_mode, blend_mode),
+        bytes_per_pixel,
+    )
 }

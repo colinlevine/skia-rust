@@ -50,104 +50,39 @@
 #include "src/effects/colorfilters/SkMatrixColorFilter.h"
 #include "src/effects/colorfilters/SkTableColorFilter.h"
 #include "src/effects/colorfilters/SkWorkingFormatColorFilter.h"
+#include "src/rust_bridge/gen/skia_rs_colorfilters.h"
 
 #include <array>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <utility>
 
-namespace {
-struct SkiaRsBlendSimplifyResult {
-    bool should_create;
-    SkColor4f color;
-    int32_t mode;
-};
-
-struct SkiaRsXformStagePlan {
-    bool unpremul;
-    bool premul;
-};
-
-struct SkiaRsMatrixStagePlan {
-    bool unpremul;
-    bool hsla;
-    bool clamp_all;
-    bool premul;
-};
-
-struct SkiaRsTableStagePlan {
-    bool unpremul;
-    bool premul;
-};
-
-struct SkiaRsWorkingFormatCalculator {
-    skcms_TransferFunction tf;
-    bool use_dst_tf;
-    skcms_Matrix3x3 gamut;
-    bool use_dst_gamut;
-    SkAlphaType at;
-    bool use_dst_at;
-};
-
-struct SkiaRsResolvedWorkingFormat {
+struct ResolvedWorkingFormat {
     skcms_TransferFunction tf;
     skcms_Matrix3x3 gamut;
     SkAlphaType alpha_type;
 };
-}  // namespace
 
-static_assert(sizeof(SkColor4f) == 16);
-static_assert(sizeof(SkPMColor4f) == 16);
+static_assert(sizeof(SkColor4f) == sizeof(Color4f));
+static_assert(sizeof(SkPMColor4f) == sizeof(Color4f));
 static_assert(sizeof(skcms_TransferFunction) == 28);
 static_assert(sizeof(skcms_Matrix3x3) == 36);
-static_assert(sizeof(SkWorkingFormatCalculator) == sizeof(SkiaRsWorkingFormatCalculator));
-static_assert(sizeof(SkiaRsWorkingFormatCalculator) == 80);
-static_assert(sizeof(SkiaRsResolvedWorkingFormat) == 68);
+static_assert(sizeof(SkWorkingFormatCalculator) == 80);
+static_assert(sizeof(ResolvedWorkingFormat) == 68);
+static_assert(sizeof(SkAlphaType) == sizeof(AlphaType));
 
-extern "C" {
-// SkColorFilterBase
-SkColor4f skia_rs_color_filter_unpremul_color4f(SkPMColor4f pm);
-bool skia_rs_color_filter_pm_is_opaque(SkPMColor4f pm);
-bool skia_rs_color_filter_base_on_as_a_color_mode();
-bool skia_rs_color_filter_base_on_as_a_color_matrix();
-
-// SkBlendModeColorFilter
-bool skia_rs_blend_mode_cf_is_valid_mode(int32_t mode);
-SkColor4f skia_rs_blend_mode_cf_pin_alpha(SkColor4f color);
-SkiaRsBlendSimplifyResult skia_rs_blend_mode_cf_simplify(SkColor4f srgb, int32_t mode);
-bool skia_rs_blend_mode_cf_is_alpha_unchanged(int32_t mode);
-uint32_t skia_rs_blend_mode_cf_to_sk_color(SkColor4f color);
-SkColor4f skia_rs_blend_mode_cf_from_sk_color(uint32_t color);
-
-// SkColorSpaceXformColorFilter
-SkiaRsXformStagePlan skia_rs_xform_cf_plan_stages(bool shader_is_opaque);
-int32_t skia_rs_xform_cf_decode_legacy_gamma_dir(uint32_t dir);
-
-// SkComposeColorFilter
-bool skia_rs_compose_cf_is_alpha_unchanged(bool outer_unchanged, bool inner_unchanged);
-bool skia_rs_compose_cf_inner_is_opaque(bool shader_is_opaque, bool inner_unchanged);
-int32_t skia_rs_compose_cf_classify(bool has_outer, bool has_inner);
-
-// SkMatrixColorFilter
-bool skia_rs_matrix_cf_is_valid(const float* matrix);
-bool skia_rs_matrix_cf_is_alpha_unchanged(const float* matrix);
-SkiaRsMatrixStagePlan skia_rs_matrix_cf_plan_stages(
-        bool shader_is_opaque, bool alpha_is_unchanged, uint8_t domain, bool clamp);
-
-// SkTableColorFilter
-SkiaRsTableStagePlan skia_rs_table_cf_plan_stages(bool shader_is_opaque, uint8_t alpha_table_255);
-
-// SkWorkingFormatColorFilter
-void skia_rs_working_format_init(const skcms_TransferFunction* tf,
-                                 const skcms_Matrix3x3* gamut,
-                                 const SkAlphaType* at,
-                                 SkiaRsWorkingFormatCalculator* out);
-void skia_rs_working_format_resolve(const SkiaRsWorkingFormatCalculator* calc,
-                                    const skcms_TransferFunction* dst_tf,
-                                    const skcms_Matrix3x3* dst_gamut,
-                                    SkiaRsResolvedWorkingFormat* out);
-}  // extern "C"
+namespace {
+inline Color4f rs(SkColor4f c) { return std::bit_cast<Color4f>(c); }
+inline Color4f rs(SkPMColor4f c) { return std::bit_cast<Color4f>(c); }
+inline SkColor4f sk(Color4f c) { return std::bit_cast<SkColor4f>(c); }
+inline const TransferFunction* rs(const skcms_TransferFunction* tf) { return reinterpret_cast<const TransferFunction*>(tf); }
+inline const Matrix3x3* rs(const skcms_Matrix3x3* m) { return reinterpret_cast<const Matrix3x3*>(m); }
+inline const AlphaType* rs(const SkAlphaType* at) { return reinterpret_cast<const AlphaType*>(at); }
+inline WorkingFormatCalculator* rs(SkWorkingFormatCalculator* w) { return reinterpret_cast<WorkingFormatCalculator*>(w); }
+inline const WorkingFormatCalculator* rs(const SkWorkingFormatCalculator* w) { return reinterpret_cast<const WorkingFormatCalculator*>(w); }
+}  // namespace
 
 // ============================================================================
 // SkColorFilterBase.cpp
@@ -172,11 +107,11 @@ SkPMColor4f SkColorFilterBase::onFilterColor4f(const SkPMColor4f& color,
                       &alloc,
                       kRGBA_F32_SkColorType,
                       dstCS,
-                      skia_rs_color_filter_unpremul_color4f(color),
+                      sk(skia_rs_color_filter_unpremul_color4f(rs(color))),
                       props,
                       SkRect::MakeEmpty()};
 
-    if (as_CFB(this)->appendStages(rec, skia_rs_color_filter_pm_is_opaque(color))) {
+    if (as_CFB(this)->appendStages(rec, skia_rs_color_filter_pm_is_opaque(rs(color)))) {
         SkPMColor4f dst;
         SkRasterPipelineContexts::MemoryCtx dstPtr = {&dst, 0};
         pipeline.append(SkRasterPipelineOp::store_f32, &dstPtr);
@@ -196,12 +131,8 @@ SkBlendModeColorFilter::SkBlendModeColorFilter(const SkColor4f& color, SkBlendMo
         : fColor(color), fMode(mode) {}
 
 bool SkBlendModeColorFilter::onAsAColorMode(SkColor* color, SkBlendMode* mode) const {
-    if (color) {
-        *color = skia_rs_blend_mode_cf_to_sk_color(fColor);
-    }
-    if (mode) {
-        *mode = fMode;
-    }
+    if (color) { *color = skia_rs_blend_mode_cf_to_sk_color(rs(fColor)); }
+    if (mode) { *mode = fMode; }
     return true;
 }
 
@@ -216,18 +147,13 @@ void SkBlendModeColorFilter::flatten(SkWriteBuffer& buffer) const {
 
 sk_sp<SkFlattenable> SkBlendModeColorFilter::CreateProc(SkReadBuffer& buffer) {
     if (buffer.isVersionLT(SkPicturePriv::kBlend4fColorFilter)) {
-        // Color is 8-bit, sRGB
         SkColor color = buffer.readColor();
         SkBlendMode mode = static_cast<SkBlendMode>(buffer.readUInt());
-        return SkColorFilters::Blend(
-                skia_rs_blend_mode_cf_from_sk_color(color), /*sRGB*/ nullptr, mode);
-    } else {
-        // Color is 32-bit, sRGB
-        SkColor4f color;
-        buffer.readColor4f(&color);
-        SkBlendMode mode = static_cast<SkBlendMode>(buffer.readUInt());
-        return SkColorFilters::Blend(color, /*sRGB*/ nullptr, mode);
+        return SkColorFilters::Blend(sk(skia_rs_blend_mode_cf_from_sk_color(color)), nullptr, mode);
     }
+    SkColor4f color;
+    buffer.readColor4f(&color);
+    return SkColorFilters::Blend(color, nullptr, static_cast<SkBlendMode>(buffer.readUInt()));
 }
 
 bool SkBlendModeColorFilter::appendStages(const SkStageRec& rec, bool shaderIsOpaque) const {
@@ -247,22 +173,18 @@ sk_sp<SkColorFilter> SkColorFilters::Blend(const SkColor4f& color,
         return nullptr;
     }
 
-    SkColor4f srgb = skia_rs_blend_mode_cf_pin_alpha(color);
+    SkColor4f srgb = sk(skia_rs_blend_mode_cf_pin_alpha(rs(color)));
     SkColorSpaceXformSteps(colorSpace.get(),    kUnpremul_SkAlphaType,
                            sk_srgb_singleton(), kUnpremul_SkAlphaType).apply(srgb.vec());
 
-    SkiaRsBlendSimplifyResult res =
-            skia_rs_blend_mode_cf_simplify(srgb, static_cast<int32_t>(mode));
-    if (!res.should_create) {
-        return nullptr;
-    }
-
+    BlendSimplifyResult res = skia_rs_blend_mode_cf_simplify(rs(srgb), static_cast<int32_t>(mode));
+    if (!res.should_create) { return nullptr; }
     return sk_sp<SkColorFilter>(
-            new SkBlendModeColorFilter(res.color, static_cast<SkBlendMode>(res.mode)));
+            new SkBlendModeColorFilter(sk(res.color), static_cast<SkBlendMode>(res.mode)));
 }
 
 sk_sp<SkColorFilter> SkColorFilters::Blend(SkColor color, SkBlendMode mode) {
-    return Blend(skia_rs_blend_mode_cf_from_sk_color(color), /*sRGB*/ nullptr, mode);
+    return Blend(sk(skia_rs_blend_mode_cf_from_sk_color(color)), nullptr, mode);
 }
 
 void SkRegisterModeColorFilterFlattenable() {
@@ -286,16 +208,10 @@ SkColorSpaceXformColorFilter::SkColorSpaceXformColorFilter(sk_sp<SkColorSpace> s
                   kUnpremul_SkAlphaType) {}
 
 bool SkColorSpaceXformColorFilter::appendStages(const SkStageRec& rec, bool shaderIsOpaque) const {
-    SkiaRsXformStagePlan plan = skia_rs_xform_cf_plan_stages(shaderIsOpaque);
-    if (plan.unpremul) {
-        rec.fPipeline->append(SkRasterPipelineOp::unpremul);
-    }
-
+    XformStagePlan plan = skia_rs_xform_cf_plan_stages(shaderIsOpaque);
+    if (plan.unpremul) { rec.fPipeline->append(SkRasterPipelineOp::unpremul); }
     fSteps.apply(rec.fPipeline);
-
-    if (plan.premul) {
-        rec.fPipeline->append(SkRasterPipelineOp::premul);
-    }
+    if (plan.premul) { rec.fPipeline->append(SkRasterPipelineOp::premul); }
     return true;
 }
 
@@ -468,32 +384,15 @@ bool SkMatrixColorFilter::onAsAColorMatrix(float matrix[20]) const {
 }
 
 bool SkMatrixColorFilter::appendStages(const SkStageRec& rec, bool shaderIsOpaque) const {
-    SkiaRsMatrixStagePlan plan = skia_rs_matrix_cf_plan_stages(
-            shaderIsOpaque,
-            fAlphaIsUnchanged,
-            static_cast<uint8_t>(fDomain),
-            fClamp == Clamp::kYes);
-
+    MatrixStagePlan plan = skia_rs_matrix_cf_plan_stages(
+            shaderIsOpaque, fAlphaIsUnchanged, static_cast<uint8_t>(fDomain), fClamp == Clamp::kYes);
     SkRasterPipeline* p = rec.fPipeline;
-    if (plan.unpremul) {
-        p->append(SkRasterPipelineOp::unpremul);
-    }
-    if (plan.hsla) {
-        p->append(SkRasterPipelineOp::rgb_to_hsl);
-    }
+    if (plan.unpremul) { p->append(SkRasterPipelineOp::unpremul); }
+    if (plan.hsla) { p->append(SkRasterPipelineOp::rgb_to_hsl); }
     p->append(SkRasterPipelineOp::matrix_4x5, fMatrix);
-    if (plan.hsla) {
-        p->append(SkRasterPipelineOp::hsl_to_rgb);
-    }
-    if (plan.clamp_all) {
-        p->append(SkRasterPipelineOp::clamp_01);
-    } else {
-        // We still need to clamp alpha, regardless
-        p->append(SkRasterPipelineOp::clamp_a_01);
-    }
-    if (plan.premul) {
-        p->append(SkRasterPipelineOp::premul);
-    }
+    if (plan.hsla) { p->append(SkRasterPipelineOp::hsl_to_rgb); }
+    p->append(plan.clamp_all ? SkRasterPipelineOp::clamp_01 : SkRasterPipelineOp::clamp_a_01);
+    if (plan.premul) { p->append(SkRasterPipelineOp::premul); }
     return true;
 }
 
@@ -542,14 +441,10 @@ bool SkTableColorFilter::appendStages(const SkStageRec& rec, bool shaderIsOpaque
     tables->g = fTable->greenTable();
     tables->b = fTable->blueTable();
 
-    SkiaRsTableStagePlan plan = skia_rs_table_cf_plan_stages(shaderIsOpaque, tables->a[0xff]);
-    if (plan.unpremul) {
-        p->append(SkRasterPipelineOp::unpremul);
-    }
+    TableStagePlan plan = skia_rs_table_cf_plan_stages(shaderIsOpaque, tables->a[0xff]);
+    if (plan.unpremul) { p->append(SkRasterPipelineOp::unpremul); }
     p->append(SkRasterPipelineOp::byte_tables, tables);
-    if (plan.premul) {
-        p->append(SkRasterPipelineOp::premul);
-    }
+    if (plan.premul) { p->append(SkRasterPipelineOp::premul); }
     return true;
 }
 
@@ -712,37 +607,18 @@ void SkRegisterWorkingFormatColorFilterFlattenable() {
 SkWorkingFormatCalculator::SkWorkingFormatCalculator(const skcms_TransferFunction* tf,
                                                      const skcms_Matrix3x3* gamut,
                                                      const SkAlphaType* at) {
-    SkiaRsWorkingFormatCalculator init;
-    skia_rs_working_format_init(tf, gamut, at, &init);
-    fTF = init.tf;
-    fUseDstTF = init.use_dst_tf;
-    fGamut = init.gamut;
-    fUseDstGamut = init.use_dst_gamut;
-    fAT = init.at;
-    fUseDstAT = init.use_dst_at;
+    skia_rs_working_format_init(rs(tf), rs(gamut), rs(at), rs(this));
 }
 
 sk_sp<SkColorSpace> SkWorkingFormatCalculator::workingFormat(const sk_sp<SkColorSpace>& dstCS,
                                                              SkAlphaType* outAT) const {
     skcms_TransferFunction dstTF{};
     skcms_Matrix3x3 dstGamut{};
-
-    if (fUseDstTF) {
-        SkAssertResult(dstCS->isNumericalTransferFn(&dstTF));
-    }
-    if (fUseDstGamut) {
-        SkAssertResult(dstCS->toXYZD50(&dstGamut));
-    }
-
-    SkiaRsWorkingFormatCalculator calc = {
-            fTF, fUseDstTF, fGamut, fUseDstGamut, fAT, fUseDstAT};
-    SkiaRsResolvedWorkingFormat resolved;
-    skia_rs_working_format_resolve(
-            &calc,
-            fUseDstTF ? &dstTF : nullptr,
-            fUseDstGamut ? &dstGamut : nullptr,
-            &resolved);
-
+    if (fUseDstTF) { SkAssertResult(dstCS->isNumericalTransferFn(&dstTF)); }
+    if (fUseDstGamut) { SkAssertResult(dstCS->toXYZD50(&dstGamut)); }
+    ResolvedWorkingFormat resolved;
+    skia_rs_working_format_resolve(rs(this), fUseDstTF ? rs(&dstTF) : nullptr,
+                                   fUseDstGamut ? rs(&dstGamut) : nullptr, &resolved);
     *outAT = resolved.alpha_type;
     return SkColorSpace::MakeRGB(resolved.tf, resolved.gamut);
 }

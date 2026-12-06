@@ -147,9 +147,100 @@ pub const GR_GL_EXCLUSIVE: u32 = 0x8F11;
 pub const GR_GL_LINE: u32 = 0x1B01;
 pub const GR_GL_FILL: u32 = 0x1B02;
 
-// Sync / Fence
+// Sync / Fence / Queries / State / Texture params / Shaders
 pub const GR_GL_ALREADY_SIGNALED: u32 = 0x911A;
 pub const GR_GL_CONDITION_SATISFIED: u32 = 0x911C;
+pub const GR_GL_SYNC_GPU_COMMANDS_COMPLETE: u32 = 0x9117;
+pub const GR_GL_SYNC_FLUSH_COMMANDS_BIT: u32 = 0x0000_0001;
+pub const GR_GL_TIMEOUT_IGNORED: u64 = 0xFFFF_FFFF_FFFF_FFFF;
+pub const GR_GL_ALL_COMPLETED: u32 = 0x84F2;
+pub const GR_GL_TIME_ELAPSED: u32 = 0x88BF;
+pub const GR_GL_QUERY_RESULT: u32 = 0x8866;
+pub const GR_GL_QUERY_RESULT_AVAILABLE: u32 = 0x8867;
+pub const GR_GL_GPU_DISJOINT: u32 = 0x8FBB;
+
+pub const GR_GL_CULL_FACE: u32 = 0x0B44;
+pub const GR_GL_BLEND: u32 = 0x0BE2;
+pub const GR_GL_DITHER: u32 = 0x0BD0;
+pub const GR_GL_STENCIL_TEST: u32 = 0x0B90;
+pub const GR_GL_DEPTH_TEST: u32 = 0x0B71;
+pub const GR_GL_SCISSOR_TEST: u32 = 0x0C11;
+pub const GR_GL_POLYGON_OFFSET_FILL: u32 = 0x8037;
+pub const GR_GL_POLYGON_SMOOTH: u32 = 0x0B41;
+pub const GR_GL_POLYGON_STIPPLE: u32 = 0x0B42;
+pub const GR_GL_COLOR_LOGIC_OP: u32 = 0x0BF2;
+pub const GR_GL_COLOR_TABLE: u32 = 0x80D0;
+pub const GR_GL_INDEX_LOGIC_OP: u32 = 0x0BF1;
+pub const GR_GL_VERTEX_PROGRAM_POINT_SIZE: u32 = 0x8642;
+pub const GR_GL_FRAMEBUFFER_SRGB: u32 = 0x8DB9;
+pub const GR_GL_CCW: u32 = 0x0901;
+pub const GR_GL_MULTISAMPLE: u32 = 0x809D;
+pub const GR_GL_POINT_SMOOTH: u32 = 0x0B10;
+pub const GR_GL_LINE_SMOOTH: u32 = 0x0B20;
+pub const GR_GL_FETCH_PER_SAMPLE: u32 = 0x8F65;
+pub const GR_GL_CONSERVATIVE_RASTERIZATION: u32 = 0x9346;
+pub const GR_GL_PRIMITIVE_RESTART_FIXED_INDEX: u32 = 0x8D69;
+
+pub const GR_GL_UNPACK_ROW_LENGTH: u32 = 0x0CF2;
+pub const GR_GL_UNPACK_ALIGNMENT: u32 = 0x0CF5;
+pub const GR_GL_PACK_ROW_LENGTH: u32 = 0x0D02;
+pub const GR_GL_PACK_ALIGNMENT: u32 = 0x0D05;
+pub const GR_GL_PACK_REVERSE_ROW_ORDER: u32 = 0x93A4;
+
+pub const GR_GL_TEXTURE: u32 = 0x1702;
+pub const GR_GL_BUFFER: u32 = 0x82E0;
+pub const GR_GL_TEXTURE_MAG_FILTER: u32 = 0x2800;
+pub const GR_GL_TEXTURE_MIN_FILTER: u32 = 0x2801;
+pub const GR_GL_TEXTURE_WRAP_S: u32 = 0x2802;
+pub const GR_GL_TEXTURE_WRAP_T: u32 = 0x2803;
+pub const GR_GL_TEXTURE_BORDER_COLOR: u32 = 0x1004;
+pub const GR_GL_TEXTURE_MIN_LOD: u32 = 0x813A;
+pub const GR_GL_TEXTURE_MAX_LOD: u32 = 0x813B;
+pub const GR_GL_TEXTURE_BASE_LEVEL: u32 = 0x813C;
+pub const GR_GL_TEXTURE_MAX_LEVEL: u32 = 0x813D;
+pub const GR_GL_TEXTURE_MAX_ANISOTROPY: u32 = 0x84FE;
+pub const GR_GL_TEXTURE_SWIZZLE_R: u32 = 0x8E42;
+pub const GR_GL_TEXTURE_SWIZZLE_G: u32 = 0x8E43;
+pub const GR_GL_TEXTURE_SWIZZLE_B: u32 = 0x8E44;
+pub const GR_GL_TEXTURE_SWIZZLE_A: u32 = 0x8E45;
+pub const GR_GL_TEXTURE_SWIZZLE_RGBA: u32 = 0x8E46;
+pub const GR_GL_TEXTURE_USAGE: u32 = 0x93A2;
+pub const GR_GL_FRAMEBUFFER_ATTACHMENT: u32 = 0x93A3;
+pub const GR_GL_TEXTURE_PROTECTED_EXT: u32 = 0x8BFA;
+
+pub const GR_GL_FRAMEBUFFER_COMPLETE: u32 = 0x8CD5;
+pub const GR_GL_IMPLEMENTATION_COLOR_READ_TYPE: u32 = 0x8B9A;
+pub const GR_GL_IMPLEMENTATION_COLOR_READ_FORMAT: u32 = 0x8B9B;
+
+pub const GR_GL_COMPILE_STATUS: u32 = 0x8B81;
+pub const GR_GL_LINK_STATUS: u32 = 0x8B82;
+pub const GR_GL_INFO_LOG_LENGTH: u32 = 0x8B84;
+pub const GR_GL_PROGRAM_BINARY_RETRIEVABLE_HINT: u32 = 0x8257;
+pub const GR_GL_PROGRAM_BINARY_LENGTH: u32 = 0x8741;
+
+pub const GR_GL_NEVER: u32 = 0x0200;
+pub const GR_GL_LESS: u32 = 0x0201;
+pub const GR_GL_EQUAL: u32 = 0x0202;
+pub const GR_GL_LEQUAL: u32 = 0x0203;
+pub const GR_GL_GREATER: u32 = 0x0204;
+pub const GR_GL_NOTEQUAL: u32 = 0x0205;
+pub const GR_GL_GEQUAL: u32 = 0x0206;
+pub const GR_GL_ALWAYS: u32 = 0x0207;
+
+#[inline]
+pub const fn stencil_test_to_gl(test: u16) -> u32 {
+    match test {
+        0 => GR_GL_ALWAYS,
+        1 => GR_GL_NEVER,
+        2 => GR_GL_GREATER,
+        3 => GR_GL_GEQUAL,
+        4 => GR_GL_LESS,
+        5 => GR_GL_LEQUAL,
+        6 => GR_GL_EQUAL,
+        7 => GR_GL_NOTEQUAL,
+        _ => GR_GL_ALWAYS,
+    }
+}
 
 // BackendState bits (exact match to GrGLBackendState)
 pub const GR_GL_BACKEND_STATE_RENDER_TARGET: u32 = 1 << 0;

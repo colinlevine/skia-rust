@@ -591,8 +591,8 @@ pub struct GlCapsResolved {
     pub stencil_formats: [u32; 4],
 
     // Format table & ColorType->Format map
-    pub format_table: [FormatInfoSpec; GR_GL_COLOR_FORMAT_COUNT],
-    pub color_type_to_format: [u32; GR_COLOR_TYPE_COUNT],
+    pub format_table: [FormatInfoSpec; 25],
+    pub color_type_to_format: [u32; 37],
 }
 
 impl Default for GlCapsResolved {

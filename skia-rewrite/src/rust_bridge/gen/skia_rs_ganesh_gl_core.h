@@ -12,9 +12,9 @@
 extern "C" {
 #endif
 
-#ifndef SKIA_RS_FWD_ContextGlslAdjustInput_DEFINED
-#define SKIA_RS_FWD_ContextGlslAdjustInput_DEFINED
-typedef struct ContextGlslAdjustInput ContextGlslAdjustInput;
+#ifndef SKIA_RS_FWD_ColorTypeInfoSpec_DEFINED
+#define SKIA_RS_FWD_ColorTypeInfoSpec_DEFINED
+typedef struct ColorTypeInfoSpec ColorTypeInfoSpec;
 #endif
 #ifndef SKIA_RS_FWD_DstCopyRestrictionsResult_DEFINED
 #define SKIA_RS_FWD_DstCopyRestrictionsResult_DEFINED
@@ -24,9 +24,13 @@ typedef struct DstCopyRestrictionsResult DstCopyRestrictionsResult;
 #define SKIA_RS_FWD_ExternalIoEntry_DEFINED
 typedef struct ExternalIoEntry ExternalIoEntry;
 #endif
-#ifndef SKIA_RS_FWD_GlCapsInitInput_DEFINED
-#define SKIA_RS_FWD_GlCapsInitInput_DEFINED
-typedef struct GlCapsInitInput GlCapsInitInput;
+#ifndef SKIA_RS_FWD_ExternalIoFormatSpec_DEFINED
+#define SKIA_RS_FWD_ExternalIoFormatSpec_DEFINED
+typedef struct ExternalIoFormatSpec ExternalIoFormatSpec;
+#endif
+#ifndef SKIA_RS_FWD_FormatInfoSpec_DEFINED
+#define SKIA_RS_FWD_FormatInfoSpec_DEFINED
+typedef struct FormatInfoSpec FormatInfoSpec;
 #endif
 #ifndef SKIA_RS_FWD_GlCapsResolved_DEFINED
 #define SKIA_RS_FWD_GlCapsResolved_DEFINED
@@ -40,14 +44,6 @@ typedef struct GlSurfaceInfoFields GlSurfaceInfoFields;
 #define SKIA_RS_FWD_GlTextureSpecFields_DEFINED
 typedef struct GlTextureSpecFields GlTextureSpecFields;
 #endif
-#ifndef SKIA_RS_FWD_GrGLDriverInfo_DEFINED
-#define SKIA_RS_FWD_GrGLDriverInfo_DEFINED
-typedef struct GrGLDriverInfo GrGLDriverInfo;
-#endif
-#ifndef SKIA_RS_FWD_HasExtCb_DEFINED
-#define SKIA_RS_FWD_HasExtCb_DEFINED
-typedef struct HasExtCb HasExtCb;
-#endif
 #ifndef SKIA_RS_FWD_NonsamplerState_DEFINED
 #define SKIA_RS_FWD_NonsamplerState_DEFINED
 typedef struct NonsamplerState NonsamplerState;
@@ -55,6 +51,22 @@ typedef struct NonsamplerState NonsamplerState;
 #ifndef SKIA_RS_FWD_SamplerOverriddenState_DEFINED
 #define SKIA_RS_FWD_SamplerOverriddenState_DEFINED
 typedef struct SamplerOverriddenState SamplerOverriddenState;
+#endif
+#ifndef SKIA_RS_FWD_SkiaRsGlCapsInitOptions_DEFINED
+#define SKIA_RS_FWD_SkiaRsGlCapsInitOptions_DEFINED
+typedef struct SkiaRsGlCapsInitOptions SkiaRsGlCapsInitOptions;
+#endif
+#ifndef SKIA_RS_FWD_SkiaRsGlContextGlslAdjustInput_DEFINED
+#define SKIA_RS_FWD_SkiaRsGlContextGlslAdjustInput_DEFINED
+typedef struct SkiaRsGlContextGlslAdjustInput SkiaRsGlContextGlslAdjustInput;
+#endif
+#ifndef SKIA_RS_FWD_SkiaRsGlCoreProcs_DEFINED
+#define SKIA_RS_FWD_SkiaRsGlCoreProcs_DEFINED
+typedef struct SkiaRsGlCoreProcs SkiaRsGlCoreProcs;
+#endif
+#ifndef SKIA_RS_FWD_SkiaRsGlDriverInfo_DEFINED
+#define SKIA_RS_FWD_SkiaRsGlDriverInfo_DEFINED
+typedef struct SkiaRsGlDriverInfo SkiaRsGlDriverInfo;
 #endif
 #ifndef SKIA_RS_FWD_SupportedReadWriteResult_DEFINED
 #define SKIA_RS_FWD_SupportedReadWriteResult_DEFINED
@@ -65,111 +77,26 @@ typedef struct SupportedReadWriteResult SupportedReadWriteResult;
 typedef struct TestingCombination TestingCombination;
 #endif
 
-#ifndef SKIA_RS_TYPE_GrGLAngleBackend_DEFINED
-#define SKIA_RS_TYPE_GrGLAngleBackend_DEFINED
-typedef uint32_t GrGLAngleBackend;
-enum {
-    GrGLAngleBackend_Unknown = 0,
-    GrGLAngleBackend_D3D9 = 1,
-    GrGLAngleBackend_D3D11 = 2,
-    GrGLAngleBackend_Metal = 3,
-    GrGLAngleBackend_OpenGL = 4,
-    GrGLAngleBackend_Vulkan = 5,
+#ifndef SKIA_RS_TYPE_ExternalIoFormatSpec_DEFINED
+#define SKIA_RS_TYPE_ExternalIoFormatSpec_DEFINED
+struct ExternalIoFormatSpec {
+    uint32_t color_type;
+    uint32_t external_type;
+    uint32_t external_tex_image_format;
+    uint32_t external_read_format;
+    bool requires_implementation_read_query;
 };
 #endif
 
-#ifndef SKIA_RS_TYPE_GrGLDriver_DEFINED
-#define SKIA_RS_TYPE_GrGLDriver_DEFINED
-typedef uint32_t GrGLDriver;
-enum {
-    GrGLDriver_Mesa = 0,
-    GrGLDriver_Nvidia = 1,
-    GrGLDriver_Intel = 2,
-    GrGLDriver_Qualcomm = 3,
-    GrGLDriver_Freedreno = 4,
-    GrGLDriver_AndroidEmulator = 5,
-    GrGLDriver_Imagination = 6,
-    GrGLDriver_Arm = 7,
-    GrGLDriver_Apple = 8,
-    GrGLDriver_Unknown = 9,
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_GrGLRenderer_DEFINED
-#define SKIA_RS_TYPE_GrGLRenderer_DEFINED
-typedef uint32_t GrGLRenderer;
-enum {
-    GrGLRenderer_TegraPreK1 = 0,
-    GrGLRenderer_Tegra = 1,
-    GrGLRenderer_PowerVR54x = 2,
-    GrGLRenderer_PowerVRBSeries = 3,
-    GrGLRenderer_PowerVRRogue = 4,
-    GrGLRenderer_Adreno3xx = 5,
-    GrGLRenderer_Adreno430 = 6,
-    GrGLRenderer_Adreno4xxOther = 7,
-    GrGLRenderer_Adreno530 = 8,
-    GrGLRenderer_Adreno5xxOther = 9,
-    GrGLRenderer_Adreno615 = 10,
-    GrGLRenderer_Adreno620 = 11,
-    GrGLRenderer_Adreno621 = 12,
-    GrGLRenderer_Adreno630 = 13,
-    GrGLRenderer_Adreno640 = 14,
-    GrGLRenderer_Adreno6xxOther = 15,
-    GrGLRenderer_IntelSandyBridge = 16,
-    GrGLRenderer_IntelIvyBridge = 17,
-    GrGLRenderer_IntelValleyView = 18,
-    GrGLRenderer_IntelHaswell = 19,
-    GrGLRenderer_IntelCherryView = 20,
-    GrGLRenderer_IntelBroadwell = 21,
-    GrGLRenderer_IntelApolloLake = 22,
-    GrGLRenderer_IntelSkyLake = 23,
-    GrGLRenderer_IntelGeminiLake = 24,
-    GrGLRenderer_IntelKabyLake = 25,
-    GrGLRenderer_IntelCoffeeLake = 26,
-    GrGLRenderer_IntelIceLake = 27,
-    GrGLRenderer_IntelRocketLake = 28,
-    GrGLRenderer_IntelTigerLake = 29,
-    GrGLRenderer_IntelAlderLake = 30,
-    GrGLRenderer_GalliumLlvm = 31,
-    GrGLRenderer_AndroidEmulator = 32,
-    GrGLRenderer_Mali4xx = 33,
-    GrGLRenderer_MaliG = 34,
-    GrGLRenderer_MaliT = 35,
-    GrGLRenderer_AmdRadeonHD7xxx = 36,
-    GrGLRenderer_AmdRadeonR9M3xx = 37,
-    GrGLRenderer_AmdRadeonR9M4xx = 38,
-    GrGLRenderer_AmdRadeonPro5xxx = 39,
-    GrGLRenderer_AmdRadeonProVegaxx = 40,
-    GrGLRenderer_Apple = 41,
-    GrGLRenderer_WebGl = 42,
-    GrGLRenderer_Other = 43,
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_GrGLStandard_DEFINED
-#define SKIA_RS_TYPE_GrGLStandard_DEFINED
-typedef uint32_t GrGLStandard;
-enum {
-    GrGLStandard_None = 0,
-    GrGLStandard_Gl = 1,
-    GrGLStandard_Gles = 2,
-    GrGLStandard_WebGl = 3,
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_GrGLVendor_DEFINED
-#define SKIA_RS_TYPE_GrGLVendor_DEFINED
-typedef uint32_t GrGLVendor;
-enum {
-    GrGLVendor_Arm = 0,
-    GrGLVendor_Google = 1,
-    GrGLVendor_Imagination = 2,
-    GrGLVendor_Intel = 3,
-    GrGLVendor_Qualcomm = 4,
-    GrGLVendor_Nvidia = 5,
-    GrGLVendor_Ati = 6,
-    GrGLVendor_Apple = 7,
-    GrGLVendor_Other = 8,
+#ifndef SKIA_RS_TYPE_ColorTypeInfoSpec_DEFINED
+#define SKIA_RS_TYPE_ColorTypeInfoSpec_DEFINED
+struct ColorTypeInfoSpec {
+    uint32_t color_type;
+    uint32_t flags;
+    uint16_t read_swizzle_key;
+    uint16_t write_swizzle_key;
+    uint8_t external_io_format_count;
+    ExternalIoFormatSpec external_io_formats[2];
 };
 #endif
 
@@ -178,6 +105,218 @@ enum {
 struct DstCopyRestrictionsResult {
     bool rects_must_match;
     bool must_copy_whole_src;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_ExternalIoEntry_DEFINED
+#define SKIA_RS_TYPE_ExternalIoEntry_DEFINED
+struct ExternalIoEntry {
+    uint32_t color_type;
+    uint32_t external_type;
+    uint32_t external_tex_image_format;
+    uint32_t external_read_format;
+    bool requires_implementation_read_query;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_FormatInfoSpec_DEFINED
+#define SKIA_RS_TYPE_FormatInfoSpec_DEFINED
+struct FormatInfoSpec {
+    uint32_t flags;
+    uint32_t format_type;
+    uint32_t compressed_internal_format;
+    uint32_t internal_format_for_tex_image_or_storage;
+    uint32_t internal_format_for_renderbuffer;
+    uint32_t default_external_format;
+    uint32_t default_external_type;
+    uint32_t default_color_type;
+    uint8_t color_type_info_count;
+    ColorTypeInfoSpec color_type_infos[4];
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_GlCapsResolved_DEFINED
+#define SKIA_RS_TYPE_GlCapsResolved_DEFINED
+struct GlCapsResolved {
+    uint32_t standard;
+    int32_t max_fragment_uniform_vectors;
+    float max_texture_max_anisotropy;
+    uint32_t ms_fbo_type;
+    uint32_t invalidate_fb_type;
+    uint32_t invalidate_buffer_type;
+    uint32_t map_buffer_type;
+    uint32_t transfer_buffer_type;
+    uint32_t fence_type;
+    uint32_t timer_query_type;
+    uint32_t multi_draw_type;
+    uint32_t regenerate_mipmap_type;
+    uint32_t blit_framebuffer_flags;
+    int32_t max_instances_per_draw_without_crashing;
+    bool pack_flip_y_support;
+    bool texture_usage_support;
+    bool imaging_support;
+    bool vertex_array_object_support;
+    bool debug_support;
+    bool es2_compatibility_support;
+    bool strict_protectedness;
+    bool draw_range_elements_support;
+    bool base_vertex_base_instance_support;
+    bool is_core_profile;
+    bool bind_frag_data_location_support;
+    bool bind_uniform_location_support;
+    bool rectangle_texture_support;
+    bool mipmap_level_control_support;
+    bool mipmap_lod_control_support;
+    bool clear_texture_support;
+    bool program_binary_support;
+    bool program_parameter_support;
+    bool sampler_object_support;
+    bool use_sampler_objects;
+    bool texture_swizzle_support;
+    bool tiled_rendering_support;
+    bool fence_sync_support;
+    bool fb_fetch_requires_enable_per_sample;
+    bool srgb_write_control;
+    bool skip_error_checks;
+    bool client_can_disable_multisample;
+    bool do_manual_mipmapping;
+    bool clear_to_boundary_values_is_broken;
+    bool draw_arrays_base_vertex_is_broken;
+    bool disallow_tex_sub_image_for_unorm_config_textures_ever_bound_to_fbo;
+    bool use_draw_instead_of_all_render_target_writes;
+    bool requires_cull_face_enable_disable_when_drawing_lines_after_non_lines;
+    bool dont_set_base_or_max_level_for_external_textures;
+    bool never_disable_color_writes;
+    bool must_set_any_tex_parameter_to_enable_mipmapping;
+    bool allow_bgra8_copy_tex_sub_image;
+    bool allow_srgb_copy_tex_sub_image;
+    bool disallow_dynamic_msaa;
+    bool must_reset_blend_func_between_dual_source_and_disable;
+    bool bind_texture0_when_changing_texture_fbo_multisample_count;
+    bool rebind_color_attachment_after_check_framebuffer_status;
+    bool bind_default_framebuffer_on_present;
+    bool flush_before_write_pixels;
+    bool disable_scaling_copy_as_draws;
+    bool pad_rg88_transfer_alignment;
+    int32_t max_vertex_attributes;
+    int32_t max_texture_size;
+    int32_t max_render_target_size;
+    int32_t max_preferred_render_target_size;
+    int32_t max_window_rectangles;
+    int32_t buffer_map_threshold;
+    uint32_t blend_equation_support;
+    uint32_t adv_blend_eq_disable_flags;
+    uint32_t map_buffer_flags;
+    uint32_t supported_gpu_stats;
+    bool write_pixels_row_bytes_support;
+    bool read_pixels_row_bytes_support;
+    bool transfer_pixels_to_row_bytes_support;
+    bool texture_barrier_support;
+    bool sample_locations_support;
+    bool use_primitive_restart;
+    bool prefer_fullscreen_clears;
+    bool discard_stencil_values_after_render_pass;
+    bool clears_are_faster_than_loads;
+    bool draw_instanced_support;
+    bool clamp_to_border_support;
+    bool supports_ahardware_buffer_images;
+    bool must_sync_gpu_during_abandon;
+    bool supports_protected_content;
+    bool conservative_raster_support;
+    bool wireframe_support;
+    bool prefer_client_side_dynamic_buffers;
+    bool msaa_resolves_automatically;
+    bool transfer_from_buffer_to_texture_support;
+    bool transfer_from_surface_to_buffer_support;
+    bool transfer_from_buffer_to_buffer_support;
+    bool npot_texture_tile_support;
+    bool mipmap_support;
+    bool aniso_support;
+    bool gpu_tracing_support;
+    bool reuse_scratch_textures;
+    bool set_prefer_vram_use_over_flushes;
+    bool prefer_vram_use_over_flushes;
+    bool must_clear_uploaded_buffer_data;
+    bool should_initialize_textures;
+    bool oversized_stencil_support;
+    bool native_draw_indirect_support;
+    bool use_client_side_indirect_buffers;
+    bool backend_semaphore_support;
+    bool semaphore_support;
+    bool finished_proc_async_callback_support;
+    bool cross_context_texture_support;
+    bool half_float_vertex_attribute_support;
+    bool dynamic_state_array_geometry_processor_texture_support;
+    bool should_collapse_src_over_to_src_when_able;
+    bool avoid_large_index_buffer_draws;
+    bool avoid_dithering;
+    bool enforce_image_footprint_fits_in_32_bits;
+    bool perform_color_clears_as_draws;
+    bool perform_stencil_clears_as_draws;
+    bool disable_perspective_sdf_text;
+    bool disable_tessellation_path_renderer;
+    bool native_draw_indexed_indirect_is_broken;
+    bool avoid_line_draws;
+    bool avoid_reordering_render_tasks;
+    bool avoid_stencil_buffers;
+    bool set_wb_flush_queries_before_deleting_or_unbinding_fbo;
+    bool set_wb_ensure_previous_framebuffer_not_deleted;
+    uint32_t sc_glsl_generation;
+    uint32_t sc_adv_blend_eq_interaction;
+    int32_t sc_max_fragment_samplers;
+    uint8_t sc_fb_fetch_color_name_id;
+    uint8_t sc_fb_fetch_extension_str_id;
+    uint8_t sc_noperspective_extension_str_id;
+    uint8_t sc_sample_variables_extension_str_id;
+    uint8_t sc_shader_derivative_extension_str_id;
+    uint8_t sc_secondary_output_extension_str_id;
+    uint8_t sc_external_texture_extension_str_id;
+    uint8_t sc_second_external_texture_extension_str_id;
+    bool sc_fb_fetch_needs_custom_output;
+    bool sc_fb_fetch_support;
+    bool sc_dst_read_in_shader_support;
+    bool sc_uses_precision_modifiers;
+    bool sc_flat_interpolation_support;
+    bool sc_prefer_flat_interpolation;
+    bool sc_noperspective_interpolation_support;
+    bool sc_sample_mask_support;
+    bool sc_external_texture_support;
+    bool sc_vertex_id_support;
+    bool sc_infinity_support;
+    bool sc_nonconstant_array_index_support;
+    bool sc_bit_manipulation_support;
+    bool sc_float_is_32_bits;
+    bool sc_half_is_32_bits;
+    bool sc_has_low_fragment_precision;
+    bool sc_builtin_fma_support;
+    bool sc_builtin_determinant_support;
+    bool sc_dual_source_blending_support;
+    bool sc_shader_derivative_support;
+    bool sc_explicit_texture_lod_support;
+    bool sc_integer_support;
+    bool sc_nonsquare_matrix_support;
+    bool sc_inverse_hyperbolic_support;
+    bool sc_rewrite_switch_statements;
+    bool sc_can_use_void_in_sequence_expressions;
+    bool sc_can_use_min_and_abs_together;
+    bool sc_can_use_fract_for_negative_values;
+    bool sc_must_force_negated_atan_param_to_float;
+    bool sc_must_force_negated_ldexp_param_to_multiply;
+    bool sc_must_do_op_between_floor_and_abs;
+    bool sc_requires_local_output_color_for_fb_fetch;
+    bool sc_must_obfuscate_uniform_color;
+    bool sc_perlin_noise_rounding_fix;
+    bool sc_avoid_dfdx_for_gradients_when_possible;
+    bool sc_must_guard_division_even_after_explicit_zero_check;
+    bool sc_rewrite_matrix_comparisons;
+    bool sc_can_use_frag_coord;
+    bool sc_must_write_to_frag_color;
+    bool sc_remove_const_from_function_parameters;
+    bool sc_no_default_precision_for_external_samplers;
+    uint8_t stencil_format_count;
+    uint32_t stencil_formats[4];
+    FormatInfoSpec format_table[25];
+    uint32_t color_type_to_format[37];
 };
 #endif
 
@@ -197,43 +336,6 @@ struct GlSurfaceInfoFields {
 struct GlTextureSpecFields {
     uint32_t target;
     uint32_t format;
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_GrGLDriverVersion_DEFINED
-#define SKIA_RS_TYPE_GrGLDriverVersion_DEFINED
-typedef uint64_t GrGLDriverVersion;
-#endif
-
-#ifndef SKIA_RS_TYPE_GrGLSLVersion_DEFINED
-#define SKIA_RS_TYPE_GrGLSLVersion_DEFINED
-typedef uint32_t GrGLSLVersion;
-#endif
-
-#ifndef SKIA_RS_TYPE_GrGLVersion_DEFINED
-#define SKIA_RS_TYPE_GrGLVersion_DEFINED
-typedef uint32_t GrGLVersion;
-#endif
-
-#ifndef SKIA_RS_TYPE_GrGLDriverInfo_DEFINED
-#define SKIA_RS_TYPE_GrGLDriverInfo_DEFINED
-struct GrGLDriverInfo {
-    GrGLStandard standard;
-    GrGLVersion version;
-    GrGLSLVersion glsl_version;
-    GrGLVendor vendor;
-    GrGLRenderer renderer;
-    GrGLDriver driver;
-    GrGLDriverVersion driver_version;
-    GrGLAngleBackend angle_backend;
-    GrGLVendor angle_vendor;
-    GrGLRenderer angle_renderer;
-    GrGLDriver angle_driver;
-    GrGLDriverVersion angle_driver_version;
-    GrGLVendor webgl_vendor;
-    GrGLRenderer webgl_renderer;
-    bool is_over_command_buffer;
-    bool is_running_over_virgl;
 };
 #endif
 
@@ -260,6 +362,121 @@ struct SamplerOverriddenState {
 };
 #endif
 
+#ifndef SKIA_RS_TYPE_SkiaRsGlDriverInfo_DEFINED
+#define SKIA_RS_TYPE_SkiaRsGlDriverInfo_DEFINED
+struct SkiaRsGlDriverInfo {
+    uint32_t standard;
+    uint32_t version;
+    uint32_t glsl_version;
+    uint32_t vendor;
+    uint32_t renderer;
+    uint32_t driver;
+    uint64_t driver_version;
+    uint32_t angle_backend;
+    uint32_t angle_vendor;
+    uint32_t angle_renderer;
+    uint32_t angle_driver;
+    uint64_t angle_driver_version;
+    uint32_t webgl_vendor;
+    uint32_t webgl_renderer;
+    bool is_over_command_buffer;
+    bool is_running_over_virgl;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsGlCapsInitOptions_DEFINED
+#define SKIA_RS_TYPE_SkiaRsGlCapsInitOptions_DEFINED
+struct SkiaRsGlCapsInitOptions {
+    SkiaRsGlDriverInfo driver_info;
+    uint32_t glsl_generation;
+    bool has_start_and_end_tiling_funcs;
+    int32_t initial_buffer_map_threshold;
+    bool avoid_stencil_buffers;
+    bool disable_driver_correctness_workarounds;
+    bool do_manual_mipmapping_option;
+    bool always_use_tex_storage_when_available;
+    bool allow_msaa_on_new_intel;
+    bool wb_pack_parameters_workaround_with_pack_buffer;
+    bool wb_disable_discard_framebuffer;
+    bool wb_gl_clear_broken;
+    bool wb_disallow_large_instanced_draw;
+    bool wb_disable_blend_equation_advanced;
+    bool is_android;
+    bool android_api_at_least_26;
+    bool is_android_framework;
+    bool is_mac;
+    bool is_mac_tsan;
+    bool is_ios;
+    bool is_ios_simulator;
+    bool is_win;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsGlCapsResolved_DEFINED
+#define SKIA_RS_TYPE_SkiaRsGlCapsResolved_DEFINED
+typedef GlCapsResolved SkiaRsGlCapsResolved;
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsGlContextGlslAdjustInput_DEFINED
+#define SKIA_RS_TYPE_SkiaRsGlContextGlslAdjustInput_DEFINED
+struct SkiaRsGlContextGlslAdjustInput {
+    SkiaRsGlDriverInfo driver_info;
+    uint32_t standard;
+    bool disable_driver_correctness_workarounds;
+    bool prefer_external_images_over_es3;
+    bool is_android;
+    int32_t android_api_version;
+    bool has_ext_oes_egl_image_external;
+    bool has_ext_oes_egl_image_external_essl3;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsGlCoreProcs_DEFINED
+#define SKIA_RS_TYPE_SkiaRsGlCoreProcs_DEFINED
+struct SkiaRsGlCoreProcs {
+    const uint8_t* (*get_string)(const void*, uint32_t);
+    void (*get_integerv)(const void*, uint32_t, int32_t*);
+    void (*get_floatv)(const void*, uint32_t, float*);
+    void (*get_shader_precision_format)(const void*, uint32_t, uint32_t, int32_t*, int32_t*);
+    void (*get_internalformativ)(const void*, uint32_t, uint32_t, uint32_t, int32_t, int32_t*);
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsGlDstCopyRestrictions_DEFINED
+#define SKIA_RS_TYPE_SkiaRsGlDstCopyRestrictions_DEFINED
+typedef DstCopyRestrictionsResult SkiaRsGlDstCopyRestrictions;
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsGlEmitExtCb_DEFINED
+#define SKIA_RS_TYPE_SkiaRsGlEmitExtCb_DEFINED
+typedef void (*SkiaRsGlEmitExtCb)(void*, const uint8_t*, size_t);
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsGlEmitI32SliceCb_DEFINED
+#define SKIA_RS_TYPE_SkiaRsGlEmitI32SliceCb_DEFINED
+typedef void (*SkiaRsGlEmitI32SliceCb)(void*, uint32_t, const int32_t*, size_t);
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsGlExternalIoEntry_DEFINED
+#define SKIA_RS_TYPE_SkiaRsGlExternalIoEntry_DEFINED
+typedef ExternalIoEntry SkiaRsGlExternalIoEntry;
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsGlHasExtCb_DEFINED
+#define SKIA_RS_TYPE_SkiaRsGlHasExtCb_DEFINED
+typedef bool (*SkiaRsGlHasExtCb)(const void*, const char*);
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsGlNonsamplerState_DEFINED
+#define SKIA_RS_TYPE_SkiaRsGlNonsamplerState_DEFINED
+typedef NonsamplerState SkiaRsGlNonsamplerState;
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsGlSamplerOverriddenState_DEFINED
+#define SKIA_RS_TYPE_SkiaRsGlSamplerOverriddenState_DEFINED
+typedef SamplerOverriddenState SkiaRsGlSamplerOverriddenState;
+#endif
+
 #ifndef SKIA_RS_TYPE_SupportedReadWriteResult_DEFINED
 #define SKIA_RS_TYPE_SupportedReadWriteResult_DEFINED
 struct SupportedReadWriteResult {
@@ -268,59 +485,84 @@ struct SupportedReadWriteResult {
 };
 #endif
 
+#ifndef SKIA_RS_TYPE_SkiaRsGlSupportedReadWrite_DEFINED
+#define SKIA_RS_TYPE_SkiaRsGlSupportedReadWrite_DEFINED
+typedef SupportedReadWriteResult SkiaRsGlSupportedReadWrite;
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsGlSurfaceInfoFields_DEFINED
+#define SKIA_RS_TYPE_SkiaRsGlSurfaceInfoFields_DEFINED
+typedef GlSurfaceInfoFields SkiaRsGlSurfaceInfoFields;
+#endif
+
+#ifndef SKIA_RS_TYPE_TestingCombination_DEFINED
+#define SKIA_RS_TYPE_TestingCombination_DEFINED
+struct TestingCombination {
+    uint32_t color_type;
+    uint32_t gl_format_enum;
+    uint32_t gl_target_enum;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsGlTestingCombination_DEFINED
+#define SKIA_RS_TYPE_SkiaRsGlTestingCombination_DEFINED
+typedef TestingCombination SkiaRsGlTestingCombination;
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsGlTextureSpecFields_DEFINED
+#define SKIA_RS_TYPE_SkiaRsGlTextureSpecFields_DEFINED
+typedef GlTextureSpecFields SkiaRsGlTextureSpecFields;
+#endif
+
 uint32_t skia_rs_ganesh_gl_core_get_standard_from_string(const char* version_str);
 uint32_t skia_rs_ganesh_gl_core_get_version_from_string(const char* version_str);
-GrGLDriverInfo skia_rs_ganesh_gl_core_get_driver_info(uint32_t standard, const char* version_str, const char* sl_version_str, const char* renderer_str, const char* vendor_str, bool has_nv_path_rendering, bool has_webgl_debug_renderer_info, const char* webgl_vendor_str, const char* webgl_renderer_str, bool is_android);
-bool skia_rs_ganesh_gl_core_get_glsl_generation(const GrGLDriverInfo* info, uint32_t* out_gen);
+SkiaRsGlDriverInfo skia_rs_ganesh_gl_core_get_driver_info(uint32_t standard, const SkiaRsGlCoreProcs* procs, const void* iface, bool has_nv_path_rendering, bool has_webgl_debug_renderer_info, bool is_android);
+bool skia_rs_ganesh_gl_core_get_glsl_generation(const SkiaRsGlDriverInfo* info, uint32_t* out_gen);
 uint32_t skia_rs_ganesh_gl_core_to_stencil_func(uint16_t test);
 bool skia_rs_ganesh_gl_core_format_is_compressed(uint32_t format);
-SamplerOverriddenState skia_rs_ganesh_gl_core_sampler_state_default(void);
-SamplerOverriddenState skia_rs_ganesh_gl_core_sampler_state_invalidated(void);
-NonsamplerState skia_rs_ganesh_gl_core_nonsampler_state_default(void);
-NonsamplerState skia_rs_ganesh_gl_core_nonsampler_state_invalidated(void);
-GlSurfaceInfoFields skia_rs_ganesh_gl_core_texture_spec_to_surface_info(GlTextureSpecFields spec, uint32_t sample_count, uint32_t level_count, bool is_protected);
+SkiaRsGlSamplerOverriddenState skia_rs_ganesh_gl_core_sampler_state_default(void);
+SkiaRsGlSamplerOverriddenState skia_rs_ganesh_gl_core_sampler_state_invalidated(void);
+SkiaRsGlNonsamplerState skia_rs_ganesh_gl_core_nonsampler_state_default(void);
+SkiaRsGlNonsamplerState skia_rs_ganesh_gl_core_nonsampler_state_invalidated(void);
+SkiaRsGlSurfaceInfoFields skia_rs_ganesh_gl_core_texture_spec_to_surface_info(SkiaRsGlTextureSpecFields spec, uint32_t sample_count, uint32_t level_count, bool is_protected);
 int32_t skia_rs_ganesh_gl_core_target_to_gr_target(uint32_t target);
 uint32_t skia_rs_ganesh_gl_core_format_enum_to_compression_type(uint32_t gl_format);
 uint32_t skia_rs_ganesh_gl_core_external_backend_format_enum(void);
 int32_t skia_rs_ganesh_gl_core_backend_rt_sample_count(int32_t sample_cnt);
 bool skia_rs_ganesh_gl_core_should_use_indexed_extensions(uint32_t standard, uint32_t version);
-void skia_rs_ganesh_gl_core_parse_space_sep_extensions(const char* input, void (*cb)(void*, const uint8_t*, size_t), void* ctx);
+void skia_rs_ganesh_gl_core_parse_space_sep_extensions(const char* input, SkiaRsGlEmitExtCb cb, void* ctx);
 int32_t skia_rs_ganesh_gl_core_find_extension_sorted(const uint8_t** const ptrs, const size_t* lens, size_t count, const char* ext);
 int32_t skia_rs_ganesh_gl_core_find_extension_insert_pos(const uint8_t** const ptrs, const size_t* lens, size_t count, const char* ext);
 uint32_t skia_rs_ganesh_gl_core_select_assembled_standard(const char* ver_str);
 bool skia_rs_ganesh_gl_core_is_valid_assemble_version(uint32_t standard, uint32_t version);
-size_t skia_rs_ganesh_gl_core_plan_interface_assembly(uint32_t standard, uint32_t gl_ver, HasExtCb has_ext_cb, const void* has_ext_ctx, uint16_t* out_func_ids, const char**out_proc_names, size_t max_entries);
+size_t skia_rs_ganesh_gl_core_plan_interface_assembly(uint32_t standard, uint32_t gl_ver, SkiaRsGlHasExtCb has_ext_cb, const void* has_ext_ctx, uint16_t* out_func_ids, const char**out_proc_names, size_t max_entries);
 bool skia_rs_ganesh_gl_core_should_remove_khr_debug_on_gles(bool has_khr_debug, bool has_debug_message_control);
-bool skia_rs_ganesh_gl_core_validate_interface(uint32_t standard, bool extensions_initialized, uint32_t gl_ver, HasExtCb has_ext_cb, const void* has_ext_ctx, const uint64_t* present_mask);
+bool skia_rs_ganesh_gl_core_validate_interface(uint32_t standard, bool extensions_initialized, uint32_t gl_ver, SkiaRsGlHasExtCb has_ext_cb, const void* has_ext_ctx, const uint64_t* present_mask);
 const char* skia_rs_ganesh_gl_core_error_string(uint32_t err);
 int32_t skia_rs_ganesh_gl_core_egl_core_function_index(const char* name);
-bool skia_rs_ganesh_gl_core_context_resolve_glsl_generation(const ContextGlslAdjustInput* input, uint32_t* out_gen);
+bool skia_rs_ganesh_gl_core_context_resolve_glsl_generation(const SkiaRsGlContextGlslAdjustInput* input, uint32_t* out_gen);
 const char* skia_rs_ganesh_gl_core_caps_glsl_version_decl_string(uint32_t standard, uint32_t glsl_gen, bool is_core_profile);
 const char* skia_rs_ganesh_gl_core_caps_static_str(uint8_t id);
-bool skia_rs_ganesh_gl_core_caps_should_query_shader_precision(uint32_t standard, uint32_t version, bool has_arb_es2_compat);
-bool skia_rs_ganesh_gl_core_caps_eval_float_fp32(int32_t frag_r0, int32_t frag_r1, int32_t frag_bits, int32_t vert_r0, int32_t vert_r1, int32_t vert_bits);
+bool skia_rs_ganesh_gl_core_caps_is_float_fp32(const SkiaRsGlCoreProcs* procs, const void* iface, uint32_t standard, uint32_t version, bool has_arb_es2_compat, uint32_t precision);
 size_t skia_rs_ganesh_gl_core_caps_offset_alignment_for_transfer_buffer(uint32_t external_type);
-bool skia_rs_ganesh_gl_core_caps_should_query_aniso(uint32_t standard, uint32_t version, HasExtCb has_ext_cb, const void* has_ext_ctx);
-bool skia_rs_ganesh_gl_core_caps_should_query_program_binary(uint32_t standard, uint32_t version, HasExtCb has_ext_cb, const void* has_ext_ctx);
-bool skia_rs_ganesh_gl_core_caps_should_query_internalformat_samples(uint32_t standard, uint32_t version, HasExtCb has_ext_cb, const void* has_ext_ctx);
-void skia_rs_ganesh_gl_core_caps_resolve(const GlCapsInitInput* input, HasExtCb has_ext_cb, const void* has_ext_ctx, GlCapsResolved* out);
-size_t skia_rs_ganesh_gl_core_caps_compute_sample_counts(uint32_t format_flags, bool use_internalformat_query, uint32_t ms_fbo_type, int32_t raw_max_sample_cnt, bool is_ios_simulator, const int32_t* queried_counts, size_t queried_len, int32_t* out_counts, size_t out_cap);
+void skia_rs_ganesh_gl_core_caps_init_and_resolve(const SkiaRsGlCapsInitOptions* opts, const SkiaRsGlCoreProcs* procs, const void* iface, SkiaRsGlHasExtCb has_ext_cb, const void* has_ext_ctx, SkiaRsGlEmitI32SliceCb emit_i32_cb, void* emit_ctx, SkiaRsGlCapsResolved* out);
+void skia_rs_ganesh_gl_core_caps_setup_sample_counts(const SkiaRsGlCoreProcs* procs, const void* iface, uint32_t standard, uint32_t version, uint32_t ms_fbo_type, bool is_ios_simulator, const uint32_t* format_flags, const uint32_t* rb_formats, SkiaRsGlHasExtCb has_ext_cb, const void* has_ext_ctx, SkiaRsGlEmitI32SliceCb emit_i32_cb, void* emit_ctx);
 int32_t skia_rs_ganesh_gl_core_caps_get_rt_sample_count(int32_t requested, const int32_t* counts, size_t len, bool max_msaa_4);
 int32_t skia_rs_ganesh_gl_core_caps_max_rt_sample_count(const int32_t* counts, size_t len, bool max_msaa_4);
 void skia_rs_ganesh_gl_core_caps_apply_options_overrides(uint32_t shader_cache_strategy, uint32_t skip_gl_error_checks_opt, bool* program_binary_support, bool* skip_error_checks);
 bool skia_rs_ganesh_gl_core_caps_can_copy_tex_sub_image(uint32_t standard, bool allow_bgra8_copy, bool allow_srgb_copy, uint32_t dst_format, uint32_t dst_default_ext_type, bool dst_has_msaa_rb, int32_t dst_tex_type, uint32_t src_format, uint32_t src_default_ext_type, bool src_has_msaa_rb, int32_t src_tex_type, bool src_can_be_fbo_attachment);
 bool skia_rs_ganesh_gl_core_caps_can_copy_as_blit(uint32_t blit_flags, bool use_draw_instead_of_all_rt_writes, uint32_t dst_format, bool dst_can_be_fbo, int32_t dst_sample_cnt, int32_t dst_tex_type, uint32_t src_format, bool src_can_be_fbo, int32_t src_sample_cnt, int32_t src_tex_type, float src_bounds_l, float src_bounds_t, float src_bounds_r, float src_bounds_b, bool src_bounds_exact, int32_t src_l, int32_t src_t, int32_t src_r, int32_t src_b, int32_t dst_l, int32_t dst_t, int32_t dst_r, int32_t dst_b);
 bool skia_rs_ganesh_gl_core_caps_can_copy_as_draw(bool dst_is_renderable_1x, bool src_is_texturable, bool disable_scaling_copy_as_draws, bool scaling_copy);
-DstCopyRestrictionsResult skia_rs_ganesh_gl_core_caps_get_dst_copy_restrictions(bool src_is_texture, bool src_format_renderable_for_ct, uint32_t src_tex_type, int32_t src_num_samples, uint32_t src_format, bool src_can_be_fbo, bool uses_msaa_render_buffers, uint32_t blit_flags);
+SkiaRsGlDstCopyRestrictions skia_rs_ganesh_gl_core_caps_get_dst_copy_restrictions(bool src_is_texture, bool src_format_renderable_for_ct, uint32_t src_tex_type, int32_t src_num_samples, uint32_t src_format, bool src_can_be_fbo, bool uses_msaa_render_buffers, uint32_t blit_flags);
 bool skia_rs_ganesh_gl_core_caps_surface_supports_write_pixels(bool disallow_tex_sub_image_ever_bound_to_fbo, bool use_draw_instead_of_all_rt_writes, bool uses_msaa_render_buffers, bool is_texture, bool has_base_level_been_bound_to_fbo, bool is_render_target, int32_t rt_num_samples);
 uint32_t skia_rs_ganesh_gl_core_caps_surface_supports_read_pixels(bool is_protected, bool is_texture, uint32_t tex_target, uint32_t tex_format, bool is_render_target, int32_t rt_num_samples, bool rt_as_texture);
 uint32_t skia_rs_ganesh_gl_core_caps_compressed_read_pixels_color_type(uint32_t compression);
-SupportedReadWriteResult skia_rs_ganesh_gl_core_caps_resolve_supported_read_pixels(uint32_t format_flags, bool have_queried_impl_read, bool pad_rg88_transfer_alignment, uint32_t dst_color_type, const ExternalIoEntry* entries, size_t count);
-SupportedReadWriteResult skia_rs_ganesh_gl_core_caps_resolve_supported_write_pixels(uint32_t format_flags, uint32_t src_color_type, const ExternalIoEntry* entries, size_t count);
+SkiaRsGlSupportedReadWrite skia_rs_ganesh_gl_core_caps_resolve_supported_read_pixels(uint32_t format_flags, bool have_queried_impl_read, bool pad_rg88_transfer_alignment, uint32_t dst_color_type, const SkiaRsGlExternalIoEntry* entries, size_t count);
+SkiaRsGlSupportedReadWrite skia_rs_ganesh_gl_core_caps_resolve_supported_write_pixels(uint32_t format_flags, uint32_t src_color_type, const SkiaRsGlExternalIoEntry* entries, size_t count);
 uint32_t skia_rs_ganesh_gl_core_caps_gl_enum_from_compression_type(uint32_t compression, bool etc2_texturable, bool etc1_texturable, bool bc1_rgb_texturable, bool bc1_rgba_texturable);
 uint32_t skia_rs_ganesh_gl_core_caps_dst_sample_flags_for_proxy(bool is_texture_proxy);
 size_t skia_rs_ganesh_gl_core_caps_max_stencil_bytes_per_block(const uint32_t* formats, size_t len);
-size_t skia_rs_ganesh_gl_core_caps_get_testing_combinations(uint32_t standard, bool rectangle_texture_support, TestingCombination* out, size_t cap);
+size_t skia_rs_ganesh_gl_core_caps_get_testing_combinations(uint32_t standard, bool rectangle_texture_support, SkiaRsGlTestingCombination* out, size_t cap);
 const char* skia_rs_ganesh_gl_core_caps_enum_name(uint32_t kind, uint32_t value);
 
 #ifdef __cplusplus

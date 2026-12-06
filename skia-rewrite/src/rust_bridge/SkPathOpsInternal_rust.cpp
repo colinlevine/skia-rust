@@ -22,35 +22,20 @@
 #include "src/pathops/SkPathOpsQuad.h"
 #include "src/pathops/SkPathOpsRect.h"
 #include "src/pathops/SkPathOpsTypes.h"
+#include "src/rust_bridge/gen/skia_rs_pathops.h"
 
 #include <array>
+#include <bit>
 #include <cstdint>
 #include <cstring>
 
-struct FfiAngleDesc {
-    SkPoint pts[4];
-    float weight;
-    uint8_t verb;
-    double start_t;
-    double end_t;
-};
-
-static_assert(sizeof(SkPoint) == 8);
-
-extern "C" {
-int skia_rs_pathops_angle_orderable(const FfiAngleDesc* a, const FfiAngleDesc* b);
-bool skia_rs_pathops_angle_after(const FfiAngleDesc* a, const FfiAngleDesc* b,
-                                 const FfiAngleDesc* b_next);
-int skia_rs_pathops_angle_line_on_one_side(const FfiAngleDesc* a, const FfiAngleDesc* b,
-                                           bool use_original);
-int skia_rs_pathops_angle_convex_hull_overlaps(const FfiAngleDesc* a, const FfiAngleDesc* b);
-bool skia_rs_pathops_angle_ends_intersect(const FfiAngleDesc* a, const FfiAngleDesc* b);
-SkPoint skia_rs_pathops_curve_point_at_t(const SkPoint* pts, float weight, uint8_t verb, double t);
-bool skia_rs_pathops_seg_match(const SkPoint* pts, float weight, uint8_t verb, bool same_seg,
-                               double base_t, SkPoint base_pt, double test_t, SkPoint test_pt);
-}  // extern "C"
+static_assert(sizeof(SkPoint) == sizeof(SkiaRsPoint));
 
 namespace {
+
+inline const SkiaRsPoint* as_pt(const SkPoint* p) { return reinterpret_cast<const SkiaRsPoint*>(p); }
+inline SkiaRsPoint to_pt(const SkPoint& p) { return std::bit_cast<SkiaRsPoint>(p); }
+inline SkPoint from_pt(SkiaRsPoint p) { return std::bit_cast<SkPoint>(p); }
 
 FfiAngleDesc make_angle_desc(const SkOpAngle* angle) {
     FfiAngleDesc desc{};
@@ -58,7 +43,7 @@ FfiAngleDesc make_angle_desc(const SkOpAngle* angle) {
     SkPath::Verb verb = seg->verb();
     int ptCount = SkPathOpsVerbToPoints(verb) + 1;
     for (int i = 0; i < ptCount && i < 4; ++i) {
-        desc.pts[i] = seg->pts()[i];
+        desc.pts[i] = to_pt(seg->pts()[i]);
     }
     desc.weight = seg->weight();
     desc.verb = static_cast<uint8_t>(verb);
@@ -73,9 +58,7 @@ FfiAngleDesc make_angle_desc(const SkOpAngle* angle) {
 // SkOpAngle methods (backed by safe Rust OpState)
 // ============================================================================
 
-SkOpSegment* SkOpAngle::segment() const {
-    return fStart->segment();
-}
+SkOpSegment* SkOpAngle::segment() const { return fStart->segment(); }
 
 void SkOpAngle::set(SkOpSpanBase* start, SkOpSpanBase* end) {
     fStart = start;
@@ -83,26 +66,17 @@ void SkOpAngle::set(SkOpSpanBase* start, SkOpSpanBase* end) {
     fComputedEnd = end;
     fNext = nullptr;
     fLastMarked = nullptr;
-    fSectorMask = 0;
-    fSectorStart = 0;
-    fSectorEnd = 0;
-    fUnorderable = false;
-    fComputeSector = false;
-    fComputedSector = false;
-    fCheckCoincidence = false;
-    fTangentsAmbiguous = false;
+    fSectorMask = fSectorStart = fSectorEnd = 0;
+    fUnorderable = fComputeSector = fComputedSector = fCheckCoincidence = fTangentsAmbiguous = false;
 }
 
 int SkOpAngle::orderable(SkOpAngle* rh) {
-    FfiAngleDesc a = make_angle_desc(this);
-    FfiAngleDesc b = make_angle_desc(rh);
+    FfiAngleDesc a = make_angle_desc(this), b = make_angle_desc(rh);
     return skia_rs_pathops_angle_orderable(&a, &b);
 }
 
 bool SkOpAngle::after(SkOpAngle* test) {
-    FfiAngleDesc a = make_angle_desc(this);
-    FfiAngleDesc b = make_angle_desc(test);
-    FfiAngleDesc bNext{};
+    FfiAngleDesc a = make_angle_desc(this), b = make_angle_desc(test), bNext{};
     const FfiAngleDesc* bNextPtr = nullptr;
     if (test->fNext) {
         bNext = make_angle_desc(test->fNext);
@@ -112,20 +86,17 @@ bool SkOpAngle::after(SkOpAngle* test) {
 }
 
 int SkOpAngle::lineOnOneSide(const SkOpAngle* test, bool useOriginal) {
-    FfiAngleDesc a = make_angle_desc(this);
-    FfiAngleDesc b = make_angle_desc(test);
+    FfiAngleDesc a = make_angle_desc(this), b = make_angle_desc(test);
     return skia_rs_pathops_angle_line_on_one_side(&a, &b, useOriginal);
 }
 
 int SkOpAngle::convexHullOverlaps(const SkOpAngle* rh) {
-    FfiAngleDesc a = make_angle_desc(this);
-    FfiAngleDesc b = make_angle_desc(rh);
+    FfiAngleDesc a = make_angle_desc(this), b = make_angle_desc(rh);
     return skia_rs_pathops_angle_convex_hull_overlaps(&a, &b);
 }
 
 bool SkOpAngle::endsIntersect(SkOpAngle* rh) {
-    FfiAngleDesc a = make_angle_desc(this);
-    FfiAngleDesc b = make_angle_desc(rh);
+    FfiAngleDesc a = make_angle_desc(this), b = make_angle_desc(rh);
     return skia_rs_pathops_angle_ends_intersect(&a, &b);
 }
 
@@ -133,21 +104,10 @@ bool SkOpAngle::endsIntersect(SkOpAngle* rh) {
 // SkOpSegment & SkOpSpanBase / SkOpPtT methods used by tests
 // ============================================================================
 
-SkOpGlobalState* SkOpSegment::globalState() const {
-    return contour()->globalState();
-}
-
-bool SkOpSegment::isXor() const {
-    return fContour->isXor();
-}
-
-bool SkOpSegment::operand() const {
-    return fContour->operand();
-}
-
-bool SkOpSegment::oppXor() const {
-    return fContour->oppXor();
-}
+SkOpGlobalState* SkOpSegment::globalState() const { return contour()->globalState(); }
+bool SkOpSegment::isXor() const { return fContour->isXor(); }
+bool SkOpSegment::operand() const { return fContour->operand(); }
+bool SkOpSegment::oppXor() const { return fContour->oppXor(); }
 
 void SkOpSegment::init(SkPoint pts[], SkScalar weight, SkOpContour* contour, SkPath::Verb verb) {
     fContour = contour;
@@ -158,23 +118,22 @@ void SkOpSegment::init(SkPoint pts[], SkScalar weight, SkOpContour* contour, SkP
     fCount = 0;
     fDoneCount = 0;
     fVisited = false;
-    SkOpSpan* zeroSpan = &fHead;
-    zeroSpan->init(this, nullptr, 0, fPts[0]);
-    SkOpSpanBase* oneSpan = &fTail;
-    zeroSpan->setNext(oneSpan);
-    oneSpan->initBase(this, zeroSpan, 1, fPts[SkPathOpsVerbToPoints(fVerb)]);
+    fHead.init(this, nullptr, 0, fPts[0]);
+    fHead.setNext(&fTail);
+    fTail.initBase(this, &fHead, 1, fPts[SkPathOpsVerbToPoints(fVerb)]);
     SkDEBUGCODE(fID = globalState()->nextSegmentID());
 }
 
 bool SkOpSegment::match(const SkOpPtT* base, const SkOpSegment* testParent, double testT,
                         const SkPoint& testPt) const {
-    SkPoint copyPts[4] = {};
+    SkiaRsPoint copyPts[4] = {};
     int ptCount = SkPathOpsVerbToPoints(fVerb) + 1;
     for (int i = 0; i < ptCount && i < 4; ++i) {
-        copyPts[i] = fPts[i];
+        copyPts[i] = to_pt(fPts[i]);
     }
     return skia_rs_pathops_seg_match(copyPts, fWeight, static_cast<uint8_t>(fVerb),
-                                     this == testParent, base->fT, base->fPt, testT, testPt);
+                                     this == testParent, base->fT, to_pt(base->fPt),
+                                     testT, to_pt(testPt));
 }
 
 SkOpPtT* SkOpSegment::addT(double t, const SkPoint& pt) {
@@ -203,8 +162,8 @@ SkOpPtT* SkOpSegment::addT(double t, const SkPoint& pt) {
 }
 
 SkOpPtT* SkOpSegment::addT(double t) {
-    SkPoint pt = skia_rs_pathops_curve_point_at_t(fPts, fWeight, static_cast<uint8_t>(fVerb), t);
-    return addT(t, pt);
+    return addT(t, from_pt(skia_rs_pathops_curve_point_at_t(as_pt(fPts), fWeight,
+                                                            static_cast<uint8_t>(fVerb), t)));
 }
 
 SkOpAngle* SkOpSegment::debugLastAngle() {
@@ -224,8 +183,7 @@ void SkOpPtT::init(SkOpSpanBase* span, double t, const SkPoint& pt, bool duplica
     fSpan = span;
     fNext = this;
     fDuplicatePt = duplicate;
-    fDeleted = false;
-    fCoincident = false;
+    fDeleted = fCoincident = false;
     SkDEBUGCODE(fID = span->globalState()->nextPtTID());
 }
 
@@ -257,21 +215,10 @@ void SkOpSpan::init(SkOpSegment* segment, SkOpSpan* prev, double t, const SkPoin
     fAlreadyAdded = false;
 }
 
-SkOpContour* SkOpSpanBase::contour() const {
-    return segment()->contour();
-}
-
-SkOpContour* SkOpPtT::contour() const {
-    return segment()->contour();
-}
-
-const SkOpSegment* SkOpPtT::segment() const {
-    return span()->segment();
-}
-
-SkOpSegment* SkOpPtT::segment() {
-    return span()->segment();
-}
+SkOpContour* SkOpSpanBase::contour() const { return segment()->contour(); }
+SkOpContour* SkOpPtT::contour() const { return segment()->contour(); }
+const SkOpSegment* SkOpPtT::segment() const { return span()->segment(); }
+SkOpSegment* SkOpPtT::segment() { return span()->segment(); }
 
 // ============================================================================
 // SkPathOpsDebug symbols referenced by tests
@@ -280,60 +227,43 @@ SkOpSegment* SkOpPtT::segment() {
 bool SkPathOpsDebug::gVeryVerbose = false;
 
 static constexpr auto kDebugOpStrs = std::to_array<const char*>({
-    "kDifference_SkPathOp",
-    "kIntersect_SkPathOp",
-    "kUnion_SkPathOp",
-    "kXOR_SkPathOp",
-    "kReverseDifference_SkPathOp",
+    "kDifference_SkPathOp", "kIntersect_SkPathOp", "kUnion_SkPathOp",
+    "kXOR_SkPathOp", "kReverseDifference_SkPathOp",
 });
 
-const char* SkPathOpsDebug::OpStr(SkPathOp op) {
-    return kDebugOpStrs[op];
-}
+const char* SkPathOpsDebug::OpStr(SkPathOp op) { return kDebugOpStrs[op]; }
 
 void SkPathOpsDebug::ShowOnePath(const SkPath& path, const char* name, bool includeDeclaration) {
     static constexpr auto kFillTypeStr = std::to_array<const char*>({
-        "kWinding",
-        "kEvenOdd",
-        "kInverseWinding",
-        "kInverseEvenOdd",
+        "kWinding", "kEvenOdd", "kInverseWinding", "kInverseEvenOdd",
     });
-    SkPathFillType fillType = path.getFillType();
     if (includeDeclaration) {
         SkDebugf("    SkPath %s;\n", name);
     }
     SkDebugf("    %s.setFillType(SkPathFillType::%s);\n", name,
-             kFillTypeStr[static_cast<int>(fillType)]);
+             kFillTypeStr[static_cast<int>(path.getFillType())]);
     for (auto [verb, pts, w] : SkPathPriv::Iterate(path)) {
         switch (verb) {
             case SkPathVerb::kMove:
-                SkDebugf("    %s.moveTo(%1.9gf, %1.9gf);\n", name, pts[0].fX, pts[0].fY);
-                break;
+                SkDebugf("    %s.moveTo(%1.9gf, %1.9gf);\n", name, pts[0].fX, pts[0].fY); break;
             case SkPathVerb::kLine:
-                SkDebugf("    %s.lineTo(%1.9gf, %1.9gf);\n", name, pts[1].fX, pts[1].fY);
-                break;
+                SkDebugf("    %s.lineTo(%1.9gf, %1.9gf);\n", name, pts[1].fX, pts[1].fY); break;
             case SkPathVerb::kQuad:
                 SkDebugf("    %s.quadTo(%1.9gf, %1.9gf, %1.9gf, %1.9gf);\n",
-                         name, pts[1].fX, pts[1].fY, pts[2].fX, pts[2].fY);
-                break;
+                         name, pts[1].fX, pts[1].fY, pts[2].fX, pts[2].fY); break;
             case SkPathVerb::kConic:
                 SkDebugf("    %s.conicTo(%1.9gf, %1.9gf, %1.9gf, %1.9gf, %1.9gf);\n",
-                         name, pts[1].fX, pts[1].fY, pts[2].fX, pts[2].fY, *w);
-                break;
+                         name, pts[1].fX, pts[1].fY, pts[2].fX, pts[2].fY, *w); break;
             case SkPathVerb::kCubic:
                 SkDebugf("    %s.cubicTo(%1.9gf, %1.9gf, %1.9gf, %1.9gf, %1.9gf, %1.9gf);\n",
-                         name, pts[1].fX, pts[1].fY, pts[2].fX, pts[2].fY, pts[3].fX, pts[3].fY);
-                break;
+                         name, pts[1].fX, pts[1].fY, pts[2].fX, pts[2].fY, pts[3].fX, pts[3].fY); break;
             case SkPathVerb::kClose:
-                SkDebugf("    %s.close();\n", name);
-                break;
+                SkDebugf("    %s.close();\n", name); break;
         }
     }
 }
 
-bool SkOpGlobalState::DebugRunFail() {
-    return false;
-}
+bool SkOpGlobalState::DebugRunFail() { return false; }
 
 SkDCubic SkDQuad::debugToCubic() const {
     SkDCubic cubic;
@@ -347,24 +277,10 @@ SkDCubic SkDQuad::debugToCubic() const {
     return cubic;
 }
 
-void SkDQuad::debugSet(const SkDPoint* pts) {
-    memcpy(fPts, pts, sizeof(fPts));
-    SkDEBUGCODE(fDebugGlobalState = nullptr);
-}
-
-void SkDCubic::debugSet(const SkDPoint* pts) {
-    memcpy(fPts, pts, sizeof(fPts));
-    SkDEBUGCODE(fDebugGlobalState = nullptr);
-}
-
-void SkDConic::debugSet(const SkDPoint* pts, SkScalar weight) {
-    fPts.debugSet(pts);
-    fWeight = weight;
-}
-
-void SkDRect::debugInit() {
-    fLeft = fTop = fRight = fBottom = SK_ScalarNaN;
-}
+void SkDQuad::debugSet(const SkDPoint* pts) { memcpy(fPts, pts, sizeof(fPts)); SkDEBUGCODE(fDebugGlobalState = nullptr); }
+void SkDCubic::debugSet(const SkDPoint* pts) { memcpy(fPts, pts, sizeof(fPts)); SkDEBUGCODE(fDebugGlobalState = nullptr); }
+void SkDConic::debugSet(const SkDPoint* pts, SkScalar weight) { fPts.debugSet(pts); fWeight = weight; }
+void SkDRect::debugInit() { fLeft = fTop = fRight = fBottom = SK_ScalarNaN; }
 
 int SkOpPtT::debugLoopLimit(bool report) const {
     int loop = 0;
@@ -376,9 +292,7 @@ int SkOpPtT::debugLoopLimit(bool report) const {
             for (int inner = check + 1; inner < loop; ++inner) {
                 innerPtT = innerPtT->fNext;
                 if (checkPtT == innerPtT) {
-                    if (report) {
-                        SkDebugf("*** bad ptT loop ***\n");
-                    }
+                    if (report) SkDebugf("*** bad ptT loop ***\n");
                     return loop;
                 }
             }
