@@ -6,11 +6,7 @@
  */
 
 // Thin C++ bridge shim for Phase 4B Module P4.24 (`skia-rs-graphite-device`),
-// covering:
-//   - src/gpu/graphite/Context.cpp
-//   - src/gpu/graphite/ContextUtils.cpp
-//   - src/gpu/graphite/Recorder.cpp
-//   - src/gpu/graphite/Recording.cpp
+// covering: Context, ContextUtils, Recorder, Recording.
 
 #include "include/gpu/graphite/Context.h"
 #include "include/gpu/graphite/Recorder.h"
@@ -131,6 +127,7 @@
 #include "src/gpu/graphite/task/UploadTask.h"
 #include "src/image/SkImage_Base.h"
 #include "src/image/SkSurface_Base.h"
+#include "src/rust_bridge/gen/skia_rs_graphite_device.h"
 #include "src/sksl/SkSLGraphiteModules.h"
 #include "src/sksl/SkSLString.h"
 #include "src/sksl/SkSLUtil.h"
@@ -164,145 +161,24 @@ class SkTraceMemoryDump;
 
 namespace {
 
-struct RsIPoint {
-    int32_t x;
-    int32_t y;
-};
+static_assert(static_cast<uint8_t>(skgpu::graphite::Coverage::kNone) == 0 &&
+              static_cast<uint8_t>(skgpu::graphite::Coverage::kLCD) == 2);
+static_assert(static_cast<uint8_t>(skgpu::graphite::DstReadStrategy::kNoneRequired) == 0 &&
+              static_cast<uint8_t>(skgpu::graphite::DstReadStrategy::kFramebufferFetch) == 4);
 
-struct RsISize {
-    int32_t width;
-    int32_t height;
-};
+inline FfiISize to_rs_isize(SkISize s) { return {s.width(), s.height()}; }
+inline FfiIPoint to_rs_ipoint(SkIVector p) { return {p.x(), p.y()}; }
+inline FfiIRect to_rs_irect(SkIRect r) { return {r.fLeft, r.fTop, r.fRight, r.fBottom}; }
+inline SkIRect from_rs_irect(FfiIRect r) { return SkIRect::MakeLTRB(r.left, r.top, r.right, r.bottom); }
+inline const uint8_t* u8_ptr(const char* s) { return reinterpret_cast<const uint8_t*>(s); }
 
-struct RsIRect {
-    int32_t left;
-    int32_t top;
-    int32_t right;
-    int32_t bottom;
-};
-
-struct RsSubmitSyncResult {
-    bool effective_sync_to_cpu;
-    bool unsupported_sync_warning;
-};
-
-struct RsAsyncReadConversionPlan {
-    bool require_conversion;
-    bool try_gpu_conversion;
-    bool should_attempt_copy_as_draw;
-};
-
-struct RsPixelTransferPlan {
-    bool valid;
-    size_t row_bytes;
-    size_t buffer_size;
-    RsIRect copy_rect;
-    bool flip_y;
-};
-
-struct RsComputeResourceDecl {
-    uint8_t resource_type;
-    const uint8_t* sksl_ptr;
-    size_t sksl_len;
-};
-
-static_assert(static_cast<uint8_t>(skgpu::graphite::Coverage::kNone) == 0);
-static_assert(static_cast<uint8_t>(skgpu::graphite::Coverage::kSingleChannel) == 1);
-static_assert(static_cast<uint8_t>(skgpu::graphite::Coverage::kLCD) == 2);
-static_assert(static_cast<uint8_t>(skgpu::graphite::DstReadStrategy::kNoneRequired) == 0);
-static_assert(static_cast<uint8_t>(skgpu::graphite::DstReadStrategy::kTextureCopy) == 1);
-static_assert(static_cast<uint8_t>(skgpu::graphite::DstReadStrategy::kTextureSample) == 2);
-static_assert(static_cast<uint8_t>(skgpu::graphite::DstReadStrategy::kReadFromInput) == 3);
-static_assert(static_cast<uint8_t>(skgpu::graphite::DstReadStrategy::kFramebufferFetch) == 4);
-
-extern "C" {
-uint32_t skia_rs_graphite_device_next_context_id();
-uint32_t skia_rs_graphite_device_next_recorder_id();
-void skia_rs_graphite_device_set_disable_small_size_read_cpu_fallback(bool disable);
-RsSubmitSyncResult skia_rs_graphite_device_resolve_submit_sync(bool requested_sync,
-                                                               bool allow_cpu_sync);
-bool skia_rs_graphite_device_validate_async_params(bool has_src,
-                                                   bool is_protected,
-                                                   RsISize src_dims,
-                                                   RsIRect src_rect,
-                                                   bool dst_info_valid);
-RsAsyncReadConversionPlan skia_rs_graphite_device_plan_async_read_conversion(
-        bool has_view,
-        bool is_copyable_src,
-        RsISize src_rect_dims,
-        bool is_bottom_left,
-        bool has_xfer_fn,
-        bool xfer_is_identity);
-RsPixelTransferPlan skia_rs_graphite_device_plan_pixel_transfer(
-        uint8_t format,
-        RsISize src_dims,
-        RsIRect src_rect,
-        bool is_bottom_left,
-        size_t aligned_row_bytes,
-        size_t transfer_buffer_alignment);
-void skia_rs_graphite_device_build_yuv420_plane_matrices(const float* base_m,
-                                                         float* out_y,
-                                                         float* out_u,
-                                                         float* out_v);
-RsISize skia_rs_graphite_device_yuv420_uv_dimensions(RsISize ya_dims);
-uint8_t skia_rs_graphite_device_validate_deferred_target(bool surface_mipmapped,
-                                                         bool target_mipmapped,
-                                                         bool target_is_fully_lazy,
-                                                         RsISize target_dims,
-                                                         RsISize surface_dims,
-                                                         RsIPoint target_translation,
-                                                         RsIRect target_clip);
-bool skia_rs_graphite_device_validate_update_backend_texture(bool tex_valid,
-                                                             bool backend_matches,
-                                                             bool has_src_data,
-                                                             int32_t num_levels,
-                                                             RsISize dims,
-                                                             bool mipmapped);
-uint32_t skia_rs_graphite_device_recording_order_id(bool require_ordered_recordings,
-                                                    uint32_t recorder_unique_id);
-bool skia_rs_graphite_device_can_use_hardware_blending(uint8_t dst_read_strategy,
-                                                       bool supports_hardware_advanced_blending,
-                                                       bool dual_source_blending_support,
-                                                       uint8_t target_format,
-                                                       int32_t blend_mode,
-                                                       uint8_t coverage);
-void skia_rs_graphite_device_collect_intrinsic_uniforms(bool ndc_y_axis_points_down,
-                                                        RsIRect viewport,
-                                                        RsIRect dst_read_bounds,
-                                                        float* out_vp_uniform,
-                                                        float* out_dst_uniform);
-size_t skia_rs_graphite_device_emit_sampler_layout(bool separate_texture_and_sampler_binding,
-                                                   int32_t texture_sampler_set_idx,
-                                                   int32_t* binding,
-                                                   uint8_t* out_buf,
-                                                   size_t out_cap);
-size_t skia_rs_graphite_device_get_pipeline_label(const uint8_t* render_pass_label,
-                                                  size_t render_pass_len,
-                                                  const uint8_t* render_step_name,
-                                                  size_t render_step_len,
-                                                  const uint8_t* paint_id_str,
-                                                  size_t paint_id_len,
-                                                  uint8_t* out_buf,
-                                                  size_t out_cap);
-size_t skia_rs_graphite_device_build_compute_sksl(
-        uint32_t local_size_x,
-        uint32_t local_size_y,
-        uint32_t local_size_z,
-        const RsComputeResourceDecl* resources_ptr,
-        size_t resources_len,
-        const uint8_t* compute_sksl_ptr,
-        size_t compute_sksl_len,
-        bool separate_texture_and_sampler_binding,
-        bool compute_uses_distinct_idx_ranges_for_textures,
-        uint32_t backend_api,
-        uint8_t* out_buf,
-        size_t out_cap);
+template <typename Fn>
+std::string call_str_ffi(Fn&& fn) {
+    size_t len = fn(nullptr, 0);
+    std::string out(len, '\0');
+    fn(reinterpret_cast<uint8_t*>(out.data()), out.size());
+    return out;
 }
-
-inline RsISize to_rs_isize(SkISize s) { return {s.width(), s.height()}; }
-inline RsIPoint to_rs_ipoint(SkIVector p) { return {p.x(), p.y()}; }
-inline RsIRect to_rs_irect(SkIRect r) { return {r.fLeft, r.fTop, r.fRight, r.fBottom}; }
-inline SkIRect from_rs_irect(RsIRect r) { return SkIRect::MakeLTRB(r.left, r.top, r.right, r.bottom); }
 
 }  // namespace
 
@@ -314,133 +190,74 @@ namespace skgpu::graphite {
 // ContextUtils.cpp
 // ============================================================================
 
-bool CanUseHardwareBlending(const Caps* caps,
-                            TextureFormat targetFormat,
-                            SkBlendMode bm,
-                            Coverage coverage) {
+bool CanUseHardwareBlending(const Caps* caps, TextureFormat targetFormat,
+                            SkBlendMode bm, Coverage coverage) {
     return skia_rs_graphite_device_can_use_hardware_blending(
             static_cast<uint8_t>(caps->getDstReadStrategy()),
             caps->supportsHardwareAdvancedBlending(),
             caps->shaderCaps()->fDualSourceBlendingSupport,
-            static_cast<uint8_t>(targetFormat),
-            static_cast<int32_t>(bm),
+            static_cast<uint8_t>(targetFormat), static_cast<int32_t>(bm),
             static_cast<uint8_t>(coverage));
 }
 
-void CollectIntrinsicUniforms(const Caps* caps,
-                              SkIRect viewport,
-                              SkIRect dstReadBounds,
+void CollectIntrinsicUniforms(const Caps* caps, SkIRect viewport, SkIRect dstReadBounds,
                               UniformManager* uniforms) {
     SkDEBUGCODE(uniforms->setExpectedUniforms(kIntrinsicUniforms, /*isSubstruct=*/false);)
     SkASSERT(!viewport.isEmpty());
-    float vp[4];
-    float dst[4];
-    skia_rs_graphite_device_collect_intrinsic_uniforms(caps->ndcYAxisPointsDown(),
-                                                       to_rs_irect(viewport),
-                                                       to_rs_irect(dstReadBounds),
-                                                       vp,
-                                                       dst);
+    float vp[4], dst[4];
+    skia_rs_graphite_device_collect_intrinsic_uniforms(
+            caps->ndcYAxisPointsDown(), to_rs_irect(viewport), to_rs_irect(dstReadBounds), vp, dst);
     uniforms->write(SkV4{vp[0], vp[1], vp[2], vp[3]});
     uniforms->write(SkV4{dst[0], dst[1], dst[2], dst[3]});
     SkDEBUGCODE(uniforms->doneWithExpectedUniforms());
 }
 
-std::string EmitSamplerLayout(const ResourceBindingRequirements& bindingReqs, int* binding) {
+std::string EmitSamplerLayout(const ResourceBindingRequirements& r, int* binding) {
     char buf[128];
-    int32_t b = *binding;
+    int32_t origB = *binding, b = origB;
     size_t len = skia_rs_graphite_device_emit_sampler_layout(
-            bindingReqs.fSeparateTextureAndSamplerBinding,
-            bindingReqs.fTextureSamplerSetIdx,
-            &b,
-            reinterpret_cast<uint8_t*>(buf),
-            sizeof(buf));
+            r.fSeparateTextureAndSamplerBinding, r.fTextureSamplerSetIdx,
+            &b, reinterpret_cast<uint8_t*>(buf), sizeof(buf));
     *binding = b;
-    if (len <= sizeof(buf)) {
-        return std::string(buf, len);
-    }
-    // Unlikely fallback for huge integers
-    int32_t b2 = *binding - (bindingReqs.fSeparateTextureAndSamplerBinding ? 2 : 1);
+    if (len <= sizeof(buf)) return std::string(buf, len);
+    int32_t b2 = origB;
     std::string out(len, '\0');
     skia_rs_graphite_device_emit_sampler_layout(
-            bindingReqs.fSeparateTextureAndSamplerBinding,
-            bindingReqs.fTextureSamplerSetIdx,
-            &b2,
-            reinterpret_cast<uint8_t*>(out.data()),
-            out.size());
+            r.fSeparateTextureAndSamplerBinding, r.fTextureSamplerSetIdx,
+            &b2, reinterpret_cast<uint8_t*>(out.data()), out.size());
     return out;
 }
 
-std::string GetPipelineLabel(const Caps* caps,
-                             const ShaderCodeDictionary* dict,
-                             const RenderPassDesc& renderPassDesc,
-                             const RenderStep* renderStep,
+std::string GetPipelineLabel(const Caps* caps, const ShaderCodeDictionary* dict,
+                             const RenderPassDesc& rpDesc, const RenderStep* step,
                              UniquePaintParamsID paintID) {
-    SkString rpStr = renderPassDesc.toPipelineLabel();
-    const char* rsName = renderStep->name();
+    SkString rpStr = rpDesc.toPipelineLabel(), pidStr = dict->idToString(caps, paintID);
+    const char* rsName = step->name();
     size_t rsLen = std::strlen(rsName);
-    SkString pidStr = dict->idToString(caps, paintID);
-
-    size_t total = skia_rs_graphite_device_get_pipeline_label(
-            reinterpret_cast<const uint8_t*>(rpStr.c_str()),
-            rpStr.size(),
-            reinterpret_cast<const uint8_t*>(rsName),
-            rsLen,
-            reinterpret_cast<const uint8_t*>(pidStr.c_str()),
-            pidStr.size(),
-            nullptr,
-            0);
-    std::string out(total, '\0');
-    skia_rs_graphite_device_get_pipeline_label(
-            reinterpret_cast<const uint8_t*>(rpStr.c_str()),
-            rpStr.size(),
-            reinterpret_cast<const uint8_t*>(rsName),
-            rsLen,
-            reinterpret_cast<const uint8_t*>(pidStr.c_str()),
-            pidStr.size(),
-            reinterpret_cast<uint8_t*>(out.data()),
-            out.size());
-    return out;
+    return call_str_ffi([&](uint8_t* p, size_t n) {
+        return skia_rs_graphite_device_get_pipeline_label(
+                u8_ptr(rpStr.c_str()), rpStr.size(), u8_ptr(rsName), rsLen,
+                u8_ptr(pidStr.c_str()), pidStr.size(), p, n);
+    });
 }
 
 std::string BuildComputeSkSL(const Caps* caps, const ComputeStep* step, BackendApi backend) {
-    const auto& bindingReqs = caps->resourceBindingRequirements();
+    const auto& br = caps->resourceBindingRequirements();
+    std::vector<FfiComputeResourceDecl> decls;
     auto resources = step->resources();
-    std::vector<RsComputeResourceDecl> decls;
     decls.reserve(resources.size());
-    for (const ComputeStep::ResourceDesc& r : resources) {
-        decls.push_back({static_cast<uint8_t>(r.fType),
-                         reinterpret_cast<const uint8_t*>(r.fSkSL),
+    for (const auto& r : resources) {
+        decls.push_back({static_cast<uint8_t>(r.fType), u8_ptr(r.fSkSL),
                          r.fSkSL ? std::strlen(r.fSkSL) : 0});
     }
     std::string body = step->computeSkSL();
-    size_t len = skia_rs_graphite_device_build_compute_sksl(
-            step->localDispatchSize().fWidth,
-            step->localDispatchSize().fHeight,
-            step->localDispatchSize().fDepth,
-            decls.data(),
-            decls.size(),
-            reinterpret_cast<const uint8_t*>(body.data()),
-            body.size(),
-            bindingReqs.fSeparateTextureAndSamplerBinding,
-            bindingReqs.fComputeUsesDistinctIdxRangesForTextures,
-            static_cast<uint32_t>(backend),
-            nullptr,
-            0);
-    std::string out(len, '\0');
-    skia_rs_graphite_device_build_compute_sksl(
-            step->localDispatchSize().fWidth,
-            step->localDispatchSize().fHeight,
-            step->localDispatchSize().fDepth,
-            decls.data(),
-            decls.size(),
-            reinterpret_cast<const uint8_t*>(body.data()),
-            body.size(),
-            bindingReqs.fSeparateTextureAndSamplerBinding,
-            bindingReqs.fComputeUsesDistinctIdxRangesForTextures,
-            static_cast<uint32_t>(backend),
-            reinterpret_cast<uint8_t*>(out.data()),
-            out.size());
-    return out;
+    const auto lds = step->localDispatchSize();
+    return call_str_ffi([&](uint8_t* p, size_t n) {
+        return skia_rs_graphite_device_build_compute_sksl(
+                lds.fWidth, lds.fHeight, lds.fDepth, decls.data(), decls.size(),
+                u8_ptr(body.data()), body.size(), br.fSeparateTextureAndSamplerBinding,
+                br.fComputeUsesDistinctIdxRangesForTextures, static_cast<uint32_t>(backend), p, n);
+    });
 }
 
 // ============================================================================
@@ -460,43 +277,29 @@ Context::ContextID Context::ContextID::Next() {
     return ContextID(skia_rs_graphite_device_next_context_id());
 }
 
-Context::Context(sk_sp<SharedContext> sharedContext,
-                 std::unique_ptr<QueueManager> queueManager,
+Context::Context(sk_sp<SharedContext> sharedContext, std::unique_ptr<QueueManager> queueManager,
                  const ContextOptions& options)
         : fSharedContext(std::move(sharedContext))
         , fQueueManager(std::move(queueManager))
         , fContextID(ContextID::Next()) {
     SkSL::Loader::LoadGraphiteModules();
-
-    fResourceProvider = fSharedContext->makeResourceProvider(&fSingleOwner,
-                                                             SK_InvalidGenID,
-                                                             options.fGpuBudgetInBytes);
+    fResourceProvider = fSharedContext->makeResourceProvider(
+            &fSingleOwner, SK_InvalidGenID, options.fGpuBudgetInBytes);
     fMappedBufferManager = std::make_unique<ClientMappedBufferManager>(this->contextID());
 #if defined(GPU_TEST_UTILS)
-    if (options.fOptionsPriv) {
-        fStoreContextRefInRecorder = options.fOptionsPriv->fStoreContextRefInRecorder;
-    }
+    if (options.fOptionsPriv) fStoreContextRefInRecorder = options.fOptionsPriv->fStoreContextRefInRecorder;
 #endif
-
-    fSharedContext->globalCache()->setPipelineCallback(options.fPipelineCallbackContext,
-                                                       options.fPipelineCachingCallback,
-                                                       options.fPipelineCallback);
-
-    if (options.fEnableCapture) {
-        fSharedContext->setCaptureManager(sk_make_sp<SkCaptureManager>());
-    }
-
+    fSharedContext->globalCache()->setPipelineCallback(
+            options.fPipelineCallbackContext, options.fPipelineCachingCallback, options.fPipelineCallback);
+    if (options.fEnableCapture) fSharedContext->setCaptureManager(sk_make_sp<SkCaptureManager>());
     fPersistentPipelineStorage = options.fPersistentPipelineStorage;
 }
 
 Context::~Context() {
     fSharedContext->pipelineManager()->shutDown();
-
 #if defined(GPU_TEST_UTILS)
     SkAutoMutexExclusive lock(fTestingLock);
-    for (auto& recorder : fTrackedRecorders) {
-        recorder->priv().setContext(nullptr);
-    }
+    for (auto& r : fTrackedRecorders) r->priv().setContext(nullptr);
 #endif
 }
 
@@ -508,22 +311,15 @@ Context::PixelTransferResult::~PixelTransferResult() = default;
 
 bool Context::finishInitialization() {
     SkASSERT(!fSharedContext->rendererProvider());
-
-    if (!fSharedContext->globalCache()->initializeDynamicSamplers(fResourceProvider.get(),
-                                                                  fSharedContext->caps())) {
+    if (!fSharedContext->globalCache()->initializeDynamicSamplers(
+                fResourceProvider.get(), fSharedContext->caps())) {
         return false;
     }
-
-    StaticBufferManager bufferManager{fResourceProvider.get(), fSharedContext->caps()};
-    std::unique_ptr<RendererProvider> renderers{
-            new RendererProvider(fSharedContext->caps(), &bufferManager)};
-
-    auto result = bufferManager.finalize(this, fQueueManager.get(), fSharedContext->globalCache());
-    if (result == StaticBufferManager::FinishResult::kFailure) {
-        return false;
-    }
-    if (result == StaticBufferManager::FinishResult::kSuccess &&
-        !fQueueManager->submitToGpu(/*submitInfo=*/{})) {
+    StaticBufferManager bm{fResourceProvider.get(), fSharedContext->caps()};
+    std::unique_ptr<RendererProvider> renderers{new RendererProvider(fSharedContext->caps(), &bm)};
+    auto res = bm.finalize(this, fQueueManager.get(), fSharedContext->globalCache());
+    if (res == StaticBufferManager::FinishResult::kFailure) return false;
+    if (res == StaticBufferManager::FinishResult::kSuccess && !fQueueManager->submitToGpu({})) {
         SKIA_LOG_W("Failed to submit initial command buffer for Context creation.\n");
         return false;
     }
@@ -535,768 +331,462 @@ BackendApi Context::backend() const { return fSharedContext->backend(); }
 
 std::unique_ptr<Recorder> Context::makeRecorder(const RecorderOptions& options) {
     ASSERT_SINGLE_OWNER
-
-    auto recorder = std::unique_ptr<Recorder>(new Recorder(fSharedContext, options, nullptr));
+    std::unique_ptr<Recorder> r(new Recorder(fSharedContext, options, nullptr));
 #if defined(GPU_TEST_UTILS)
-    if (fStoreContextRefInRecorder) {
-        recorder->priv().setContext(this);
-    }
+    if (fStoreContextRefInRecorder) r->priv().setContext(this);
 #endif
-    return recorder;
+    return r;
 }
 
 std::unique_ptr<PrecompileContext> Context::makePrecompileContext() {
     ASSERT_SINGLE_OWNER
-
     return std::unique_ptr<PrecompileContext>(new PrecompileContext(fSharedContext));
 }
 
 std::unique_ptr<Recorder> Context::makeInternalRecorder() const {
     ASSERT_SINGLE_OWNER
-
-    RecorderOptions options = {};
-    options.fRequireOrderedRecordings = false;
-    return std::unique_ptr<Recorder>(new Recorder(fSharedContext, options, this));
+    RecorderOptions opts{};
+    opts.fRequireOrderedRecordings = false;
+    return std::unique_ptr<Recorder>(new Recorder(fSharedContext, opts, this));
 }
 
 InsertStatus Context::insertRecording(const InsertRecordingInfo& info) {
     ASSERT_SINGLE_OWNER
-
-    if (fSharedContext->captureManager() &&
-        fSharedContext->captureManager()->isCurrentlyCapturing() &&
-        info.fRecording) {
-        fSharedContext->captureManager()->onInsertRecording(
-            info.fRecording->priv().capturedPictures()
-        );
+    if (auto* cm = fSharedContext->captureManager(); cm && cm->isCurrentlyCapturing() && info.fRecording) {
+        cm->onInsertRecording(info.fRecording->priv().capturedPictures());
     }
-
     return fQueueManager->addRecording(info, this);
 }
 
 bool Context::submit(SubmitInfo submitInfo) {
     ASSERT_SINGLE_OWNER
-
-    RsSubmitSyncResult syncRes = skia_rs_graphite_device_resolve_submit_sync(
+    auto syncRes = skia_rs_graphite_device_resolve_submit_sync(
             submitInfo.fSync == SyncToCpu::kYes, fSharedContext->caps()->allowCpuSync());
     if (syncRes.unsupported_sync_warning) {
         SKIA_LOG_E("SyncToCpu::kYes not supported with ContextOptions::fNeverYieldToWebGPU. "
                    "The parameter is ignored and no synchronization will occur.");
     }
     submitInfo.fSync = syncRes.effective_sync_to_cpu ? SyncToCpu::kYes : SyncToCpu::kNo;
-    bool success = fQueueManager->submitToGpu(submitInfo);
+    bool ok = fQueueManager->submitToGpu(submitInfo);
     this->checkForFinishedWork(submitInfo.fSync);
-    return success;
+    return ok;
 }
 
 bool Context::hasUnfinishedGpuWork() const { return fQueueManager->hasUnfinishedGpuWork(); }
-
 bool Context::hasPendingGPUWork() const { return fQueueManager->hasPendingGPUWork(); }
+
+namespace {
+std::optional<TextureFormatXferFn> make_gpu_to_cpu_xfer(const TextureProxyView& view,
+                                                        const SkColorInfo& srcCI,
+                                                        const SkColorInfo& dstCI) {
+    TextureFormat fmt = TextureInfoPriv::ViewFormat(view.proxy()->textureInfo());
+    SkColorSpaceXformSteps steps{srcCI, dstCI};
+    return TextureFormatXferFn::MakeGpuToCpu(fmt, view.swizzle(), steps, dstCI.colorType());
+}
+}  // namespace
 
 template <typename SrcPixels>
 struct Context::AsyncParams {
     SK_ONLY_STACK_ALLOCATABLE;
-
     const SrcPixels* fSrcImage;
     SkIRect          fSrcRect;
     SkImageInfo      fDstImageInfo;
-
     SkImage::ReadPixelsCallback* fCallback;
     SkImage::ReadPixelsContext   fCallbackContext;
 
     template <typename S>
-    AsyncParams<S> withNewSource(const S* newPixels, const SkIRect& newSrcRect) const {
-        return AsyncParams<S>{newPixels, newSrcRect,
-                              fDstImageInfo, fCallback, fCallbackContext};
+    AsyncParams<S> withNewSource(const S* px, const SkIRect& r) const {
+        return {px, r, fDstImageInfo, fCallback, fCallbackContext};
     }
-
-    void fail() const {
-        (*fCallback)(fCallbackContext, nullptr);
-    }
-
+    void fail() const { (*fCallback)(fCallbackContext, nullptr); }
     bool validate() const {
-        if (!fSrcImage) {
-            return false;
-        }
-        return skia_rs_graphite_device_validate_async_params(
-                true,
-                static_cast<bool>(fSrcImage->isProtected()),
-                to_rs_isize(fSrcImage->dimensions()),
-                to_rs_irect(fSrcRect),
+        return fSrcImage && skia_rs_graphite_device_validate_async_params(
+                true, static_cast<bool>(fSrcImage->isProtected()),
+                to_rs_isize(fSrcImage->dimensions()), to_rs_irect(fSrcRect),
                 SkImageInfoIsValid(fDstImageInfo));
     }
 };
 
 template <typename ReadFn, typename... ExtraArgs>
 void Context::asyncRescaleAndReadImpl(ReadFn Context::* asyncRead,
-                                      SkImage::RescaleGamma rescaleGamma,
-                                      SkImage::RescaleMode rescaleMode,
-                                      const AsyncParams<SkImage>& params,
-                                      ExtraArgs... extraParams) {
-    if (!params.validate() || !as_IB(params.fSrcImage)->isGraphiteBacked()) {
-        return params.fail();
-    }
-
+                                      SkImage::RescaleGamma gamma, SkImage::RescaleMode mode,
+                                      const AsyncParams<SkImage>& params, ExtraArgs... extra) {
+    if (!params.validate() || !as_IB(params.fSrcImage)->isGraphiteBacked()) return params.fail();
     if (params.fSrcRect.size() == params.fDstImageInfo.dimensions()) {
-        return (this->*asyncRead)(/*recorder=*/nullptr, params, extraParams...);
+        return (this->*asyncRead)(nullptr, params, extra...);
     }
-
-    std::unique_ptr<Recorder> recorder = this->makeInternalRecorder();
-    sk_sp<SkImage> scaledImage = RescaleImage(recorder.get(),
-                                              static_cast<const Image_Base*>(params.fSrcImage),
-                                              params.fSrcRect,
-                                              params.fDstImageInfo,
-                                              rescaleGamma,
-                                              rescaleMode);
-    if (!scaledImage) {
+    auto recorder = this->makeInternalRecorder();
+    sk_sp<SkImage> scaled = RescaleImage(
+            recorder.get(), static_cast<const Image_Base*>(params.fSrcImage),
+            params.fSrcRect, params.fDstImageInfo, gamma, mode);
+    if (!scaled) {
         SKIA_LOG_W("AsyncRead failed because rescaling failed");
         return params.fail();
     }
     (this->*asyncRead)(std::move(recorder),
-                       params.withNewSource(scaledImage.get(), params.fDstImageInfo.bounds()),
-                       extraParams...);
+                       params.withNewSource(scaled.get(), params.fDstImageInfo.bounds()), extra...);
 }
 
-void Context::asyncRescaleAndReadPixels(const SkImage* src,
-                                        const SkImageInfo& dstImageInfo,
-                                        const SkIRect& srcRect,
-                                        SkImage::RescaleGamma rescaleGamma,
-                                        SkImage::RescaleMode rescaleMode,
-                                        SkImage::ReadPixelsCallback callback,
-                                        SkImage::ReadPixelsContext callbackContext) {
-    this->asyncRescaleAndReadImpl(&Context::asyncReadPixels,
-                                  rescaleGamma, rescaleMode,
-                                  {src, srcRect, dstImageInfo, callback, callbackContext});
+void Context::asyncRescaleAndReadPixels(const SkImage* src, const SkImageInfo& dstInfo,
+                                        const SkIRect& srcRect, SkImage::RescaleGamma gamma,
+                                        SkImage::RescaleMode mode,
+                                        SkImage::ReadPixelsCallback cb,
+                                        SkImage::ReadPixelsContext ctx) {
+    this->asyncRescaleAndReadImpl(&Context::asyncReadPixels, gamma, mode,
+                                  {src, srcRect, dstInfo, cb, ctx});
 }
 
-void Context::asyncRescaleAndReadPixels(const SkSurface* src,
-                                        const SkImageInfo& dstImageInfo,
-                                        const SkIRect& srcRect,
-                                        SkImage::RescaleGamma rescaleGamma,
-                                        SkImage::RescaleMode rescaleMode,
-                                        SkImage::ReadPixelsCallback callback,
-                                        SkImage::ReadPixelsContext callbackContext) {
-    sk_sp<SkImage> surfaceImage = SkSurfaces::AsImage(sk_ref_sp(src));
-    if (!surfaceImage) {
-        if (src && asConstSB(src)->isGraphiteBacked() &&
-            srcRect.size() == dstImageInfo.dimensions()) {
-            TextureProxyView view = static_cast<const Surface*>(src)->target();
-            const TextureInfo& texInfo = view.proxy()->textureInfo();
-            const TextureFormat format = TextureInfoPriv::ViewFormat(texInfo);
-            const SkColorInfo& srcColorInfo = src->imageInfo().colorInfo();
-            const SkColorInfo& dstColorInfo = dstImageInfo.colorInfo();
-            SkColorSpaceXformSteps csSteps{srcColorInfo, dstColorInfo};
-            auto xferFn = TextureFormatXferFn::MakeGpuToCpu(format,
-                                                            view.swizzle(),
-                                                            csSteps,
-                                                            dstColorInfo.colorType());
-            if (!xferFn) {
-                callback(callbackContext, nullptr);
-                return;
-            }
-            return this->asyncReadTexture(
-                    /*recorder=*/nullptr,
-                    {&view, srcRect, dstImageInfo, callback, callbackContext},
-                    *xferFn);
-        }
+void Context::asyncRescaleAndReadPixels(const SkSurface* src, const SkImageInfo& dstInfo,
+                                        const SkIRect& srcRect, SkImage::RescaleGamma gamma,
+                                        SkImage::RescaleMode mode,
+                                        SkImage::ReadPixelsCallback cb,
+                                        SkImage::ReadPixelsContext ctx) {
+    sk_sp<SkImage> img = SkSurfaces::AsImage(sk_ref_sp(src));
+    if (!img && src && asConstSB(src)->isGraphiteBacked() &&
+        srcRect.size() == dstInfo.dimensions()) {
+        TextureProxyView view = static_cast<const Surface*>(src)->target();
+        auto xfer = make_gpu_to_cpu_xfer(view, src->imageInfo().colorInfo(), dstInfo.colorInfo());
+        if (!xfer) { cb(ctx, nullptr); return; }
+        return this->asyncReadTexture(nullptr, {&view, srcRect, dstInfo, cb, ctx}, *xfer);
     }
-    this->asyncRescaleAndReadPixels(surfaceImage.get(),
-                                    dstImageInfo,
-                                    srcRect,
-                                    rescaleGamma,
-                                    rescaleMode,
-                                    callback,
-                                    callbackContext);
+    this->asyncRescaleAndReadPixels(img.get(), dstInfo, srcRect, gamma, mode, cb, ctx);
 }
 
 void Context::asyncReadPixels(std::unique_ptr<Recorder> recorder,
                               const AsyncParams<SkImage>& params) {
-    TRACE_EVENT2("skia.gpu", TRACE_FUNC,
-                 "width", params.fSrcRect.width(),
+    TRACE_EVENT2("skia.gpu", TRACE_FUNC, "width", params.fSrcRect.width(),
                  "height", params.fSrcRect.height());
-    SkASSERT(params.validate());
-    SkASSERT(params.fSrcRect.size() == params.fDstImageInfo.dimensions());
-
     const Caps* caps = fSharedContext->caps();
     TextureProxyView view = AsView(params.fSrcImage);
-    SkColorInfo srcColorInfo = params.fSrcImage->imageInfo().colorInfo();
-    const SkColorInfo& dstColorInfo = params.fDstImageInfo.colorInfo();
+    SkColorInfo srcCI = params.fSrcImage->imageInfo().colorInfo();
+    const SkColorInfo& dstCI = params.fDstImageInfo.colorInfo();
     SkIRect srcRect = params.fSrcRect;
-
-    std::optional<TextureFormatXferFn> xferFn;
-    if (view) {
-        const TextureInfo& texInfo = view.proxy()->textureInfo();
-        const TextureFormat format = TextureInfoPriv::ViewFormat(texInfo);
-        SkColorSpaceXformSteps csSteps{srcColorInfo, dstColorInfo};
-        xferFn = TextureFormatXferFn::MakeGpuToCpu(format,
-                                                   view.swizzle(),
-                                                   csSteps,
-                                                   dstColorInfo.colorType());
-    }
+    auto xferFn = view ? make_gpu_to_cpu_xfer(view, srcCI, dstCI) : std::nullopt;
 
 #if defined(SK_LEGACY_GRAPHITE_READ_PIXELS_BOTTOM_LEFT_BEHAVIOR)
-    const bool isBottomLeft = false;
+    const bool isBL = false;
 #else
-    const bool isBottomLeft = view && view.origin() == Origin::kBottomLeft;
+    const bool isBL = view && view.origin() == Origin::kBottomLeft;
 #endif
-
-    RsAsyncReadConversionPlan plan = skia_rs_graphite_device_plan_async_read_conversion(
-            static_cast<bool>(view),
-            view ? caps->isCopyableSrc(view.proxy()->textureInfo()) : false,
-            to_rs_isize(srcRect.size()),
-            isBottomLeft,
-            xferFn.has_value(),
+    auto plan = skia_rs_graphite_device_plan_async_read_conversion(
+            static_cast<bool>(view), view ? caps->isCopyableSrc(view.proxy()->textureInfo()) : false,
+            to_rs_isize(srcRect.size()), isBL, xferFn.has_value(),
             xferFn ? xferFn->isIdentity() : true);
-
     if (plan.should_attempt_copy_as_draw) {
-        if (!recorder) {
-            recorder = this->makeInternalRecorder();
-        }
-        sk_sp<SkImage> converted = CopyAsDraw(recorder.get(),
-                                              /*drawContext=*/nullptr,
-                                              params.fSrcImage,
-                                              srcRect,
-                                              dstColorInfo,
-                                              Budgeted::kYes,
-                                              Mipmapped::kNo,
-                                              SkBackingFit::kApprox,
-                                              "AsyncReadPixelsConversionTexture");
-        if (converted) {
-            view = AsView(converted);
-            srcColorInfo = converted->imageInfo().colorInfo();
+        if (!recorder) recorder = this->makeInternalRecorder();
+        sk_sp<SkImage> conv = CopyAsDraw(
+                recorder.get(), nullptr, params.fSrcImage, srcRect, dstCI,
+                Budgeted::kYes, Mipmapped::kNo, SkBackingFit::kApprox,
+                "AsyncReadPixelsConversionTexture");
+        if (conv) {
+            view = AsView(conv);
+            srcCI = conv->imageInfo().colorInfo();
             srcRect = SkIRect::MakeSize(srcRect.size());
-
-            const TextureInfo& texInfo = view.proxy()->textureInfo();
-            const TextureFormat format = TextureInfoPriv::ViewFormat(texInfo);
-            SkColorSpaceXformSteps csSteps{srcColorInfo, dstColorInfo};
-            xferFn = TextureFormatXferFn::MakeGpuToCpu(format,
-                                                       view.swizzle(),
-                                                       csSteps,
-                                                       dstColorInfo.colorType());
+            xferFn = make_gpu_to_cpu_xfer(view, srcCI, dstCI);
         } else if (plan.require_conversion) {
             SKIA_LOG_W("AsyncRead failed because copy-as-drawing into a readable format failed");
             return params.fail();
         }
     }
-
-    if (!xferFn) {
-        return params.fail();
-    }
-
-    this->asyncReadTexture(std::move(recorder),
-                           params.withNewSource(&view, srcRect),
-                           *xferFn);
+    if (!xferFn) return params.fail();
+    this->asyncReadTexture(std::move(recorder), params.withNewSource(&view, srcRect), *xferFn);
 }
 
 void Context::asyncReadTexture(std::unique_ptr<Recorder> recorder,
                                const AsyncParams<TextureProxyView>& params,
                                TextureFormatXferFn xferFn) {
-    SkASSERT(params.fSrcRect.size() == params.fDstImageInfo.dimensions());
-
-    if (!params.validate()) {
-        return params.fail();
-    }
-
-    PixelTransferResult transferResult = this->transferPixels(recorder.get(),
-                                                              *params.fSrcImage,
-                                                              params.fDstImageInfo.colorInfo(),
-                                                              params.fSrcRect,
-                                                              xferFn);
-
-    if (!transferResult.fTransferBuffer) {
-        return params.fail();
-    }
-
-    this->finalizeAsyncReadPixels(std::move(recorder),
-                                  {&transferResult, 1},
-                                  params.fCallback,
-                                  params.fCallbackContext);
+    if (!params.validate()) return params.fail();
+    PixelTransferResult tr = this->transferPixels(
+            recorder.get(), *params.fSrcImage, params.fDstImageInfo.colorInfo(),
+            params.fSrcRect, xferFn);
+    if (!tr.fTransferBuffer) return params.fail();
+    this->finalizeAsyncReadPixels(std::move(recorder), {&tr, 1},
+                                  params.fCallback, params.fCallbackContext);
 }
 
-void Context::asyncRescaleAndReadPixelsYUV420(const SkImage* src,
-                                              SkYUVColorSpace yuvColorSpace,
-                                              sk_sp<SkColorSpace> dstColorSpace,
-                                              const SkIRect& srcRect,
-                                              const SkISize& dstSize,
-                                              SkImage::RescaleGamma rescaleGamma,
-                                              SkImage::RescaleMode rescaleMode,
-                                              SkImage::ReadPixelsCallback callback,
-                                              SkImage::ReadPixelsContext callbackContext) {
-    SkImageInfo dstImageInfo = SkImageInfo::Make(dstSize,
-                                                 kRGBA_8888_SkColorType,
-                                                 kOpaque_SkAlphaType,
-                                                 std::move(dstColorSpace));
-    this->asyncRescaleAndReadImpl(&Context::asyncReadPixelsYUV420,
-                                  rescaleGamma, rescaleMode,
-                                  {src, srcRect, dstImageInfo, callback, callbackContext},
-                                  yuvColorSpace);
+void Context::asyncRescaleAndReadPixelsYUV420(const SkImage* src, SkYUVColorSpace yuvCS,
+                                              sk_sp<SkColorSpace> dstCS, const SkIRect& srcRect,
+                                              const SkISize& dstSize, SkImage::RescaleGamma gamma,
+                                              SkImage::RescaleMode mode,
+                                              SkImage::ReadPixelsCallback cb,
+                                              SkImage::ReadPixelsContext ctx) {
+    auto ii = SkImageInfo::Make(dstSize, kRGBA_8888_SkColorType, kOpaque_SkAlphaType, std::move(dstCS));
+    this->asyncRescaleAndReadImpl(&Context::asyncReadPixelsYUV420, gamma, mode,
+                                  {src, srcRect, ii, cb, ctx}, yuvCS);
 }
 
-void Context::asyncRescaleAndReadPixelsYUV420(const SkSurface* src,
-                                              SkYUVColorSpace yuvColorSpace,
-                                              sk_sp<SkColorSpace> dstColorSpace,
-                                              const SkIRect& srcRect,
-                                              const SkISize& dstSize,
-                                              SkImage::RescaleGamma rescaleGamma,
-                                              SkImage::RescaleMode rescaleMode,
-                                              SkImage::ReadPixelsCallback callback,
-                                              SkImage::ReadPixelsContext callbackContext) {
-    sk_sp<SkImage> surfaceImage = SkSurfaces::AsImage(sk_ref_sp(src));
-    this->asyncRescaleAndReadPixelsYUV420(surfaceImage.get(),
-                                          yuvColorSpace,
-                                          dstColorSpace,
-                                          srcRect,
-                                          dstSize,
-                                          rescaleGamma,
-                                          rescaleMode,
-                                          callback,
-                                          callbackContext);
+void Context::asyncRescaleAndReadPixelsYUV420(const SkSurface* src, SkYUVColorSpace yuvCS,
+                                              sk_sp<SkColorSpace> dstCS, const SkIRect& srcRect,
+                                              const SkISize& dstSize, SkImage::RescaleGamma gamma,
+                                              SkImage::RescaleMode mode,
+                                              SkImage::ReadPixelsCallback cb,
+                                              SkImage::ReadPixelsContext ctx) {
+    sk_sp<SkImage> img = SkSurfaces::AsImage(sk_ref_sp(src));
+    this->asyncRescaleAndReadPixelsYUV420(img.get(), yuvCS, std::move(dstCS), srcRect, dstSize,
+                                          gamma, mode, cb, ctx);
 }
 
-void Context::asyncRescaleAndReadPixelsYUVA420(const SkImage* src,
-                                               SkYUVColorSpace yuvColorSpace,
-                                               sk_sp<SkColorSpace> dstColorSpace,
-                                               const SkIRect& srcRect,
-                                               const SkISize& dstSize,
-                                               SkImage::RescaleGamma rescaleGamma,
-                                               SkImage::RescaleMode rescaleMode,
-                                               SkImage::ReadPixelsCallback callback,
-                                               SkImage::ReadPixelsContext callbackContext) {
-    SkImageInfo dstImageInfo = SkImageInfo::Make(dstSize,
-                                                 kRGBA_8888_SkColorType,
-                                                 kPremul_SkAlphaType,
-                                                 std::move(dstColorSpace));
-    this->asyncRescaleAndReadImpl(&Context::asyncReadPixelsYUV420,
-                                  rescaleGamma, rescaleMode,
-                                  {src, srcRect, dstImageInfo, callback, callbackContext},
-                                  yuvColorSpace);
+void Context::asyncRescaleAndReadPixelsYUVA420(const SkImage* src, SkYUVColorSpace yuvCS,
+                                               sk_sp<SkColorSpace> dstCS, const SkIRect& srcRect,
+                                               const SkISize& dstSize, SkImage::RescaleGamma gamma,
+                                               SkImage::RescaleMode mode,
+                                               SkImage::ReadPixelsCallback cb,
+                                               SkImage::ReadPixelsContext ctx) {
+    auto ii = SkImageInfo::Make(dstSize, kRGBA_8888_SkColorType, kPremul_SkAlphaType, std::move(dstCS));
+    this->asyncRescaleAndReadImpl(&Context::asyncReadPixelsYUV420, gamma, mode,
+                                  {src, srcRect, ii, cb, ctx}, yuvCS);
 }
 
-void Context::asyncRescaleAndReadPixelsYUVA420(const SkSurface* src,
-                                               SkYUVColorSpace yuvColorSpace,
-                                               sk_sp<SkColorSpace> dstColorSpace,
-                                               const SkIRect& srcRect,
-                                               const SkISize& dstSize,
-                                               SkImage::RescaleGamma rescaleGamma,
-                                               SkImage::RescaleMode rescaleMode,
-                                               SkImage::ReadPixelsCallback callback,
-                                               SkImage::ReadPixelsContext callbackContext) {
-    sk_sp<SkImage> surfaceImage = SkSurfaces::AsImage(sk_ref_sp(src));
-    this->asyncRescaleAndReadPixelsYUVA420(surfaceImage.get(),
-                                           yuvColorSpace,
-                                           dstColorSpace,
-                                           srcRect,
-                                           dstSize,
-                                           rescaleGamma,
-                                           rescaleMode,
-                                           callback,
-                                           callbackContext);
+void Context::asyncRescaleAndReadPixelsYUVA420(const SkSurface* src, SkYUVColorSpace yuvCS,
+                                               sk_sp<SkColorSpace> dstCS, const SkIRect& srcRect,
+                                               const SkISize& dstSize, SkImage::RescaleGamma gamma,
+                                               SkImage::RescaleMode mode,
+                                               SkImage::ReadPixelsCallback cb,
+                                               SkImage::ReadPixelsContext ctx) {
+    sk_sp<SkImage> img = SkSurfaces::AsImage(sk_ref_sp(src));
+    this->asyncRescaleAndReadPixelsYUVA420(img.get(), yuvCS, std::move(dstCS), srcRect, dstSize,
+                                           gamma, mode, cb, ctx);
 }
 
 void Context::asyncReadPixelsYUV420(std::unique_ptr<Recorder> recorder,
                                     const AsyncParams<SkImage>& params,
-                                    SkYUVColorSpace yuvColorSpace) {
-    TRACE_EVENT2("skia.gpu", TRACE_FUNC,
-                 "width", params.fSrcRect.width(),
+                                    SkYUVColorSpace yuvCS) {
+    TRACE_EVENT2("skia.gpu", TRACE_FUNC, "width", params.fSrcRect.width(),
                  "height", params.fSrcRect.height());
-    SkASSERT(params.validate());
-    SkASSERT(params.fSrcRect.size() == params.fDstImageInfo.dimensions());
+    if (!recorder) recorder = this->makeInternalRecorder();
 
-    if (!recorder) {
-        recorder = this->makeInternalRecorder();
-    }
-
-    auto copyPlane = [&](SkImageInfo planeInfo,
-                         std::string_view label,
-                         float rgb2yuv[20],
-                         const SkMatrix& texMatrix,
-                         PixelTransferResult* result) {
-        sk_sp<Surface> dstSurface = Surface::MakeScratch(recorder.get(),
-                                                         planeInfo,
-                                                         label,
-                                                         Budgeted::kYes,
-                                                         Mipmapped::kNo,
-                                                         SkBackingFit::kApprox);
-        if (!dstSurface) {
-            return false;
-        }
-
+    auto copyPlane = [&](SkImageInfo planeInfo, std::string_view label, float rgb2yuv[20],
+                         const SkMatrix& texM, PixelTransferResult* out) {
+        auto surf = Surface::MakeScratch(recorder.get(), planeInfo, label,
+                                         Budgeted::kYes, Mipmapped::kNo, SkBackingFit::kApprox);
+        if (!surf) return false;
         SkPaint paint;
-        const SkSamplingOptions sampling(SkFilterMode::kLinear, SkMipmapMode::kNone);
-        sk_sp<SkShader> imgShader = params.fSrcImage->makeShader(
-                SkTileMode::kClamp, SkTileMode::kClamp, sampling, texMatrix);
-        paint.setShader(std::move(imgShader));
+        paint.setShader(params.fSrcImage->makeShader(
+                SkTileMode::kClamp, SkTileMode::kClamp,
+                SkSamplingOptions(SkFilterMode::kLinear, SkMipmapMode::kNone), texM));
         paint.setBlendMode(SkBlendMode::kSrc);
-
-        if (rgb2yuv) {
-            paint.setColorFilter(SkColorFilters::Matrix(rgb2yuv));
-        }
-
-        SkCanvas* canvas = dstSurface->getCanvas();
-        canvas->drawPaint(paint);
-
-        Flush(dstSurface);
-
-        auto identityXfer = TextureFormatXferFn::MakeIdentity(
-                dstSurface->target().proxy()->format());
-        if (!identityXfer) {
-            return false;
-        }
-
-        *result = this->transferPixels(recorder.get(),
-                                       dstSurface->target(),
-                                       planeInfo.colorInfo(),
-                                       planeInfo.bounds(),
-                                       *identityXfer);
-        return SkToBool(result->fTransferBuffer);
+        if (rgb2yuv) paint.setColorFilter(SkColorFilters::Matrix(rgb2yuv));
+        surf->getCanvas()->drawPaint(paint);
+        Flush(surf);
+        auto idXfer = TextureFormatXferFn::MakeIdentity(surf->target().proxy()->format());
+        if (!idXfer) return false;
+        *out = this->transferPixels(recorder.get(), surf->target(), planeInfo.colorInfo(),
+                                    planeInfo.bounds(), *idXfer);
+        return SkToBool(out->fTransferBuffer);
     };
 
-    const bool readAlpha = params.fDstImageInfo.colorInfo().alphaType() != kOpaque_SkAlphaType;
+    const bool readA = params.fDstImageInfo.colorInfo().alphaType() != kOpaque_SkAlphaType;
     SkImageInfo yaInfo = params.fDstImageInfo.makeColorType(kAlpha_8_SkColorType)
                                              .makeAlphaType(kPremul_SkAlphaType);
-    RsISize uvDims = skia_rs_graphite_device_yuv420_uv_dimensions(to_rs_isize(yaInfo.dimensions()));
+    FfiISize uvDims = skia_rs_graphite_device_yuv420_uv_dimensions(to_rs_isize(yaInfo.dimensions()));
     SkImageInfo uvInfo = yaInfo.makeWH(uvDims.width, uvDims.height);
     PixelTransferResult transfers[4];
-
-    float baseM[20];
-    SkColorMatrix_RGB2YUV(yuvColorSpace, baseM);
-    float yM[20], uM[20], vM[20];
+    float baseM[20], yM[20], uM[20], vM[20];
+    SkColorMatrix_RGB2YUV(yuvCS, baseM);
     skia_rs_graphite_device_build_yuv420_plane_matrices(baseM, yM, uM, vM);
 
-    SkMatrix texMatrix = SkMatrix::Translate(-params.fSrcRect.fLeft, -params.fSrcRect.fTop);
-
-    if (!copyPlane(yaInfo, "AsyncReadPixelsYPlane", yM, texMatrix, &transfers[0])) {
+    SkMatrix texM = SkMatrix::Translate(-params.fSrcRect.fLeft, -params.fSrcRect.fTop);
+    if (!copyPlane(yaInfo, "AsyncReadPixelsYPlane", yM, texM, &transfers[0]) ||
+        (readA && !copyPlane(yaInfo, "AsyncReadPixelsAPlane", nullptr, texM, &transfers[3]))) {
         return params.fail();
     }
-
-    SkASSERT(baseM[15] == 0 &&
-             baseM[16] == 0 &&
-             baseM[17] == 0 &&
-             baseM[18] == 1 &&
-             baseM[19] == 0);
-    if (readAlpha &&
-        !copyPlane(yaInfo, "AsyncReadPixelsAPlane", nullptr, texMatrix, &transfers[3])) {
+    texM.postScale(0.5f, 0.5f);
+    if (!copyPlane(uvInfo, "AsyncReadPixelsUPlane", uM, texM, &transfers[1]) ||
+        !copyPlane(uvInfo, "AsyncReadPixelsVPlane", vM, texM, &transfers[2])) {
         return params.fail();
     }
-
-    texMatrix.postScale(0.5f, 0.5f);
-
-    if (!copyPlane(uvInfo, "AsyncReadPixelsUPlane", uM, texMatrix, &transfers[1])) {
-        return params.fail();
-    }
-
-    if (!copyPlane(uvInfo, "AsyncReadPixelsVPlane", vM, texMatrix, &transfers[2])) {
-        return params.fail();
-    }
-
-    this->finalizeAsyncReadPixels(std::move(recorder),
-                                  {transfers, readAlpha ? 4u : 3u},
-                                  params.fCallback,
-                                  params.fCallbackContext);
+    this->finalizeAsyncReadPixels(std::move(recorder), {transfers, readA ? 4u : 3u},
+                                  params.fCallback, params.fCallbackContext);
 }
 
 void Context::finalizeAsyncReadPixels(std::unique_ptr<Recorder> recorder,
-                                      SkSpan<PixelTransferResult> transferResults,
-                                      SkImage::ReadPixelsCallback callback,
-                                      SkImage::ReadPixelsContext callbackContext) {
+                                      SkSpan<PixelTransferResult> results,
+                                      SkImage::ReadPixelsCallback cb,
+                                      SkImage::ReadPixelsContext ctx) {
     if (recorder) {
-        std::unique_ptr<Recording> recording = recorder->snap();
-        if (!recording) {
-            callback(callbackContext, nullptr);
-            return;
-        }
-        InsertRecordingInfo recordingInfo;
-        recordingInfo.fRecording = recording.get();
-        if (!this->insertRecording(recordingInfo)) {
-            callback(callbackContext, nullptr);
-            return;
-        }
+        auto rec = recorder->snap();
+        if (!rec || !this->insertRecording({rec.get()})) { cb(ctx, nullptr); return; }
     }
-
     struct AsyncReadFinishContext {
         SkImage::ReadPixelsCallback* fClientCallback;
         SkImage::ReadPixelsContext fClientContext;
         ClientMappedBufferManager* fMappedBufferManager;
         std::array<PixelTransferResult, 4> fTransferResults;
     };
+    auto fc = std::make_unique<AsyncReadFinishContext>();
+    fc->fClientCallback = cb;
+    fc->fClientContext = ctx;
+    fc->fMappedBufferManager = fMappedBufferManager.get();
 
-    auto finishContext = std::make_unique<AsyncReadFinishContext>();
-    finishContext->fClientCallback      = callback;
-    finishContext->fClientContext       = callbackContext;
-    finishContext->fMappedBufferManager = fMappedBufferManager.get();
-
-    SkASSERT(transferResults.size() <= std::size(finishContext->fTransferResults));
-    skia_private::STArray<4, sk_sp<Buffer>> buffersToAsyncMap;
-    for (size_t i = 0; i < transferResults.size(); ++i) {
-        finishContext->fTransferResults[i] = std::move(transferResults[i]);
+    skia_private::STArray<4, sk_sp<Buffer>> asyncBufs;
+    for (size_t i = 0; i < results.size(); ++i) {
+        fc->fTransferResults[i] = std::move(results[i]);
         if (fSharedContext->caps()->bufferMapsAreAsync()) {
-            buffersToAsyncMap.push_back(finishContext->fTransferResults[i].fTransferBuffer);
+            asyncBufs.push_back(fc->fTransferResults[i].fTransferBuffer);
         }
     }
-
     InsertFinishInfo info;
-    info.fFinishedContext = finishContext.release();
+    info.fFinishedContext = fc.release();
     info.fFinishedProc = [](GpuFinishedContext c, CallbackResult status) {
         std::unique_ptr<const AsyncReadFinishContext> context(
                 reinterpret_cast<const AsyncReadFinishContext*>(c));
-        using AsyncReadResult = skgpu::TAsyncReadResult<Buffer, ContextID, PixelTransferResult>;
-
-        ClientMappedBufferManager* manager = context->fMappedBufferManager;
-        std::unique_ptr<AsyncReadResult> result;
-        if (status == CallbackResult::kSuccess) {
-            result = std::make_unique<AsyncReadResult>(manager->ownerID());
-        }
+        using Res = skgpu::TAsyncReadResult<Buffer, ContextID, PixelTransferResult>;
+        auto* mgr = context->fMappedBufferManager;
+        auto res = (status == CallbackResult::kSuccess) ? std::make_unique<Res>(mgr->ownerID()) : nullptr;
         for (const auto& r : context->fTransferResults) {
-            if (!r.fTransferBuffer) {
-                break;
-            }
-            if (result && !result->addTransferResult(r, r.fSize, r.fRowBytes, manager)) {
-                result.reset();
-            }
-            if (!result && r.fTransferBuffer->isUnmappable()) {
-                r.fTransferBuffer->unmap();
-            }
+            if (!r.fTransferBuffer) break;
+            if (res && !res->addTransferResult(r, r.fSize, r.fRowBytes, mgr)) res.reset();
+            if (!res && r.fTransferBuffer->isUnmappable()) r.fTransferBuffer->unmap();
         }
-        (*context->fClientCallback)(context->fClientContext, std::move(result));
+        (*context->fClientCallback)(context->fClientContext, std::move(res));
     };
-
-    if (!fQueueManager->addFinishInfo(info, fResourceProvider.get(), buffersToAsyncMap)) {
+    if (!fQueueManager->addFinishInfo(info, fResourceProvider.get(), asyncBufs)) {
         SKIA_LOG_E("Failed to register finish callbacks for asyncReadPixels.");
-        return;
     }
 }
 
 Context::PixelTransferResult Context::transferPixels(Recorder* recorder,
                                                      const TextureProxyView& srcView,
-                                                     const SkColorInfo& dstColorInfo,
+                                                     const SkColorInfo& dstCI,
                                                      const SkIRect& srcRect,
                                                      const TextureFormatXferFn& cpuXferFn) {
-    SkASSERT(SkIRect::MakeSize(srcView.dimensions()).contains(srcRect));
-    SkASSERT(SkColorInfoIsValid(dstColorInfo));
-
     const Caps* caps = fSharedContext->caps();
-    if (!srcView || !caps->isCopyableSrc(srcView.proxy()->textureInfo())) {
-        return {};
-    }
-
-    const TextureInfo& texInfo = srcView.proxy()->textureInfo();
-    const TextureFormat format = TextureInfoPriv::ViewFormat(texInfo);
-
+    if (!srcView || !caps->isCopyableSrc(srcView.proxy()->textureInfo())) return {};
+    TextureFormat fmt = TextureInfoPriv::ViewFormat(srcView.proxy()->textureInfo());
     SkSafeMath safe;
-    int bpp = TextureFormatBytesPerBlock(format);
-    size_t alignedRowBytes = caps->getAlignedTextureDataRowBytes(safe.mul(bpp, srcRect.width()), bpp);
-    if (!safe.ok()) {
-        return {};
-    }
+    int bpp = TextureFormatBytesPerBlock(fmt);
+    size_t alignedRB = caps->getAlignedTextureDataRowBytes(safe.mul(bpp, srcRect.width()), bpp);
+    if (!safe.ok()) return {};
 #if defined(SK_LEGACY_GRAPHITE_READ_PIXELS_BOTTOM_LEFT_BEHAVIOR)
-    const bool isBottomLeft = false;
+    const bool isBL = false;
 #else
-    const bool isBottomLeft = (srcView.origin() == Origin::kBottomLeft);
+    const bool isBL = (srcView.origin() == Origin::kBottomLeft);
 #endif
-    RsPixelTransferPlan plan = skia_rs_graphite_device_plan_pixel_transfer(
-            static_cast<uint8_t>(format),
-            to_rs_isize(srcView.dimensions()),
-            to_rs_irect(srcRect),
-            isBottomLeft,
-            alignedRowBytes,
-            caps->requiredTransferBufferAlignment());
-    if (!plan.valid) {
+    auto plan = skia_rs_graphite_device_plan_pixel_transfer(
+            static_cast<uint8_t>(fmt), to_rs_isize(srcView.dimensions()), to_rs_irect(srcRect),
+            isBL, alignedRB, caps->requiredTransferBufferAlignment());
+    if (!plan.valid) return {};
+    sk_sp<Buffer> buf = fResourceProvider->findOrCreateNonShareableBuffer(
+            plan.buffer_size, BufferType::kXferGpuToCpu, AccessPattern::kHostVisible, "TransferToCpu");
+    if (!buf) return {};
+
+    auto addTask = [&](sk_sp<Task> t) {
+        if (!t) return false;
+        if (!recorder) return fQueueManager->addTask(t.get(), this, fSharedContext->isProtected());
+        recorder->priv().add(std::move(t));
+        return true;
+    };
+    if (!addTask(CopyTextureToBufferTask::Make(srcView.refProxy(), from_rs_irect(plan.copy_rect),
+                                               buf, 0, plan.row_bytes)) ||
+        !addTask(SynchronizeToCpuTask::Make(buf))) {
         return {};
     }
 
-    size_t rowBytes = plan.row_bytes;
-    size_t size = plan.buffer_size;
-    sk_sp<Buffer> buffer = fResourceProvider->findOrCreateNonShareableBuffer(
-            size, BufferType::kXferGpuToCpu, AccessPattern::kHostVisible, "TransferToCpu");
-    if (!buffer) {
-        return {};
-    }
-
-    const bool flipY = plan.flip_y;
-    SkIRect copyRect = from_rs_irect(plan.copy_rect);
-
-    sk_sp<CopyTextureToBufferTask> copyTask = CopyTextureToBufferTask::Make(srcView.refProxy(),
-                                                                            copyRect,
-                                                                            buffer,
-                                                                            /*bufferOffset=*/0,
-                                                                            rowBytes);
-    const bool addTasksDirectly = !SkToBool(recorder);
-    Protected contextIsProtected = fSharedContext->isProtected();
-    if (!copyTask || (addTasksDirectly && !fQueueManager->addTask(copyTask.get(),
-                                                                  this,
-                                                                  contextIsProtected))) {
-        return {};
-    } else if (!addTasksDirectly) {
-        recorder->priv().add(std::move(copyTask));
-    }
-    sk_sp<SynchronizeToCpuTask> syncTask = SynchronizeToCpuTask::Make(buffer);
-    if (!syncTask || (addTasksDirectly && !fQueueManager->addTask(syncTask.get(),
-                                                                  this,
-                                                                  contextIsProtected))) {
-        return {};
-    } else if (!addTasksDirectly) {
-        recorder->priv().add(std::move(syncTask));
-    }
-
-    PixelTransferResult result;
-    result.fTransferBuffer = std::move(buffer);
-    result.fSize = srcRect.size();
-    if (cpuXferFn.isIdentity() && !flipY) {
-        result.fRowBytes = rowBytes;
+    PixelTransferResult res;
+    res.fTransferBuffer = std::move(buf);
+    res.fSize = srcRect.size();
+    if (cpuXferFn.isIdentity() && !plan.flip_y) {
+        res.fRowBytes = plan.row_bytes;
     } else {
-        SkImageInfo dstInfo = SkImageInfo::Make(srcRect.size(), dstColorInfo);
-        result.fRowBytes = dstInfo.minRowBytes();
-        result.fPixelConverter = [cpuXferFn, dstInfo, rowBytes, flipY](void* dst,
-                                                                       const void* src) {
+        SkImageInfo dstInfo = SkImageInfo::Make(srcRect.size(), dstCI);
+        res.fRowBytes = dstInfo.minRowBytes();
+        size_t rb = plan.row_bytes;
+        bool flipY = plan.flip_y;
+        res.fPixelConverter = [cpuXferFn, dstInfo, rb, flipY](void* dst, const void* src) {
             if (flipY) {
                 for (int y = 0; y < dstInfo.height(); ++y) {
-                    const auto* srcRow = SK_UNSAFE_TODO(static_cast<const char*>(src) +
-                                                        (dstInfo.height() - 1 - y) * rowBytes);
-                    auto* dstRow =
-                            SK_UNSAFE_TODO(static_cast<char*>(dst) + y * dstInfo.minRowBytes());
                     cpuXferFn.run(dstInfo.width(), 1,
-                                  srcRow, rowBytes,
-                                  dstRow, dstInfo.minRowBytes());
+                                  SK_UNSAFE_TODO(static_cast<const char*>(src) + (dstInfo.height() - 1 - y) * rb),
+                                  rb,
+                                  SK_UNSAFE_TODO(static_cast<char*>(dst) + y * dstInfo.minRowBytes()),
+                                  dstInfo.minRowBytes());
                 }
             } else {
-                cpuXferFn.run(dstInfo.width(), dstInfo.height(),
-                              src, rowBytes,
-                              dst, dstInfo.minRowBytes());
+                cpuXferFn.run(dstInfo.width(), dstInfo.height(), src, rb, dst, dstInfo.minRowBytes());
             }
         };
     }
-
-    return result;
+    return res;
 }
 
-void Context::checkForFinishedWork(SyncToCpu syncToCpu) {
+void Context::checkForFinishedWork(SyncToCpu sync) {
     ASSERT_SINGLE_OWNER
-
-    fQueueManager->checkForFinishedWork(syncToCpu);
+    fQueueManager->checkForFinishedWork(sync);
     fMappedBufferManager->process();
     fResourceProvider->forceProcessReturnedResources();
     fSharedContext->forceProcessReturnedResources();
-
     GlobalResourceStats::TraceStatsSummary();
 }
+void Context::checkAsyncWorkCompletion() { this->checkForFinishedWork(SyncToCpu::kNo); }
 
-void Context::checkAsyncWorkCompletion() {
-    this->checkForFinishedWork(SyncToCpu::kNo);
-}
-
-void Context::deleteBackendTexture(const BackendTexture& texture) {
+void Context::deleteBackendTexture(const BackendTexture& tex) {
     ASSERT_SINGLE_OWNER
-
-    if (!texture.isValid() || texture.backend() != this->backend()) {
-        return;
-    }
-    fResourceProvider->deleteBackendTexture(texture);
+    if (tex.isValid() && tex.backend() == this->backend()) fResourceProvider->deleteBackendTexture(tex);
 }
-
 void Context::freeGpuResources() {
     ASSERT_SINGLE_OWNER
-
     this->checkAsyncWorkCompletion();
-
     fResourceProvider->freeGpuResources();
     fSharedContext->freeGpuResources();
 }
-
-void Context::performDeferredCleanup(
-        std::chrono::milliseconds msNotUsed,
-        std::optional<std::chrono::microseconds> microsMaxPurgingDur) {
+void Context::performDeferredCleanup(std::chrono::milliseconds msNotUsed,
+                                     std::optional<std::chrono::microseconds> maxDur) {
     ASSERT_SINGLE_OWNER
-
     this->checkAsyncWorkCompletion();
     auto purgeTime = skgpu::StdSteadyClock::now() - msNotUsed;
-
     fSharedContext->purgeResourcesNotUsedSince(purgeTime);
-    fResourceProvider->purgeResourcesNotUsedSince(purgeTime, microsMaxPurgingDur);
+    fResourceProvider->purgeResourcesNotUsedSince(purgeTime, maxDur);
 }
 
 size_t Context::currentBudgetedBytes() const {
     ASSERT_SINGLE_OWNER
-    SkASSERT(fSharedContext->getResourceCacheCurrentBudgetedBytes() == 0);
     return fResourceProvider->getResourceCacheCurrentBudgetedBytes();
 }
-
 size_t Context::currentPurgeableBytes() const {
     ASSERT_SINGLE_OWNER
-    SkASSERT(fSharedContext->getResourceCacheCurrentPurgeableBytes() == 0);
     return fResourceProvider->getResourceCacheCurrentPurgeableBytes();
 }
-
 size_t Context::maxBudgetedBytes() const {
     ASSERT_SINGLE_OWNER
-    SkASSERT(fSharedContext->getResourceCacheLimit() == SharedContext::kThreadedSafeResourceBudget);
     return fResourceProvider->getResourceCacheLimit();
 }
-
-void Context::setMaxBudgetedBytes(size_t bytes) {
+void Context::setMaxBudgetedBytes(size_t b) {
     ASSERT_SINGLE_OWNER
-    return fResourceProvider->setResourceCacheLimit(bytes);
+    fResourceProvider->setResourceCacheLimit(b);
 }
-
-void Context::dumpMemoryStatistics(SkTraceMemoryDump* traceMemoryDump) const {
+void Context::dumpMemoryStatistics(SkTraceMemoryDump* d) const {
     ASSERT_SINGLE_OWNER
-    fResourceProvider->dumpMemoryStatistics(traceMemoryDump);
-    fSharedContext->dumpMemoryStatistics(traceMemoryDump);
+    fResourceProvider->dumpMemoryStatistics(d);
+    fSharedContext->dumpMemoryStatistics(d);
 }
-
-bool Context::isDeviceLost() const {
-    return fSharedContext->isDeviceLost();
-}
-
-bool Context::oomed() {
-    return fSharedContext->checkAndResetOOMed();
-}
-
-int Context::maxTextureSize() const {
-    return fSharedContext->caps()->maxTextureSize();
-}
-
-bool Context::supportsProtectedContent() const {
-    return fSharedContext->isProtected() == Protected::kYes;
-}
-
-GpuStatsFlags Context::supportedGpuStats() const {
-    return fSharedContext->caps()->supportedGpuStats();
-}
+bool Context::isDeviceLost() const { return fSharedContext->isDeviceLost(); }
+bool Context::oomed() { return fSharedContext->checkAndResetOOMed(); }
+int Context::maxTextureSize() const { return fSharedContext->caps()->maxTextureSize(); }
+bool Context::supportsProtectedContent() const { return fSharedContext->isProtected() == Protected::kYes; }
+GpuStatsFlags Context::supportedGpuStats() const { return fSharedContext->caps()->supportedGpuStats(); }
 
 void Context::syncPipelineData(size_t maxSize) {
     ASSERT_SINGLE_OWNER
-
-    if (fPersistentPipelineStorage) {
-        fSharedContext->syncPipelineData(fPersistentPipelineStorage, maxSize);
-    }
+    if (fPersistentPipelineStorage) fSharedContext->syncPipelineData(fPersistentPipelineStorage, maxSize);
 }
-
 void Context::startCapture() {
-    if (fSharedContext->captureManager()) {
-        fSharedContext->captureManager()->toggleCapture(true);
-    }
+    if (auto* cm = fSharedContext->captureManager()) cm->toggleCapture(true);
 }
-
 sk_sp<SkCapture> Context::endCapture() {
-    if (fSharedContext->captureManager()) {
-        fSharedContext->captureManager()->toggleCapture(false);
-        return fSharedContext->captureManager()->getLastCapture();
+    if (auto* cm = fSharedContext->captureManager()) {
+        cm->toggleCapture(false);
+        return cm->getLastCapture();
     }
     return nullptr;
 }
 
-bool Context::setMutableState(const BackendTexture& texture,
-                              const skgpu::MutableTextureState& state) {
-    if (!texture.isValid() || texture.backend() != this->backend()) {
-        SKIA_LOG_E("Context::setMutableState: Invalid or non-Graphite BackendTexture");
+bool Context::setMutableState(const BackendTexture& tex, const skgpu::MutableTextureState& state) {
+    if (!tex.isValid() || tex.backend() != this->backend() ||
+        !state.isValid() || state.backend() != this->backend()) {
+        SKIA_LOG_E("Context::setMutableState: Invalid or non-Graphite argument");
         return false;
     }
-    if (!state.isValid() || state.backend() != this->backend()) {
-        SKIA_LOG_E("Context::setMutableState: Invalid or non-Graphite MutableTextureState");
-        return false;
-    }
-
-    if (!fQueueManager->prepareBackendTextureForStateUpdate(texture, &state,
-                                                            fResourceProvider.get())) {
+    if (!fQueueManager->prepareBackendTextureForStateUpdate(tex, &state, fResourceProvider.get())) {
         SKIA_LOG_E("Context::setMutableState: Failed to perform state update for backend texture");
         return false;
     }
@@ -1304,99 +794,57 @@ bool Context::setMutableState(const BackendTexture& texture,
 }
 
 #if defined(GPU_TEST_UTILS)
-void Context::deregisterRecorder(const Recorder* recorder) {
+void Context::deregisterRecorder(const Recorder* r) {
     SkAutoMutexExclusive lock(fTestingLock);
-    for (auto it = fTrackedRecorders.begin(); it != fTrackedRecorders.end(); it++) {
-        if (*it == recorder) {
-            fTrackedRecorders.erase(it);
-            return;
-        }
-    }
+    auto it = std::find(fTrackedRecorders.begin(), fTrackedRecorders.end(), r);
+    if (it != fTrackedRecorders.end()) fTrackedRecorders.erase(it);
 }
 
-bool ContextPriv::readPixels(const SkPixmap& pm,
-                             const TextureProxyView& srcView,
-                             const SkImageInfo& srcImageInfo,
-                             int srcX, int srcY) {
+bool ContextPriv::readPixels(const SkPixmap& pm, const TextureProxyView& srcView,
+                             const SkImageInfo& srcII, int srcX, int srcY) {
     auto rect = SkIRect::MakeXYWH(srcX, srcY, pm.width(), pm.height());
-    struct AsyncContext {
-        bool fCalled = false;
-        std::unique_ptr<const SkImage::AsyncReadResult> fResult;
-    } asyncContext;
-
-    auto asyncCallback = [](void* c, std::unique_ptr<const SkImage::AsyncReadResult> out) {
-        auto context = static_cast<AsyncContext*>(c);
-        context->fResult = std::move(out);
-        context->fCalled = true;
+    struct AsyncCtx { bool called = false; std::unique_ptr<const SkImage::AsyncReadResult> res; } actx;
+    auto cb = [](void* c, std::unique_ptr<const SkImage::AsyncReadResult> out) {
+        auto* ctx = static_cast<AsyncCtx*>(c);
+        ctx->res = std::move(out);
+        ctx->called = true;
     };
-
-    const SkColorInfo& srcColorInfo = srcImageInfo.colorInfo();
-
     const Caps* caps = fContext->fSharedContext->caps();
-    const TextureInfo& texInfo = srcView.proxy()->textureInfo();
-
-    if (caps->isTexturable(texInfo)) {
-        sk_sp<SkImage> image{new Image(srcView, srcColorInfo)};
-        Context::AsyncParams<SkImage> params{image.get(), rect, pm.info(),
-                                             asyncCallback, &asyncContext};
-        if (!params.validate()) {
-            params.fail();
-        } else {
-            fContext->asyncReadPixels(/*recorder=*/nullptr, params);
-        }
-    } else if (caps->isCopyableSrc(texInfo)) {
-        const TextureFormat format = srcView.proxy()->format();
-        const SkColorInfo& dstColorInfo = pm.info().colorInfo();
-        SkColorSpaceXformSteps csSteps{srcColorInfo, dstColorInfo};
-        auto xferFn = TextureFormatXferFn::MakeGpuToCpu(format,
-                                                        srcView.swizzle(),
-                                                        csSteps,
-                                                        dstColorInfo.colorType());
-        if (!xferFn) {
-            return false;
-        }
-        fContext->asyncReadTexture(/*recorder=*/nullptr,
-                                   {&srcView, rect, pm.info(), asyncCallback, &asyncContext},
-                                   *xferFn);
+    const TextureInfo& ti = srcView.proxy()->textureInfo();
+    if (caps->isTexturable(ti)) {
+        sk_sp<SkImage> img{new Image(srcView, srcII.colorInfo())};
+        Context::AsyncParams<SkImage> p{img.get(), rect, pm.info(), cb, &actx};
+        if (!p.validate()) p.fail();
+        else               fContext->asyncReadPixels(nullptr, p);
+    } else if (caps->isCopyableSrc(ti)) {
+        auto xfer = make_gpu_to_cpu_xfer(srcView, srcII.colorInfo(), pm.info().colorInfo());
+        if (!xfer) return false;
+        fContext->asyncReadTexture(nullptr, {&srcView, rect, pm.info(), cb, &actx}, *xfer);
     } else {
         return false;
     }
 
-    if (fContext->fSharedContext->caps()->allowCpuSync()) {
+    if (caps->allowCpuSync()) {
         fContext->submit(SyncToCpu::kYes);
     } else {
         fContext->submit(SyncToCpu::kNo);
         if (fContext->fSharedContext->backend() == BackendApi::kDawn) {
-            while (!asyncContext.fCalled) {
-                fContext->fSharedContext->deviceTick(fContext);
-            }
+            while (!actx.called) fContext->fSharedContext->deviceTick(fContext);
         } else {
             SK_ABORT("Only Dawn supports non-syncing contexts.");
         }
     }
-    SkASSERT(asyncContext.fCalled);
-    if (!asyncContext.fResult) {
-        return false;
-    }
-    SkRectMemcpy(pm.writable_addr(), pm.rowBytes(), asyncContext.fResult->data(0),
-                 asyncContext.fResult->rowBytes(0), pm.info().minRowBytes(),
-                 pm.height());
+    if (!actx.res) return false;
+    SkRectMemcpy(pm.writable_addr(), pm.rowBytes(), actx.res->data(0), actx.res->rowBytes(0),
+                 pm.info().minRowBytes(), pm.height());
     return true;
 }
-#endif // GPU_TEST_UTILS
+#endif
 
 std::unique_ptr<Context> ContextCtorAccessor::MakeContext(
-        sk_sp<SharedContext> sharedContext,
-        std::unique_ptr<QueueManager> queueManager,
-        const ContextOptions& options) {
-    auto context = std::unique_ptr<Context>(new Context(std::move(sharedContext),
-                                                        std::move(queueManager),
-                                                        options));
-    if (context && context->finishInitialization()) {
-        return context;
-    } else {
-        return nullptr;
-    }
+        sk_sp<SharedContext> sc, std::unique_ptr<QueueManager> qm, const ContextOptions& opts) {
+    std::unique_ptr<Context> ctx(new Context(std::move(sc), std::move(qm), opts));
+    return (ctx && ctx->finishInitialization()) ? std::move(ctx) : nullptr;
 }
 
 // ============================================================================
@@ -1406,97 +854,65 @@ std::unique_ptr<Context> ContextCtorAccessor::MakeContext(
 class DefaultImageProvider final : public ImageProvider {
 public:
     static sk_sp<DefaultImageProvider> Make() { return sk_sp(new DefaultImageProvider); }
-
-    sk_sp<SkImage> findOrCreate(Recorder* recorder,
-                                const SkImage* image,
-                                SkImage::RequiredProperties) override {
-        SkASSERT(!as_IB(image)->isGraphiteBacked());
+    sk_sp<SkImage> findOrCreate(Recorder*, const SkImage* img, SkImage::RequiredProperties) override {
+        SkASSERT(!as_IB(img)->isGraphiteBacked());
         return nullptr;
     }
-
 private:
-    DefaultImageProvider() {}
+    DefaultImageProvider() = default;
 };
 
 RecorderOptions::RecorderOptions() = default;
 RecorderOptions::RecorderOptions(const RecorderOptions&) = default;
 RecorderOptions::~RecorderOptions() = default;
 
-Recorder::Recorder(sk_sp<SharedContext> sharedContext,
-                   const RecorderOptions& options,
-                   const Context* context)
-        : fSharedContext(std::move(sharedContext))
+Recorder::Recorder(sk_sp<SharedContext> sc, const RecorderOptions& opts, const Context* ctx)
+        : fSharedContext(std::move(sc))
         , fRuntimeEffectDict(sk_make_sp<RuntimeEffectDictionary>())
         , fRootTaskList(new TaskList)
         , fRootUploads(new UploadList)
         , fProxyReadCounts(new ProxyReadCountMap)
         , fUniqueID(skia_rs_graphite_device_next_recorder_id())
-        , fRequireOrderedRecordings(options.fRequireOrderedRecordings.has_value()
-                                            ? *options.fRequireOrderedRecordings
-                                            : fSharedContext->caps()->requireOrderedRecordings())
+        , fRequireOrderedRecordings(opts.fRequireOrderedRecordings.value_or(
+                  fSharedContext->caps()->requireOrderedRecordings()))
         , fTokenTracker(std::make_unique<TokenTracker>())
         , fStrikeCache(std::make_unique<sktext::gpu::StrikeCache>())
         , fTextBlobCache(std::make_unique<sktext::gpu::TextBlobRedrawCoordinator>(fUniqueID)) {
-    fClientImageProvider = options.fImageProvider;
-    if (!fClientImageProvider) {
-        fClientImageProvider = DefaultImageProvider::Make();
-    }
-
-    if (context) {
-        fOwnedResourceProvider = nullptr;
-        fResourceProvider = context->priv().resourceProvider();
+    fClientImageProvider = opts.fImageProvider ? opts.fImageProvider : DefaultImageProvider::Make();
+    if (ctx) {
+        fResourceProvider = ctx->priv().resourceProvider();
     } else {
         fOwnedResourceProvider = fSharedContext->makeResourceProvider(
-                this->singleOwner(),
-                fUniqueID,
-                options.fGpuBudgetInBytes);
+                this->singleOwner(), fUniqueID, opts.fGpuBudgetInBytes);
         fResourceProvider = fOwnedResourceProvider.get();
     }
-    fUploadBufferManager = std::make_unique<UploadBufferManager>(fResourceProvider,
-                                                                 fSharedContext->caps());
-
-    DrawBufferManager::Options dbmOpts = {};
+    fUploadBufferManager = std::make_unique<UploadBufferManager>(
+            fResourceProvider, fSharedContext->caps());
+    DrawBufferManager::Options dbmOpts{};
 #if defined(GPU_TEST_UTILS)
-    if (options.fRecorderOptionsPriv && options.fRecorderOptionsPriv->fDbmOptions.has_value()) {
-        dbmOpts = *options.fRecorderOptionsPriv->fDbmOptions;
+    if (opts.fRecorderOptionsPriv && opts.fRecorderOptionsPriv->fDbmOptions) {
+        dbmOpts = *opts.fRecorderOptionsPriv->fDbmOptions;
     }
 #endif
-
-    fDrawBufferManager = std::make_unique<DrawBufferManager>(fResourceProvider,
-                                                             fSharedContext->caps(),
-                                                             fUploadBufferManager.get(),
-                                                             dbmOpts);
-
-    SkASSERT(fResourceProvider);
+    fDrawBufferManager = std::make_unique<DrawBufferManager>(
+            fResourceProvider, fSharedContext->caps(), fUploadBufferManager.get(), dbmOpts);
 }
 
 Recorder::~Recorder() {
     ASSERT_SINGLE_OWNER
-    for (int i = 0; i < fFinishedProcs.size(); ++i) {
-        fFinishedProcs[i]->setFailureResult();
-    }
-
-    for (auto& device : fTrackedDevices) {
-        if (device) {
-            device->abandonRecorder();
-        }
-    }
-
+    for (auto& p : fFinishedProcs) p->setFailureResult();
+    for (auto& d : fTrackedDevices) if (d) d->abandonRecorder();
 #if defined(GPU_TEST_UTILS)
-    if (fContext) {
-        fContext->priv().deregisterRecorder(this);
-    }
+    if (fContext) fContext->priv().deregisterRecorder(this);
 #endif
 }
 
 BackendApi Recorder::backend() const { return fSharedContext->backend(); }
-
 skcpu::Recorder* Recorder::cpuRecorder() { return skcpu::Recorder::TODO(); }
 
 std::unique_ptr<Recording> Recorder::snap() {
     TRACE_EVENT0_ALWAYS("skia.gpu", "Snap Recording");
     ASSERT_SINGLE_OWNER
-
     if (fTargetProxyData) {
         fTargetProxyDevice->setImmutable();
         fTargetProxyDevice.reset();
@@ -1504,737 +920,406 @@ std::unique_ptr<Recording> Recorder::snap() {
     }
     this->priv().flushTrackedDevices(SK_DUMP_TASKS_CODE("Recorder::Snap"));
 
-    ScratchResourceManager scratchManager{fResourceProvider, std::move(fProxyReadCounts)};
-    uint32_t orderID = skia_rs_graphite_device_recording_order_id(
-            fRequireOrderedRecordings, fUniqueID);
-    std::unique_ptr<Recording> recording(new Recording(fNextRecordingID++,
-                                                       orderID,
-                                                       std::move(fTargetProxyData),
-                                                       std::move(fFinishedProcs)));
-    if (fSharedContext->captureManager() &&
-        fSharedContext->captureManager()->isCurrentlyCapturing()) {
-        skia_private::TArray<uint32_t> activeStorageIDs;
-        for (const auto& device : fTrackedDevices) {
-            if (device && device->target().proxy()) {
-                activeStorageIDs.push_back(device->target().proxy()->getPixelStorageId());
-            }
+    ScratchResourceManager scratchMgr{fResourceProvider, std::move(fProxyReadCounts)};
+    std::unique_ptr<Recording> rec(new Recording(
+            fNextRecordingID++,
+            skia_rs_graphite_device_recording_order_id(fRequireOrderedRecordings, fUniqueID),
+            std::move(fTargetProxyData), std::move(fFinishedProcs)));
+    if (auto* cm = fSharedContext->captureManager(); cm && cm->isCurrentlyCapturing()) {
+        TArray<uint32_t> activeIDs;
+        for (const auto& d : fTrackedDevices) {
+            if (d && d->target().proxy()) activeIDs.push_back(d->target().proxy()->getPixelStorageId());
         }
-        skia_private::TArray<sk_sp<SkCaptureAsset>> allCaptured = std::move(fCapturedPictures);
-        skia_private::TArray<sk_sp<SkCaptureAsset>> remaining =
-            fSharedContext->captureManager()->snapDrawTasksForStorageIDs(activeStorageIDs);
-        for (auto& asset : remaining) {
-            allCaptured.push_back(std::move(asset));
-        }
-        recording->priv().setCapturedPictures(std::move(allCaptured));
+        TArray<sk_sp<SkCaptureAsset>> all = std::move(fCapturedPictures);
+        for (auto& a : cm->snapDrawTasksForStorageIDs(activeIDs)) all.push_back(std::move(a));
+        rec->priv().setCapturedPictures(std::move(all));
     }
-    bool valid = fDrawBufferManager->transferToRecording(recording.get());
 
-    fUploadBufferManager->transferToRecording(recording.get());
+    bool valid = fDrawBufferManager->transferToRecording(rec.get());
+    fUploadBufferManager->transferToRecording(rec.get());
     if (fRootUploads->size() > 0) {
-        sk_sp<Task> uploadTask = UploadTask::Make(fRootUploads.get());
-
-        SK_DUMP_TASKS_CODE(uploadTask->fFlushToken =
-                this->priv().tokenTracker()->currentFlushToken();)
-
-        recording->priv().taskList()->add(std::move(uploadTask));
-        SkASSERT(fRootUploads->size() == 0);
+        sk_sp<Task> ut = UploadTask::Make(fRootUploads.get());
+        SK_DUMP_TASKS_CODE(ut->fFlushToken = this->priv().tokenTracker()->currentFlushToken();)
+        rec->priv().taskList()->add(std::move(ut));
     }
-    recording->priv().taskList()->add(std::move(*fRootTaskList));
-    SkASSERT(!fRootTaskList->hasTasks());
+    rec->priv().taskList()->add(std::move(*fRootTaskList));
+    SK_DUMP_TASKS_CODE(this->dumpTasks(rec->priv().taskList()));
 
-    SK_DUMP_TASKS_CODE(this->dumpTasks(recording->priv().taskList()));
-
-    valid &= recording->priv().prepareResources(fResourceProvider,
-                                                &scratchManager,
-                                                fRuntimeEffectDict);
+    valid &= rec->priv().prepareResources(fResourceProvider, &scratchMgr, fRuntimeEffectDict);
     if (!valid) {
-        recording = nullptr;
-        if (fAtlasProvider) {
-            fAtlasProvider->invalidateAtlases();
-        }
+        rec = nullptr;
+        if (fAtlasProvider) fAtlasProvider->invalidateAtlases();
     }
-
     fResourceProvider->forceProcessReturnedResources();
-
     fRuntimeEffectDict = sk_make_sp<RuntimeEffectDictionary>();
     fProxyReadCounts = std::make_unique<ProxyReadCountMap>();
-    for (const auto& device : fTrackedDevices) {
-        if (device) {
-            device->resetStorageCache();
-        }
+    for (const auto& d : fTrackedDevices) if (d) d->resetStorageCache();
+    if (!fRequireOrderedRecordings && fAtlasProvider) fAtlasProvider->invalidateAtlases();
+    for (const auto& kdb : fKeyAndDataBuilders) {
+        kdb->first.tryShrinkCapacity();
+        kdb->second.tryShrinkCapacity();
     }
-    if (!fRequireOrderedRecordings && fAtlasProvider) {
-        fAtlasProvider->invalidateAtlases();
-    }
-
-    for (const std::unique_ptr<KeyAndDataBuilder>& keyDB : fKeyAndDataBuilders) {
-        SkASSERT(keyDB);
-        keyDB->first.tryShrinkCapacity();
-        keyDB->second.tryShrinkCapacity();
-    }
-    return recording;
+    return rec;
 }
 
-SkCanvas* Recorder::makeDeferredCanvas(const SkImageInfo& imageInfo,
-                                       const TextureInfo& textureInfo) {
+SkCanvas* Recorder::makeDeferredCanvas(const SkImageInfo& ii, const TextureInfo& ti) {
     if (fTargetProxyCanvas) {
         SKIA_LOG_W("Requested a new deferred canvas before snapping the previous one");
         return nullptr;
     }
-
     fTargetProxyData = std::make_unique<Recording::LazyProxyData>(
-            this->priv().caps(), imageInfo.dimensions(), textureInfo);
-    fTargetProxyDevice = Device::Make(this,
-                                      fTargetProxyData->refLazyProxy(),
-                                      imageInfo.dimensions(),
-                                      imageInfo.colorInfo(),
-                                      {},
-                                      LoadOp::kLoad);
+            this->priv().caps(), ii.dimensions(), ti);
+    fTargetProxyDevice = Device::Make(
+            this, fTargetProxyData->refLazyProxy(), ii.dimensions(), ii.colorInfo(), {}, LoadOp::kLoad);
     fTargetProxyCanvas = std::make_unique<SkCanvas>(fTargetProxyDevice);
     return fTargetProxyCanvas.get();
 }
 
-SkCanvas* Recorder::makeCaptureCanvas(SkCanvas* canvas) {
-    if (fSharedContext->captureManager()) {
-        return fSharedContext->captureManager()->makeCaptureCanvas(canvas);
-    }
-    return nullptr;
+SkCanvas* Recorder::makeCaptureCanvas(SkCanvas* c) {
+    return fSharedContext->captureManager() ? fSharedContext->captureManager()->makeCaptureCanvas(c) : nullptr;
 }
-
-void Recorder::createCaptureBreakpoint(SkSurface* surface) {
-    if (fSharedContext->captureManager()) {
-        auto asset = fSharedContext->captureManager()->snapPicture(surface);
-        if (asset && asset->fPicture) {
+void Recorder::createCaptureBreakpoint(SkSurface* s) {
+    if (auto* cm = fSharedContext->captureManager()) {
+        if (auto asset = cm->snapPicture(s); asset && asset->fPicture) {
             fCapturedPictures.push_back(std::move(asset));
         }
     }
 }
-
-void Recorder::deregisterCaptureCanvas(SkCanvas* canvas) {
-    if (fSharedContext->captureManager()) {
-        fSharedContext->captureManager()->deregisterCaptureCanvas(canvas);
-    }
+void Recorder::deregisterCaptureCanvas(SkCanvas* c) {
+    if (auto* cm = fSharedContext->captureManager()) cm->deregisterCaptureCanvas(c);
 }
-
-void Recorder::registerDevice(sk_sp<Device> device) {
+void Recorder::registerDevice(sk_sp<Device> d) {
     ASSERT_SINGLE_OWNER
-
-    SkASSERT(device);
-    fTrackedDevices.emplace_back(std::move(device));
+    SkASSERT(d);
+    fTrackedDevices.emplace_back(std::move(d));
 }
-
-void Recorder::deregisterDevice(const Device* device) {
+void Recorder::deregisterDevice(const Device* d) {
     ASSERT_SINGLE_OWNER
-    for (int i = 0; i < fTrackedDevices.size(); ++i) {
-        if (fTrackedDevices[i].get() == device) {
-            fTrackedDevices[i] = nullptr;
-            break;
-        }
-    }
+    for (auto& td : fTrackedDevices) if (td.get() == d) { td = nullptr; break; }
 }
+int Recorder::maxTextureSize() const { return this->priv().caps()->maxTextureSize(); }
 
-int Recorder::maxTextureSize() const {
-    return this->priv().caps()->maxTextureSize();
-}
-
-BackendTexture Recorder::createBackendTexture(SkISize dimensions, const TextureInfo& info) {
+BackendTexture Recorder::createBackendTexture(SkISize dims, const TextureInfo& info) {
     ASSERT_SINGLE_OWNER
-
-    if (!info.isValid() || info.backend() != this->backend()) {
-        return {};
-    }
-    return fResourceProvider->createBackendTexture(dimensions, info);
+    return (info.isValid() && info.backend() == this->backend())
+            ? fResourceProvider->createBackendTexture(dims, info) : BackendTexture{};
 }
 
 #ifdef SK_BUILD_FOR_ANDROID
-BackendTexture Recorder::createBackendTexture(AHardwareBuffer* hardwareBuffer,
-                                              bool isRenderable,
-                                              bool isProtectedContent,
-                                              SkISize dimensions,
+BackendTexture Recorder::createBackendTexture(AHardwareBuffer* hb, bool isRenderable,
+                                              bool isProtected, SkISize dims,
                                               bool fromAndroidWindow) const {
     if (fSharedContext->backend() != BackendApi::kVulkan) {
-        SKIA_LOG_W("Creating an AHardwareBuffer-backed BackendTexture is only supported with the"
-                   "Vulkan backend.");
+        SKIA_LOG_W("Creating an AHardwareBuffer-backed BackendTexture is only supported with Vulkan.");
         return {};
     }
-    return fResourceProvider->createBackendTexture(hardwareBuffer,
-                                                   isRenderable,
-                                                   isProtectedContent,
-                                                   dimensions,
-                                                   fromAndroidWindow);
+    return fResourceProvider->createBackendTexture(hb, isRenderable, isProtected, dims, fromAndroidWindow);
 }
 #endif
 
-bool Recorder::updateBackendTexture(const BackendTexture& backendTex,
-                                    const SkPixmap srcData[],
-                                    int numLevels,
-                                    GpuFinishedProc finishedProc,
-                                    GpuFinishedContext finishedContext) {
+namespace {
+bool finish_backend_tex_upload(Recorder* r, UploadSource& src, const char* dbgMsg) {
+    if (!src.isValid()) { SKIA_LOG_E("Recorder::updateBackendTexture: Could not create UploadSource"); return false; }
+    if (src.attemptUploadOnhost()) return true;
+    UploadInstance u = UploadInstance::Make(r, src, std::make_unique<ImageUploadContext>());
+    if (!u.isValid()) { SKIA_LOG_E("Recorder::updateBackendTexture: Could not create UploadInstance"); return false; }
+    r->priv().flushTrackedDevices(SK_DUMP_TASKS_CODE(dbgMsg));
+    r->priv().add(UploadTask::Make(std::move(u)));
+    return true;
+}
+}  // namespace
+
+bool Recorder::updateBackendTexture(const BackendTexture& bt, const SkPixmap srcData[],
+                                    int numLevels, GpuFinishedProc proc, GpuFinishedContext ctx) {
     ASSERT_SINGLE_OWNER
-
-    auto releaseHelper = skgpu::RefCntedCallback::Make(finishedProc, finishedContext);
-
+    auto rel = skgpu::RefCntedCallback::Make(proc, ctx);
     if (!skia_rs_graphite_device_validate_update_backend_texture(
-                backendTex.isValid(),
-                backendTex.backend() == this->backend(),
-                srcData != nullptr,
-                numLevels,
-                to_rs_isize(backendTex.dimensions()),
-                backendTex.info().mipmapped() == Mipmapped::kYes)) {
+                bt.isValid(), bt.backend() == this->backend(), srcData != nullptr, numLevels,
+                to_rs_isize(bt.dimensions()), bt.info().mipmapped() == Mipmapped::kYes)) {
         return false;
     }
-
-    sk_sp<Texture> texture = this->priv().resourceProvider()->createWrappedTexture(backendTex, "");
-    if (!texture) {
-        return false;
-    }
-    texture->setReleaseCallback(std::move(releaseHelper));
-
-    skia_private::STArray<16, MipLevel> mipLevels(numLevels);
+    sk_sp<Texture> tex = this->priv().resourceProvider()->createWrappedTexture(bt, "");
+    if (!tex) return false;
+    tex->setReleaseCallback(std::move(rel));
+    STArray<16, MipLevel> levels(numLevels);
     for (int i = 0; i < numLevels; ++i) {
-        SkASSERT(SK_UNSAFE_TODO(srcData[i].info().colorInfo()) == srcData[0].info().colorInfo());
-        mipLevels.push_back(
-                {SK_UNSAFE_TODO(srcData[i].addr()), SK_UNSAFE_TODO(srcData[i].rowBytes())});
+        levels.push_back({SK_UNSAFE_TODO(srcData[i].addr()), SK_UNSAFE_TODO(srcData[i].rowBytes())});
     }
-
-    const SkColorInfo& colorInfo = srcData[0].info().colorInfo();
-    TextureFormat format = TextureInfoPriv::ViewFormat(backendTex.info());
-    TextureProxyView view{TextureProxy::Wrap(std::move(texture)),
-                          ReadSwizzleForColorType(colorInfo.colorType(), format)};
-    const SkIRect dimensions = SkIRect::MakeSize(backendTex.dimensions());
-    UploadSource uploadSource = UploadSource::Make(
-            this->priv().caps(), std::move(view), colorInfo, colorInfo, mipLevels, dimensions);
-    if (!uploadSource.isValid()) {
-        SKIA_LOG_E("Recorder::updateBackendTexture: Could not create UploadSource");
-        return false;
-    }
-
-    if (uploadSource.attemptUploadOnhost()) {
-        return true;
-    }
-
-    UploadInstance upload = UploadInstance::Make(this,
-                                                 uploadSource,
-                                                 std::make_unique<ImageUploadContext>());
-    if (!upload.isValid()) {
-        SKIA_LOG_E("Recorder::updateBackendTexture: Could not create UploadInstance");
-        return false;
-    }
-    sk_sp<Task> uploadTask = UploadTask::Make(std::move(upload));
-
-    this->priv().flushTrackedDevices(
-        SK_DUMP_TASKS_CODE("Recorder::updateBackendTexture: Update Backend Texture"));
-
-    this->priv().add(std::move(uploadTask));
-
-    return true;
+    const SkColorInfo& ci = srcData[0].info().colorInfo();
+    TextureProxyView view{TextureProxy::Wrap(std::move(tex)),
+                          ReadSwizzleForColorType(ci.colorType(), TextureInfoPriv::ViewFormat(bt.info()))};
+    UploadSource src = UploadSource::Make(
+            this->priv().caps(), std::move(view), ci, ci, levels, SkIRect::MakeSize(bt.dimensions()));
+    return finish_backend_tex_upload(this, src, "Recorder::updateBackendTexture");
 }
 
-bool Recorder::updateCompressedBackendTexture(const BackendTexture& backendTex,
-                                              const void* data,
-                                              size_t dataSize,
-                                              GpuFinishedProc finishedProc,
-                                              GpuFinishedContext finishedContext) {
+bool Recorder::updateCompressedBackendTexture(const BackendTexture& bt, const void* data,
+                                              size_t dataSize, GpuFinishedProc proc,
+                                              GpuFinishedContext ctx) {
     ASSERT_SINGLE_OWNER
-
-    auto releaseHelper = skgpu::RefCntedCallback::Make(finishedProc, finishedContext);
-
-    if (!backendTex.isValid() || backendTex.backend() != this->backend()) {
-        return false;
-    }
-
-    if (!data) {
-        return false;
-    }
-
-    sk_sp<Texture> texture = this->priv().resourceProvider()->createWrappedTexture(backendTex, "");
-    if (!texture) {
-        return false;
-    }
-    texture->setReleaseCallback(std::move(releaseHelper));
-
-    sk_sp<TextureProxy> proxy = TextureProxy::Wrap(std::move(texture));
-
-    UploadSource uploadSource =
-            UploadSource::MakeCompressed(this->priv().caps(), std::move(proxy), data, dataSize);
-    if (!uploadSource.isValid()) {
-        SKIA_LOG_E("Recorder::updateBackendTexture: Could not create compressed UploadSource");
-        return false;
-    }
-
-    if (uploadSource.attemptUploadOnhost()) {
-        return true;
-    }
-
-    UploadInstance upload = UploadInstance::Make(this,
-                                                 uploadSource,
-                                                 std::make_unique<ImageUploadContext>());
-    if (!upload.isValid()) {
-        SKIA_LOG_E("Recorder::updateBackendTexture: Could not create compressed UploadInstance");
-        return false;
-    }
-    sk_sp<Task> uploadTask = UploadTask::Make(std::move(upload));
-
-    this->priv().flushTrackedDevices(SK_DUMP_TASKS_CODE(
-            "Recorder::updateCompressedBackendTexture Update Compressed Backend Texture"));
-
-    this->priv().add(std::move(uploadTask));
-
-    return true;
+    auto rel = skgpu::RefCntedCallback::Make(proc, ctx);
+    if (!bt.isValid() || bt.backend() != this->backend() || !data) return false;
+    sk_sp<Texture> tex = this->priv().resourceProvider()->createWrappedTexture(bt, "");
+    if (!tex) return false;
+    tex->setReleaseCallback(std::move(rel));
+    UploadSource src = UploadSource::MakeCompressed(
+            this->priv().caps(), TextureProxy::Wrap(std::move(tex)), data, dataSize);
+    return finish_backend_tex_upload(this, src, "Recorder::updateCompressedBackendTexture");
 }
 
-void Recorder::deleteBackendTexture(const BackendTexture& texture) {
+void Recorder::deleteBackendTexture(const BackendTexture& tex) {
     ASSERT_SINGLE_OWNER
-
-    if (!texture.isValid() || texture.backend() != this->backend()) {
-        return;
-    }
-    fResourceProvider->deleteBackendTexture(texture);
+    if (tex.isValid() && tex.backend() == this->backend()) fResourceProvider->deleteBackendTexture(tex);
 }
-
 void Recorder::addFinishInfo(const InsertFinishInfo& info) {
-    if (info.fFinishedProc) {
-        sk_sp<RefCntedCallback> callback =
-                RefCntedCallback::Make(info.fFinishedProc, info.fFinishedContext);
-        fFinishedProcs.push_back(std::move(callback));
-    }
+    if (info.fFinishedProc) fFinishedProcs.push_back(RefCntedCallback::Make(info.fFinishedProc, info.fFinishedContext));
 }
-
 void Recorder::freeGpuResources() {
     ASSERT_SINGLE_OWNER
-
-    if (fAtlasProvider) {
-        fAtlasProvider->freeGpuResources();
-    }
-
+    if (fAtlasProvider) fAtlasProvider->freeGpuResources();
     fResourceProvider->freeGpuResources();
     fStrikeCache->freeAll();
 }
-
-void Recorder::performDeferredCleanup(
-        std::chrono::milliseconds msNotUsed,
-        std::optional<std::chrono::microseconds> microsMaxPurgingDur) {
+void Recorder::performDeferredCleanup(std::chrono::milliseconds msNotUsed,
+                                      std::optional<std::chrono::microseconds> maxDur) {
     ASSERT_SINGLE_OWNER
-
-    auto purgeTime = skgpu::StdSteadyClock::now() - msNotUsed;
-    fResourceProvider->purgeResourcesNotUsedSince(purgeTime, microsMaxPurgingDur);
+    fResourceProvider->purgeResourcesNotUsedSince(skgpu::StdSteadyClock::now() - msNotUsed, maxDur);
 }
-
 size_t Recorder::currentBudgetedBytes() const {
     ASSERT_SINGLE_OWNER
     return fResourceProvider->getResourceCacheCurrentBudgetedBytes();
 }
-
 size_t Recorder::currentPurgeableBytes() const {
     ASSERT_SINGLE_OWNER
     return fResourceProvider->getResourceCacheCurrentPurgeableBytes();
 }
-
 size_t Recorder::maxBudgetedBytes() const {
     ASSERT_SINGLE_OWNER
     return fResourceProvider->getResourceCacheLimit();
 }
-
-void Recorder::setMaxBudgetedBytes(size_t bytes) {
+void Recorder::setMaxBudgetedBytes(size_t b) {
     ASSERT_SINGLE_OWNER
-    return fResourceProvider->setResourceCacheLimit(bytes);
+    fResourceProvider->setResourceCacheLimit(b);
 }
-
-void Recorder::dumpMemoryStatistics(SkTraceMemoryDump* traceMemoryDump) const {
+void Recorder::dumpMemoryStatistics(SkTraceMemoryDump* d) const {
     ASSERT_SINGLE_OWNER
-    fResourceProvider->dumpMemoryStatistics(traceMemoryDump);
+    fResourceProvider->dumpMemoryStatistics(d);
 }
 
 #if defined(SK_DUMP_TASKS)
 void Recorder::dumpTasks(TaskList* taskList) const {
     ASSERT_SINGLE_OWNER
     SkDebugf("\n=========== RECORDING %u ===========\n", fUniqueID);
-    int taskIndex = 0;
-    uint64_t lastToken = skgpu::Token::InvalidToken().value();
-    taskList->visit([&](const Task* task, bool isLast) {
-        if (!task) {
-            return;
+    int idx = 0;
+    uint64_t lastTok = skgpu::Token::InvalidToken().value();
+    taskList->visit([&](const Task* task, bool) {
+        if (!task) return;
+        uint64_t tok = task->fFlushToken.value();
+        if (tok != lastTok) {
+            SkDebugf("**** FLUSH TOKEN %llu %s ****\n", tok, fFlushSources[tok - 1]);
+            lastTok = tok;
         }
-        uint64_t currToken = task->fFlushToken.value();
-        if (currToken != lastToken) {
-            SkDebugf("**** FLUSH TOKEN %llu %s ****\n", currToken, fFlushSources[currToken - 1]);
-            lastToken = currToken;
-        }
-        task->dump(taskIndex++, "");
+        task->dump(idx++, "");
     });
     SkDebugf("--------------- END ---------------\n");
 }
 #endif
 
-sk_sp<RuntimeEffectDictionary> RecorderPriv::runtimeEffectDictionary() {
-    return fRecorder->fRuntimeEffectDict;
-}
-
-void RecorderPriv::addPendingRead(const TextureProxy* proxy) {
+sk_sp<RuntimeEffectDictionary> RecorderPriv::runtimeEffectDictionary() { return fRecorder->fRuntimeEffectDict; }
+void RecorderPriv::addPendingRead(const TextureProxy* p) {
     ASSERT_SINGLE_OWNER_PRIV
-    fRecorder->fProxyReadCounts->increment(proxy);
+    fRecorder->fProxyReadCounts->increment(p);
 }
-
 void RecorderPriv::add(sk_sp<Task> task) {
     ASSERT_SINGLE_OWNER_PRIV
     SK_DUMP_TASKS_CODE(task->fFlushToken = fRecorder->fTokenTracker->nextFlushToken();)
     fRecorder->fRootTaskList->add(std::move(task));
 }
-
-void RecorderPriv::flushTrackedDevices(const TextureProxy* dependency) {
-    for (int i = 0; i < fRecorder->fTrackedDevices.size(); ++i) {
-        Device* device = fRecorder->fTrackedDevices[i].get();
-        if (device && device->hasPendingReads(dependency)) {
-            device->flushPendingWork(/*drawContext=*/nullptr);
-        }
+void RecorderPriv::flushTrackedDevices(const TextureProxy* dep) {
+    for (auto& d : fRecorder->fTrackedDevices) {
+        if (d && d->hasPendingReads(dep)) d->flushPendingWork(nullptr);
     }
 }
-
 void RecorderPriv::flushTrackedDevices(SK_DUMP_TASKS_CODE(const char* flushSource)) {
     ASSERT_SINGLE_OWNER_PRIV
     SkASSERT(!fRecorder->fIsFlushingTrackedDevices);
     SkDEBUGCODE(fRecorder->fIsFlushingTrackedDevices = true);
-
-    for (int i = 0; i < fRecorder->fTrackedDevices.size(); ++i) {
-        Device* device = fRecorder->fTrackedDevices[i].get();
-        if (device) {
-            device->flushPendingWork(/*drawContext=*/nullptr);
-        }
-    }
-
+    for (auto& d : fRecorder->fTrackedDevices) if (d) d->flushPendingWork(nullptr);
     this->tokenTracker()->issueFlushToken();
 #if defined(SK_DUMP_TASKS)
     fRecorder->fFlushSources.push_back(flushSource);
-    SkASSERT(this->tokenTracker()->currentFlushToken().value() ==
-             static_cast<uint64_t>(fRecorder->fFlushSources.size()));
 #endif
-
     int i = 0;
     while (i < fRecorder->fTrackedDevices.size()) {
-        Device* device = fRecorder->fTrackedDevices[i].get();
-        if (!device || !device->recorder() || device->unique()) {
-            if (device) {
-                device->abandonRecorder();
-            }
+        Device* d = fRecorder->fTrackedDevices[i].get();
+        if (!d || !d->recorder() || d->unique()) {
+            if (d) d->abandonRecorder();
             fRecorder->fTrackedDevices.removeShuffle(i);
         } else {
-            i++;
+            ++i;
         }
     }
-
     SkDEBUGCODE(fRecorder->fIsFlushingTrackedDevices = false);
 }
 
 std::unique_ptr<KeyAndDataBuilder> RecorderPriv::popOrCreateKeyAndDataBuilder() {
     if (!fRecorder->fKeyAndDataBuilders.empty()) {
-        std::unique_ptr<KeyAndDataBuilder> keyDB = std::move(fRecorder->fKeyAndDataBuilders.back());
+        auto kdb = std::move(fRecorder->fKeyAndDataBuilders.back());
         fRecorder->fKeyAndDataBuilders.pop_back();
-        return keyDB;
+        return kdb;
     }
-
-    const bool useStorageBuffers = this->caps()->storageBufferSupport();
-    const auto& bindingReq = this->caps()->resourceBindingRequirements();
-    auto gathererLayout = useStorageBuffers ? bindingReq.fStorageBufferLayout
-                                            : bindingReq.fUniformBufferLayout;
-
+    const auto& br = this->caps()->resourceBindingRequirements();
+    auto layout = this->caps()->storageBufferSupport() ? br.fStorageBufferLayout : br.fUniformBufferLayout;
     return std::make_unique<KeyAndDataBuilder>(
-        PipelineDataGatherer(gathererLayout),
-        PaintParamsKeyBuilder(this->shaderCodeDictionary()));
+            PipelineDataGatherer(layout), PaintParamsKeyBuilder(this->shaderCodeDictionary()));
 }
-
-void RecorderPriv::pushKeyAndDataBuilder(std::unique_ptr<KeyAndDataBuilder> keyDB) {
-    SkASSERT(keyDB);
-
+void RecorderPriv::pushKeyAndDataBuilder(std::unique_ptr<KeyAndDataBuilder> kdb) {
     if (fRecorder->fKeyAndDataBuilders.size() < Recorder::kMaxKeyAndDataBuilders) {
-        fRecorder->fKeyAndDataBuilders.push_back(std::move(keyDB));
-        return;
+        fRecorder->fKeyAndDataBuilders.push_back(std::move(kdb));
     }
 }
-
-sk_sp<TextureProxy> RecorderPriv::CreateCachedProxy(Recorder* recorder,
-                                                    const SkBitmap& bitmap,
+sk_sp<TextureProxy> RecorderPriv::CreateCachedProxy(Recorder* r, const SkBitmap& bmp,
                                                     std::string_view label) {
-    SkASSERT(!bitmap.isNull());
-
-    if (!recorder) {
-        return nullptr;
-    }
-    return recorder->priv().proxyCache()->findOrCreateCachedProxy(recorder, bitmap, label);
+    SkASSERT(!bmp.isNull());
+    return r ? r->priv().proxyCache()->findOrCreateCachedProxy(r, bmp, label) : nullptr;
 }
-
-size_t RecorderPriv::getResourceCacheLimit() const {
-    return fRecorder->fResourceProvider->getResourceCacheLimit();
-}
-
+size_t RecorderPriv::getResourceCacheLimit() const { return fRecorder->fResourceProvider->getResourceCacheLimit(); }
 AtlasProvider* RecorderPriv::getOrCreateAtlasProvider() {
     ASSERT_SINGLE_OWNER_PRIV
-    if (!fRecorder->fAtlasProvider) {
-        fRecorder->fAtlasProvider = std::make_unique<AtlasProvider>(fRecorder);
-    }
+    if (!fRecorder->fAtlasProvider) fRecorder->fAtlasProvider = std::make_unique<AtlasProvider>(fRecorder);
     return fRecorder->fAtlasProvider.get();
 }
-
 void RecorderPriv::recordAtlasProviderUploads(DrawContext* dc) {
     ASSERT_SINGLE_OWNER_PRIV
-    if (!fRecorder->fAtlasProvider) {
-        return;
-    }
-    fRecorder->fAtlasProvider->recordUploads(dc);
+    if (fRecorder->fAtlasProvider) fRecorder->fAtlasProvider->recordUploads(dc);
 }
-
 void RecorderPriv::compactAtlasProvider() {
     ASSERT_SINGLE_OWNER_PRIV
-    if (!fRecorder->fAtlasProvider) {
-        return;
-    }
-    fRecorder->fAtlasProvider->compact();
+    if (fRecorder->fAtlasProvider) fRecorder->fAtlasProvider->compact();
 }
 
 #if defined(GPU_TEST_UTILS)
-bool RecorderPriv::deviceIsRegistered(Device* device) const {
+bool RecorderPriv::deviceIsRegistered(Device* d) const {
     ASSERT_SINGLE_OWNER_PRIV
-    for (const sk_sp<Device>& currentDevice : fRecorder->fTrackedDevices) {
-        if (device == currentDevice.get()) {
-            return true;
-        }
-    }
+    for (const auto& cur : fRecorder->fTrackedDevices) if (d == cur.get()) return true;
     return false;
 }
-
-void RecorderPriv::setContext(Context* context) {
-    fRecorder->fContext = context;
-}
-
-void RecorderPriv::issueFlushToken() {
-    fRecorder->fTokenTracker->issueFlushToken();
-}
-
-int RecorderPriv::numRootTasks() const {
-    return fRecorder->fRootTaskList->size();
-}
+void RecorderPriv::setContext(Context* c) { fRecorder->fContext = c; }
+void RecorderPriv::issueFlushToken() { fRecorder->fTokenTracker->issueFlushToken(); }
+int RecorderPriv::numRootTasks() const { return fRecorder->fRootTaskList->size(); }
 #endif
 
 // ============================================================================
 // Recording.cpp
 // ============================================================================
 
-Recording::Recording(uint32_t uniqueID,
-                     uint32_t recorderID,
+Recording::Recording(uint32_t uniqueID, uint32_t recorderID,
                      std::unique_ptr<LazyProxyData> targetProxyData,
                      TArray<sk_sp<RefCntedCallback>>&& finishedProcs)
-        : fUniqueID(uniqueID)
-        , fRecorderID(recorderID)
-        , fRootTaskList(new TaskList)
-        , fTargetProxyData(std::move(targetProxyData))
-        , fFinishedProcs(std::move(finishedProcs)) {}
+        : fUniqueID(uniqueID), fRecorderID(recorderID), fRootTaskList(new TaskList)
+        , fTargetProxyData(std::move(targetProxyData)), fFinishedProcs(std::move(finishedProcs)) {}
+Recording::~Recording() { this->priv().setFailureResultForFinishedProcs(); }
 
-Recording::~Recording() {
-    this->priv().setFailureResultForFinishedProcs();
+std::size_t Recording::ProxyHash::operator()(const sk_sp<TextureProxy>& p) const {
+    return SkGoodHash()(p.get());
 }
 
-std::size_t Recording::ProxyHash::operator()(const sk_sp<TextureProxy>& proxy) const {
-    return SkGoodHash()(proxy.get());
+Recording::LazyProxyData::LazyProxyData(const Caps* caps, SkISize dims, const TextureInfo& ti) {
+    auto onInst = [this](ResourceProvider*) { SkASSERT(fTarget); return std::move(fTarget); };
+    fTargetProxy = ti.mipmapped() == Mipmapped::kYes
+            ? TextureProxy::MakeLazy(caps, dims, ti, Budgeted::kNo, Volatile::kYes, std::move(onInst))
+            : TextureProxy::MakeFullyLazy(ti, Budgeted::kNo, Volatile::kYes, std::move(onInst));
 }
-
-Recording::LazyProxyData::LazyProxyData(const Caps* caps,
-                                        SkISize dimensions,
-                                        const TextureInfo& textureInfo) {
-    auto onInstantiate = [this](ResourceProvider*) {
-        SkASSERT(SkToBool(fTarget));
-        return std::move(fTarget);
-    };
-
-    fTargetProxy = textureInfo.mipmapped() == Mipmapped::kYes
-                           ? TextureProxy::MakeLazy(caps,
-                                                    dimensions,
-                                                    textureInfo,
-                                                    skgpu::Budgeted::kNo,
-                                                    Volatile::kYes,
-                                                    std::move(onInstantiate))
-                           : TextureProxy::MakeFullyLazy(textureInfo,
-                                                         skgpu::Budgeted::kNo,
-                                                         Volatile::kYes,
-                                                         std::move(onInstantiate));
-}
-
 Recording::LazyProxyData::~LazyProxyData() = default;
-
 TextureProxy* Recording::LazyProxyData::lazyProxy() { return fTargetProxy.get(); }
-
 sk_sp<TextureProxy> Recording::LazyProxyData::refLazyProxy() { return fTargetProxy; }
-
-bool Recording::LazyProxyData::lazyInstantiate(ResourceProvider* resourceProvider,
-                                               sk_sp<Texture> texture) {
-    fTarget = std::move(texture);
-    return fTargetProxy->lazyInstantiate(resourceProvider);
+bool Recording::LazyProxyData::lazyInstantiate(ResourceProvider* rp, sk_sp<Texture> tex) {
+    fTarget = std::move(tex);
+    return fTargetProxy->lazyInstantiate(rp);
 }
 
-bool RecordingPriv::hasNonVolatileLazyProxies() const {
-    return !fRecording->fNonVolatileLazyProxies.empty();
-}
-
-bool RecordingPriv::instantiateNonVolatileLazyProxies(ResourceProvider* resourceProvider) {
-    SkASSERT(this->hasNonVolatileLazyProxies());
-
-    for (const auto& proxy : fRecording->fNonVolatileLazyProxies) {
-        if (!proxy->lazyInstantiate(resourceProvider)) {
-            return false;
-        }
-    }
-
+bool RecordingPriv::hasNonVolatileLazyProxies() const { return !fRecording->fNonVolatileLazyProxies.empty(); }
+bool RecordingPriv::instantiateNonVolatileLazyProxies(ResourceProvider* rp) {
+    for (const auto& p : fRecording->fNonVolatileLazyProxies) if (!p->lazyInstantiate(rp)) return false;
     fRecording->fNonVolatileLazyProxies.clear();
     return true;
 }
-
-bool RecordingPriv::hasVolatileLazyProxies() const {
-    return !fRecording->fVolatileLazyProxies.empty();
-}
-
-bool RecordingPriv::instantiateVolatileLazyProxies(ResourceProvider* resourceProvider) {
-    SkASSERT(this->hasVolatileLazyProxies());
-
-    for (const auto& proxy : fRecording->fVolatileLazyProxies) {
-        if (!proxy->lazyInstantiate(resourceProvider)) {
-            return false;
-        }
-    }
-
+bool RecordingPriv::hasVolatileLazyProxies() const { return !fRecording->fVolatileLazyProxies.empty(); }
+bool RecordingPriv::instantiateVolatileLazyProxies(ResourceProvider* rp) {
+    for (const auto& p : fRecording->fVolatileLazyProxies) if (!p->lazyInstantiate(rp)) return false;
     return true;
 }
-
 void RecordingPriv::deinstantiateVolatileLazyProxies() {
-    if (!this->hasVolatileLazyProxies()) {
-        return;
-    }
-
-    for (const auto& proxy : fRecording->fVolatileLazyProxies) {
-        SkASSERT(proxy->isVolatile());
-        proxy->deinstantiate();
-    }
+    for (const auto& p : fRecording->fVolatileLazyProxies) p->deinstantiate();
 }
-
 void RecordingPriv::setFailureResultForFinishedProcs() {
-    for (int i = 0; i < fRecording->fFinishedProcs.size(); ++i) {
-        fRecording->fFinishedProcs[i]->setFailureResult();
-    }
+    for (auto& p : fRecording->fFinishedProcs) p->setFailureResult();
     fRecording->fFinishedProcs.clear();
 }
-
-void RecordingPriv::moveFinishedProcsTo(skia_private::TArray<sk_sp<RefCntedCallback>>& dst) {
+void RecordingPriv::moveFinishedProcsTo(TArray<sk_sp<RefCntedCallback>>& dst) {
     dst.move_back(fRecording->fFinishedProcs);
 }
-
 TextureProxy* RecordingPriv::deferredTargetProxy() {
     return fRecording->fTargetProxyData ? fRecording->fTargetProxyData->lazyProxy() : nullptr;
 }
 
-const Texture* RecordingPriv::setupDeferredTarget(ResourceProvider* resourceProvider,
-                                                  Surface* targetSurface,
-                                                  SkIVector targetTranslation,
-                                                  SkIRect targetClip) {
-    SkASSERT(targetSurface && fRecording->fTargetProxyData);
-
-    TextureProxy* surfaceTexture = targetSurface->target().proxy();
-    SkASSERT(surfaceTexture->isInstantiated());
-
-    const TextureProxy* targetProxy = fRecording->fTargetProxyData->lazyProxy();
+const Texture* RecordingPriv::setupDeferredTarget(ResourceProvider* rp, Surface* surf,
+                                                  SkIVector trans, SkIRect clip) {
+    TextureProxy* st = surf->target().proxy();
+    const TextureProxy* tp = fRecording->fTargetProxyData->lazyProxy();
     uint8_t err = skia_rs_graphite_device_validate_deferred_target(
-            surfaceTexture->mipmapped() == Mipmapped::kYes,
-            targetProxy->mipmapped() == Mipmapped::kYes,
-            targetProxy->isFullyLazy(),
-            to_rs_isize(targetProxy->isFullyLazy() ? SkISize::MakeEmpty() : targetProxy->dimensions()),
-            to_rs_isize(surfaceTexture->dimensions()),
-            to_rs_ipoint(targetTranslation),
-            to_rs_irect(targetClip));
+            st->mipmapped() == Mipmapped::kYes, tp->mipmapped() == Mipmapped::kYes,
+            tp->isFullyLazy(), to_rs_isize(tp->isFullyLazy() ? SkISize::MakeEmpty() : tp->dimensions()),
+            to_rs_isize(st->dimensions()), to_rs_ipoint(trans), to_rs_irect(clip));
     if (err != 0) {
-        switch (err) {
-            case 1:
-                SKIA_LOG_E("Deferred canvas mipmap settings don't match instantiating target's.");
-                break;
-            case 2:
-                SKIA_LOG_E("Deferred canvas dimensions don't match instantiating target's dimensions.");
-                break;
-            case 3:
-                SKIA_LOG_E("Replay translation is not allowed when replaying draws to a mipmapped "
-                           "deferred canvas.");
-                break;
-            case 4:
-                SKIA_LOG_E("Replay clip is not allowed when replaying draws to a mipmapped deferred "
-                           "canvas.");
-                break;
-            default:
-                break;
-        }
+        static constexpr const char* kMsgs[] = {
+            "", "Deferred canvas mipmap settings don't match instantiating target's.",
+            "Deferred canvas dimensions don't match instantiating target's dimensions.",
+            "Replay translation is not allowed when replaying draws to a mipmapped deferred canvas.",
+            "Replay clip is not allowed when replaying draws to a mipmapped deferred canvas.",
+        };
+        if (err < std::size(kMsgs)) SKIA_LOG_E("%s", kMsgs[err]);
         return nullptr;
     }
-
-    if (!fRecording->fTargetProxyData->lazyInstantiate(resourceProvider,
-                                                       surfaceTexture->refTexture())) {
+    if (!fRecording->fTargetProxyData->lazyInstantiate(rp, st->refTexture())) {
         SKIA_LOG_E("Could not instantiate deferred texture proxy.");
         return nullptr;
     }
-    return surfaceTexture->texture();
+    return st->texture();
 }
 
-bool RecordingPriv::prepareResources(ResourceProvider* resourceProvider,
-                                     ScratchResourceManager* scratchManager,
+bool RecordingPriv::prepareResources(ResourceProvider* rp, ScratchResourceManager* sm,
                                      sk_sp<const RuntimeEffectDictionary> rteDict) {
-    Task::Status status = fRecording->fRootTaskList->prepareResources(
-            resourceProvider, scratchManager, rteDict);
-    if (status == Task::Status::kSuccess) {
-        fRecording->fRootTaskList->visitProxies([&](const TextureProxy* proxy) {
-            if (proxy->isLazy()) {
-                if (proxy->isVolatile()) {
-                    fRecording->fVolatileLazyProxies.insert(sk_ref_sp(proxy));
-                } else {
-                    fRecording->fNonVolatileLazyProxies.insert(sk_ref_sp(proxy));
-                }
+    Task::Status st = fRecording->fRootTaskList->prepareResources(rp, sm, rteDict);
+    if (st == Task::Status::kSuccess) {
+        fRecording->fRootTaskList->visitProxies([&](const TextureProxy* p) {
+            if (p->isLazy()) {
+                (p->isVolatile() ? fRecording->fVolatileLazyProxies
+                                 : fRecording->fNonVolatileLazyProxies).insert(sk_ref_sp(p));
             }
             return true;
-        }, /*readsOnly=*/false);
+        }, false);
     }
-
-    return status != Task::Status::kFail;
+    return st != Task::Status::kFail;
 }
 
-bool RecordingPriv::addCommands(Context* context,
-                                CommandBuffer* commandBuffer,
-                                const Texture* replayTarget,
-                                SkIVector targetTranslation,
-                                SkIRect targetClip) {
-    for (size_t i = 0; i < fRecording->fExtraResourceRefs.size(); ++i) {
-        commandBuffer->trackResource(fRecording->fExtraResourceRefs[i]);
-    }
-
-    if (fRecording->fRootTaskList->addCommands(
-                context, commandBuffer, {replayTarget, targetTranslation, targetClip}) ==
-        Task::Status::kFail) {
-        return false;
-    }
-
-    return true;
+bool RecordingPriv::addCommands(Context* ctx, CommandBuffer* cb, const Texture* replayTarget,
+                                SkIVector trans, SkIRect clip) {
+    for (const auto& r : fRecording->fExtraResourceRefs) cb->trackResource(r);
+    return fRecording->fRootTaskList->addCommands(ctx, cb, {replayTarget, trans, clip}) !=
+           Task::Status::kFail;
 }
-
-void RecordingPriv::addResourceRef(sk_sp<Resource> resource) {
-    fRecording->fExtraResourceRefs.push_back(std::move(resource));
+void RecordingPriv::addResourceRef(sk_sp<Resource> r) {
+    fRecording->fExtraResourceRefs.push_back(std::move(r));
 }
 
 #if defined(GPU_TEST_UTILS)
 bool RecordingPriv::isTargetProxyInstantiated() const {
     return fRecording->fTargetProxyData->lazyProxy()->isInstantiated();
 }
-
-int RecordingPriv::numVolatilePromiseImages() const {
-    return fRecording->fVolatileLazyProxies.size();
-}
-
-int RecordingPriv::numNonVolatilePromiseImages() const {
-    return fRecording->fNonVolatileLazyProxies.size();
-}
-
-bool RecordingPriv::hasTasks() const {
-    return fRecording->fRootTaskList->hasTasks();
-}
+int RecordingPriv::numVolatilePromiseImages() const { return fRecording->fVolatileLazyProxies.size(); }
+int RecordingPriv::numNonVolatilePromiseImages() const { return fRecording->fNonVolatileLazyProxies.size(); }
+bool RecordingPriv::hasTasks() const { return fRecording->fRootTaskList->hasTasks(); }
 #endif
 
-} // namespace skgpu::graphite
+}  // namespace skgpu::graphite

@@ -16,10 +16,6 @@ extern "C" {
 #define SKIA_RS_FWD_AppendVerticesPlan_DEFINED
 typedef struct AppendVerticesPlan AppendVerticesPlan;
 #endif
-#ifndef SKIA_RS_FWD_ArcData_DEFINED
-#define SKIA_RS_FWD_ArcData_DEFINED
-typedef struct ArcData ArcData;
-#endif
 #ifndef SKIA_RS_FWD_BufferCapsInfo_DEFINED
 #define SKIA_RS_FWD_BufferCapsInfo_DEFINED
 typedef struct BufferCapsInfo BufferCapsInfo;
@@ -27,10 +23,6 @@ typedef struct BufferCapsInfo BufferCapsInfo;
 #ifndef SKIA_RS_FWD_BufferGrowthPlan_DEFINED
 #define SKIA_RS_FWD_BufferGrowthPlan_DEFINED
 typedef struct BufferGrowthPlan BufferGrowthPlan;
-#endif
-#ifndef SKIA_RS_FWD_BufferStateConfig_DEFINED
-#define SKIA_RS_FWD_BufferStateConfig_DEFINED
-typedef struct BufferStateConfig BufferStateConfig;
 #endif
 #ifndef SKIA_RS_FWD_DrawBufferOptions_DEFINED
 #define SKIA_RS_FWD_DrawBufferOptions_DEFINED
@@ -40,9 +32,37 @@ typedef struct DrawBufferOptions DrawBufferOptions;
 #define SKIA_RS_FWD_FallbackTextureLayout_DEFINED
 typedef struct FallbackTextureLayout FallbackTextureLayout;
 #endif
+#ifndef SKIA_RS_FWD_FfiAdjustedUniformType_DEFINED
+#define SKIA_RS_FWD_FfiAdjustedUniformType_DEFINED
+typedef struct FfiAdjustedUniformType FfiAdjustedUniformType;
+#endif
 #ifndef SKIA_RS_FWD_FfiAnalyticBlurPlan_DEFINED
 #define SKIA_RS_FWD_FfiAnalyticBlurPlan_DEFINED
 typedef struct FfiAnalyticBlurPlan FfiAnalyticBlurPlan;
+#endif
+#ifndef SKIA_RS_FWD_FfiArcData_DEFINED
+#define SKIA_RS_FWD_FfiArcData_DEFINED
+typedef struct FfiArcData FfiArcData;
+#endif
+#ifndef SKIA_RS_FWD_FfiBufferStateConfig_DEFINED
+#define SKIA_RS_FWD_FfiBufferStateConfig_DEFINED
+typedef struct FfiBufferStateConfig FfiBufferStateConfig;
+#endif
+#ifndef SKIA_RS_FWD_FfiFloat2_DEFINED
+#define SKIA_RS_FWD_FfiFloat2_DEFINED
+typedef struct FfiFloat2 FfiFloat2;
+#endif
+#ifndef SKIA_RS_FWD_FfiGradientAllocResult_DEFINED
+#define SKIA_RS_FWD_FfiGradientAllocResult_DEFINED
+typedef struct FfiGradientAllocResult FfiGradientAllocResult;
+#endif
+#ifndef SKIA_RS_FWD_FfiRRect_DEFINED
+#define SKIA_RS_FWD_FfiRRect_DEFINED
+typedef struct FfiRRect FfiRRect;
+#endif
+#ifndef SKIA_RS_FWD_FfiRectVals_DEFINED
+#define SKIA_RS_FWD_FfiRectVals_DEFINED
+typedef struct FfiRectVals FfiRectVals;
 #endif
 #ifndef SKIA_RS_FWD_FfiTransformInitOut_DEFINED
 #define SKIA_RS_FWD_FfiTransformInitOut_DEFINED
@@ -52,33 +72,13 @@ typedef struct FfiTransformInitOut FfiTransformInitOut;
 #define SKIA_RS_FWD_GradientAllocPlan_DEFINED
 typedef struct GradientAllocPlan GradientAllocPlan;
 #endif
-#ifndef SKIA_RS_FWD_ISize_DEFINED
-#define SKIA_RS_FWD_ISize_DEFINED
-typedef struct ISize ISize;
-#endif
 #ifndef SKIA_RS_FWD_IntersectionTree_DEFINED
 #define SKIA_RS_FWD_IntersectionTree_DEFINED
 typedef struct IntersectionTree IntersectionTree;
 #endif
-#ifndef SKIA_RS_FWD_Point_DEFINED
-#define SKIA_RS_FWD_Point_DEFINED
-typedef struct Point Point;
-#endif
 #ifndef SKIA_RS_FWD_PrepStrideResult_DEFINED
 #define SKIA_RS_FWD_PrepStrideResult_DEFINED
 typedef struct PrepStrideResult PrepStrideResult;
-#endif
-#ifndef SKIA_RS_FWD_RRect_DEFINED
-#define SKIA_RS_FWD_RRect_DEFINED
-typedef struct RRect RRect;
-#endif
-#ifndef SKIA_RS_FWD_Rect_DEFINED
-#define SKIA_RS_FWD_Rect_DEFINED
-typedef struct Rect Rect;
-#endif
-#ifndef SKIA_RS_FWD_SkRect_DEFINED
-#define SKIA_RS_FWD_SkRect_DEFINED
-typedef struct SkRect SkRect;
 #endif
 #ifndef SKIA_RS_FWD_StaticCopyStep_DEFINED
 #define SKIA_RS_FWD_StaticCopyStep_DEFINED
@@ -104,55 +104,96 @@ typedef struct UniformWritePlan UniformWritePlan;
 #define SKIA_RS_FWD_UploadAllocPlan_DEFINED
 typedef struct UploadAllocPlan UploadAllocPlan;
 #endif
-#ifndef SKIA_RS_FWD_V2_DEFINED
-#define SKIA_RS_FWD_V2_DEFINED
-typedef struct V2 V2;
-#endif
-#ifndef SKIA_RS_FWD_V4_DEFINED
-#define SKIA_RS_FWD_V4_DEFINED
-typedef struct V4 V4;
+
+#ifndef SKIA_RS_TYPE_SubAllocResetAction_DEFINED
+#define SKIA_RS_TYPE_SubAllocResetAction_DEFINED
+typedef uint8_t SubAllocResetAction;
+enum {
+    SubAllocResetAction_MappingFailed = 0,
+    SubAllocResetAction_ReleaseScratch = 1,
+    SubAllocResetAction_TransferToUsed = 2,
+    SubAllocResetAction_StashAsAvailable = 3,
+};
 #endif
 
-#ifndef SKIA_RS_TYPE_ISize_DEFINED
-#define SKIA_RS_TYPE_ISize_DEFINED
-struct ISize {
+#ifndef SKIA_RS_TYPE_UploadAllocAction_DEFINED
+#define SKIA_RS_TYPE_UploadAllocAction_DEFINED
+typedef uint8_t UploadAllocAction;
+enum {
+    UploadAllocAction_Fail = 0,
+    UploadAllocAction_Dedicated = 1,
+    UploadAllocAction_ReuseExisting = 2,
+    UploadAllocAction_AllocateReused = 3,
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_AppendVerticesPlan_DEFINED
+#define SKIA_RS_TYPE_AppendVerticesPlan_DEFINED
+struct AppendVerticesPlan {
+    bool valid;
+    uint32_t pad_bytes;
+    uint32_t required_bytes;
+    size_t padded_stride;
+    uint32_t return_offset;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_BufferCapsInfo_DEFINED
+#define SKIA_RS_TYPE_BufferCapsInfo_DEFINED
+struct BufferCapsInfo {
+    bool draw_buffer_can_be_mapped;
+    uint32_t required_uniform_buffer_alignment;
+    uint32_t required_storage_buffer_alignment;
+    uint32_t required_transfer_buffer_alignment;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_BufferGrowthPlan_DEFINED
+#define SKIA_RS_TYPE_BufferGrowthPlan_DEFINED
+struct BufferGrowthPlan {
+    uint32_t buffer_size;
+    uint32_t new_last_buffer_size;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_DrawBufferOptions_DEFINED
+#define SKIA_RS_TYPE_DrawBufferOptions_DEFINED
+struct DrawBufferOptions {
+    uint32_t vertex_buffer_min_size;
+    uint32_t vertex_buffer_max_size;
+    uint32_t index_buffer_size;
+    uint32_t storage_buffer_min_size;
+    uint32_t storage_buffer_max_size;
+    bool use_exact_buff_sizes;
+    bool allow_copying_gpu_only;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_FallbackTextureLayout_DEFINED
+#define SKIA_RS_TYPE_FallbackTextureLayout_DEFINED
+struct FallbackTextureLayout {
+    bool valid;
     int32_t width;
     int32_t height;
+    int32_t row_bytes;
+    size_t padded_bytes;
 };
 #endif
 
-#ifndef SKIA_RS_TYPE_Point_DEFINED
-#define SKIA_RS_TYPE_Point_DEFINED
-struct Point {
-    int32_t x;
-    int32_t y;
+#ifndef SKIA_RS_TYPE_FfiAdjustedUniformType_DEFINED
+#define SKIA_RS_TYPE_FfiAdjustedUniformType_DEFINED
+struct FfiAdjustedUniformType {
+    int8_t sksl_type;
+    int32_t count;
 };
 #endif
 
-#ifndef SKIA_RS_TYPE_Rect_DEFINED
-#define SKIA_RS_TYPE_Rect_DEFINED
-struct Rect {
-    float left;
-    float top;
-    float right;
-    float bottom;
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_RRect_DEFINED
-#define SKIA_RS_TYPE_RRect_DEFINED
-struct RRect {
-    Rect rect;
-    Point radii[4];
+#ifndef SKIA_RS_TYPE_FfiRRect_DEFINED
+#define SKIA_RS_TYPE_FfiRRect_DEFINED
+struct FfiRRect {
+    float rect[4];
+    float radii[4][2];
     int32_t rtype;
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_V2_DEFINED
-#define SKIA_RS_TYPE_V2_DEFINED
-struct V2 {
-    float x;
-    float y;
 };
 #endif
 
@@ -164,7 +205,7 @@ struct FfiAnalyticBlurPlan {
     float draw_bounds[4];
     float dev_to_scaled_shape[16];
     float shape_data[4];
-    V2 blur_data;
+    float blur_data[2];
     int32_t table_width;
     float quantized_radius;
     float quantized_dev_sigma;
@@ -172,9 +213,61 @@ struct FfiAnalyticBlurPlan {
     float texture_radius;
     bool use_half_plane_approx;
     uint32_t circle_key_words[2];
-    RRect rrect_to_draw;
-    ISize rrect_dimensions;
+    FfiRRect rrect_to_draw;
+    int32_t rrect_dimensions[2];
     float rrect_dev_sigma;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_FfiArcData_DEFINED
+#define SKIA_RS_TYPE_FfiArcData_DEFINED
+struct FfiArcData {
+    float oval[4];
+    float start_angle;
+    float sweep_angle;
+    bool is_wedge;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_FfiBufferStateConfig_DEFINED
+#define SKIA_RS_TYPE_FfiBufferStateConfig_DEFINED
+struct FfiBufferStateConfig {
+    uint8_t access_pattern;
+    bool use_transfer_buffer;
+    uint32_t min_alignment;
+    uint32_t min_block_size;
+    uint32_t max_block_size;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_FfiFloat2_DEFINED
+#define SKIA_RS_TYPE_FfiFloat2_DEFINED
+struct FfiFloat2 {
+    float x;
+    float y;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_GradientAllocPlan_DEFINED
+#define SKIA_RS_TYPE_GradientAllocPlan_DEFINED
+struct GradientAllocPlan {
+    int32_t float_offset;
+    int32_t float_count;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_FfiGradientAllocResult_DEFINED
+#define SKIA_RS_TYPE_FfiGradientAllocResult_DEFINED
+struct FfiGradientAllocResult {
+    bool valid;
+    GradientAllocPlan plan;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_FfiRectVals_DEFINED
+#define SKIA_RS_TYPE_FfiRectVals_DEFINED
+struct FfiRectVals {
+    float v[4];
 };
 #endif
 
@@ -188,57 +281,133 @@ struct FfiTransformInitOut {
 };
 #endif
 
-void skia_rs_graphite_geom_transform_init(const float* m16, FfiTransformInitOut* out);
-void skia_rs_graphite_geom_transform_scale_factors(const float* m16, uint32_t typ, float min_scale, float max_scale, float px, float py, float* out_min, float* out_max);
-float skia_rs_graphite_geom_transform_local_aa_radius(const float* m16, uint32_t typ, float min_scale, float max_scale, const float* bounds_vals);
-void skia_rs_graphite_geom_transform_map_rect(uint32_t typ, const float* m16, const float* rect_vals, float* out_vals);
-void skia_rs_graphite_geom_transform_map_points_v2(const float* m16, const V2* local_in, V4* device_out, int32_t count);
-void skia_rs_graphite_geom_transform_map_points_v4(const float* m16, const V4* input, V4* output, int32_t count);
+#ifndef SKIA_RS_TYPE_PrepStrideResult_DEFINED
+#define SKIA_RS_TYPE_PrepStrideResult_DEFINED
+struct PrepStrideResult {
+    uint32_t offset;
+    uint32_t stride;
+    uint32_t remaining;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_StaticCopyStep_DEFINED
+#define SKIA_RS_TYPE_StaticCopyStep_DEFINED
+struct StaticCopyStep {
+    uint32_t aligned_offset;
+    uint32_t next_offset;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_StaticPrepPlan_DEFINED
+#define SKIA_RS_TYPE_StaticPrepPlan_DEFINED
+struct StaticPrepPlan {
+    bool valid;
+    uint32_t align32;
+    uint32_t aligned_size32;
+    uint32_t new_total_required_bytes;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_StaticVertexWriterParams_DEFINED
+#define SKIA_RS_TYPE_StaticVertexWriterParams_DEFINED
+struct StaticVertexWriterParams {
+    size_t size;
+    size_t aligned_count;
+    size_t required_alignment;
+    size_t zero_byte_offset;
+    uint32_t zero_byte_count;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_SubAllocResetPlan_DEFINED
+#define SKIA_RS_TYPE_SubAllocResetPlan_DEFINED
+struct SubAllocResetPlan {
+    SubAllocResetAction action;
+    uint32_t adjusted_transfer_size;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_UniformWritePlan_DEFINED
+#define SKIA_RS_TYPE_UniformWritePlan_DEFINED
+struct UniformWritePlan {
+    int32_t alignment;
+    int32_t pre_padding;
+    int32_t payload_bytes;
+    int32_t total_append_bytes;
+    int32_t vec_len;
+    int32_t elem_count;
+    int32_t dst_stride;
+    int32_t dst_elem_bytes;
+    int32_t src_stride;
+    bool convert_to_half;
+    int8_t flat_type;
+    int32_t flat_count;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_UploadAllocPlan_DEFINED
+#define SKIA_RS_TYPE_UploadAllocPlan_DEFINED
+struct UploadAllocPlan {
+    UploadAllocAction action;
+    bool flush_old_reused;
+    uint32_t alloc_size;
+    uint32_t bind_offset;
+    uint32_t bind_size;
+    uint32_t new_reused_offset;
+};
+#endif
+
+FfiTransformInitOut skia_rs_graphite_geom_transform_init(const float* m16);
+FfiFloat2 skia_rs_graphite_geom_transform_scale_factors(const float* m16, uint32_t typ, float min_scale, float max_scale, float px, float py);
+float skia_rs_graphite_geom_transform_local_aa_radius(const float* m16, uint32_t typ, float min_scale, float max_scale, FfiRectVals bounds);
+FfiRectVals skia_rs_graphite_geom_transform_map_rect(uint32_t typ, const float* m16, FfiRectVals rect);
+void skia_rs_graphite_geom_transform_map_points_v2(const float* m16, const float* local_in, float* device_out, int32_t count);
+void skia_rs_graphite_geom_transform_map_points_v4(const float* m16, const float* input, float* output, int32_t count);
 IntersectionTree* skia_rs_graphite_geom_intersection_tree_new(void);
 void skia_rs_graphite_geom_intersection_tree_free(IntersectionTree* tree);
-bool skia_rs_graphite_geom_intersection_tree_intersects(const IntersectionTree* tree, const float* rect_vals);
-void skia_rs_graphite_geom_intersection_tree_add_non_intersecting(IntersectionTree* tree, const float* rect_vals);
-void skia_rs_graphite_geom_shape_non_path_bounds(uint8_t shape_type, const float* rect_vals, const RRect* rrect, const ArcData* arc, float* out_vals);
-bool skia_rs_graphite_geom_shape_conservative_contains_rect(uint8_t shape_type, const float* shape_rect_vals, const RRect* rrect, const float* query_vals);
-bool skia_rs_graphite_geom_shape_conservative_contains_point(uint8_t shape_type, const float* shape_rect_vals, const RRect* rrect, float px, float py);
+bool skia_rs_graphite_geom_intersection_tree_intersects(const IntersectionTree* tree, FfiRectVals rect);
+void skia_rs_graphite_geom_intersection_tree_add_non_intersecting(IntersectionTree* tree, FfiRectVals rect);
+FfiRectVals skia_rs_graphite_geom_shape_non_path_bounds(uint8_t shape_type, const float* rect_vals, const uint8_t* rrect_raw, const FfiArcData* arc);
+bool skia_rs_graphite_geom_shape_conservative_contains_rect(uint8_t shape_type, const float* shape_rect_vals, const uint8_t* rrect_raw, FfiRectVals query);
+bool skia_rs_graphite_geom_shape_conservative_contains_point(uint8_t shape_type, const float* shape_rect_vals, const uint8_t* rrect_raw, float px, float py);
 bool skia_rs_graphite_geom_shape_convex(uint8_t shape_type, bool simple_fill, float arc_sweep_angle, bool arc_is_wedge, bool path_is_convex, bool path_last_contour_closed);
 float skia_rs_graphite_geom_shape_get_inflation_radius(uint8_t shape_type, bool arc_is_wedge, uint32_t join, float miter_limit, uint32_t cap, float stroke_width);
 uint32_t skia_rs_graphite_geom_shape_state_key(uint8_t shape_type, bool inverted, uint8_t path_fill_type, bool include_inverted);
 uint16_t skia_rs_graphite_geom_shape_key_size(uint8_t shape_type, bool path_is_empty, size_t path_verb_cnt, size_t path_point_cnt, size_t path_conic_cnt);
-size_t skia_rs_graphite_geom_shape_write_key(uint8_t shape_type, bool inverted, bool include_inverted, const float* rect_vals, const RRect* rrect, const ArcData* arc, uint8_t path_fill_type, bool path_is_empty, const uint8_t* path_verbs, size_t path_verb_cnt, const Point* path_points, size_t path_point_cnt, const float* path_conics, size_t path_conic_cnt, uint64_t path_gen_id, uint32_t* out_key, size_t out_cap);
-bool skia_rs_graphite_geom_analytic_blur_plan(const float* m16, float dev_sigma, const RRect* src_rrect, const RRect* dev_rrect, bool float_is_32_bits, FfiAnalyticBlurPlan* out);
-bool skia_rs_graphite_geom_analytic_blur_plan_rect(const float* m9, float dev_sigma, const SkRect* src_rect, bool float_is_32_bits, FfiAnalyticBlurPlan* out);
-bool skia_rs_graphite_geom_analytic_blur_plan_circle(const float* m9, float dev_sigma, const SkRect* src_rect, const SkRect* dev_rect, FfiAnalyticBlurPlan* out);
-bool skia_rs_graphite_geom_analytic_blur_plan_rrect(const float* m9, float dev_sigma, const RRect* src_rrect, const RRect* dev_rrect, FfiAnalyticBlurPlan* out);
+size_t skia_rs_graphite_geom_shape_write_key(uint8_t shape_type, bool inverted, bool include_inverted, const float* rect_vals, const uint8_t* rrect_raw, const FfiArcData* arc, uint8_t path_fill_type, bool path_is_empty, const uint8_t* path_verbs, size_t path_verb_cnt, const float* path_points_f32, size_t path_point_cnt, const float* path_conics, size_t path_conic_cnt, uint64_t path_gen_id, uint32_t* out_key, size_t out_cap);
+FfiAnalyticBlurPlan skia_rs_graphite_geom_analytic_blur_plan(const float* m16, float dev_sigma, const uint8_t* src_rrect_raw, const uint8_t* dev_rrect_raw, bool float_is_32_bits);
+FfiAnalyticBlurPlan skia_rs_graphite_geom_analytic_blur_plan_rect(const float* m9, float dev_sigma, const float* src_rect, bool float_is_32_bits);
+FfiAnalyticBlurPlan skia_rs_graphite_geom_analytic_blur_plan_circle(const float* m9, float dev_sigma, const float* src_rect, const float* dev_rect);
+FfiAnalyticBlurPlan skia_rs_graphite_geom_analytic_blur_plan_rrect(const float* m9, float dev_sigma, const uint8_t* src_rrect_raw, const uint8_t* dev_rrect_raw);
 void skia_rs_graphite_geom_rrect_blur_fill_cdf_lut(uint8_t* dst, size_t row_bytes);
-bool skia_rs_graphite_geom_rrect_blur_is_circle(const RRect* rrect, float sigma_x, float sigma_y);
-void skia_rs_graphite_geom_rrect_blur_circle_params(const RRect* rrect, float sigma_x, float sigma_y, float* out_x, float* out_y);
+bool skia_rs_graphite_geom_rrect_blur_is_circle(const uint8_t* rrect_raw, float sigma_x, float sigma_y);
+FfiFloat2 skia_rs_graphite_geom_rrect_blur_circle_params(const uint8_t* rrect_raw, float sigma_x, float sigma_y);
 int32_t skia_rs_graphite_geom_uniform_advance_offset(uint8_t layout, int32_t* offset, int32_t* req_alignment, int8_t sksl_type, int32_t count);
 int32_t skia_rs_graphite_geom_uniform_advance_struct(uint8_t layout, int32_t* offset, int32_t* req_alignment, uint8_t sub_layout, int32_t sub_offset, int32_t sub_req_alignment, int32_t count);
-void skia_rs_graphite_geom_uniform_adjust_matrix_type(int8_t sksl_type, int32_t count, int8_t* out_type, int32_t* out_count);
-void skia_rs_graphite_geom_uniform_plan_write(uint8_t layout, int32_t cur_storage_size, int8_t sksl_type, int32_t count, UniformWritePlan* out_plan);
+FfiAdjustedUniformType skia_rs_graphite_geom_uniform_adjust_matrix_type(int8_t sksl_type, int32_t count);
+UniformWritePlan skia_rs_graphite_geom_uniform_plan_write(uint8_t layout, int32_t cur_storage_size, int8_t sksl_type, int32_t count);
 void skia_rs_graphite_geom_uniform_encode_write(const UniformWritePlan* plan, const uint8_t* src, uint8_t* dst);
 int32_t skia_rs_graphite_geom_storage_max_bytes(int32_t max_fallback_tex_size, bool storage_buffer_support, int32_t max_storage_buffer_bytes);
-bool skia_rs_graphite_geom_storage_plan_gradient_alloc(int32_t num_stops, int32_t current_float_len, bool storage_buffer_support, int32_t max_storage_bytes, GradientAllocPlan* out_plan);
+FfiGradientAllocResult skia_rs_graphite_geom_storage_plan_gradient_alloc(int32_t num_stops, int32_t current_float_len, bool storage_buffer_support, int32_t max_storage_bytes);
 uint32_t skia_rs_graphite_geom_storage_record_alignment(uint32_t running_lcm, size_t stride, size_t align, bool storage_buffer_support);
-void skia_rs_graphite_geom_storage_plan_append_vertices(size_t cur_vertex_bytes, size_t grad_data_size, size_t max_storage_bytes, bool storage_buffer_support, uint32_t running_lcm, size_t count, size_t stride, size_t align, AppendVerticesPlan* out_plan);
+AppendVerticesPlan skia_rs_graphite_geom_storage_plan_append_vertices(size_t cur_vertex_bytes, size_t grad_data_size, size_t max_storage_bytes, bool storage_buffer_support, uint32_t running_lcm, size_t count, size_t stride, size_t align);
 void skia_rs_graphite_geom_storage_copy_padded_vertices(const uint8_t* src, uint8_t* dst, size_t count, size_t stride, size_t padded_stride);
 size_t skia_rs_graphite_geom_storage_finalize_precached_size(size_t grad_bytes_len, uint32_t running_lcm);
-void skia_rs_graphite_geom_storage_fallback_texture_layout(size_t grad_size, size_t vert_size, size_t max_storage_bytes, int32_t max_fallback_tex_size, FallbackTextureLayout* out_layout);
+FallbackTextureLayout skia_rs_graphite_geom_storage_fallback_texture_layout(size_t grad_size, size_t vert_size, size_t max_storage_bytes, int32_t max_fallback_tex_size);
 void skia_rs_graphite_geom_storage_pack_fallback_texture(const uint8_t* grad_raw_bytes, size_t grad_raw_len, size_t grad_padded_size, const uint8_t* vert_bytes, size_t vert_len, uint8_t* dst_padded, size_t dst_len);
 bool skia_rs_graphite_geom_buffer_should_call_on_map(bool is_mapped);
 bool skia_rs_graphite_geom_buffer_default_is_unmappable(bool is_mapped);
 bool skia_rs_graphite_geom_client_mapped_should_post(uint32_t intended_recipient, uint32_t potential_recipient);
-void skia_rs_graphite_geom_upload_plan_bind_info(size_t required_bytes, size_t required_alignment, uint32_t min_alignment, bool has_reused_buffer, size_t reused_buffer_size, uint32_t reused_buffer_offset, UploadAllocPlan* out_plan);
-void skia_rs_graphite_geom_buffer_state_config(int32_t buffer_type, bool is_gpu_only, const DrawBufferOptions* opts, const BufferCapsInfo* caps, BufferStateConfig* out_cfg);
-uint32_t skia_rs_graphite_geom_buffer_minimum_alignment(int32_t buffer_type, bool use_transfer_buffers, const BufferCapsInfo* caps);
+UploadAllocPlan skia_rs_graphite_geom_upload_plan_bind_info(size_t required_bytes, size_t required_alignment, uint32_t min_alignment, bool has_reused_buffer, size_t reused_buffer_size, uint32_t reused_buffer_offset);
+FfiBufferStateConfig skia_rs_graphite_geom_buffer_state_config(int32_t buffer_type, bool is_gpu_only, DrawBufferOptions opts, BufferCapsInfo caps);
+uint32_t skia_rs_graphite_geom_buffer_minimum_alignment(int32_t buffer_type, bool use_transfer_buffers, BufferCapsInfo caps);
 uint32_t skia_rs_graphite_geom_suballoc_initial_remaining(bool has_buffer, size_t buffer_size, uint32_t stride);
-void skia_rs_graphite_geom_suballoc_prep_for_stride(bool has_buffer, size_t buffer_size, uint32_t min_alignment, uint32_t cur_offset, uint32_t cur_stride, uint32_t cur_remaining, size_t stride, size_t align, size_t min_count, size_t headroom, PrepStrideResult* out_res);
-void skia_rs_graphite_geom_suballoc_plan_reset(bool mapping_failed, uint8_t shareable, bool same_as_available, uint32_t self_remaining_bytes, uint32_t available_remaining_bytes, uint32_t min_alignment, uint32_t cur_offset, SubAllocResetPlan* out_plan);
-void skia_rs_graphite_geom_buffer_next_size(uint32_t required_bytes32, uint32_t min_block_size, uint32_t max_block_size, uint32_t last_buffer_size, BufferGrowthPlan* out_plan);
-void skia_rs_graphite_geom_static_vertex_writer_params(size_t count, size_t stride, StaticVertexWriterParams* out_params);
-void skia_rs_graphite_geom_static_plan_prepare(uint32_t min_alignment, uint32_t total_required_bytes, size_t required_bytes, size_t required_alignment, bool mapping_failed, StaticPrepPlan* out_plan);
-void skia_rs_graphite_geom_static_copy_range_step(uint32_t cur_offset, uint32_t min_alignment, uint32_t required_alignment, uint32_t src_size, StaticCopyStep* out_step);
+PrepStrideResult skia_rs_graphite_geom_suballoc_prep_for_stride(bool has_buffer, size_t buffer_size, uint32_t min_alignment, uint32_t cur_offset, uint32_t cur_stride, uint32_t cur_remaining, size_t stride, size_t align, size_t min_count, size_t headroom);
+SubAllocResetPlan skia_rs_graphite_geom_suballoc_plan_reset(bool mapping_failed, uint8_t shareable, bool same_as_available, uint32_t self_remaining_bytes, uint32_t available_remaining_bytes, uint32_t min_alignment, uint32_t cur_offset);
+BufferGrowthPlan skia_rs_graphite_geom_buffer_next_size(uint32_t required_bytes32, uint32_t min_block_size, uint32_t max_block_size, uint32_t last_buffer_size);
+StaticVertexWriterParams skia_rs_graphite_geom_static_vertex_writer_params(size_t count, size_t stride);
+StaticPrepPlan skia_rs_graphite_geom_static_plan_prepare(uint32_t min_alignment, uint32_t total_required_bytes, size_t required_bytes, size_t required_alignment, bool mapping_failed);
+StaticCopyStep skia_rs_graphite_geom_static_copy_range_step(uint32_t cur_offset, uint32_t min_alignment, uint32_t required_alignment, uint32_t src_size);
 
 #ifdef __cplusplus
 }  // extern "C"

@@ -132,13 +132,13 @@ typedef struct FfiWritePixelsPlanInput FfiWritePixelsPlanInput;
 #define SKIA_RS_FWD_IRect_DEFINED
 typedef struct IRect IRect;
 #endif
-#ifndef SKIA_RS_FWD_Point_DEFINED
-#define SKIA_RS_FWD_Point_DEFINED
-typedef struct Point Point;
-#endif
 #ifndef SKIA_RS_FWD_Rect_DEFINED
 #define SKIA_RS_FWD_Rect_DEFINED
 typedef struct Rect Rect;
+#endif
+#ifndef SKIA_RS_FWD_SkiaRsPoint_DEFINED
+#define SKIA_RS_FWD_SkiaRsPoint_DEFINED
+typedef struct SkiaRsPoint SkiaRsPoint;
 #endif
 
 #ifndef SKIA_RS_TYPE_DrawRectData_DEFINED
@@ -415,11 +415,11 @@ struct FfiStencilPassPlan {
 };
 #endif
 
-#ifndef SKIA_RS_TYPE_Point_DEFINED
-#define SKIA_RS_TYPE_Point_DEFINED
-struct Point {
-    int32_t x;
-    int32_t y;
+#ifndef SKIA_RS_TYPE_SkiaRsPoint_DEFINED
+#define SKIA_RS_TYPE_SkiaRsPoint_DEFINED
+struct SkiaRsPoint {
+    float x;
+    float y;
 };
 #endif
 
@@ -429,7 +429,7 @@ struct FfiStrokedLineGeom {
     bool valid;
     bool use_fill_rrect;
     float local_matrix[9];
-    Point corners[4];
+    SkiaRsPoint corners[4];
 };
 #endif
 
@@ -558,7 +558,7 @@ uint8_t skia_rs_ganesh_surface_choose_dmsaa_or_default_aa_type(bool can_use_dmsa
 bool skia_rs_ganesh_surface_can_drop_region_aa(const float* m9);
 bool skia_rs_ganesh_surface_can_use_circular_rrect_op(uint8_t aa_type, bool can_use_dmsaa, bool reduced_shader_mode, bool is_simple, float rx, float ry, const float* m9);
 bool skia_rs_ganesh_surface_can_use_circle_op(uint8_t aa_type, bool can_use_dmsaa, bool reduced_shader_mode, Rect oval, const float* m9);
-void skia_rs_ganesh_surface_compute_stroked_line_geom(Point p0, Point p1, float stroke_width, bool is_square_cap, bool draw_instanced_support, bool always_antialias, bool reduced_shader_mode, bool aa, FfiStrokedLineGeom* out);
+void skia_rs_ganesh_surface_compute_stroked_line_geom(SkiaRsPoint p0, SkiaRsPoint p1, float stroke_width, bool is_square_cap, bool draw_instanced_support, bool always_antialias, bool reduced_shader_mode, bool aa, FfiStrokedLineGeom* out);
 float skia_rs_ganesh_surface_fast_shadow_dev_to_src_scale(const float* m9);
 void skia_rs_ganesh_surface_fast_shadow_ambient(Rect rrect_rect, float simple_radius, float dev_to_src_scale, float dev_space_inset_width_in, float umbra_recip_alpha, bool transparent, FfiFastShadowAmbient* out);
 void skia_rs_ganesh_surface_fast_shadow_spot(Rect orig_rect, float orig_simple_radius, bool is_rect, Rect spot_shadow_rect, float spot_radius, float dev_space_spot_blur, float dev_to_src_scale, bool transparent, FfiFastShadowSpot* out);

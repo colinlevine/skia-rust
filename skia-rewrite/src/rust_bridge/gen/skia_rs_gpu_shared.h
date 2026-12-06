@@ -20,6 +20,10 @@ typedef struct FfiBackendDebugPrintPlan FfiBackendDebugPrintPlan;
 #define SKIA_RS_FWD_FfiBlendFormula_DEFINED
 typedef struct FfiBlendFormula FfiBlendFormula;
 #endif
+#ifndef SKIA_RS_FWD_FfiPlannedTile_DEFINED
+#define SKIA_RS_FWD_FfiPlannedTile_DEFINED
+typedef struct FfiPlannedTile FfiPlannedTile;
+#endif
 #ifndef SKIA_RS_FWD_FfiResourceStatsSnapshot_DEFINED
 #define SKIA_RS_FWD_FfiResourceStatsSnapshot_DEFINED
 typedef struct FfiResourceStatsSnapshot FfiResourceStatsSnapshot;
@@ -36,14 +40,6 @@ typedef struct ISize ISize;
 #define SKIA_RS_FWD_Matrix_DEFINED
 typedef struct Matrix Matrix;
 #endif
-#ifndef SKIA_RS_FWD_PlannedTile_DEFINED
-#define SKIA_RS_FWD_PlannedTile_DEFINED
-typedef struct PlannedTile PlannedTile;
-#endif
-#ifndef SKIA_RS_FWD_Point_DEFINED
-#define SKIA_RS_FWD_Point_DEFINED
-typedef struct Point Point;
-#endif
 #ifndef SKIA_RS_FWD_Pow2Row_DEFINED
 #define SKIA_RS_FWD_Pow2Row_DEFINED
 typedef struct Pow2Row Pow2Row;
@@ -51,6 +47,10 @@ typedef struct Pow2Row Pow2Row;
 #ifndef SKIA_RS_FWD_Rect_DEFINED
 #define SKIA_RS_FWD_Rect_DEFINED
 typedef struct Rect Rect;
+#endif
+#ifndef SKIA_RS_FWD_SkiaRsPoint_DEFINED
+#define SKIA_RS_FWD_SkiaRsPoint_DEFINED
+typedef struct SkiaRsPoint SkiaRsPoint;
 #endif
 #ifndef SKIA_RS_FWD_SkylineSegment_DEFINED
 #define SKIA_RS_FWD_SkylineSegment_DEFINED
@@ -79,18 +79,6 @@ struct FfiBlendFormula {
 };
 #endif
 
-#ifndef SKIA_RS_TYPE_FfiResourceStatsSnapshot_DEFINED
-#define SKIA_RS_TYPE_FfiResourceStatsSnapshot_DEFINED
-struct FfiResourceStatsSnapshot {
-    bool has_been_used;
-    size_t total;
-    size_t purgeable;
-    size_t budgeted;
-    size_t unbudgeted;
-    size_t backend_tex;
-};
-#endif
-
 #ifndef SKIA_RS_TYPE_IRect_DEFINED
 #define SKIA_RS_TYPE_IRect_DEFINED
 struct IRect {
@@ -98,22 +86,6 @@ struct IRect {
     int32_t top;
     int32_t right;
     int32_t bottom;
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_ISize_DEFINED
-#define SKIA_RS_TYPE_ISize_DEFINED
-struct ISize {
-    int32_t width;
-    int32_t height;
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_Point_DEFINED
-#define SKIA_RS_TYPE_Point_DEFINED
-struct Point {
-    int32_t x;
-    int32_t y;
 };
 #endif
 
@@ -127,9 +99,42 @@ struct Rect {
 };
 #endif
 
-#ifndef SKIA_RS_TYPE_Vector_DEFINED
-#define SKIA_RS_TYPE_Vector_DEFINED
-typedef Point Vector;
+#ifndef SKIA_RS_TYPE_FfiPlannedTile_DEFINED
+#define SKIA_RS_TYPE_FfiPlannedTile_DEFINED
+struct FfiPlannedTile {
+    IRect tile_subset;
+    Rect local_src_rect;
+    Rect dst_rect;
+    uint32_t aa_flags;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_FfiResourceStatsSnapshot_DEFINED
+#define SKIA_RS_TYPE_FfiResourceStatsSnapshot_DEFINED
+struct FfiResourceStatsSnapshot {
+    bool has_been_used;
+    size_t total;
+    size_t purgeable;
+    size_t budgeted;
+    size_t unbudgeted;
+    size_t backend_tex;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_ISize_DEFINED
+#define SKIA_RS_TYPE_ISize_DEFINED
+struct ISize {
+    int32_t width;
+    int32_t height;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsPoint_DEFINED
+#define SKIA_RS_TYPE_SkiaRsPoint_DEFINED
+struct SkiaRsPoint {
+    float x;
+    float y;
+};
 #endif
 
 const char* skia_rs_gpu_blend_func_name(int32_t mode);
@@ -143,7 +148,7 @@ void skia_rs_gpu_fill_integral_table(uint8_t* dst, size_t width);
 bool skia_rs_gpu_can_alloc_circle_profile(float sigma, int32_t profile_width);
 bool skia_rs_gpu_fill_circle_profile(float sigma, float radius, uint8_t* dst, size_t profile_width);
 void skia_rs_gpu_fill_half_plane_profile(uint8_t* dst, size_t profile_width);
-bool skia_rs_gpu_fill_rrect_blur_mask(Rect rrect_rect, Vector radii, ISize dimensions, float sigma, uint8_t* dst, size_t row_bytes);
+bool skia_rs_gpu_fill_rrect_blur_mask(Rect rrect_rect, SkiaRsPoint radii, ISize dimensions, float sigma, uint8_t* dst, size_t row_bytes);
 size_t skia_rs_gpu_num_compressed_blocks(int32_t compression, ISize base_dimensions);
 size_t skia_rs_gpu_compressed_row_bytes(int32_t compression, int32_t width);
 ISize skia_rs_gpu_compressed_dimensions(int32_t compression, ISize base_dimensions);
@@ -159,21 +164,11 @@ void skia_rs_gpu_stats_record_purgeable(bool is_protected, size_t size);
 void skia_rs_gpu_stats_record_nonpurgeable(bool is_protected, size_t size);
 void skia_rs_gpu_stats_record_create_backend_texture(bool is_protected, size_t size);
 void skia_rs_gpu_stats_record_delete_backend_texture(bool is_protected, size_t size);
-void skia_rs_gpu_stats_snapshot(bool is_protected, FfiResourceStatsSnapshot* out);
+FfiResourceStatsSnapshot skia_rs_gpu_stats_snapshot(bool is_protected);
 bool skia_rs_gpu_encode_gradient_stop_to_half(float offset, float* out_mantissa, float* out_exponent);
 bool skia_rs_gpu_fill_gradient_color_and_offset_rows(size_t num_stops, float (*colors_rgba)[4], const float* offsets, uint16_t* row0_f16, uint16_t* row1_f16);
 uint8_t skia_rs_gpu_mutable_texture_state_plan_set(uint32_t* dst_backend, bool* dst_is_valid, uint32_t src_backend, bool src_is_valid);
-void* skia_rs_gpu_rectanizer_pow2_new(int32_t width, int32_t height);
-void skia_rs_gpu_rectanizer_pow2_free(void* ptr);
-void skia_rs_gpu_rectanizer_pow2_reset(void* ptr);
-bool skia_rs_gpu_rectanizer_pow2_add_rect(void* ptr, int32_t width, int32_t height, int16_t* out_x, int16_t* out_y);
-float skia_rs_gpu_rectanizer_pow2_percent_full(const void* ptr);
 bool skia_rs_gpu_rectanizer_pow2_add_rect_inplace(int32_t container_width, int32_t container_height, Pow2Row* rows, int32_t* next_strip_y, int32_t* area_so_far, int32_t width, int32_t height, int16_t* out_x, int16_t* out_y);
-void* skia_rs_gpu_rectanizer_skyline_new(int32_t width, int32_t height);
-void skia_rs_gpu_rectanizer_skyline_free(void* ptr);
-void skia_rs_gpu_rectanizer_skyline_reset(void* ptr);
-bool skia_rs_gpu_rectanizer_skyline_add_rect(void* ptr, int32_t width, int32_t height, int16_t* out_x, int16_t* out_y);
-float skia_rs_gpu_rectanizer_skyline_percent_full(const void* ptr);
 bool skia_rs_gpu_rectanizer_skyline_fits(const SkylineSegment* segments, size_t count, int32_t container_width, int32_t container_height, size_t skyline_index, int32_t width, int32_t height, int32_t* out_y);
 size_t skia_rs_gpu_rectanizer_skyline_add_level(const SkylineSegment* in_segments, size_t in_count, int32_t container_width, int32_t container_height, size_t skyline_index, int32_t x, int32_t y, int32_t width, int32_t height, SkylineSegment* out_segments, size_t out_cap);
 uint8_t skia_rs_gpu_rectanizer_skyline_add_rect_inplace(const SkylineSegment* in_segments, size_t in_count, int32_t container_width, int32_t container_height, int32_t* area_so_far, int32_t width, int32_t height, SkylineSegment* out_segments, size_t out_cap, size_t* out_count, int16_t* out_x, int16_t* out_y);
@@ -187,21 +182,21 @@ size_t skia_rs_gpu_spirv_as_hex_stream(const uint32_t* words, size_t word_count,
 uint8_t skia_rs_gpu_swizzle_pipeline_action(uint16_t key, uint32_t* out_char_bits);
 void skia_rs_gpu_swizzle_as_string(uint16_t key, uint8_t* out5);
 bool skia_rs_gpu_should_tile_image(IRect conservative_clip_bounds, ISize image_size, const Matrix* ctm, const Matrix* src_to_dst, const Rect* src_opt, int32_t max_tile_size, size_t cache_size, int32_t* out_tile_size, IRect* out_clipped_subset);
-int32_t skia_rs_gpu_optimize_sample_area(ISize image_size, Rect orig_src_rect, Rect orig_dst_rect, const Point* dst_clip_4, Rect* out_src_rect, Rect* out_dst_rect, Matrix* out_src_to_dst);
+int32_t skia_rs_gpu_optimize_sample_area(ISize image_size, Rect orig_src_rect, Rect orig_dst_rect, const SkiaRsPoint* dst_clip_4, Rect* out_src_rect, Rect* out_dst_rect, Matrix* out_src_to_dst);
 bool skia_rs_gpu_can_disable_mipmap(const Matrix* view_m, const Matrix* local_m, bool sharpen_mipmapped_textures);
-void skia_rs_gpu_clamped_outset_with_offset(IRect* i_rect, int32_t outset, Point* offset, IRect clamp);
+void skia_rs_gpu_clamped_outset_with_offset(IRect* i_rect, int32_t outset, SkiaRsPoint* offset, IRect clamp);
 int32_t skia_rs_gpu_compute_tile_filter_pad(bool use_cubic, bool filter_is_linear, bool is_aniso);
 void* skia_rs_gpu_plan_tiled_image_draw(ISize original_size, int32_t tile_size, const Matrix* src_to_dst, Rect src_rect, IRect clipped_src_irect, uint32_t orig_aa_flags, bool is_fast_constraint, bool needs_filter_outset, bool use_cubic, size_t* out_count);
-const PlannedTile* skia_rs_gpu_planned_tiles_data(const void* ptr);
+const FfiPlannedTile* skia_rs_gpu_planned_tiles_data(const void* ptr);
 void skia_rs_gpu_planned_tiles_free(void* ptr);
 size_t skia_rs_gpu_tess_write_curves_vertex_buffer(float* out_floats, size_t buffer_size_bytes);
 size_t skia_rs_gpu_tess_write_curves_index_buffer(uint16_t* out_indices, size_t buffer_size_bytes);
 size_t skia_rs_gpu_tess_write_wedges_vertex_buffer(float* out_floats, size_t buffer_size_bytes);
 size_t skia_rs_gpu_tess_write_wedges_index_buffer(uint16_t* out_indices, size_t buffer_size_bytes);
 size_t skia_rs_gpu_tess_write_strokes_vertex_buffer(float* out_floats, size_t buffer_size_bytes);
-int32_t skia_rs_gpu_tess_find_cubic_convex_180_chops(const Point* pts4, float* out_t2, bool* out_are_cusps);
-void* skia_rs_gpu_tess_pre_chop_path_curves(float tessellation_precision, const uint8_t* in_verbs, size_t in_verb_count, const Point* in_pts, size_t in_pt_count, const float* in_weights, size_t in_weight_count, const Matrix* matrix, Rect viewport);
-void skia_rs_gpu_tess_chopped_path_get(const void* ptr, const uint8_t**out_verbs, size_t* out_verb_count, const Point**out_pts, size_t* out_pt_count, const float**out_weights, size_t* out_weight_count);
+int32_t skia_rs_gpu_tess_find_cubic_convex_180_chops(const SkiaRsPoint* pts4, float* out_t2, bool* out_are_cusps);
+void* skia_rs_gpu_tess_pre_chop_path_curves(float tessellation_precision, const uint8_t* in_verbs, size_t in_verb_count, const SkiaRsPoint* in_pts, size_t in_pt_count, const float* in_weights, size_t in_weight_count, const Matrix* matrix, Rect viewport);
+void skia_rs_gpu_tess_chopped_path_get(const void* ptr, const uint8_t**out_verbs, size_t* out_verb_count, const SkiaRsPoint**out_pts, size_t* out_pt_count, const float**out_weights, size_t* out_weight_count);
 void skia_rs_gpu_tess_chopped_path_free(void* ptr);
 
 #ifdef __cplusplus

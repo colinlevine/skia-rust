@@ -5,8 +5,7 @@
  * found in the LICENSE file.
  */
 
-// Phase 4B Module P4.20 C++/Rust FFI bridge replacing:
-//   src/gpu/graphite/KeyHelpers.cpp
+// Phase 4B Module P4.20 C++/Rust FFI bridge replacing: src/gpu/graphite/KeyHelpers.cpp
 
 #include "src/gpu/graphite/KeyHelpers.h"
 
@@ -66,6 +65,7 @@
 #include "src/gpu/graphite/layout/Uniform.h"
 #include "src/gpu/graphite/layout/UniformManager.h"
 #include "src/image/SkImage_Base.h"
+#include "src/rust_bridge/gen/skia_rs_graphite_shaders.h"
 #include "src/shaders/SkBlendShader.h"
 #include "src/shaders/SkColorFilterShader.h"
 #include "src/shaders/SkColorShader.h"
@@ -92,1307 +92,664 @@
 
 using namespace skia_private;
 
-// ============================================================================
-// ABI static_asserts & Rust FFI Declarations
-// ============================================================================
-
 static_assert(static_cast<int>(SkShaderBase::GradientType::kNone) == 0);
-static_assert(static_cast<int>(SkShaderBase::GradientType::kConical) == 1);
-static_assert(static_cast<int>(SkShaderBase::GradientType::kLinear) == 2);
-static_assert(static_cast<int>(SkShaderBase::GradientType::kRadial) == 3);
 static_assert(static_cast<int>(SkShaderBase::GradientType::kSweep) == 4);
-static_assert(static_cast<int>(skcms_TFType_sRGBish) == 1);
-static_assert(static_cast<int>(skcms_TFType_PQish) == 2);
-static_assert(static_cast<int>(skcms_TFType_HLGish) == 3);
-static_assert(static_cast<int>(skcms_TFType_HLGinvish) == 4);
-static_assert(static_cast<int>(skcms_TFType_PQ) == 5);
-static_assert(static_cast<int>(skcms_TFType_HLG) == 6);
+static_assert(static_cast<int>(skcms_TFType_sRGBish) == 1 &&
+              static_cast<int>(skcms_TFType_HLG) == 6);
+static_assert(sizeof(skcms_TransferFunction) == 7 * sizeof(float));
 static_assert((int)SkPerlinNoiseShaderType::kFractalNoise ==
               (int)skgpu::graphite::PerlinNoiseShaderBlock::Type::kFractalNoise);
 static_assert((int)SkPerlinNoiseShaderType::kTurbulence ==
               (int)skgpu::graphite::PerlinNoiseShaderBlock::Type::kTurbulence);
 
-namespace {
-
-struct RsCsXformInput {
-    bool is_alpha_only;
-    uint8_t read_swizzle[4];
-    uint8_t key_gen_flags;
-    bool unpremul;
-    bool linearize;
-    bool src_ootf_flag;
-    bool gamut_transform;
-    bool dst_ootf_flag;
-    bool encode;
-    bool premul;
-    int32_t src_tf_type;
-    float src_tf[7];
-    int32_t dst_tf_inv_type;
-    float dst_tf_inv[7];
-    float src_ootf[4];
-    float dst_ootf[4];
-    float src_to_dst_matrix[9];
-};
-
-struct RsCsXformStage {
-    uint32_t snippet_id;
-    float mode;
-    float v4[4];
-    float v3_a[3];
-    float v3_b[3];
-    float gamut_row_major[9];
-};
-
-}  // anonymous namespace
-
-extern "C" {
-
-uint32_t skia_rs_graphite_shaders_select_gradient_snippet(int32_t grad_type,
-                                                          int32_t num_stops,
-                                                          bool use_storage_buffer);
-void skia_rs_graphite_shaders_compute_conical_params(float p0x,
-                                                     float p0y,
-                                                     float p1x,
-                                                     float p1y,
-                                                     float r0,
-                                                     float r1,
-                                                     float* out_d_radius,
-                                                     float* out_a,
-                                                     float* out_inv_a);
-void skia_rs_graphite_shaders_pad_gradient_stops(const float* colors,
-                                                 const float* offsets,
-                                                 size_t num_stops,
-                                                 float* out_colors,
-                                                 float* out_offsets);
-void skia_rs_graphite_shaders_pack_gradient_buffer(const float* colors,
-                                                   const float* offsets,
-                                                   size_t num_stops,
-                                                   float* dst);
-bool skia_rs_graphite_shaders_gradient_intermediate_premul(int32_t interp_cs, bool in_premul);
-
-uint32_t skia_rs_graphite_shaders_select_image_snippet(bool use_cubic,
-                                                       int32_t tile_x,
-                                                       int32_t tile_y,
-                                                       int32_t img_w,
-                                                       int32_t img_h,
-                                                       const float* subset,
-                                                       bool clamp_to_border,
-                                                       bool* out_do_hw);
-void skia_rs_graphite_shaders_clamp_subset_inset(const float* subset,
-                                                 int32_t filter_mode,
-                                                 bool legacy_inset,
-                                                 float* out_rect);
-bool skia_rs_graphite_shaders_can_do_yuv_hw_tiling(int32_t tile_x,
-                                                   int32_t tile_y,
-                                                   int32_t img_w,
-                                                   int32_t img_h,
-                                                   int32_t uv_w,
-                                                   int32_t uv_h,
-                                                   const float* subset,
-                                                   bool clamp_to_border);
-uint32_t skia_rs_graphite_shaders_select_yuv_snippet(bool packed,
-                                                     bool use_cubic,
-                                                     bool do_hw,
-                                                     bool no_swizzle);
-void skia_rs_graphite_shaders_encode_hw_yuv_inset(float in_x,
-                                                  float in_y,
-                                                  int32_t filter_mode,
-                                                  const float* subset,
-                                                  int32_t img_w,
-                                                  int32_t img_h,
-                                                  int32_t uv_w,
-                                                  int32_t uv_h,
-                                                  float* out_x,
-                                                  float* out_y);
-void skia_rs_graphite_shaders_yuv_subsample_linear_inset(const float* subset,
-                                                         int32_t ssx,
-                                                         int32_t ssy,
-                                                         bool legacy_inset,
-                                                         float* out_x,
-                                                         float* out_y);
-
-size_t skia_rs_graphite_shaders_plan_csxform(const RsCsXformInput* input,
-                                             RsCsXformStage* out_stages,
-                                             size_t max_stages);
-void skia_rs_graphite_shaders_encode_analytic_clip_radii(const float* radii,
-                                                         bool inverted,
-                                                         float* out);
-void skia_rs_graphite_shaders_compute_atlas_clip(const int32_t* mask_bounds,
-                                                 const int32_t* out_pos,
-                                                 const int32_t* atlas_dims,
-                                                 float* out_bounds,
-                                                 float* out_offset,
-                                                 float* out_inv_size);
-void skia_rs_graphite_shaders_classify_blend_mode(int32_t mode,
-                                                  uint8_t* out_kind,
-                                                  uint32_t* out_snippet,
-                                                  float* out_coeffs);
-
-}  // extern "C"
-
 namespace skgpu::graphite {
 
 namespace {
 
+#if defined(SK_LEGACY_LINEAR_INSET)
+constexpr bool kLegacyInset = true;
+constexpr float kLinearInsetVal = 0.5f;
+#else
+constexpr bool kLegacyInset = false;
+constexpr float kLinearInsetVal = skgpu::kLinearInset;
+#endif
+
+static inline FfiShaderVec4 to_vec4(const SkRect& r) {
+    return {{r.fLeft, r.fTop, r.fRight, r.fBottom}};
+}
+static inline SkSize inv_size(SkISize s) { return {1.f / s.width(), 1.f / s.height()}; }
+
 class ScopedUniformWriter {
 public:
     SK_ONLY_STACK_ALLOCATABLE;
-
-    ScopedUniformWriter(const KeyContext& keyContext, BuiltInCodeSnippetID codeSnippetID)
-            : ScopedUniformWriter(keyContext.pipelineDataGatherer(),
-                                  keyContext.dict()->getEntry(codeSnippetID)) {}
-
+    ScopedUniformWriter(const KeyContext& kc, BuiltInCodeSnippetID id)
+            : ScopedUniformWriter(kc.pipelineDataGatherer(), kc.dict()->getEntry(id)) {}
     ~ScopedUniformWriter() {
-        if (fGatherer) {
-            fGatherer->endStruct();
-        }
+        if (fGatherer) fGatherer->endStruct();
     }
 
 private:
-    ScopedUniformWriter(PipelineDataGatherer* gatherer, const ShaderSnippet* snippet)
+    ScopedUniformWriter(PipelineDataGatherer* g, const ShaderSnippet* s)
 #if defined(SK_DEBUG)
-            : fValidator(gatherer, snippet->fUniforms, SkToBool(snippet->fUniformStructName))
+            : fValidator(g, s->fUniforms, SkToBool(s->fUniformStructName))
 #endif
     {
-        if (snippet->fUniformStructName) {
-            gatherer->beginStruct(snippet->fRequiredAlignment);
-            fGatherer = gatherer;
+        if (s->fUniformStructName) {
+            g->beginStruct(s->fRequiredAlignment);
+            fGatherer = g;
         } else {
             fGatherer = nullptr;
         }
     }
-
     PipelineDataGatherer* fGatherer;
     SkDEBUGCODE(UniformExpectationsValidator fValidator;)
 };
 
-#define BEGIN_WRITE_UNIFORMS(keyContext, codeSnippetID) \
-    ScopedUniformWriter scope{keyContext, codeSnippetID};
+#define BEGIN_WRITE_UNIFORMS(kc, id) ScopedUniformWriter scope{kc, id};
 
-void add_solid_uniform_data(const KeyContext& keyContext, const SkPMColor4f& premulColor) {
-    BEGIN_WRITE_UNIFORMS(keyContext, BuiltInCodeSnippetID::kSolidColorShader)
-    keyContext.pipelineDataGatherer()->write(premulColor);
+void add_sampler_data_to_key(const KeyContext& kc, const SamplerDesc& desc) {
+    kc.paintParamsKeyBuilder()->addData(desc.isImmutable() ? desc.asSpan()
+                                                           : SkSpan<const uint32_t>{});
 }
 
-void add_rgb_paint_color_uniform_data(const KeyContext& keyContext) {
-    BEGIN_WRITE_UNIFORMS(keyContext, BuiltInCodeSnippetID::kRGBPaintColor)
-    keyContext.pipelineDataGatherer()->writePaintColor(keyContext.paintColor());
-}
+void write_yuv_uniforms(const KeyContext& kc,
+                        BuiltInCodeSnippetID id,
+                        const YUVImageShaderBlock::ImageData& d) {
+    BEGIN_WRITE_UNIFORMS(kc, id)
+    auto* g = kc.pipelineDataGatherer();
+    g->write(inv_size(d.fImgSize));
+    if (id != BuiltInCodeSnippetID::kPackedYUVImageShader) {
+        g->write(inv_size(d.fImgSizeUV));
+    }
+    g->write(d.fSubset);
 
-void add_alpha_only_paint_color_uniform_data(const KeyContext& keyContext) {
-    BEGIN_WRITE_UNIFORMS(keyContext, BuiltInCodeSnippetID::kAlphaOnlyPaintColor)
-    keyContext.pipelineDataGatherer()->writePaintColor(keyContext.paintColor());
-}
+    if (id == BuiltInCodeSnippetID::kYUVImageShader) {
+        g->write(d.fLinearFilterUVInset);
+    }
+    if (id == BuiltInCodeSnippetID::kYUVImageShader ||
+        id == BuiltInCodeSnippetID::kPackedYUVImageShader ||
+        id == BuiltInCodeSnippetID::kCubicYUVImageShader) {
+        g->write(SkTo<int>(d.fTileModes.first));
+        g->write(SkTo<int>(d.fTileModes.second));
+    }
+    if (id == BuiltInCodeSnippetID::kYUVImageShader) {
+        g->write(SkTo<int>(d.fSampling.filter));
+        g->write(SkTo<int>(d.fSamplingUV.filter));
+    } else if (id == BuiltInCodeSnippetID::kCubicYUVImageShader) {
+        const SkCubicResampler& c = d.fSampling.cubic;
+        g->writeHalf(SkImageShader::CubicResamplerMatrix(c.B, c.C));
+    } else if (id == BuiltInCodeSnippetID::kHWYUVImageShader ||
+               id == BuiltInCodeSnippetID::kHWYUVNoSwizzleImageShader) {
+        FfiShaderVec2 inset = skia_rs_graphite_shaders_encode_hw_yuv_inset(
+                d.fLinearFilterUVInset.fX, d.fLinearFilterUVInset.fY,
+                static_cast<int32_t>(d.fSampling.filter), to_vec4(d.fSubset),
+                d.fImgSize.width(), d.fImgSize.height(),
+                d.fImgSizeUV.width(), d.fImgSizeUV.height());
+        g->write(SkPoint::Make(inset.x, inset.y));
+    }
 
-void add_gradient_preamble(const GradientShaderBlocks::GradientData& gradData,
-                           PipelineDataGatherer* gatherer) {
-    constexpr int kInternalStopLimit = GradientShaderBlocks::GradientData::kNumInternalStorageStops;
-    if (gradData.fNumStops <= kInternalStopLimit) {
-        if (gradData.fNumStops <= 4) {
-            gatherer->writeArray(SkSpan{gradData.fColors, 4});
-            gatherer->write(gradData.fOffsets[0]);
-        } else if (gradData.fNumStops <= 8) {
-            gatherer->writeArray(SkSpan{gradData.fColors, 8});
-            gatherer->writeArray(SkSpan{gradData.fOffsets, 2});
-        } else {
-            SkUNREACHABLE;
+    if (id != BuiltInCodeSnippetID::kHWYUVNoSwizzleImageShader) {
+        const int nCh = (id == BuiltInCodeSnippetID::kPackedYUVImageShader) ? 3 : 4;
+        for (int i = 0; i < nCh; ++i) {
+            g->writeHalf(SK_UNSAFE_TODO(d.fChannelSelect[i]));
         }
-    }
-}
-
-void add_gradient_postamble(const GradientShaderBlocks::GradientData& gradData,
-                            int bufferOffset,
-                            PipelineDataGatherer* gatherer) {
-    constexpr int kInternalStopLimit = GradientShaderBlocks::GradientData::kNumInternalStorageStops;
-    bool inputPremul = static_cast<bool>(gradData.fInterpolation.fInPremul);
-    if (gradData.fNumStops > kInternalStopLimit) {
-        gatherer->write(gradData.fNumStops);
-        if (gradData.fUseStorageBuffer) {
-            gatherer->write(bufferOffset);
-        }
-    }
-    gatherer->write(static_cast<int>(gradData.fTM));
-    gatherer->write(static_cast<int>(gradData.fInterpolation.fColorSpace));
-    gatherer->write(static_cast<int>(inputPremul));
-}
-
-void add_linear_gradient_uniform_data(const KeyContext& keyContext,
-                                      BuiltInCodeSnippetID codeSnippetID,
-                                      const GradientShaderBlocks::GradientData& gradData,
-                                      int bufferOffset) {
-    BEGIN_WRITE_UNIFORMS(keyContext, codeSnippetID)
-    add_gradient_preamble(gradData, keyContext.pipelineDataGatherer());
-    add_gradient_postamble(gradData, bufferOffset, keyContext.pipelineDataGatherer());
-}
-
-void add_radial_gradient_uniform_data(const KeyContext& keyContext,
-                                      BuiltInCodeSnippetID codeSnippetID,
-                                      const GradientShaderBlocks::GradientData& gradData,
-                                      int bufferOffset) {
-    BEGIN_WRITE_UNIFORMS(keyContext, codeSnippetID)
-    add_gradient_preamble(gradData, keyContext.pipelineDataGatherer());
-    add_gradient_postamble(gradData, bufferOffset, keyContext.pipelineDataGatherer());
-}
-
-void add_sweep_gradient_uniform_data(const KeyContext& keyContext,
-                                     BuiltInCodeSnippetID codeSnippetID,
-                                     const GradientShaderBlocks::GradientData& gradData,
-                                     int bufferOffset) {
-    BEGIN_WRITE_UNIFORMS(keyContext, codeSnippetID)
-    add_gradient_preamble(gradData, keyContext.pipelineDataGatherer());
-    keyContext.pipelineDataGatherer()->write(gradData.fBias);
-    keyContext.pipelineDataGatherer()->write(gradData.fScale);
-    add_gradient_postamble(gradData, bufferOffset, keyContext.pipelineDataGatherer());
-}
-
-void add_conical_gradient_uniform_data(const KeyContext& keyContext,
-                                       BuiltInCodeSnippetID codeSnippetID,
-                                       const GradientShaderBlocks::GradientData& gradData,
-                                       int bufferOffset) {
-    BEGIN_WRITE_UNIFORMS(keyContext, codeSnippetID)
-    float dRadius = 0.f, a = 0.f, invA = 1.f;
-    skia_rs_graphite_shaders_compute_conical_params(
-            gradData.fPoints[0].fX, gradData.fPoints[0].fY,
-            gradData.fPoints[1].fX, gradData.fPoints[1].fY,
-            gradData.fRadii[0], gradData.fRadii[1],
-            &dRadius, &a, &invA);
-
-    add_gradient_preamble(gradData, keyContext.pipelineDataGatherer());
-    keyContext.pipelineDataGatherer()->write(gradData.fRadii[0]);
-    keyContext.pipelineDataGatherer()->write(dRadius);
-    keyContext.pipelineDataGatherer()->write(a);
-    keyContext.pipelineDataGatherer()->write(invA);
-    add_gradient_postamble(gradData, bufferOffset, keyContext.pipelineDataGatherer());
-}
-
-int write_color_and_offset_bufdata(StorageContext* storageContext,
-                                   int numStops,
-                                   const SkPMColor4f* colors,
-                                   const float* offsets,
-                                   const SkGradientBaseShader* shader) {
-    auto [dstData, bufferOffset] = storageContext->allocateGradientData(numStops, shader);
-    if (dstData) {
-        SkASSERT(bufferOffset >= 0);
-        skia_rs_graphite_shaders_pack_gradient_buffer(
-                reinterpret_cast<const float*>(colors),
-                offsets,
-                static_cast<size_t>(numStops),
-                dstData);
-    }
-    return bufferOffset;
-}
-
-void add_image_uniform_data(const KeyContext& keyContext,
-                            const ImageShaderBlock::ImageData& imgData) {
-    SkASSERT(!imgData.fSampling.useCubic);
-    BEGIN_WRITE_UNIFORMS(keyContext, BuiltInCodeSnippetID::kImageShader)
-    keyContext.pipelineDataGatherer()->write(
-            SkSize::Make(1.f / imgData.fImgSize.width(), 1.f / imgData.fImgSize.height()));
-    keyContext.pipelineDataGatherer()->write(imgData.fSubset);
-    keyContext.pipelineDataGatherer()->write(SkTo<int>(imgData.fTileModes.first));
-    keyContext.pipelineDataGatherer()->write(SkTo<int>(imgData.fTileModes.second));
-    keyContext.pipelineDataGatherer()->write(SkTo<int>(imgData.fSampling.filter));
-}
-
-void add_clamp_image_uniform_data(const KeyContext& keyContext,
-                                  const ImageShaderBlock::ImageData& imgData) {
-    SkASSERT(!imgData.fSampling.useCubic);
-    BEGIN_WRITE_UNIFORMS(keyContext, BuiltInCodeSnippetID::kImageShaderClamp)
-    keyContext.pipelineDataGatherer()->write(
-            SkSize::Make(1.f / imgData.fImgSize.width(), 1.f / imgData.fImgSize.height()));
-
-#if defined(SK_LEGACY_LINEAR_INSET)
-    constexpr bool kLegacyInset = true;
-#else
-    constexpr bool kLegacyInset = false;
-#endif
-    float subIn[4] = {imgData.fSubset.fLeft, imgData.fSubset.fTop,
-                      imgData.fSubset.fRight, imgData.fSubset.fBottom};
-    float subOut[4] = {};
-    skia_rs_graphite_shaders_clamp_subset_inset(
-            subIn, static_cast<int32_t>(imgData.fSampling.filter), kLegacyInset, subOut);
-    keyContext.pipelineDataGatherer()->write(
-            SkRect::MakeLTRB(subOut[0], subOut[1], subOut[2], subOut[3]));
-}
-
-void add_cubic_image_uniform_data(const KeyContext& keyContext,
-                                  const ImageShaderBlock::ImageData& imgData) {
-    SkASSERT(imgData.fSampling.useCubic);
-    BEGIN_WRITE_UNIFORMS(keyContext, BuiltInCodeSnippetID::kCubicImageShader)
-    keyContext.pipelineDataGatherer()->write(
-            SkSize::Make(1.f / imgData.fImgSize.width(), 1.f / imgData.fImgSize.height()));
-    keyContext.pipelineDataGatherer()->write(imgData.fSubset);
-    keyContext.pipelineDataGatherer()->write(SkTo<int>(imgData.fTileModes.first));
-    keyContext.pipelineDataGatherer()->write(SkTo<int>(imgData.fTileModes.second));
-    const SkCubicResampler& cubic = imgData.fSampling.cubic;
-    keyContext.pipelineDataGatherer()->writeHalf(
-            SkImageShader::CubicResamplerMatrix(cubic.B, cubic.C));
-}
-
-void add_sampler_data_to_key(const KeyContext& keyContext, const SamplerDesc& samplerDesc) {
-    if (samplerDesc.isImmutable()) {
-        keyContext.paintParamsKeyBuilder()->addData(samplerDesc.asSpan());
+        g->writeHalf(d.fYUVtoRGBMatrix);
+        g->writeHalf(d.fYUVtoRGBTranslate);
     } else {
-        keyContext.paintParamsKeyBuilder()->addData({});
+        g->writeHalf(d.fYUVtoRGBMatrix);
+        g->writeHalf(SkV4{d.fYUVtoRGBTranslate.fX, d.fYUVtoRGBTranslate.fY,
+                          d.fYUVtoRGBTranslate.fZ, d.fAlphaParam});
     }
 }
 
-void add_yuv_image_uniform_data(const KeyContext& keyContext,
-                                const YUVImageShaderBlock::ImageData& imgData) {
-    BEGIN_WRITE_UNIFORMS(keyContext, BuiltInCodeSnippetID::kYUVImageShader)
-    keyContext.pipelineDataGatherer()->write(
-            SkSize::Make(1.f / imgData.fImgSize.width(), 1.f / imgData.fImgSize.height()));
-    keyContext.pipelineDataGatherer()->write(
-            SkSize::Make(1.f / imgData.fImgSizeUV.width(), 1.f / imgData.fImgSizeUV.height()));
-    keyContext.pipelineDataGatherer()->write(imgData.fSubset);
-    keyContext.pipelineDataGatherer()->write(imgData.fLinearFilterUVInset);
-    keyContext.pipelineDataGatherer()->write(SkTo<int>(imgData.fTileModes.first));
-    keyContext.pipelineDataGatherer()->write(SkTo<int>(imgData.fTileModes.second));
-    keyContext.pipelineDataGatherer()->write(SkTo<int>(imgData.fSampling.filter));
-    keyContext.pipelineDataGatherer()->write(SkTo<int>(imgData.fSamplingUV.filter));
-    for (int i = 0; i < 4; ++i) {
-        keyContext.pipelineDataGatherer()->writeHalf(SK_UNSAFE_TODO(imgData.fChannelSelect[i]));
-    }
-    keyContext.pipelineDataGatherer()->writeHalf(imgData.fYUVtoRGBMatrix);
-    keyContext.pipelineDataGatherer()->writeHalf(imgData.fYUVtoRGBTranslate);
+void add_analytic_clip_data(const KeyContext& kc, const AnalyticClip& clip) {
+    auto* g = kc.pipelineDataGatherer();
+    g->write(clip.fXform);
+    g->write(clip.fBounds);
+    FfiShaderVec4 r = skia_rs_graphite_shaders_encode_analytic_clip_radii(
+            {{clip.fRadii.x, clip.fRadii.y, clip.fRadii.z, clip.fRadii.w}}, clip.fInverted);
+    g->write(SkV4{r.vals[0], r.vals[1], r.vals[2], r.vals[3]});
 }
 
-void add_packed_yuv_image_uniform_data(const KeyContext& keyContext,
-                                       const YUVImageShaderBlock::ImageData& imgData) {
-    BEGIN_WRITE_UNIFORMS(keyContext, BuiltInCodeSnippetID::kPackedYUVImageShader)
-    keyContext.pipelineDataGatherer()->write(
-            SkSize::Make(1.f / imgData.fImgSize.width(), 1.f / imgData.fImgSize.height()));
-    keyContext.pipelineDataGatherer()->write(imgData.fSubset);
-    keyContext.pipelineDataGatherer()->write(SkTo<int>(imgData.fTileModes.first));
-    keyContext.pipelineDataGatherer()->write(SkTo<int>(imgData.fTileModes.second));
-    for (int i = 0; i < 3; ++i) {
-        keyContext.pipelineDataGatherer()->writeHalf(SK_UNSAFE_TODO(imgData.fChannelSelect[i]));
-    }
-    keyContext.pipelineDataGatherer()->writeHalf(imgData.fYUVtoRGBMatrix);
-    keyContext.pipelineDataGatherer()->writeHalf(imgData.fYUVtoRGBTranslate);
+void add_atlas_clip_data(const KeyContext& kc, const AtlasClip& clip) {
+    SkASSERT(clip.fAtlasTexture);
+    auto d = skia_rs_graphite_shaders_compute_atlas_clip(
+            clip.fMaskBounds.left(), clip.fMaskBounds.top(),
+            clip.fMaskBounds.right(), clip.fMaskBounds.bottom(),
+            clip.fOutPos.x(), clip.fOutPos.y(),
+            clip.fAtlasTexture->dimensions().width(), clip.fAtlasTexture->dimensions().height());
+    auto* g = kc.pipelineDataGatherer();
+    g->write(SkRect::MakeLTRB(d.bounds[0], d.bounds[1], d.bounds[2], d.bounds[3]));
+    g->write(SkPoint::Make(d.offset[0], d.offset[1]));
+    g->write(SkSize::Make(d.inv_size[0], d.inv_size[1]));
 }
 
-void add_cubic_yuv_image_uniform_data(const KeyContext& keyContext,
-                                      const YUVImageShaderBlock::ImageData& imgData) {
-    BEGIN_WRITE_UNIFORMS(keyContext, BuiltInCodeSnippetID::kCubicYUVImageShader)
-    keyContext.pipelineDataGatherer()->write(
-            SkSize::Make(1.f / imgData.fImgSize.width(), 1.f / imgData.fImgSize.height()));
-    keyContext.pipelineDataGatherer()->write(
-            SkSize::Make(1.f / imgData.fImgSizeUV.width(), 1.f / imgData.fImgSizeUV.height()));
-    keyContext.pipelineDataGatherer()->write(imgData.fSubset);
-    keyContext.pipelineDataGatherer()->write(SkTo<int>(imgData.fTileModes.first));
-    keyContext.pipelineDataGatherer()->write(SkTo<int>(imgData.fTileModes.second));
-    const SkCubicResampler& cubic = imgData.fSampling.cubic;
-    keyContext.pipelineDataGatherer()->writeHalf(
-            SkImageShader::CubicResamplerMatrix(cubic.B, cubic.C));
-    for (int i = 0; i < 4; ++i) {
-        keyContext.pipelineDataGatherer()->writeHalf(SK_UNSAFE_TODO(imgData.fChannelSelect[i]));
-    }
-    keyContext.pipelineDataGatherer()->writeHalf(imgData.fYUVtoRGBMatrix);
-    keyContext.pipelineDataGatherer()->writeHalf(imgData.fYUVtoRGBTranslate);
-}
-
-void add_hw_yuv_image_uniform_data(const KeyContext& keyContext,
-                                   const YUVImageShaderBlock::ImageData& imgData) {
-    BEGIN_WRITE_UNIFORMS(keyContext, BuiltInCodeSnippetID::kHWYUVImageShader)
-    keyContext.pipelineDataGatherer()->write(
-            SkSize::Make(1.f / imgData.fImgSize.width(), 1.f / imgData.fImgSize.height()));
-    keyContext.pipelineDataGatherer()->write(
-            SkSize::Make(1.f / imgData.fImgSizeUV.width(), 1.f / imgData.fImgSizeUV.height()));
-    keyContext.pipelineDataGatherer()->write(imgData.fSubset);
-
-    float sub[4] = {imgData.fSubset.fLeft, imgData.fSubset.fTop,
-                    imgData.fSubset.fRight, imgData.fSubset.fBottom};
-    SkPoint linearFilterUVInset;
-    skia_rs_graphite_shaders_encode_hw_yuv_inset(
-            imgData.fLinearFilterUVInset.fX,
-            imgData.fLinearFilterUVInset.fY,
-            static_cast<int32_t>(imgData.fSampling.filter),
-            sub,
-            imgData.fImgSize.width(),
-            imgData.fImgSize.height(),
-            imgData.fImgSizeUV.width(),
-            imgData.fImgSizeUV.height(),
-            &linearFilterUVInset.fX,
-            &linearFilterUVInset.fY);
-    keyContext.pipelineDataGatherer()->write(linearFilterUVInset);
-
-    for (int i = 0; i < 4; ++i) {
-        keyContext.pipelineDataGatherer()->writeHalf(SK_UNSAFE_TODO(imgData.fChannelSelect[i]));
-    }
-    keyContext.pipelineDataGatherer()->writeHalf(imgData.fYUVtoRGBMatrix);
-    keyContext.pipelineDataGatherer()->writeHalf(imgData.fYUVtoRGBTranslate);
-}
-
-void add_hw_yuv_no_swizzle_image_uniform_data(const KeyContext& keyContext,
-                                              const YUVImageShaderBlock::ImageData& imgData) {
-    BEGIN_WRITE_UNIFORMS(keyContext, BuiltInCodeSnippetID::kHWYUVNoSwizzleImageShader)
-    keyContext.pipelineDataGatherer()->write(
-            SkSize::Make(1.f / imgData.fImgSize.width(), 1.f / imgData.fImgSize.height()));
-    keyContext.pipelineDataGatherer()->write(
-            SkSize::Make(1.f / imgData.fImgSizeUV.width(), 1.f / imgData.fImgSizeUV.height()));
-    keyContext.pipelineDataGatherer()->write(imgData.fSubset);
-
-    float sub[4] = {imgData.fSubset.fLeft, imgData.fSubset.fTop,
-                    imgData.fSubset.fRight, imgData.fSubset.fBottom};
-    SkPoint linearFilterUVInset;
-    skia_rs_graphite_shaders_encode_hw_yuv_inset(
-            imgData.fLinearFilterUVInset.fX,
-            imgData.fLinearFilterUVInset.fY,
-            static_cast<int32_t>(imgData.fSampling.filter),
-            sub,
-            imgData.fImgSize.width(),
-            imgData.fImgSize.height(),
-            imgData.fImgSizeUV.width(),
-            imgData.fImgSizeUV.height(),
-            &linearFilterUVInset.fX,
-            &linearFilterUVInset.fY);
-    keyContext.pipelineDataGatherer()->write(linearFilterUVInset);
-
-    keyContext.pipelineDataGatherer()->writeHalf(imgData.fYUVtoRGBMatrix);
-    SkV4 yuvToRGBXlateAlphaParam = {imgData.fYUVtoRGBTranslate.fX,
-                                    imgData.fYUVtoRGBTranslate.fY,
-                                    imgData.fYUVtoRGBTranslate.fZ,
-                                    imgData.fAlphaParam};
-    keyContext.pipelineDataGatherer()->writeHalf(yuvToRGBXlateAlphaParam);
-}
-
-bool no_yuv_swizzle(const YUVImageShaderBlock::ImageData& imgData) {
-    return imgData.fChannelSelect[0].x == 1 && imgData.fChannelSelect[1].x == 1 &&
-           imgData.fChannelSelect[2].x == 1 && imgData.fChannelSelect[3].x == 1;
-}
-
-void add_coord_normalize_uniform_data(const KeyContext& keyContext,
-                                      const CoordNormalizeShaderBlock::CoordNormalizeData& data) {
-    BEGIN_WRITE_UNIFORMS(keyContext, BuiltInCodeSnippetID::kCoordNormalizeShader)
-    keyContext.pipelineDataGatherer()->write(data.fInvDimensions);
-}
-
-void add_coordclamp_uniform_data(const KeyContext& keyContext,
-                                 const CoordClampShaderBlock::CoordClampData& clampData) {
-    BEGIN_WRITE_UNIFORMS(keyContext, BuiltInCodeSnippetID::kCoordClampShader)
-    keyContext.pipelineDataGatherer()->write(clampData.fSubset);
-}
-
-void add_dither_uniform_data(const KeyContext& keyContext,
-                             const DitherShaderBlock::DitherData& ditherData) {
-    BEGIN_WRITE_UNIFORMS(keyContext, BuiltInCodeSnippetID::kDitherShader)
-    keyContext.pipelineDataGatherer()->writeHalf(ditherData.fRange);
-}
-
-void add_perlin_noise_uniform_data(const KeyContext& keyContext,
-                                   const PerlinNoiseShaderBlock::PerlinNoiseData& noiseData) {
-    BEGIN_WRITE_UNIFORMS(keyContext, BuiltInCodeSnippetID::kPerlinNoiseShader)
-    auto gatherer = keyContext.pipelineDataGatherer();
-    gatherer->write(noiseData.fBaseFrequency);
-    gatherer->write(noiseData.fStitchData);
-    gatherer->write(static_cast<int>(noiseData.fType));
-    gatherer->write(noiseData.fNumOctaves);
-    gatherer->write(static_cast<int>(noiseData.stitching()));
-
-    static const std::pair<SkTileMode, SkTileMode> kRepeatXTileModes = {SkTileMode::kRepeat,
-                                                                        SkTileMode::kClamp};
-    gatherer->add(noiseData.fPermutationsProxy, {SkFilterMode::kNearest, kRepeatXTileModes});
-    gatherer->add(noiseData.fNoiseProxy, {SkFilterMode::kNearest, kRepeatXTileModes});
-}
-
-void add_matrix_colorfilter_uniform_data(
-        const KeyContext& keyContext,
-        const MatrixColorFilterBlock::MatrixColorFilterData& data) {
-    BEGIN_WRITE_UNIFORMS(keyContext, BuiltInCodeSnippetID::kMatrixColorFilter)
-    auto gatherer = keyContext.pipelineDataGatherer();
-    gatherer->writeHalf(data.fMatrix);
-    gatherer->writeHalf(data.fTranslate);
-    if (data.fClamp) {
-        gatherer->writeHalf(SkV2{0.f, 1.f});
-    } else {
-        static constexpr float kUnclamped = 65504.f;
-        gatherer->writeHalf(SkV2{-kUnclamped, kUnclamped});
-    }
-}
-
-void add_hsl_matrix_colorfilter_uniform_data(
-        const KeyContext& keyContext,
-        const MatrixColorFilterBlock::MatrixColorFilterData& data) {
-    BEGIN_WRITE_UNIFORMS(keyContext, BuiltInCodeSnippetID::kHSLMatrixColorFilter)
-    auto gatherer = keyContext.pipelineDataGatherer();
-    gatherer->writeHalf(data.fMatrix);
-    gatherer->writeHalf(data.fTranslate);
-}
-
-void add_table_colorfilter_uniform_data(const KeyContext& keyContext,
-                                        const TableColorFilterBlock::TableColorFilterData& data) {
-    BEGIN_WRITE_UNIFORMS(keyContext, BuiltInCodeSnippetID::kTableColorFilter)
-    keyContext.pipelineDataGatherer()->add(
-            data.fTextureProxy, {SkFilterMode::kNearest, SkTileMode::kClamp});
-}
-
-void add_analytic_clip_data(const KeyContext& keyContext, const AnalyticClip& clip) {
-    keyContext.pipelineDataGatherer()->write(clip.fXform);
-    keyContext.pipelineDataGatherer()->write(clip.fBounds);
-
-    float radiiIn[4] = {clip.fRadii.x, clip.fRadii.y, clip.fRadii.z, clip.fRadii.w};
-    float radiiOut[4] = {};
-    skia_rs_graphite_shaders_encode_analytic_clip_radii(radiiIn, clip.fInverted, radiiOut);
-    keyContext.pipelineDataGatherer()->write(
-            SkV4{radiiOut[0], radiiOut[1], radiiOut[2], radiiOut[3]});
-}
-
-void add_atlas_clip_data(const KeyContext& keyContext, const AtlasClip& atlasClip) {
-    SkASSERT(atlasClip.fAtlasTexture);
-    int32_t mb[4] = {atlasClip.fMaskBounds.left(), atlasClip.fMaskBounds.top(),
-                     atlasClip.fMaskBounds.right(), atlasClip.fMaskBounds.bottom()};
-    int32_t op[2] = {atlasClip.fOutPos.x(), atlasClip.fOutPos.y()};
-    int32_t ad[2] = {atlasClip.fAtlasTexture->dimensions().width(),
-                     atlasClip.fAtlasTexture->dimensions().height()};
-    float b[4] = {}, off[2] = {}, inv[2] = {};
-    skia_rs_graphite_shaders_compute_atlas_clip(mb, op, ad, b, off, inv);
-
-    keyContext.pipelineDataGatherer()->write(SkRect::MakeLTRB(b[0], b[1], b[2], b[3]));
-    keyContext.pipelineDataGatherer()->write(SkPoint::Make(off[0], off[1]));
-    keyContext.pipelineDataGatherer()->write(SkSize::Make(inv[0], inv[1]));
-}
-
-static bool skdata_matches(const SkData* a, const SkData* b) {
-    return a ? a->equals(b) : (a == b);
-}
-
-static void gather_runtime_effect_uniforms(const KeyContext& /*keyContext*/,
-                                           const SkRuntimeEffect* effect,
-                                           SkSpan<const Uniform> graphiteUniforms,
-                                           const SkData* uniformData,
-                                           PipelineDataGatherer* gatherer) {
-    if (!uniformData) {
-        return;
-    }
-    SkDEBUGCODE(UniformExpectationsValidator uev(gatherer, graphiteUniforms);)
-    SkSpan<const SkRuntimeEffect::Uniform> rtsUniforms = effect->uniforms();
-    if (!rtsUniforms.empty() && uniformData) {
-        const uint8_t* uniformBase = uniformData->bytes();
-        for (size_t index = 0; index < rtsUniforms.size(); ++index) {
-            const Uniform& uniform = graphiteUniforms[index];
-            const uint8_t* uniformPtr = SK_UNSAFE_TODO(uniformBase + rtsUniforms[index].offset);
-            gatherer->write(uniform, uniformPtr);
-        }
-    }
-}
-
-void add_to_key(const KeyContext& keyContext, const SkBlendModeBlender* blender) {
-    SkASSERT(blender);
-    AddBlendMode(keyContext, blender->mode());
-}
-
-void add_children_to_key(const KeyContext& keyContext,
-                         SkSpan<const SkRuntimeEffect::ChildPtr> children,
-                         const SkRuntimeEffect* effect) {
-    SkSpan<const SkRuntimeEffect::Child> childInfo = effect->children();
-    SkASSERT(children.size() == childInfo.size());
+void add_child_to_key(const KeyContext& parentCtx,
+                      const KeyContext& childCtx,
+                      const SkRuntimeEffect::ChildPtr& child,
+                      SkRuntimeEffect::ChildType fallbackType) {
     using ChildType = SkRuntimeEffect::ChildType;
-
-    for (size_t index = 0; index < children.size(); ++index) {
-        const SkRuntimeEffect::ChildPtr& child = children[index];
-        KeyContext childContext = keyContext.forRuntimeEffect(effect, index);
-
-        std::optional<ChildType> type = child.type();
-        if (type == ChildType::kShader) {
-            AddToKey(childContext, child.shader());
-        } else if (type == ChildType::kColorFilter) {
-            AddToKey(childContext, child.colorFilter());
-        } else if (type == ChildType::kBlender) {
-            AddToKey(childContext, child.blender());
-        } else {
-            switch (childInfo[index].type) {
-                case ChildType::kShader:
-                    SolidColorShaderBlock::AddBlock(childContext, SK_PMColor4fTRANSPARENT);
-                    break;
-                case ChildType::kColorFilter:
-                    keyContext.paintParamsKeyBuilder()->addBlock(
-                            BuiltInCodeSnippetID::kPriorOutput);
-                    break;
-                case ChildType::kBlender:
-                    AddFixedBlendMode(childContext, SkBlendMode::kSrcOver);
-                    break;
-            }
+    std::optional<ChildType> type = child.type();
+    if (type == ChildType::kShader) {
+        AddToKey(childCtx, child.shader());
+    } else if (type == ChildType::kColorFilter) {
+        AddToKey(childCtx, child.colorFilter());
+    } else if (type == ChildType::kBlender) {
+        AddToKey(childCtx, child.blender());
+    } else {
+        switch (fallbackType) {
+            case ChildType::kShader:
+                SolidColorShaderBlock::AddBlock(childCtx, SK_PMColor4fTRANSPARENT);
+                break;
+            case ChildType::kColorFilter:
+                parentCtx.paintParamsKeyBuilder()->addBlock(BuiltInCodeSnippetID::kPriorOutput);
+                break;
+            case ChildType::kBlender:
+                AddFixedBlendMode(childCtx, SkBlendMode::kSrcOver);
+                break;
         }
     }
-
-    RuntimeEffectBlock::HandleIntrinsics(keyContext, effect);
 }
 
-void add_to_key(const KeyContext& keyContext, const SkRuntimeBlender* blender) {
-    SkASSERT(blender);
-    sk_sp<SkRuntimeEffect> effect = blender->effect();
+void add_runtime_effect_to_key(const KeyContext& kc,
+                               sk_sp<SkRuntimeEffect> effect,
+                               sk_sp<const SkData> rawUniforms,
+                               SkSpan<const SkRuntimeEffect::ChildPtr> children) {
     SkASSERT(effect);
     sk_sp<const SkData> uniforms = SkRuntimeEffectPriv::TransformUniforms(
-            effect->uniforms(), blender->uniforms(), keyContext.dstColorInfo().colorSpace());
+            effect->uniforms(), std::move(rawUniforms), kc.dstColorInfo().colorSpace());
     SkASSERT(uniforms);
-
-    if (!RuntimeEffectBlock::BeginBlock(keyContext, {effect, std::move(uniforms)})) {
-        RuntimeEffectBlock::AddNoOpEffect(keyContext, effect.get());
+    if (!RuntimeEffectBlock::BeginBlock(kc, {effect, std::move(uniforms)})) {
+        RuntimeEffectBlock::AddNoOpEffect(kc, effect.get());
         return;
     }
-    add_children_to_key(keyContext, blender->children(), effect.get());
-    keyContext.paintParamsKeyBuilder()->endBlock();
+    SkSpan<const SkRuntimeEffect::Child> childInfo = effect->children();
+    SkASSERT(children.size() == childInfo.size());
+    for (size_t i = 0; i < children.size(); ++i) {
+        add_child_to_key(kc, kc.forRuntimeEffect(effect.get(), i), children[i], childInfo[i].type);
+    }
+    RuntimeEffectBlock::HandleIntrinsics(kc, effect.get());
+    kc.paintParamsKeyBuilder()->endBlock();
 }
 
-SkPMColor4f map_color(const SkColor4f& c,
-                      SkColorSpace* src,
-                      SkColorSpace* dst,
-                      SkAlphaType dstAlphaType) {
+SkPMColor4f map_srgb_color(const SkColor4f& c, const SkColorInfo& dst) {
     SkPMColor4f color = {c.fR, c.fG, c.fB, c.fA};
-    SkColorSpaceXformSteps(src, kUnpremul_SkAlphaType, dst, dstAlphaType).apply(color.vec());
+    SkColorSpaceXformSteps(sk_srgb_singleton(), kUnpremul_SkAlphaType,
+                           dst.colorSpace(), dst.alphaType()).apply(color.vec());
     return color;
 }
 
-void add_to_key(const KeyContext& keyContext, const SkBlendModeColorFilter* filter) {
-    SkASSERT(filter);
-    SkPMColor4f color = map_color(filter->color(), sk_srgb_singleton(),
-                                  keyContext.dstColorInfo().colorSpace(),
-                                  keyContext.dstColorInfo().alphaType());
-    AddBlendModeColorFilter(keyContext, filter->mode(), color);
-}
-
-void add_to_key(const KeyContext& keyContext, const SkColorSpaceXformColorFilter* filter) {
-    SkASSERT(filter);
-    constexpr SkAlphaType kAlphaType = kPremul_SkAlphaType;
-    ColorSpaceTransformBlock::ColorSpaceTransformData csData(
-            filter->src().get(), kAlphaType, filter->dst().get(), kAlphaType);
-    ColorSpaceTransformBlock::AddBlock(keyContext, csData);
-}
-
-void add_to_key(const KeyContext& keyContext, const SkComposeColorFilter* filter) {
-    SkASSERT(filter);
-    Compose(keyContext,
-            [&]() { AddToKey(keyContext, filter->inner().get()); },
-            [&]() { AddToKey(keyContext, filter->outer().get()); });
-}
-
-void add_to_key(const KeyContext& keyContext, const SkGaussianColorFilter*) {
-    keyContext.paintParamsKeyBuilder()->addBlock(BuiltInCodeSnippetID::kGaussianColorFilter);
-}
-
-void add_to_key(const KeyContext& keyContext, const SkMatrixColorFilter* filter) {
-    SkASSERT(filter);
-    bool inHSLA = filter->domain() == SkMatrixColorFilter::Domain::kHSLA;
-    bool clamp = filter->clamp() == SkMatrixColorFilter::Clamp::kYes;
-    MatrixColorFilterBlock::MatrixColorFilterData matrixCFData(filter->matrix(), inHSLA, clamp);
-    MatrixColorFilterBlock::AddBlock(keyContext, matrixCFData);
-}
-
-void add_to_key(const KeyContext& keyContext, const SkRuntimeColorFilter* filter) {
-    SkASSERT(filter);
-    sk_sp<SkRuntimeEffect> effect = filter->effect();
-    sk_sp<const SkData> uniforms = SkRuntimeEffectPriv::TransformUniforms(
-            effect->uniforms(), filter->uniforms(), keyContext.dstColorInfo().colorSpace());
-    SkASSERT(uniforms);
-
-    if (!RuntimeEffectBlock::BeginBlock(keyContext, {effect, std::move(uniforms)})) {
-        RuntimeEffectBlock::AddNoOpEffect(keyContext, effect.get());
+template <typename Fn>
+void add_local_matrix_to_key(const KeyContext& kc,
+                             const SkMatrix& lm,
+                             const SkMatrix& postInv,
+                             Fn&& addInner) {
+    auto inv = lm.invert();
+    if (!inv) {
+        kc.paintParamsKeyBuilder()->addErrorBlock();
         return;
     }
-    add_children_to_key(keyContext, filter->children(), effect.get());
-    keyContext.paintParamsKeyBuilder()->endBlock();
+    inv->postConcat(postInv);
+    LocalMatrixShaderBlock::BeginBlock(kc, LocalMatrixShaderBlock::LMShaderData(*inv));
+    KeyContextWithLocalMatrix lmCtx(kc, lm);
+    addInner(lmCtx);
+    kc.paintParamsKeyBuilder()->endBlock();
 }
 
-void add_to_key(const KeyContext& keyContext, const SkTableColorFilter* filter) {
-    SkASSERT(filter);
+void add_to_key(const KeyContext& kc, const SkBlendModeBlender* b) {
+    SkASSERT(b);
+    AddBlendMode(kc, b->mode());
+}
+
+void add_to_key(const KeyContext& kc, const SkRuntimeBlender* b) {
+    SkASSERT(b);
+    add_runtime_effect_to_key(kc, b->effect(), b->uniforms(), b->children());
+}
+
+void add_to_key(const KeyContext& kc, const SkBlendModeColorFilter* f) {
+    SkASSERT(f);
+    AddBlendModeColorFilter(kc, f->mode(), map_srgb_color(f->color(), kc.dstColorInfo()));
+}
+
+void add_to_key(const KeyContext& kc, const SkColorSpaceXformColorFilter* f) {
+    SkASSERT(f);
+    ColorSpaceTransformBlock::ColorSpaceTransformData d(
+            f->src().get(), kPremul_SkAlphaType, f->dst().get(), kPremul_SkAlphaType);
+    ColorSpaceTransformBlock::AddBlock(kc, d);
+}
+
+void add_to_key(const KeyContext& kc, const SkComposeColorFilter* f) {
+    SkASSERT(f);
+    Compose(kc, [&]() { AddToKey(kc, f->inner().get()); },
+                [&]() { AddToKey(kc, f->outer().get()); });
+}
+
+void add_to_key(const KeyContext& kc, const SkGaussianColorFilter*) {
+    kc.paintParamsKeyBuilder()->addBlock(BuiltInCodeSnippetID::kGaussianColorFilter);
+}
+
+void add_to_key(const KeyContext& kc, const SkMatrixColorFilter* f) {
+    SkASSERT(f);
+    MatrixColorFilterBlock::MatrixColorFilterData d(
+            f->matrix(), f->domain() == SkMatrixColorFilter::Domain::kHSLA,
+            f->clamp() == SkMatrixColorFilter::Clamp::kYes);
+    MatrixColorFilterBlock::AddBlock(kc, d);
+}
+
+void add_to_key(const KeyContext& kc, const SkRuntimeColorFilter* f) {
+    SkASSERT(f);
+    add_runtime_effect_to_key(kc, f->effect(), f->uniforms(), f->children());
+}
+
+void add_to_key(const KeyContext& kc, const SkTableColorFilter* f) {
+    SkASSERT(f);
     sk_sp<TextureProxy> proxy = RecorderPriv::CreateCachedProxy(
-            keyContext.recorder(), filter->bitmap(), "TableColorFilterTexture");
+            kc.recorder(), f->bitmap(), "TableColorFilterTexture");
     if (!proxy) {
         SKIA_LOG_W("Couldn't create TableColorFilter's table");
-        keyContext.paintParamsKeyBuilder()->addBlock(BuiltInCodeSnippetID::kPriorOutput);
+        kc.paintParamsKeyBuilder()->addBlock(BuiltInCodeSnippetID::kPriorOutput);
         return;
     }
-    TableColorFilterBlock::TableColorFilterData data(std::move(proxy));
-    TableColorFilterBlock::AddBlock(keyContext, data);
+    TableColorFilterBlock::AddBlock(kc, TableColorFilterBlock::TableColorFilterData(std::move(proxy)));
 }
 
-void add_to_key(const KeyContext& keyContext, const SkWorkingFormatColorFilter* filter) {
-    SkASSERT(filter);
-    const SkColorInfo& dstInfo = keyContext.dstColorInfo();
-    const SkAlphaType dstAT = dstInfo.alphaType();
-    sk_sp<SkColorSpace> dstCS = dstInfo.refColorSpace();
-    if (!dstCS) {
-        dstCS = SkColorSpace::MakeSRGB();
-    }
-
-    KeyContext csOptimize{keyContext, KeyGenFlags::kSpecializeColorSpaceXform};
-    SkAlphaType workingAT;
-    sk_sp<SkColorSpace> workingCS = filter->workingFormat(dstCS, &workingAT);
-    KeyContext workingContext =
-            csOptimize.withColorInfo({dstInfo.colorType(), workingAT, workingCS});
-
-    Compose(csOptimize,
+void add_to_key(const KeyContext& kc, const SkWorkingFormatColorFilter* f) {
+    SkASSERT(f);
+    const SkColorInfo& dst = kc.dstColorInfo();
+    sk_sp<SkColorSpace> dstCS = dst.refColorSpace() ? dst.refColorSpace() : SkColorSpace::MakeSRGB();
+    KeyContext csOpt{kc, KeyGenFlags::kSpecializeColorSpaceXform};
+    SkAlphaType workAT;
+    sk_sp<SkColorSpace> workCS = f->workingFormat(dstCS, &workAT);
+    KeyContext workCtx = csOpt.withColorInfo({dst.colorType(), workAT, workCS});
+    Compose(csOpt,
             [&]() {
-                Compose(csOptimize,
+                Compose(csOpt,
                         [&]() {
-                            ColorSpaceTransformBlock::ColorSpaceTransformData data1(
-                                    dstCS.get(), dstAT, workingCS.get(), workingAT);
-                            ColorSpaceTransformBlock::AddBlock(csOptimize, data1);
+                            ColorSpaceTransformBlock::AddBlock(
+                                    csOpt, {dstCS.get(), dst.alphaType(), workCS.get(), workAT});
                         },
-                        [&]() { AddToKey(workingContext, filter->child().get()); });
+                        [&]() { AddToKey(workCtx, f->child().get()); });
             },
             [&]() {
-                ColorSpaceTransformBlock::ColorSpaceTransformData data2(
-                        workingCS.get(), workingAT, dstCS.get(), dstAT);
-                ColorSpaceTransformBlock::AddBlock(csOptimize, data2);
+                ColorSpaceTransformBlock::AddBlock(
+                        csOpt, {workCS.get(), workAT, dstCS.get(), dst.alphaType()});
             });
 }
 
-void add_to_key(const KeyContext& keyContext, const SkBlendShader* shader) {
-    SkASSERT(shader);
-    Blend(keyContext,
-          [&]() { AddBlendMode(keyContext, shader->mode()); },
-          [&]() { AddToKey(keyContext, shader->src().get()); },
-          [&]() { AddToKey(keyContext, shader->dst().get()); });
+void add_to_key(const KeyContext& kc, const SkBlendShader* s) {
+    SkASSERT(s);
+    Blend(kc, [&]() { AddBlendMode(kc, s->mode()); },
+              [&]() { AddToKey(kc, s->src().get()); },
+              [&]() { AddToKey(kc, s->dst().get()); });
 }
 
-template <typename AddInnerToKeyT>
-void add_local_matrix_to_key(const KeyContext& keyContext,
-                             const SkMatrix& localMatrix,
-                             const SkMatrix& postInverseMatrix,
-                             AddInnerToKeyT addInnerToKey) {
-    auto lmInverse = localMatrix.invert();
-    if (!lmInverse) {
-        keyContext.paintParamsKeyBuilder()->addErrorBlock();
-        return;
-    }
-    lmInverse->postConcat(postInverseMatrix);
-    LocalMatrixShaderBlock::BeginBlock(
-            keyContext, LocalMatrixShaderBlock::LMShaderData(*lmInverse));
-    KeyContextWithLocalMatrix lmContext(keyContext, localMatrix);
-    addInnerToKey(lmContext);
-    keyContext.paintParamsKeyBuilder()->endBlock();
+void add_to_key(const KeyContext& kc, const SkCTMShader* s) {
+    add_local_matrix_to_key(kc, s->ctm(), SkMatrix::I(),
+                            [&](const KeyContext& c) { AddToKey(c, s->proxyShader().get()); });
 }
 
-void add_to_key(const KeyContext& keyContext, const SkCTMShader* shader) {
-    add_local_matrix_to_key(keyContext, shader->ctm(), SkMatrix::I(),
-                            [&](const KeyContext& childCtx) {
-                                AddToKey(childCtx, shader->proxyShader().get());
-                            });
+void add_to_key(const KeyContext& kc, const SkColorShader* s) {
+    SkASSERT(s);
+    SolidColorShaderBlock::AddBlock(kc, map_srgb_color(s->color(), kc.dstColorInfo()));
 }
 
-void add_to_key(const KeyContext& keyContext, const SkColorShader* shader) {
-    SkASSERT(shader);
-    SkPMColor4f color = map_color(shader->color(), sk_srgb_singleton(),
-                                  keyContext.dstColorInfo().colorSpace(),
-                                  keyContext.dstColorInfo().alphaType());
-    SolidColorShaderBlock::AddBlock(keyContext, color);
+void add_to_key(const KeyContext& kc, const SkColorFilterShader* s) {
+    SkASSERT(s);
+    Compose(kc, [&]() { AddToKey(kc, s->shader().get()); },
+                [&]() { AddToKey(kc, s->filter().get()); });
 }
 
-void add_to_key(const KeyContext& keyContext, const SkColorFilterShader* shader) {
-    SkASSERT(shader);
-    Compose(keyContext,
-            [&]() { AddToKey(keyContext, shader->shader().get()); },
-            [&]() { AddToKey(keyContext, shader->filter().get()); });
+void add_to_key(const KeyContext& kc, const SkCoordClampShader* s) {
+    SkASSERT(s);
+    CoordClampShaderBlock::BeginBlock(kc, CoordClampShaderBlock::CoordClampData(s->subset()));
+    AddToKey(kc.withExtraFlags(KeyGenFlags::kDisableSamplingOptimization), s->shader().get());
+    kc.paintParamsKeyBuilder()->endBlock();
 }
 
-void add_to_key(const KeyContext& keyContext, const SkCoordClampShader* shader) {
-    SkASSERT(shader);
-    CoordClampShaderBlock::CoordClampData data(shader->subset());
-    CoordClampShaderBlock::BeginBlock(keyContext, data);
-    AddToKey(keyContext.withExtraFlags(KeyGenFlags::kDisableSamplingOptimization),
-             shader->shader().get());
-    keyContext.paintParamsKeyBuilder()->endBlock();
+void add_to_key(const KeyContext& kc, const SkEmptyShader*) {
+    kc.paintParamsKeyBuilder()->addErrorBlock();
 }
 
-void add_to_key(const KeyContext& keyContext, const SkEmptyShader*) {
-    keyContext.paintParamsKeyBuilder()->addErrorBlock();
-}
-
-void add_yuv_image_to_key(const KeyContext& keyContext,
-                          const SkImage* imageToDraw,
+void add_yuv_image_to_key(const KeyContext& kc,
+                          const SkImage* img,
                           SkRect subset,
                           SkSamplingOptions sampling,
-                          SkTileMode tileModeX,
-                          SkTileMode tileModeY,
+                          SkTileMode tmX,
+                          SkTileMode tmY,
                           bool isRaw) {
-    SkASSERT(!imageToDraw->isAlphaOnly());
-    const Image_YUVA* yuvaImage = static_cast<const Image_YUVA*>(imageToDraw);
-    const SkYUVAInfo& yuvaInfo = yuvaImage->yuvaInfo();
-    SkASSERT(yuvaInfo.sitingX() == SkYUVAInfo::Siting::kCentered);
-    SkASSERT(yuvaInfo.sitingY() == SkYUVAInfo::Siting::kCentered);
+    SkASSERT(!img->isAlphaOnly());
+    const auto* yuvaImg = static_cast<const Image_YUVA*>(img);
+    const SkYUVAInfo& yuvaInfo = yuvaImg->yuvaInfo();
+    SkASSERT(yuvaInfo.sitingX() == SkYUVAInfo::Siting::kCentered &&
+             yuvaInfo.sitingY() == SkYUVAInfo::Siting::kCentered);
 
-    YUVImageShaderBlock::ImageData imgData(
-            sampling, tileModeX, tileModeY, imageToDraw->dimensions(), subset);
+    YUVImageShaderBlock::ImageData d(sampling, tmX, tmY, img->dimensions(), subset);
 #if defined(SK_ENABLE_YUVA_PACKED_422)
-    imgData.fPacked = yuvaInfo.planeConfig() == SkYUVAInfo::PlaneConfig::kYUYV;
+    d.fPacked = yuvaInfo.planeConfig() == SkYUVAInfo::PlaneConfig::kYUYV;
 #endif
-    if (imgData.fPacked) {
-        imgData.fSampling = SkSamplingOptions(SkFilterMode::kNearest, SkMipmapMode::kNone);
-        imgData.fSamplingUV = imgData.fSampling;
-        imgData.fImgSize = yuvaImage->proxyView(SkYUVAInfo::kY).dimensions();
-        imgData.fSubset = yuvaInfo.inverseOriginMatrix().mapRect(imgData.fSubset);
+    if (d.fPacked) {
+        d.fSampling = d.fSamplingUV = SkSamplingOptions(SkFilterMode::kNearest, SkMipmapMode::kNone);
+        d.fImgSize = yuvaImg->proxyView(SkYUVAInfo::kY).dimensions();
+        d.fSubset = yuvaInfo.inverseOriginMatrix().mapRect(d.fSubset);
         if (SkEncodedOriginSwapsWidthHeight(yuvaInfo.origin())) {
-            std::swap(imgData.fTileModes.first, imgData.fTileModes.second);
+            std::swap(d.fTileModes.first, d.fTileModes.second);
         }
     }
-    for (int locIndex = 0; locIndex < SkYUVAInfo::kYUVAChannelCount; ++locIndex) {
-        const TextureProxyView& view = yuvaImage->proxyView(locIndex);
+    for (int i = 0; i < SkYUVAInfo::kYUVAChannelCount; ++i) {
+        const TextureProxyView& view = yuvaImg->proxyView(i);
         if (view) {
-            SK_UNSAFE_TODO(imgData.fTextureProxies[locIndex]) = view.refProxy();
+            SK_UNSAFE_TODO(d.fTextureProxies[i]) = view.refProxy();
             switch (view.swizzle()[0]) {
-                case 'r': SK_UNSAFE_TODO(imgData.fChannelSelect[locIndex]) = {1.f, 0.f, 0.f, 0.f}; break;
-                case 'g': SK_UNSAFE_TODO(imgData.fChannelSelect[locIndex]) = {0.f, 1.f, 0.f, 0.f}; break;
-                case 'b': SK_UNSAFE_TODO(imgData.fChannelSelect[locIndex]) = {0.f, 0.f, 1.f, 0.f}; break;
-                case 'a': SK_UNSAFE_TODO(imgData.fChannelSelect[locIndex]) = {0.f, 0.f, 0.f, 1.f}; break;
+                case 'r': SK_UNSAFE_TODO(d.fChannelSelect[i]) = {1.f, 0.f, 0.f, 0.f}; break;
+                case 'g': SK_UNSAFE_TODO(d.fChannelSelect[i]) = {0.f, 1.f, 0.f, 0.f}; break;
+                case 'b': SK_UNSAFE_TODO(d.fChannelSelect[i]) = {0.f, 0.f, 1.f, 0.f}; break;
+                case 'a': SK_UNSAFE_TODO(d.fChannelSelect[i]) = {0.f, 0.f, 0.f, 1.f}; break;
                 default:
-                    SK_UNSAFE_TODO(imgData.fChannelSelect[locIndex]) = {0.f, 0.f, 0.f, 0.f};
-                    SkDEBUGFAILF("Unexpected swizzle for YUVA data: %c in %s",
-                                 view.swizzle()[0], view.swizzle().asString().c_str());
+                    SK_UNSAFE_TODO(d.fChannelSelect[i]) = {0.f, 0.f, 0.f, 0.f};
+                    SkDEBUGFAILF("Unexpected swizzle for YUVA data: %c", view.swizzle()[0]);
                     break;
             }
         } else {
-            SkASSERT(locIndex == 3);
-            SK_UNSAFE_TODO(imgData.fTextureProxies[locIndex]) =
-                    yuvaImage->proxyView(SkYUVAInfo::kY).refProxy();
-            SK_UNSAFE_TODO(imgData.fChannelSelect[locIndex]) = {1.f, 1.f, 1.f, 1.f};
-            imgData.fAlphaParam = 1;
+            SkASSERT(i == 3);
+            SK_UNSAFE_TODO(d.fTextureProxies[i]) = yuvaImg->proxyView(SkYUVAInfo::kY).refProxy();
+            SK_UNSAFE_TODO(d.fChannelSelect[i]) = {1.f, 1.f, 1.f, 1.f};
+            d.fAlphaParam = 1;
         }
     }
 
-#if defined(SK_LEGACY_LINEAR_INSET)
-    constexpr bool kLegacyInset = true;
-    static constexpr float kLinearInset = 0.5f;
-#else
-    constexpr bool kLegacyInset = false;
-    static constexpr float kLinearInset = skgpu::kLinearInset;
-#endif
-
-    auto [ssx, ssy] = yuvaImage->uvSubsampleFactors();
+    auto [ssx, ssy] = yuvaImg->uvSubsampleFactors();
     if (ssx > 1 || ssy > 1) {
-        const TextureProxyView& view = yuvaImage->proxyView(SkYUVAInfo::kU);
-        imgData.fImgSizeUV = {view.dimensions().width() * ssx, view.dimensions().height() * ssy};
-        if (imgData.fSampling.filter == SkFilterMode::kNearest &&
-            keyContext.caps()->isTexturable(view.proxy()->textureInfo())) {
-            imgData.fSamplingUV =
-                    SkSamplingOptions(SkFilterMode::kLinear, imgData.fSampling.mipmap);
-            imgData.fLinearFilterUVInset.fX = kLinearInset;
-            imgData.fLinearFilterUVInset.fY = kLinearInset;
-        } else if (imgData.fSampling.filter == SkFilterMode::kLinear) {
-            float sub[4] = {imgData.fSubset.fLeft, imgData.fSubset.fTop,
-                            imgData.fSubset.fRight, imgData.fSubset.fBottom};
-            skia_rs_graphite_shaders_yuv_subsample_linear_inset(
-                    sub, ssx, ssy, kLegacyInset,
-                    &imgData.fLinearFilterUVInset.fX,
-                    &imgData.fLinearFilterUVInset.fY);
+        const TextureProxyView& view = yuvaImg->proxyView(SkYUVAInfo::kU);
+        d.fImgSizeUV = {view.dimensions().width() * ssx, view.dimensions().height() * ssy};
+        if (d.fSampling.filter == SkFilterMode::kNearest &&
+            kc.caps()->isTexturable(view.proxy()->textureInfo())) {
+            d.fSamplingUV = SkSamplingOptions(SkFilterMode::kLinear, d.fSampling.mipmap);
+            d.fLinearFilterUVInset = {kLinearInsetVal, kLinearInsetVal};
+        } else if (d.fSampling.filter == SkFilterMode::kLinear) {
+            FfiShaderVec2 inset = skia_rs_graphite_shaders_yuv_subsample_linear_inset(
+                    to_vec4(d.fSubset), ssx, ssy, kLegacyInset);
+            d.fLinearFilterUVInset = {inset.x, inset.y};
         }
     }
 
-    float yuvM[20];
-    SkColorMatrix_YUV2RGB(yuvaInfo.yuvColorSpace(), yuvM);
-    SkASSERT(yuvM[3] == 0 && yuvM[8] == 0 && yuvM[13] == 0 && yuvM[18] == 1);
-    SkASSERT(yuvM[15] == 0 && yuvM[16] == 0 && yuvM[17] == 0 && yuvM[19] == 0);
-    imgData.fYUVtoRGBMatrix.setAll(yuvM[0], yuvM[1], yuvM[2],
-                                   yuvM[5], yuvM[6], yuvM[7],
-                                   yuvM[10], yuvM[11], yuvM[12]);
-    imgData.fYUVtoRGBTranslate = {yuvM[4], yuvM[9], yuvM[14]};
+    float m[20];
+    SkColorMatrix_YUV2RGB(yuvaInfo.yuvColorSpace(), m);
+    d.fYUVtoRGBMatrix.setAll(m[0], m[1], m[2], m[5], m[6], m[7], m[10], m[11], m[12]);
+    d.fYUVtoRGBTranslate = {m[4], m[9], m[14]};
 
-    SkColorSpaceXformSteps steps;
-    SkAlphaType srcAT = imageToDraw->alphaType() == kPremul_SkAlphaType
-                                ? kUnpremul_SkAlphaType
-                                : imageToDraw->alphaType();
-    if (isRaw) {
-        steps = SkColorSpaceXformSteps(imageToDraw->colorSpace(), srcAT,
-                                       imageToDraw->colorSpace(), imageToDraw->alphaType());
-    } else {
-        SkAlphaType dstAT = keyContext.dstColorInfo().alphaType();
-        if (dstAT == kOpaque_SkAlphaType && srcAT == kUnpremul_SkAlphaType) {
-            dstAT = kPremul_SkAlphaType;
-        }
-        steps = SkColorSpaceXformSteps(imageToDraw->colorSpace(), srcAT,
-                                       keyContext.dstColorInfo().colorSpace(), dstAT);
+    SkAlphaType srcAT = img->alphaType() == kPremul_SkAlphaType ? kUnpremul_SkAlphaType
+                                                                : img->alphaType();
+    SkAlphaType dstAT = isRaw ? img->alphaType() : kc.dstColorInfo().alphaType();
+    if (!isRaw && dstAT == kOpaque_SkAlphaType && srcAT == kUnpremul_SkAlphaType) {
+        dstAT = kPremul_SkAlphaType;
     }
-    ColorSpaceTransformBlock::ColorSpaceTransformData data(steps);
-
-    Compose(keyContext,
-            [&]() { YUVImageShaderBlock::AddBlock(keyContext, imgData); },
-            [&]() { ColorSpaceTransformBlock::AddBlock(keyContext, data); });
+    ColorSpaceTransformBlock::ColorSpaceTransformData csData(
+            SkColorSpaceXformSteps(img->colorSpace(), srcAT,
+                                   isRaw ? img->colorSpace() : kc.dstColorInfo().colorSpace(),
+                                   dstAT));
+    Compose(kc, [&]() { YUVImageShaderBlock::AddBlock(kc, d); },
+                [&]() { ColorSpaceTransformBlock::AddBlock(kc, csData); });
 }
 
-void add_image_to_key(const KeyContext& keyContext,
+void add_image_to_key(const KeyContext& kc,
                       const SkImage* image,
                       SkRect subset,
                       SkSamplingOptions sampling,
-                      SkTileMode tileModeX,
-                      SkTileMode tileModeY,
+                      SkTileMode tmX,
+                      SkTileMode tmY,
                       bool isRaw) {
-    auto [imageToDraw, newSampling] = GetGraphiteBacked(keyContext.recorder(), image, sampling);
-    if (!imageToDraw) {
+    auto [img, newSampling] = GetGraphiteBacked(kc.recorder(), image, sampling);
+    if (!img) {
         SKIA_LOG_W("Couldn't convert SkImage to a Graphite-backed representation");
-        keyContext.paintParamsKeyBuilder()->addErrorBlock();
+        kc.paintParamsKeyBuilder()->addErrorBlock();
         return;
     }
+    SkASSERT(as_IB(img)->isGraphiteBacked() && kc.drawContext());
+    static_cast<Image_Base*>(img.get())->notifyInUse(kc.recorder(), kc.drawContext());
 
-    SkASSERT(as_IB(imageToDraw)->isGraphiteBacked());
-    SkASSERT(keyContext.drawContext());
-    static_cast<Image_Base*>(imageToDraw.get())
-            ->notifyInUse(keyContext.recorder(), keyContext.drawContext());
-
-    bool samplingHasNoEffect = false;
-    if (!(keyContext.flags() & KeyGenFlags::kDisableSamplingOptimization || newSampling.useCubic)) {
-        SkMatrix totalM = keyContext.local2Dev().asM33();
-        if (keyContext.localMatrix()) {
-            totalM.preConcat(*keyContext.localMatrix());
-        }
+    if (!(kc.flags() & KeyGenFlags::kDisableSamplingOptimization || newSampling.useCubic)) {
+        SkMatrix totalM = kc.local2Dev().asM33();
+        if (kc.localMatrix()) totalM.preConcat(*kc.localMatrix());
         totalM.normalizePerspective();
-
         if (SkMatrixPriv::IsPrecisePixelAlignedTranslation(totalM)) {
-            samplingHasNoEffect = true;
             newSampling = SkFilterMode::kNearest;
-        }
-
-        if (samplingHasNoEffect && !keyContext.clipDrawBounds().isEmpty()) {
-            SkRect localDrawBounds = keyContext.clipDrawBounds();
-            localDrawBounds.offset(-totalM.getTranslateX(), -totalM.getTranslateY());
-            if (subset.contains(localDrawBounds)) {
-                subset = SkRect::Make(imageToDraw->dimensions());
+            if (!kc.clipDrawBounds().isEmpty()) {
+                SkRect localBounds = kc.clipDrawBounds();
+                localBounds.offset(-totalM.getTranslateX(), -totalM.getTranslateY());
+                if (subset.contains(localBounds)) {
+                    subset = SkRect::Make(img->dimensions());
+                }
             }
         }
     }
 
-    if (as_IB(imageToDraw)->isYUVA()) {
-        return add_yuv_image_to_key(keyContext, imageToDraw.get(), subset, newSampling,
-                                    tileModeX, tileModeY, isRaw);
+    if (as_IB(img)->isYUVA()) {
+        return add_yuv_image_to_key(kc, img.get(), subset, newSampling, tmX, tmY, isRaw);
     }
 
-    auto view = AsView(imageToDraw.get());
+    auto view = AsView(img.get());
     SkASSERT(newSampling.mipmap == SkMipmapMode::kNone || view.mipmapped() == Mipmapped::kYes);
-
     if (view.origin() == Origin::kBottomLeft) {
         const float top = subset.fTop;
         subset.fTop = view.height() - subset.fBottom;
         subset.fBottom = view.height() - top;
     }
 
-    ImageShaderBlock::ImageData imgData(
-            newSampling, tileModeX, tileModeY, view.proxy()->dimensions(), subset);
+    ImageShaderBlock::ImageData imgData(newSampling, tmX, tmY, view.proxy()->dimensions(), subset);
     imgData.fTextureProxy = view.refProxy();
-    skgpu::Swizzle readSwizzle = view.swizzle();
-    ColorSpaceTransformBlock::ColorSpaceTransformData colorXformData(readSwizzle);
-    colorXformData.fIsAlphaOnly = imageToDraw->isAlphaOnly();
+    ColorSpaceTransformBlock::ColorSpaceTransformData csData(view.swizzle());
+    csData.fIsAlphaOnly = img->isAlphaOnly();
 
+    auto emitImgAndCs = [&]() {
+        Compose(kc, [&]() { ImageShaderBlock::AddBlock(kc, imgData); },
+                    [&]() { ColorSpaceTransformBlock::AddBlock(kc, csData); });
+    };
     if (!isRaw) {
-        colorXformData.fSteps = SkColorSpaceXformSteps(imageToDraw->colorSpace(),
-                                                       imageToDraw->alphaType(),
-                                                       keyContext.dstColorInfo().colorSpace(),
-                                                       keyContext.dstColorInfo().alphaType());
-
-        if (imageToDraw->isAlphaOnly() &&
-            !(keyContext.flags() & KeyGenFlags::kDisableAlphaOnlyImageColorization)) {
-            Blend(keyContext,
-                  [&]() { AddFixedBlendMode(keyContext, SkBlendMode::kDstIn); },
-                  [&]() {
-                      Compose(keyContext,
-                              [&]() { ImageShaderBlock::AddBlock(keyContext, imgData); },
-                              [&]() {
-                                  ColorSpaceTransformBlock::AddBlock(keyContext, colorXformData);
-                              });
-                  },
-                  [&]() { RGBPaintColorBlock::AddBlock(keyContext); });
+        csData.fSteps = SkColorSpaceXformSteps(img->colorSpace(), img->alphaType(),
+                                               kc.dstColorInfo().colorSpace(),
+                                               kc.dstColorInfo().alphaType());
+        if (img->isAlphaOnly() && !(kc.flags() & KeyGenFlags::kDisableAlphaOnlyImageColorization)) {
+            Blend(kc, [&]() { AddFixedBlendMode(kc, SkBlendMode::kDstIn); },
+                      emitImgAndCs,
+                      [&]() { RGBPaintColorBlock::AddBlock(kc); });
             return;
         }
     }
-
-    Compose(keyContext,
-            [&]() { ImageShaderBlock::AddBlock(keyContext, imgData); },
-            [&]() { ColorSpaceTransformBlock::AddBlock(keyContext, colorXformData); });
+    emitImgAndCs();
 }
 
-void add_to_key(const KeyContext& keyContext, const SkImageShader* shader) {
-    SkASSERT(shader);
-    add_image_to_key(keyContext, shader->image().get(), shader->subset(), shader->sampling(),
-                     shader->tileModeX(), shader->tileModeY(), shader->isRaw());
+void add_to_key(const KeyContext& kc, const SkImageShader* s) {
+    SkASSERT(s);
+    add_image_to_key(kc, s->image().get(), s->subset(), s->sampling(),
+                     s->tileModeX(), s->tileModeY(), s->isRaw());
 }
 
 SkMatrix get_image_origin_matrix(const SkImage* image) {
-    SkASSERT(image);
     const auto* imgBase = as_IB(image);
     if (imgBase->isGraphiteBacked()) {
         if (imgBase->isYUVA()) {
-            auto imgYUVA = static_cast<const Image_YUVA*>(imgBase);
-            return imgYUVA->yuvaInfo().inverseOriginMatrix();
-        } else {
-            const auto& view = static_cast<const Image*>(imgBase)->textureProxyView();
-            if (view.origin() == Origin::kBottomLeft) {
-                return SkMatrix::ScaleTranslate(1.f, -1.f, 0.f, view.height());
-            }
+            return static_cast<const Image_YUVA*>(imgBase)->yuvaInfo().inverseOriginMatrix();
+        }
+        const auto& view = static_cast<const Image*>(imgBase)->textureProxyView();
+        if (view.origin() == Origin::kBottomLeft) {
+            return SkMatrix::ScaleTranslate(1.f, -1.f, 0.f, view.height());
         }
     }
     return SkMatrix::I();
 }
 
-SkMatrix get_gradient_matrix(const SkGradientBaseShader* gradShader) {
-    if (gradShader->asGradient() == SkShaderBase::GradientType::kConical) {
-        auto conicalShader = static_cast<const SkConicalGradient*>(gradShader);
-        if (conicalShader->getType() == SkConicalGradient::Type::kRadial) {
-            SkMatrix conicalMatrix = SkMatrix::Translate(-conicalShader->getStartCenter());
-            float scale = sk_ieee_float_divide(1, conicalShader->getDiffRadius());
-            conicalMatrix.postScale(scale, scale);
-            return conicalMatrix;
-        } else {
-            auto mx = SkConicalGradient::MapToUnitX(conicalShader->getStartCenter(),
-                                                    conicalShader->getEndCenter());
-            return *mx;
+SkMatrix get_gradient_matrix(const SkGradientBaseShader* g) {
+    if (g->asGradient() == SkShaderBase::GradientType::kConical) {
+        auto* c = static_cast<const SkConicalGradient*>(g);
+        if (c->getType() == SkConicalGradient::Type::kRadial) {
+            SkMatrix m = SkMatrix::Translate(-c->getStartCenter());
+            float s = sk_ieee_float_divide(1, c->getDiffRadius());
+            m.postScale(s, s);
+            return m;
         }
+        return *SkConicalGradient::MapToUnitX(c->getStartCenter(), c->getEndCenter());
     }
-    return gradShader->getGradientMatrix();
+    return g->getGradientMatrix();
 }
 
-void add_to_key(const KeyContext& keyContext, const SkLocalMatrixShader* shader) {
-    SkASSERT(shader);
-    SkShaderBase* wrappedShaderBase = as_SB(shader->wrappedShader().get());
-    SkMatrix xtraMatrix = SkMatrix::I();
-    if (wrappedShaderBase->type() == SkShaderBase::ShaderType::kImage) {
-        auto imgShader = static_cast<const SkImageShader*>(wrappedShaderBase);
-        xtraMatrix = get_image_origin_matrix(imgShader->image().get());
-    } else if (wrappedShaderBase->type() == SkShaderBase::ShaderType::kGradientBase) {
-        auto gradShader = static_cast<const SkGradientBaseShader*>(wrappedShaderBase);
-        xtraMatrix = get_gradient_matrix(gradShader);
+void add_to_key(const KeyContext& kc, const SkLocalMatrixShader* s) {
+    SkASSERT(s);
+    SkShaderBase* wrapped = as_SB(s->wrappedShader().get());
+    SkMatrix xtra = SkMatrix::I();
+    if (wrapped->type() == SkShaderBase::ShaderType::kImage) {
+        xtra = get_image_origin_matrix(static_cast<const SkImageShader*>(wrapped)->image().get());
+    } else if (wrapped->type() == SkShaderBase::ShaderType::kGradientBase) {
+        xtra = get_gradient_matrix(static_cast<const SkGradientBaseShader*>(wrapped));
     }
-
-    add_local_matrix_to_key(keyContext, shader->localMatrix(), xtraMatrix,
-                            [&](const KeyContext& childCtx) {
-                                AddToKey(childCtx, wrappedShaderBase);
-                            });
+    add_local_matrix_to_key(kc, s->localMatrix(), xtra,
+                            [&](const KeyContext& c) { AddToKey(c, wrapped); });
 }
 
-void add_to_key(const KeyContext& keyContext, const SkPerlinNoiseShader* shader) {
-    SkASSERT(shader);
-    SkASSERT(shader->numOctaves());
-
-    std::unique_ptr<SkPerlinNoiseShader::PaintingData> paintingData = shader->getPaintingData();
-    paintingData->generateBitmaps();
-
-    sk_sp<TextureProxy> perm = RecorderPriv::CreateCachedProxy(
-            keyContext.recorder(), paintingData->getPermutationsBitmap(), "PerlinNoisePermTable");
-    sk_sp<TextureProxy> noise = RecorderPriv::CreateCachedProxy(
-            keyContext.recorder(), paintingData->getNoiseBitmap(), "PerlinNoiseNoiseTable");
-
+void add_to_key(const KeyContext& kc, const SkPerlinNoiseShader* s) {
+    SkASSERT(s && s->numOctaves());
+    auto pd = s->getPaintingData();
+    pd->generateBitmaps();
+    auto perm = RecorderPriv::CreateCachedProxy(kc.recorder(), pd->getPermutationsBitmap(),
+                                                "PerlinNoisePermTable");
+    auto noise = RecorderPriv::CreateCachedProxy(kc.recorder(), pd->getNoiseBitmap(),
+                                                 "PerlinNoiseNoiseTable");
     if (!perm || !noise) {
         SKIA_LOG_W("Couldn't create tables for PerlinNoiseShader");
-        keyContext.paintParamsKeyBuilder()->addErrorBlock();
+        kc.paintParamsKeyBuilder()->addErrorBlock();
         return;
     }
-
-    PerlinNoiseShaderBlock::PerlinNoiseData perlinData(
-            static_cast<PerlinNoiseShaderBlock::Type>(shader->noiseType()),
-            paintingData->fBaseFrequency,
-            shader->numOctaves(),
-            {paintingData->fStitchDataInit.fWidth, paintingData->fStitchDataInit.fHeight});
-    perlinData.fPermutationsProxy = std::move(perm);
-    perlinData.fNoiseProxy = std::move(noise);
-    PerlinNoiseShaderBlock::AddBlock(keyContext, perlinData);
+    PerlinNoiseShaderBlock::PerlinNoiseData d(
+            static_cast<PerlinNoiseShaderBlock::Type>(s->noiseType()),
+            pd->fBaseFrequency, s->numOctaves(),
+            {pd->fStitchDataInit.fWidth, pd->fStitchDataInit.fHeight});
+    d.fPermutationsProxy = std::move(perm);
+    d.fNoiseProxy = std::move(noise);
+    PerlinNoiseShaderBlock::AddBlock(kc, d);
 }
 
-void add_to_key(const KeyContext& keyContext, const SkPictureShader* shader) {
-    SkASSERT(shader);
-    Recorder* recorder = keyContext.recorder();
-    const Caps* caps = recorder->priv().caps();
-    SkSurfaceProps props{};
-
-    SkMatrix totalM = keyContext.local2Dev().asM33();
-    if (keyContext.localMatrix()) {
-        totalM.preConcat(*keyContext.localMatrix());
-    }
-    auto info = SkPictureShader::CachedImageInfo::Make(shader->tile(),
-                                                       totalM,
-                                                       keyContext.dstColorInfo().colorType(),
-                                                       keyContext.dstColorInfo().colorSpace(),
-                                                       caps->maxTextureSize(),
-                                                       props);
-    if (!info.success) {
-        SKIA_LOG_W("Couldn't access PictureShaders' Image info");
-        keyContext.paintParamsKeyBuilder()->addErrorBlock();
-        return;
-    }
-
-    sk_sp<Surface> surface = Surface::Make(recorder, info.imageInfo, "PictureShaderTexture",
-                                           Budgeted::kYes, Mipmapped::kNo, SkBackingFit::kExact,
-                                           &info.props);
-    if (!surface) {
-        SKIA_LOG_W("Could not create surface to render PictureShader");
-        keyContext.paintParamsKeyBuilder()->addErrorBlock();
-        return;
-    }
-
-    sk_sp<SkImage> img = info.makeImage(std::move(surface), shader->picture().get());
-    if (!img) {
-        SKIA_LOG_W("Couldn't create SkImage for PictureShader");
-        keyContext.paintParamsKeyBuilder()->addErrorBlock();
-        return;
-    }
-
-    const auto shaderLM =
-            SkMatrix::Scale(1.f / info.tileScale.width(), 1.f / info.tileScale.height());
+void add_to_key(const KeyContext& kc, const SkPictureShader* s) {
+    SkASSERT(s);
+    Recorder* recorder = kc.recorder();
+    SkMatrix totalM = kc.local2Dev().asM33();
+    if (kc.localMatrix()) totalM.preConcat(*kc.localMatrix());
+    auto info = SkPictureShader::CachedImageInfo::Make(
+            s->tile(), totalM, kc.dstColorInfo().colorType(), kc.dstColorInfo().colorSpace(),
+            recorder->priv().caps()->maxTextureSize(), SkSurfaceProps{});
+    auto fail = [&](const char* msg) {
+        SKIA_LOG_W("%s", msg);
+        kc.paintParamsKeyBuilder()->addErrorBlock();
+    };
+    if (!info.success) return fail("Couldn't access PictureShaders' Image info");
+    auto surface = Surface::Make(recorder, info.imageInfo, "PictureShaderTexture",
+                                 Budgeted::kYes, Mipmapped::kNo, SkBackingFit::kExact, &info.props);
+    if (!surface) return fail("Could not create surface to render PictureShader");
+    sk_sp<SkImage> img = info.makeImage(std::move(surface), s->picture().get());
+    if (!img) return fail("Couldn't create SkImage for PictureShader");
+    const auto lm = SkMatrix::Scale(1.f / info.tileScale.width(), 1.f / info.tileScale.height());
     sk_sp<SkShader> imgShader = img->makeShader(
-            shader->tileModeX(), shader->tileModeY(), SkSamplingOptions(shader->filter()),
-            &shaderLM);
-    if (!imgShader) {
-        SKIA_LOG_W("Couldn't create SkImageShader for PictureShader");
-        keyContext.paintParamsKeyBuilder()->addErrorBlock();
-        return;
-    }
-    AddToKey(keyContext, imgShader.get());
+            s->tileModeX(), s->tileModeY(), SkSamplingOptions(s->filter()), &lm);
+    if (!imgShader) return fail("Couldn't create SkImageShader for PictureShader");
+    AddToKey(kc, imgShader.get());
 }
 
-void add_to_key(const KeyContext& keyContext, const SkRuntimeShader* shader) {
-    SkASSERT(shader);
-    sk_sp<SkRuntimeEffect> effect = shader->effect();
-    sk_sp<const SkData> uniforms = SkRuntimeEffectPriv::TransformUniforms(
-            effect->uniforms(),
-            shader->uniformData(keyContext.dstColorInfo().colorSpace()),
-            keyContext.dstColorInfo().colorSpace());
-    SkASSERT(uniforms);
-
-    if (!RuntimeEffectBlock::BeginBlock(keyContext, {effect, std::move(uniforms)})) {
-        RuntimeEffectBlock::AddNoOpEffect(keyContext, effect.get());
-        return;
-    }
-    add_children_to_key(keyContext, shader->children(), effect.get());
-    keyContext.paintParamsKeyBuilder()->endBlock();
+void add_to_key(const KeyContext& kc, const SkRuntimeShader* s) {
+    SkASSERT(s);
+    add_runtime_effect_to_key(kc, s->effect(), s->uniformData(kc.dstColorInfo().colorSpace()),
+                              s->children());
 }
 
-void add_to_key(const KeyContext& keyContext, const SkTransformShader*) {
+void add_to_key(const KeyContext& kc, const SkTransformShader*) {
     SKIA_LOG_W("Raster-only SkShader (SkTransformShader) encountered");
-    keyContext.paintParamsKeyBuilder()->addErrorBlock();
+    kc.paintParamsKeyBuilder()->addErrorBlock();
 }
 
-void add_to_key(const KeyContext& keyContext, const SkTriColorShader*) {
+void add_to_key(const KeyContext& kc, const SkTriColorShader*) {
     SKIA_LOG_W("Raster-only SkShader (SkTriColorShader) encountered");
-    keyContext.paintParamsKeyBuilder()->addErrorBlock();
+    kc.paintParamsKeyBuilder()->addErrorBlock();
 }
 
-void add_to_key(const KeyContext& keyContext, const SkWorkingColorSpaceShader* shader) {
-    SkASSERT(shader);
-    const SkColorInfo& dstInfo = keyContext.dstColorInfo();
-    const SkAlphaType dstAT = dstInfo.alphaType();
-    sk_sp<SkColorSpace> dstCS = dstInfo.refColorSpace();
-    if (!dstCS) {
-        dstCS = SkColorSpace::MakeSRGB();
-    }
-
-    sk_sp<SkColorSpace> inputCS, outputCS;
-    SkAlphaType workingAT;
-    std::tie(inputCS, outputCS, workingAT) = shader->workingSpace(dstCS, dstAT);
-
-    KeyContext csContext{keyContext, KeyGenFlags::kSpecializeColorSpaceXform};
-    KeyContext workingContext = csContext.withColorInfo({dstInfo.colorType(), workingAT, inputCS});
-
-    Compose(csContext,
-            [&]() { AddToKey(workingContext, shader->shader().get()); },
+void add_to_key(const KeyContext& kc, const SkWorkingColorSpaceShader* s) {
+    SkASSERT(s);
+    const SkColorInfo& dst = kc.dstColorInfo();
+    sk_sp<SkColorSpace> dstCS = dst.refColorSpace() ? dst.refColorSpace() : SkColorSpace::MakeSRGB();
+    auto [inCS, outCS, workAT] = s->workingSpace(dstCS, dst.alphaType());
+    KeyContext csCtx{kc, KeyGenFlags::kSpecializeColorSpaceXform};
+    KeyContext workCtx = csCtx.withColorInfo({dst.colorType(), workAT, inCS});
+    Compose(csCtx,
+            [&]() { AddToKey(workCtx, s->shader().get()); },
             [&]() {
-                ColorSpaceTransformBlock::ColorSpaceTransformData data(
-                        outputCS.get(), workingAT, dstCS.get(), dstAT);
-                ColorSpaceTransformBlock::AddBlock(csContext, data);
+                ColorSpaceTransformBlock::AddBlock(
+                        csCtx, {outCS.get(), workAT, dstCS.get(), dst.alphaType()});
             });
 }
 
-void make_interpolated_to_dst(const KeyContext& keyContext,
-                              const GradientShaderBlocks::GradientData& gradData,
-                              const SkGradient::Interpolation& interp,
-                              SkColorSpace* intermediateCS) {
-    bool inputPremul = skia_rs_graphite_shaders_gradient_intermediate_premul(
-            static_cast<int32_t>(interp.fColorSpace), static_cast<bool>(interp.fInPremul));
-
-    const SkColorInfo& dstColorInfo = keyContext.dstColorInfo();
-    SkColorSpace* dstColorSpace =
-            dstColorInfo.colorSpace() ? dstColorInfo.colorSpace() : sk_srgb_singleton();
-    SkAlphaType intermediateAlphaType = inputPremul ? kPremul_SkAlphaType : kUnpremul_SkAlphaType;
-
-    ColorSpaceTransformBlock::ColorSpaceTransformData data(
-            intermediateCS, intermediateAlphaType, dstColorSpace, dstColorInfo.alphaType());
-
-    Compose(keyContext,
-            [&]() { GradientShaderBlocks::AddBlock(keyContext, gradData); },
-            [&]() { ColorSpaceTransformBlock::AddBlock(keyContext, data); });
-}
-
-void add_gradient_to_key(const KeyContext& keyContext,
-                         const SkGradientBaseShader* shader,
-                         SkPoint point0,
-                         SkPoint point1,
-                         float radius0,
-                         float radius1,
-                         float bias,
-                         float scale) {
-    SkColor4fXformer xformedColors(shader, keyContext.dstColorInfo().colorSpace());
-    const SkPMColor4f* colors = xformedColors.fColors.begin();
-    const float* positions = xformedColors.fPositions;
-    const int colorCount = xformedColors.fColors.size();
-
+void add_gradient_to_key(const KeyContext& kc,
+                         const SkGradientBaseShader* s,
+                         SkPoint p0, SkPoint p1, float r0, float r1, float bias, float scale) {
+    SkColor4fXformer xf(s, kc.dstColorInfo().colorSpace());
+    const int count = xf.fColors.size();
     sk_sp<TextureProxy> proxy;
-    bool gradUsesStorage = keyContext.caps()->storageBufferSupport();
-    if (colorCount > GradientShaderBlocks::GradientData::kNumInternalStorageStops &&
-        !gradUsesStorage) {
-        if (shader->cachedBitmap().empty()) {
-            SkBitmap colorsAndOffsetsBitmap =
-                    skgpu::CreateGradientColorAndOffsetBitmap(colorCount, colors, positions);
-            if (colorsAndOffsetsBitmap.empty()) {
+    const bool useSSBO = kc.caps()->storageBufferSupport();
+    if (count > GradientShaderBlocks::GradientData::kNumInternalStorageStops && !useSSBO) {
+        if (s->cachedBitmap().empty()) {
+            SkBitmap bmp = skgpu::CreateGradientColorAndOffsetBitmap(
+                    count, xf.fColors.begin(), xf.fPositions);
+            if (bmp.empty()) {
                 SKIA_LOG_W("Couldn't create GradientShader's color and offset bitmap");
-                keyContext.paintParamsKeyBuilder()->addErrorBlock();
+                kc.paintParamsKeyBuilder()->addErrorBlock();
                 return;
             }
-            shader->setCachedBitmap(colorsAndOffsetsBitmap);
+            s->setCachedBitmap(bmp);
         }
-        proxy = RecorderPriv::CreateCachedProxy(
-                keyContext.recorder(), shader->cachedBitmap(), "GradientTexture");
+        proxy = RecorderPriv::CreateCachedProxy(kc.recorder(), s->cachedBitmap(), "GradientTexture");
         if (!proxy) {
             SKIA_LOG_W("Couldn't create GradientShader's color and offset bitmap proxy");
-            keyContext.paintParamsKeyBuilder()->addErrorBlock();
+            kc.paintParamsKeyBuilder()->addErrorBlock();
             return;
         }
     }
-
-    GradientShaderBlocks::GradientData data(shader->asGradient(),
-                                            point0, point1, radius0, radius1, bias, scale,
-                                            shader->getTileMode(),
-                                            colorCount, colors, positions, shader,
-                                            std::move(proxy), gradUsesStorage,
-                                            shader->getInterpolation());
-    make_interpolated_to_dst(
-            keyContext, data, shader->getInterpolation(), xformedColors.fIntermediateColorSpace.get());
+    const auto& interp = s->getInterpolation();
+    GradientShaderBlocks::GradientData data(
+            s->asGradient(), p0, p1, r0, r1, bias, scale, s->getTileMode(),
+            count, xf.fColors.begin(), xf.fPositions, s, std::move(proxy), useSSBO, interp);
+    bool inPremul = skia_rs_graphite_shaders_gradient_intermediate_premul(
+            static_cast<int32_t>(interp.fColorSpace), static_cast<bool>(interp.fInPremul));
+    const SkColorInfo& dst = kc.dstColorInfo();
+    ColorSpaceTransformBlock::ColorSpaceTransformData csData(
+            xf.fIntermediateColorSpace.get(),
+            inPremul ? kPremul_SkAlphaType : kUnpremul_SkAlphaType,
+            dst.colorSpace() ? dst.colorSpace() : sk_srgb_singleton(),
+            dst.alphaType());
+    Compose(kc, [&]() { GradientShaderBlocks::AddBlock(kc, data); },
+                [&]() { ColorSpaceTransformBlock::AddBlock(kc, csData); });
 }
 
-void add_gradient_to_key(const KeyContext& keyContext, const SkConicalGradient* shader) {
-    SkScalar r0 = shader->getStartRadius();
-    SkScalar r1 = shader->getEndRadius();
-    if (shader->getType() != SkConicalGradient::Type::kRadial) {
-        r0 /= shader->getCenterX1();
-        r1 /= shader->getCenterX1();
-    } else {
-        r0 /= shader->getDiffRadius();
-        r1 /= shader->getDiffRadius();
-    }
-    add_gradient_to_key(keyContext, shader, shader->getStartCenter(), shader->getEndCenter(),
-                        r0, r1, 0.0f, 0.0f);
-}
-
-void add_gradient_to_key(const KeyContext& keyContext, const SkLinearGradient* shader) {
-    add_gradient_to_key(keyContext, shader, shader->start(), shader->end(),
-                        0.0f, 0.0f, 0.0f, 0.0f);
-}
-
-void add_gradient_to_key(const KeyContext& keyContext, const SkRadialGradient* shader) {
-    add_gradient_to_key(keyContext, shader, shader->center(), {0.0f, 0.0f},
-                        shader->radius(), 0.0f, 0.0f, 0.0f);
-}
-
-void add_gradient_to_key(const KeyContext& keyContext, const SkSweepGradient* shader) {
-    add_gradient_to_key(keyContext, shader, shader->center(), {0.0f, 0.0f},
-                        0.0f, 0.0f, shader->tBias(), shader->tScale());
-}
-
-void add_to_key(const KeyContext& keyContext, const SkGradientBaseShader* shader) {
-    SkASSERT(shader);
-    switch (shader->asGradient()) {
-#define M(type)                                                              \
-    case SkShaderBase::GradientType::k##type:                                \
-        add_gradient_to_key(keyContext,                                      \
-                            static_cast<const Sk##type##Gradient*>(shader)); \
-        return;
-        SK_ALL_GRADIENTS(M)
-#undef M
+void add_to_key(const KeyContext& kc, const SkGradientBaseShader* s) {
+    SkASSERT(s);
+    switch (s->asGradient()) {
+        case SkShaderBase::GradientType::kLinear: {
+            auto* g = static_cast<const SkLinearGradient*>(s);
+            add_gradient_to_key(kc, s, g->start(), g->end(), 0, 0, 0, 0);
+            return;
+        }
+        case SkShaderBase::GradientType::kRadial: {
+            auto* g = static_cast<const SkRadialGradient*>(s);
+            add_gradient_to_key(kc, s, g->center(), {0, 0}, g->radius(), 0, 0, 0);
+            return;
+        }
+        case SkShaderBase::GradientType::kSweep: {
+            auto* g = static_cast<const SkSweepGradient*>(s);
+            add_gradient_to_key(kc, s, g->center(), {0, 0}, 0, 0, g->tBias(), g->tScale());
+            return;
+        }
+        case SkShaderBase::GradientType::kConical: {
+            auto* g = static_cast<const SkConicalGradient*>(s);
+            float denom = (g->getType() != SkConicalGradient::Type::kRadial)
+                                  ? g->getCenterX1() : g->getDiffRadius();
+            add_gradient_to_key(kc, s, g->getStartCenter(), g->getEndCenter(),
+                                g->getStartRadius() / denom, g->getEndRadius() / denom, 0, 0);
+            return;
+        }
         case SkShaderBase::GradientType::kNone:
             SkDEBUGFAIL("Gradient shader says its type is none");
             return;
@@ -1406,381 +763,325 @@ void add_to_key(const KeyContext& keyContext, const SkGradientBaseShader* shader
 // Public Block Implementations
 // ============================================================================
 
-void SolidColorShaderBlock::AddBlock(const KeyContext& keyContext, const SkPMColor4f& premulColor) {
-    add_solid_uniform_data(keyContext, premulColor);
-    keyContext.paintParamsKeyBuilder()->addBlock(BuiltInCodeSnippetID::kSolidColorShader);
+void SolidColorShaderBlock::AddBlock(const KeyContext& kc, const SkPMColor4f& premulColor) {
+    BEGIN_WRITE_UNIFORMS(kc, BuiltInCodeSnippetID::kSolidColorShader)
+    kc.pipelineDataGatherer()->write(premulColor);
+    kc.paintParamsKeyBuilder()->addBlock(BuiltInCodeSnippetID::kSolidColorShader);
 }
 
-void RGBPaintColorBlock::AddBlock(const KeyContext& keyContext) {
-    add_rgb_paint_color_uniform_data(keyContext);
-    keyContext.paintParamsKeyBuilder()->addBlock(BuiltInCodeSnippetID::kRGBPaintColor);
+void RGBPaintColorBlock::AddBlock(const KeyContext& kc) {
+    BEGIN_WRITE_UNIFORMS(kc, BuiltInCodeSnippetID::kRGBPaintColor)
+    kc.pipelineDataGatherer()->writePaintColor(kc.paintColor());
+    kc.paintParamsKeyBuilder()->addBlock(BuiltInCodeSnippetID::kRGBPaintColor);
 }
 
-void AlphaOnlyPaintColorBlock::AddBlock(const KeyContext& keyContext) {
-    add_alpha_only_paint_color_uniform_data(keyContext);
-    keyContext.paintParamsKeyBuilder()->addBlock(BuiltInCodeSnippetID::kAlphaOnlyPaintColor);
+void AlphaOnlyPaintColorBlock::AddBlock(const KeyContext& kc) {
+    BEGIN_WRITE_UNIFORMS(kc, BuiltInCodeSnippetID::kAlphaOnlyPaintColor)
+    kc.pipelineDataGatherer()->writePaintColor(kc.paintColor());
+    kc.paintParamsKeyBuilder()->addBlock(BuiltInCodeSnippetID::kAlphaOnlyPaintColor);
 }
 
 GradientShaderBlocks::GradientData::GradientData(SkShaderBase::GradientType type,
                                                  int numStops,
                                                  bool useStorageBuffer)
-        : fType(type)
-        , fPoints{{0.0f, 0.0f}, {0.0f, 0.0f}}
-        , fRadii{0.0f, 0.0f}
-        , fBias(0.0f)
-        , fScale(0.0f)
-        , fTM(SkTileMode::kClamp)
-        , fNumStops(numStops)
-        , fUseStorageBuffer(useStorageBuffer)
-        , fSrcColors(nullptr)
-        , fSrcOffsets(nullptr) {
+        : fType(type), fPoints{{0, 0}, {0, 0}}, fRadii{0, 0}, fBias(0), fScale(0)
+        , fTM(SkTileMode::kClamp), fNumStops(numStops), fUseStorageBuffer(useStorageBuffer)
+        , fSrcColors(nullptr), fSrcOffsets(nullptr) {
     sk_bzero(fColors, sizeof(fColors));
     sk_bzero(fOffsets, sizeof(fOffsets));
 }
 
 GradientShaderBlocks::GradientData::GradientData(SkShaderBase::GradientType type,
-                                                 SkPoint point0, SkPoint point1,
-                                                 float radius0, float radius1,
-                                                 float bias, float scale,
-                                                 SkTileMode tm,
-                                                 int numStops,
-                                                 const SkPMColor4f* colors,
+                                                 SkPoint p0, SkPoint p1, float r0, float r1,
+                                                 float bias, float scale, SkTileMode tm,
+                                                 int numStops, const SkPMColor4f* colors,
                                                  const float* offsets,
                                                  const SkGradientBaseShader* shader,
-                                                 sk_sp<TextureProxy> colorsAndOffsetsProxy,
+                                                 sk_sp<TextureProxy> proxy,
                                                  bool useStorageBuffer,
                                                  const SkGradient::Interpolation& interp)
-        : fType(type)
-        , fBias(bias)
-        , fScale(scale)
-        , fTM(tm)
-        , fNumStops(numStops)
-        , fUseStorageBuffer(useStorageBuffer)
-        , fSrcColors(colors)
-        , fSrcOffsets(offsets)
-        , fSrcShader(shader)
-        , fInterpolation(interp) {
+        : fType(type), fBias(bias), fScale(scale), fTM(tm), fNumStops(numStops)
+        , fUseStorageBuffer(useStorageBuffer), fSrcColors(colors), fSrcOffsets(offsets)
+        , fSrcShader(shader), fInterpolation(interp) {
     SkASSERT(fNumStops >= 1);
-    fPoints[0] = point0;
-    fPoints[1] = point1;
-    fRadii[0] = radius0;
-    fRadii[1] = radius1;
-
+    fPoints[0] = p0; fPoints[1] = p1;
+    fRadii[0] = r0;  fRadii[1] = r1;
     if (fNumStops <= kNumInternalStorageStops) {
         skia_rs_graphite_shaders_pad_gradient_stops(
-                reinterpret_cast<const float*>(colors),
-                offsets,
-                static_cast<size_t>(fNumStops),
-                reinterpret_cast<float*>(fColors),
-                fOffsets[0].ptr());
+                reinterpret_cast<const float*>(colors), offsets, static_cast<size_t>(fNumStops),
+                reinterpret_cast<float*>(fColors), fOffsets[0].ptr());
     } else if (!fUseStorageBuffer) {
-        fColorsAndOffsetsProxy = std::move(colorsAndOffsetsProxy);
+        fColorsAndOffsetsProxy = std::move(proxy);
         SkASSERT(fColorsAndOffsetsProxy);
     }
 }
 
-void GradientShaderBlocks::AddBlock(const KeyContext& keyContext, const GradientData& gradData) {
+void GradientShaderBlocks::AddBlock(const KeyContext& kc, const GradientData& d) {
+    constexpr int kInternalLimit = GradientData::kNumInternalStorageStops;
     int bufferOffset = 0;
-    if (gradData.fNumStops > GradientData::kNumInternalStorageStops && keyContext.recorder()) {
-        bool hasStorage;
-        if (gradData.fUseStorageBuffer) {
-            SkASSERT(keyContext.drawContext() && keyContext.drawContext()->storageContext());
-            StorageContext* storageContext = keyContext.drawContext()->storageContext();
-            bufferOffset = write_color_and_offset_bufdata(storageContext,
-                                                          gradData.fNumStops,
-                                                          gradData.fSrcColors,
-                                                          gradData.fSrcOffsets,
-                                                          gradData.fSrcShader);
-            hasStorage = bufferOffset >= 0;
+    if (d.fNumStops > kInternalLimit && kc.recorder()) {
+        bool ok;
+        if (d.fUseStorageBuffer) {
+            SkASSERT(kc.drawContext() && kc.drawContext()->storageContext());
+            auto [dst, off] = kc.drawContext()->storageContext()->allocateGradientData(
+                    d.fNumStops, d.fSrcShader);
+            if (dst) {
+                SkASSERT(off >= 0);
+                skia_rs_graphite_shaders_pack_gradient_buffer(
+                        reinterpret_cast<const float*>(d.fSrcColors), d.fSrcOffsets,
+                        static_cast<size_t>(d.fNumStops), dst);
+            }
+            bufferOffset = off;
+            ok = bufferOffset >= 0;
         } else {
-            keyContext.pipelineDataGatherer()->add(
-                    gradData.fColorsAndOffsetsProxy, {SkFilterMode::kNearest, SkTileMode::kClamp});
-            hasStorage = SkToBool(gradData.fColorsAndOffsetsProxy);
+            kc.pipelineDataGatherer()->add(d.fColorsAndOffsetsProxy,
+                                           {SkFilterMode::kNearest, SkTileMode::kClamp});
+            ok = SkToBool(d.fColorsAndOffsetsProxy);
         }
-
-        if (!hasStorage) {
-            keyContext.paintParamsKeyBuilder()->addErrorBlock();
+        if (!ok) {
+            kc.paintParamsKeyBuilder()->addErrorBlock();
             SKIA_LOG_W("Couldn't upload large gradient color stop data");
             return;
         }
     }
 
-    BuiltInCodeSnippetID codeSnippetID = static_cast<BuiltInCodeSnippetID>(
-            skia_rs_graphite_shaders_select_gradient_snippet(
-                    static_cast<int32_t>(gradData.fType),
-                    gradData.fNumStops,
-                    gradData.fUseStorageBuffer));
-    switch (gradData.fType) {
-        case SkShaderBase::GradientType::kLinear:
-            add_linear_gradient_uniform_data(keyContext, codeSnippetID, gradData, bufferOffset);
-            break;
-        case SkShaderBase::GradientType::kRadial:
-            add_radial_gradient_uniform_data(keyContext, codeSnippetID, gradData, bufferOffset);
-            break;
-        case SkShaderBase::GradientType::kSweep:
-            add_sweep_gradient_uniform_data(keyContext, codeSnippetID, gradData, bufferOffset);
-            break;
-        case SkShaderBase::GradientType::kConical:
-            add_conical_gradient_uniform_data(keyContext, codeSnippetID, gradData, bufferOffset);
-            break;
-        case SkShaderBase::GradientType::kNone:
-        default:
-            SkDEBUGFAIL("Expected a gradient shader, but it wasn't one.");
-            break;
+    auto id = static_cast<BuiltInCodeSnippetID>(skia_rs_graphite_shaders_select_gradient_snippet(
+            static_cast<int32_t>(d.fType), d.fNumStops, d.fUseStorageBuffer));
+    if (d.fType != SkShaderBase::GradientType::kNone) {
+        BEGIN_WRITE_UNIFORMS(kc, id)
+        auto* g = kc.pipelineDataGatherer();
+        if (d.fNumStops <= 4) {
+            g->writeArray(SkSpan{d.fColors, 4});
+            g->write(d.fOffsets[0]);
+        } else if (d.fNumStops <= kInternalLimit) {
+            g->writeArray(SkSpan{d.fColors, 8});
+            g->writeArray(SkSpan{d.fOffsets, 2});
+        }
+        if (d.fType == SkShaderBase::GradientType::kSweep) {
+            g->write(d.fBias);
+            g->write(d.fScale);
+        } else if (d.fType == SkShaderBase::GradientType::kConical) {
+            FfiConicalParams cp = skia_rs_graphite_shaders_compute_conical_params(
+                    d.fPoints[0].fX, d.fPoints[0].fY, d.fPoints[1].fX, d.fPoints[1].fY,
+                    d.fRadii[0], d.fRadii[1]);
+            g->write(d.fRadii[0]);
+            g->write(cp.d_radius);
+            g->write(cp.a);
+            g->write(cp.inv_a);
+        }
+        if (d.fNumStops > kInternalLimit) {
+            g->write(d.fNumStops);
+            if (d.fUseStorageBuffer) g->write(bufferOffset);
+        }
+        g->write(static_cast<int>(d.fTM));
+        g->write(static_cast<int>(d.fInterpolation.fColorSpace));
+        g->write(static_cast<int>(static_cast<bool>(d.fInterpolation.fInPremul)));
+    } else {
+        SkDEBUGFAIL("Expected a gradient shader, but it wasn't one.");
     }
-
-    keyContext.paintParamsKeyBuilder()->addBlock(codeSnippetID);
+    kc.paintParamsKeyBuilder()->addBlock(id);
 }
 
-void LocalMatrixShaderBlock::BeginBlock(const KeyContext& keyContext,
-                                        const LMShaderData& lmShaderData) {
-    const SkMatrix& m = lmShaderData.fLocalMatrix;
+void LocalMatrixShaderBlock::BeginBlock(const KeyContext& kc, const LMShaderData& d) {
+    const SkMatrix& m = d.fLocalMatrix;
+    auto* g = kc.pipelineDataGatherer();
     if (m.hasPerspective()) {
-        keyContext.paintParamsKeyBuilder()->beginBlock(
-                BuiltInCodeSnippetID::kLocalMatrixShaderPersp);
-        BEGIN_WRITE_UNIFORMS(keyContext, BuiltInCodeSnippetID::kLocalMatrixShaderPersp)
-        keyContext.pipelineDataGatherer()->write(m);
+        kc.paintParamsKeyBuilder()->beginBlock(BuiltInCodeSnippetID::kLocalMatrixShaderPersp);
+        BEGIN_WRITE_UNIFORMS(kc, BuiltInCodeSnippetID::kLocalMatrixShaderPersp)
+        g->write(m);
     } else {
-        keyContext.paintParamsKeyBuilder()->beginBlock(BuiltInCodeSnippetID::kLocalMatrixShader);
-        BEGIN_WRITE_UNIFORMS(keyContext, BuiltInCodeSnippetID::kLocalMatrixShader)
-        keyContext.pipelineDataGatherer()->write(
-                SkV4{m.getScaleX(), m.getSkewY(), m.getSkewX(), m.getScaleY()});
-        keyContext.pipelineDataGatherer()->write(SkV2{m.getTranslateX(), m.getTranslateY()});
+        kc.paintParamsKeyBuilder()->beginBlock(BuiltInCodeSnippetID::kLocalMatrixShader);
+        BEGIN_WRITE_UNIFORMS(kc, BuiltInCodeSnippetID::kLocalMatrixShader)
+        g->write(SkV4{m.getScaleX(), m.getSkewY(), m.getSkewX(), m.getScaleY()});
+        g->write(SkV2{m.getTranslateX(), m.getTranslateY()});
     }
 }
 
 ImageShaderBlock::ImageData::ImageData(const SkSamplingOptions& sampling,
-                                       SkTileMode tileModeX,
-                                       SkTileMode tileModeY,
-                                       SkISize imgSize,
-                                       SkRect subset,
-                                       ImmutableSamplerInfo immutableSamplerInfo)
-        : fSampling(sampling)
-        , fTileModes{tileModeX, tileModeY}
-        , fImgSize(imgSize)
-        , fSubset(subset)
-        , fImmutableSamplerInfo(immutableSamplerInfo) {}
+                                       SkTileMode tmX, SkTileMode tmY,
+                                       SkISize imgSize, SkRect subset,
+                                       ImmutableSamplerInfo info)
+        : fSampling(sampling), fTileModes{tmX, tmY}, fImgSize(imgSize)
+        , fSubset(subset), fImmutableSamplerInfo(info) {}
 
-void ImageShaderBlock::AddBlock(const KeyContext& keyContext, const ImageData& imgData) {
-    if (keyContext.recorder() && !imgData.fTextureProxy) {
-        keyContext.paintParamsKeyBuilder()->addErrorBlock();
+void ImageShaderBlock::AddBlock(const KeyContext& kc, const ImageData& d) {
+    if (kc.recorder() && !d.fTextureProxy) {
+        kc.paintParamsKeyBuilder()->addErrorBlock();
         return;
     }
+    const Caps* caps = kc.caps();
+    FfiImageSnippetSel sel = skia_rs_graphite_shaders_select_image_snippet(
+            d.fSampling.useCubic, static_cast<int32_t>(d.fTileModes.first),
+            static_cast<int32_t>(d.fTileModes.second), d.fImgSize.width(), d.fImgSize.height(),
+            to_vec4(d.fSubset), caps->clampToBorderSupport());
+    auto id = static_cast<BuiltInCodeSnippetID>(sel.snippet_id);
+    auto* g = kc.pipelineDataGatherer();
 
-    const Caps* caps = keyContext.caps();
-    float sub[4] = {imgData.fSubset.fLeft, imgData.fSubset.fTop,
-                    imgData.fSubset.fRight, imgData.fSubset.fBottom};
-    bool doTilingInHw = false;
-    BuiltInCodeSnippetID snippetID = static_cast<BuiltInCodeSnippetID>(
-            skia_rs_graphite_shaders_select_image_snippet(
-                    imgData.fSampling.useCubic,
-                    static_cast<int32_t>(imgData.fTileModes.first),
-                    static_cast<int32_t>(imgData.fTileModes.second),
-                    imgData.fImgSize.width(),
-                    imgData.fImgSize.height(),
-                    sub,
-                    caps->clampToBorderSupport(),
-                    &doTilingInHw));
-
-    if (doTilingInHw) {
-        CoordNormalizeShaderBlock::CoordNormalizeData data(SkSize::Make(imgData.fImgSize));
-        CoordNormalizeShaderBlock::BeginBlock(keyContext, data);
-        keyContext.paintParamsKeyBuilder()->beginBlock(BuiltInCodeSnippetID::kHWImageShader);
-    } else if (snippetID == BuiltInCodeSnippetID::kCubicImageShader) {
-        add_cubic_image_uniform_data(keyContext, imgData);
-        keyContext.paintParamsKeyBuilder()->beginBlock(BuiltInCodeSnippetID::kCubicImageShader);
-    } else if (snippetID == BuiltInCodeSnippetID::kImageShaderClamp) {
-        add_clamp_image_uniform_data(keyContext, imgData);
-        keyContext.paintParamsKeyBuilder()->beginBlock(BuiltInCodeSnippetID::kImageShaderClamp);
+    if (sel.do_hw) {
+        CoordNormalizeShaderBlock::BeginBlock(
+                kc, CoordNormalizeShaderBlock::CoordNormalizeData(SkSize::Make(d.fImgSize)));
+        kc.paintParamsKeyBuilder()->beginBlock(BuiltInCodeSnippetID::kHWImageShader);
     } else {
-        add_image_uniform_data(keyContext, imgData);
-        keyContext.paintParamsKeyBuilder()->beginBlock(BuiltInCodeSnippetID::kImageShader);
+        BEGIN_WRITE_UNIFORMS(kc, id)
+        g->write(inv_size(d.fImgSize));
+        if (id == BuiltInCodeSnippetID::kImageShaderClamp) {
+            FfiShaderVec4 r = skia_rs_graphite_shaders_clamp_subset_inset(
+                    to_vec4(d.fSubset), static_cast<int32_t>(d.fSampling.filter), kLegacyInset);
+            g->write(SkRect::MakeLTRB(r.vals[0], r.vals[1], r.vals[2], r.vals[3]));
+        } else {
+            g->write(d.fSubset);
+            g->write(SkTo<int>(d.fTileModes.first));
+            g->write(SkTo<int>(d.fTileModes.second));
+            if (id == BuiltInCodeSnippetID::kCubicImageShader) {
+                g->writeHalf(SkImageShader::CubicResamplerMatrix(
+                        d.fSampling.cubic.B, d.fSampling.cubic.C));
+            } else {
+                g->write(SkTo<int>(d.fSampling.filter));
+            }
+        }
+        kc.paintParamsKeyBuilder()->beginBlock(id);
     }
 
-    ImmutableSamplerInfo info = imgData.fTextureProxy
-                                        ? caps->getImmutableSamplerInfo(
-                                                  imgData.fTextureProxy->textureInfo())
-                                        : imgData.fImmutableSamplerInfo;
-    auto tileModeWithSubstitution =
-            doTilingInHw ? imgData.fTileModes
-                         : std::make_pair(SkTileMode::kClamp, SkTileMode::kClamp);
-
-    SkASSERT(!imgData.fTextureProxy || !caps->isReadable(imgData.fTextureProxy->textureInfo()) ||
-             caps->isTexturable(imgData.fTextureProxy->textureInfo()) ||
-             imgData.fSampling == SkSamplingOptions(SkFilterMode::kNearest, SkMipmapMode::kNone));
-
-    SamplerDesc samplerDesc{imgData.fSampling, tileModeWithSubstitution, info};
-    keyContext.pipelineDataGatherer()->add(imgData.fTextureProxy, samplerDesc);
-    add_sampler_data_to_key(keyContext, samplerDesc);
-
-    keyContext.paintParamsKeyBuilder()->endBlock();
-    if (doTilingInHw) {
-        keyContext.paintParamsKeyBuilder()->endBlock();
-    }
+    ImmutableSamplerInfo info = d.fTextureProxy
+            ? caps->getImmutableSamplerInfo(d.fTextureProxy->textureInfo())
+            : d.fImmutableSamplerInfo;
+    auto tileModes = sel.do_hw ? d.fTileModes
+                               : std::make_pair(SkTileMode::kClamp, SkTileMode::kClamp);
+    SamplerDesc desc{d.fSampling, tileModes, info};
+    g->add(d.fTextureProxy, desc);
+    add_sampler_data_to_key(kc, desc);
+    kc.paintParamsKeyBuilder()->endBlock();
+    if (sel.do_hw) kc.paintParamsKeyBuilder()->endBlock();
 }
 
 YUVImageShaderBlock::ImageData::ImageData(const SkSamplingOptions& sampling,
-                                          SkTileMode tileModeX,
-                                          SkTileMode tileModeY,
-                                          SkISize imgSize,
-                                          SkRect subset)
-        : fSampling(sampling)
-        , fSamplingUV(sampling)
-        , fTileModes{tileModeX, tileModeY}
-        , fImgSize(imgSize)
-        , fImgSizeUV(imgSize)
-        , fSubset(subset) {}
+                                          SkTileMode tmX, SkTileMode tmY,
+                                          SkISize imgSize, SkRect subset)
+        : fSampling(sampling), fSamplingUV(sampling), fTileModes{tmX, tmY}
+        , fImgSize(imgSize), fImgSizeUV(imgSize), fSubset(subset) {}
 
-void YUVImageShaderBlock::AddBlock(const KeyContext& keyContext, const ImageData& imgData) {
-    const bool hasValidPlanes =
-            imgData.fPacked
-                    ? SkToBool(imgData.fTextureProxies[0])
-                    : (imgData.fTextureProxies[0] && imgData.fTextureProxies[1] &&
-                       imgData.fTextureProxies[2] && imgData.fTextureProxies[3]);
-    if (keyContext.recorder() && !hasValidPlanes) {
-        keyContext.paintParamsKeyBuilder()->addErrorBlock();
+void YUVImageShaderBlock::AddBlock(const KeyContext& kc, const ImageData& d) {
+    const bool ok = d.fPacked ? SkToBool(d.fTextureProxies[0])
+                              : (d.fTextureProxies[0] && d.fTextureProxies[1] &&
+                                 d.fTextureProxies[2] && d.fTextureProxies[3]);
+    if (kc.recorder() && !ok) {
+        kc.paintParamsKeyBuilder()->addErrorBlock();
         return;
     }
-
-    const Caps* caps = keyContext.caps();
-    float sub[4] = {imgData.fSubset.fLeft, imgData.fSubset.fTop,
-                    imgData.fSubset.fRight, imgData.fSubset.fBottom};
-    const bool doTilingInHw = !imgData.fSampling.useCubic &&
-                              skia_rs_graphite_shaders_can_do_yuv_hw_tiling(
-                                      static_cast<int32_t>(imgData.fTileModes.first),
-                                      static_cast<int32_t>(imgData.fTileModes.second),
-                                      imgData.fImgSize.width(),
-                                      imgData.fImgSize.height(),
-                                      imgData.fImgSizeUV.width(),
-                                      imgData.fImgSizeUV.height(),
-                                      sub,
-                                      caps->clampToBorderSupport());
-    const bool noYUVSwizzle = no_yuv_swizzle(imgData);
-
-    auto uvTileModes = std::make_pair(
-            imgData.fTileModes.first == SkTileMode::kDecal ? SkTileMode::kClamp
-                                                           : imgData.fTileModes.first,
-            imgData.fTileModes.second == SkTileMode::kDecal ? SkTileMode::kClamp
-                                                            : imgData.fTileModes.second);
-    auto yAlphaTileModes = doTilingInHw ? imgData.fTileModes
-                                        : std::make_pair(SkTileMode::kClamp, SkTileMode::kClamp);
-    if (imgData.fPacked) {
-        keyContext.pipelineDataGatherer()->add(
-                imgData.fTextureProxies[0], {imgData.fSampling, yAlphaTileModes});
-    } else {
-        keyContext.pipelineDataGatherer()->add(
-                imgData.fTextureProxies[0], {imgData.fSampling, yAlphaTileModes});
-        keyContext.pipelineDataGatherer()->add(
-                imgData.fTextureProxies[1], {imgData.fSamplingUV, uvTileModes});
-        keyContext.pipelineDataGatherer()->add(
-                imgData.fTextureProxies[2], {imgData.fSamplingUV, uvTileModes});
-        keyContext.pipelineDataGatherer()->add(
-                imgData.fTextureProxies[3], {imgData.fSampling, yAlphaTileModes});
+    const bool doHw = !d.fSampling.useCubic &&
+                      skia_rs_graphite_shaders_can_do_yuv_hw_tiling(
+                              static_cast<int32_t>(d.fTileModes.first),
+                              static_cast<int32_t>(d.fTileModes.second),
+                              d.fImgSize.width(), d.fImgSize.height(),
+                              d.fImgSizeUV.width(), d.fImgSizeUV.height(),
+                              to_vec4(d.fSubset), kc.caps()->clampToBorderSupport());
+    const bool noSwiz = d.fChannelSelect[0].x == 1 && d.fChannelSelect[1].x == 1 &&
+                        d.fChannelSelect[2].x == 1 && d.fChannelSelect[3].x == 1;
+    auto uvTM = std::make_pair(
+            d.fTileModes.first == SkTileMode::kDecal ? SkTileMode::kClamp : d.fTileModes.first,
+            d.fTileModes.second == SkTileMode::kDecal ? SkTileMode::kClamp : d.fTileModes.second);
+    auto yaTM = doHw ? d.fTileModes : std::make_pair(SkTileMode::kClamp, SkTileMode::kClamp);
+    auto* g = kc.pipelineDataGatherer();
+    g->add(d.fTextureProxies[0], {d.fSampling, yaTM});
+    if (!d.fPacked) {
+        g->add(d.fTextureProxies[1], {d.fSamplingUV, uvTM});
+        g->add(d.fTextureProxies[2], {d.fSamplingUV, uvTM});
+        g->add(d.fTextureProxies[3], {d.fSampling, yaTM});
     }
+    auto id = static_cast<BuiltInCodeSnippetID>(skia_rs_graphite_shaders_select_yuv_snippet(
+            d.fPacked, d.fSampling.useCubic, doHw, noSwiz));
+    write_yuv_uniforms(kc, id, d);
+    kc.paintParamsKeyBuilder()->addBlock(id);
+}
 
-    BuiltInCodeSnippetID snippetID = static_cast<BuiltInCodeSnippetID>(
-            skia_rs_graphite_shaders_select_yuv_snippet(
-                    imgData.fPacked, imgData.fSampling.useCubic, doTilingInHw, noYUVSwizzle));
-    switch (snippetID) {
-        case BuiltInCodeSnippetID::kPackedYUVImageShader:
-            add_packed_yuv_image_uniform_data(keyContext, imgData);
-            break;
-        case BuiltInCodeSnippetID::kHWYUVNoSwizzleImageShader:
-            add_hw_yuv_no_swizzle_image_uniform_data(keyContext, imgData);
-            break;
-        case BuiltInCodeSnippetID::kHWYUVImageShader:
-            add_hw_yuv_image_uniform_data(keyContext, imgData);
-            break;
-        case BuiltInCodeSnippetID::kCubicYUVImageShader:
-            add_cubic_yuv_image_uniform_data(keyContext, imgData);
-            break;
-        default:
-            add_yuv_image_uniform_data(keyContext, imgData);
-            break;
+void CoordNormalizeShaderBlock::BeginBlock(const KeyContext& kc, const CoordNormalizeData& d) {
+    BEGIN_WRITE_UNIFORMS(kc, BuiltInCodeSnippetID::kCoordNormalizeShader)
+    kc.pipelineDataGatherer()->write(d.fInvDimensions);
+    kc.paintParamsKeyBuilder()->beginBlock(BuiltInCodeSnippetID::kCoordNormalizeShader);
+}
+
+void CoordClampShaderBlock::BeginBlock(const KeyContext& kc, const CoordClampData& d) {
+    BEGIN_WRITE_UNIFORMS(kc, BuiltInCodeSnippetID::kCoordClampShader)
+    kc.pipelineDataGatherer()->write(d.fSubset);
+    kc.paintParamsKeyBuilder()->beginBlock(BuiltInCodeSnippetID::kCoordClampShader);
+}
+
+void DitherShaderBlock::AddBlock(const KeyContext& kc, const DitherData& d) {
+    auto* g = kc.pipelineDataGatherer();
+    BEGIN_WRITE_UNIFORMS(kc, BuiltInCodeSnippetID::kDitherShader)
+    g->writeHalf(d.fRange);
+    SkASSERT(d.fLUTProxy || !kc.recorder());
+    g->add(d.fLUTProxy, {SkFilterMode::kNearest, SkTileMode::kRepeat});
+    kc.paintParamsKeyBuilder()->addBlock(BuiltInCodeSnippetID::kDitherShader);
+}
+
+void PerlinNoiseShaderBlock::AddBlock(const KeyContext& kc, const PerlinNoiseData& d) {
+    BEGIN_WRITE_UNIFORMS(kc, BuiltInCodeSnippetID::kPerlinNoiseShader)
+    auto* g = kc.pipelineDataGatherer();
+    g->write(d.fBaseFrequency);
+    g->write(d.fStitchData);
+    g->write(static_cast<int>(d.fType));
+    g->write(d.fNumOctaves);
+    g->write(static_cast<int>(d.stitching()));
+    static const std::pair<SkTileMode, SkTileMode> kRepeatX = {SkTileMode::kRepeat, SkTileMode::kClamp};
+    g->add(d.fPermutationsProxy, {SkFilterMode::kNearest, kRepeatX});
+    g->add(d.fNoiseProxy, {SkFilterMode::kNearest, kRepeatX});
+    kc.paintParamsKeyBuilder()->addBlock(BuiltInCodeSnippetID::kPerlinNoiseShader);
+}
+
+void BlendComposeBlock::BeginBlock(const KeyContext& kc) {
+    BEGIN_WRITE_UNIFORMS(kc, BuiltInCodeSnippetID::kBlendCompose)
+    kc.paintParamsKeyBuilder()->beginBlock(BuiltInCodeSnippetID::kBlendCompose);
+}
+
+void PorterDuffBlenderBlock::AddBlock(const KeyContext& kc, SkSpan<const float> c) {
+    BEGIN_WRITE_UNIFORMS(kc, BuiltInCodeSnippetID::kPorterDuffBlender)
+    SkASSERT(c.size() == 4);
+    kc.pipelineDataGatherer()->writeHalf(SkV4{c[0], c[1], c[2], c[3]});
+    kc.paintParamsKeyBuilder()->addBlock(BuiltInCodeSnippetID::kPorterDuffBlender);
+}
+
+void HSLCBlenderBlock::AddBlock(const KeyContext& kc, SkSpan<const float> c) {
+    BEGIN_WRITE_UNIFORMS(kc, BuiltInCodeSnippetID::kHSLCBlender)
+    SkASSERT(c.size() == 2);
+    kc.pipelineDataGatherer()->writeHalf(SkV2{c[0], c[1]});
+    kc.paintParamsKeyBuilder()->addBlock(BuiltInCodeSnippetID::kHSLCBlender);
+}
+
+void ComposeBlock::BeginBlock(const KeyContext& kc) {
+    kc.paintParamsKeyBuilder()->beginBlock(BuiltInCodeSnippetID::kCompose);
+}
+
+void MatrixColorFilterBlock::AddBlock(const KeyContext& kc, const MatrixColorFilterData& d) {
+    auto id = d.fInHSLA ? BuiltInCodeSnippetID::kHSLMatrixColorFilter
+                        : BuiltInCodeSnippetID::kMatrixColorFilter;
+    BEGIN_WRITE_UNIFORMS(kc, id)
+    auto* g = kc.pipelineDataGatherer();
+    g->writeHalf(d.fMatrix);
+    g->writeHalf(d.fTranslate);
+    if (!d.fInHSLA) {
+        g->writeHalf(d.fClamp ? SkV2{0.f, 1.f} : SkV2{-65504.f, 65504.f});
     }
-    keyContext.paintParamsKeyBuilder()->addBlock(snippetID);
+    kc.paintParamsKeyBuilder()->addBlock(id);
 }
 
-void CoordNormalizeShaderBlock::BeginBlock(const KeyContext& keyContext,
-                                           const CoordNormalizeData& data) {
-    add_coord_normalize_uniform_data(keyContext, data);
-    keyContext.paintParamsKeyBuilder()->beginBlock(BuiltInCodeSnippetID::kCoordNormalizeShader);
-}
-
-void CoordClampShaderBlock::BeginBlock(const KeyContext& keyContext,
-                                       const CoordClampData& clampData) {
-    add_coordclamp_uniform_data(keyContext, clampData);
-    keyContext.paintParamsKeyBuilder()->beginBlock(BuiltInCodeSnippetID::kCoordClampShader);
-}
-
-void DitherShaderBlock::AddBlock(const KeyContext& keyContext, const DitherData& data) {
-    auto gatherer = keyContext.pipelineDataGatherer();
-    add_dither_uniform_data(keyContext, data);
-    SkASSERT(data.fLUTProxy || !keyContext.recorder());
-    gatherer->add(data.fLUTProxy, {SkFilterMode::kNearest, SkTileMode::kRepeat});
-    keyContext.paintParamsKeyBuilder()->addBlock(BuiltInCodeSnippetID::kDitherShader);
-}
-
-void PerlinNoiseShaderBlock::AddBlock(const KeyContext& keyContext,
-                                      const PerlinNoiseData& noiseData) {
-    add_perlin_noise_uniform_data(keyContext, noiseData);
-    keyContext.paintParamsKeyBuilder()->addBlock(BuiltInCodeSnippetID::kPerlinNoiseShader);
-}
-
-void BlendComposeBlock::BeginBlock(const KeyContext& keyContext) {
-    BEGIN_WRITE_UNIFORMS(keyContext, BuiltInCodeSnippetID::kBlendCompose)
-    keyContext.paintParamsKeyBuilder()->beginBlock(BuiltInCodeSnippetID::kBlendCompose);
-}
-
-void PorterDuffBlenderBlock::AddBlock(const KeyContext& keyContext, SkSpan<const float> coeffs) {
-    BEGIN_WRITE_UNIFORMS(keyContext, BuiltInCodeSnippetID::kPorterDuffBlender)
-    SkASSERT(coeffs.size() == 4);
-    keyContext.pipelineDataGatherer()->writeHalf(SkV4{coeffs[0], coeffs[1], coeffs[2], coeffs[3]});
-    keyContext.paintParamsKeyBuilder()->addBlock(BuiltInCodeSnippetID::kPorterDuffBlender);
-}
-
-void HSLCBlenderBlock::AddBlock(const KeyContext& keyContext, SkSpan<const float> coeffs) {
-    BEGIN_WRITE_UNIFORMS(keyContext, BuiltInCodeSnippetID::kHSLCBlender)
-    SkASSERT(coeffs.size() == 2);
-    keyContext.pipelineDataGatherer()->writeHalf(SkV2{coeffs[0], coeffs[1]});
-    keyContext.paintParamsKeyBuilder()->addBlock(BuiltInCodeSnippetID::kHSLCBlender);
-}
-
-void ComposeBlock::BeginBlock(const KeyContext& keyContext) {
-    keyContext.paintParamsKeyBuilder()->beginBlock(BuiltInCodeSnippetID::kCompose);
-}
-
-void MatrixColorFilterBlock::AddBlock(const KeyContext& keyContext,
-                                      const MatrixColorFilterData& matrixCFData) {
-    if (matrixCFData.fInHSLA) {
-        add_hsl_matrix_colorfilter_uniform_data(keyContext, matrixCFData);
-        keyContext.paintParamsKeyBuilder()->addBlock(BuiltInCodeSnippetID::kHSLMatrixColorFilter);
-    } else {
-        add_matrix_colorfilter_uniform_data(keyContext, matrixCFData);
-        keyContext.paintParamsKeyBuilder()->addBlock(BuiltInCodeSnippetID::kMatrixColorFilter);
-    }
-}
-
-void TableColorFilterBlock::AddBlock(const KeyContext& keyContext,
-                                     const TableColorFilterData& data) {
-    SkASSERT(data.fTextureProxy || !keyContext.recorder());
-    add_table_colorfilter_uniform_data(keyContext, data);
-    keyContext.paintParamsKeyBuilder()->addBlock(BuiltInCodeSnippetID::kTableColorFilter);
+void TableColorFilterBlock::AddBlock(const KeyContext& kc, const TableColorFilterData& d) {
+    SkASSERT(d.fTextureProxy || !kc.recorder());
+    BEGIN_WRITE_UNIFORMS(kc, BuiltInCodeSnippetID::kTableColorFilter)
+    kc.pipelineDataGatherer()->add(d.fTextureProxy, {SkFilterMode::kNearest, SkTileMode::kClamp});
+    kc.paintParamsKeyBuilder()->addBlock(BuiltInCodeSnippetID::kTableColorFilter);
 }
 
 ColorSpaceTransformBlock::ColorSpaceTransformData::ColorSpaceTransformData(
         const SkColorSpace* src, SkAlphaType srcAT, const SkColorSpace* dst, SkAlphaType dstAT)
         : fSteps(src, srcAT, dst, dstAT) {}
 
-void ColorSpaceTransformBlock::AddBlock(const KeyContext& keyContext,
-                                        const ColorSpaceTransformData& data) {
+void ColorSpaceTransformBlock::AddBlock(const KeyContext& kc, const ColorSpaceTransformData& data) {
     const SkColorSpaceXformSteps& steps = data.fSteps;
     RsCsXformInput inp{};
     inp.is_alpha_only = data.fIsAlphaOnly;
-    for (int i = 0; i < 4; ++i) {
-        inp.read_swizzle[i] = static_cast<uint8_t>(data.fReadSwizzle[i]);
-    }
-    inp.key_gen_flags = static_cast<uint8_t>(keyContext.flags().value());
+    for (int i = 0; i < 4; ++i) inp.read_swizzle[i] = static_cast<uint8_t>(data.fReadSwizzle[i]);
+    inp.key_gen_flags = static_cast<uint8_t>(kc.flags().value());
     inp.unpremul = steps.fFlags.unpremul;
     inp.linearize = steps.fFlags.linearize;
     inp.src_ootf_flag = steps.fFlags.src_ootf;
@@ -1790,366 +1091,255 @@ void ColorSpaceTransformBlock::AddBlock(const KeyContext& keyContext,
     inp.premul = steps.fFlags.premul;
     if (steps.fFlags.linearize) {
         inp.src_tf_type = static_cast<int32_t>(skcms_TransferFunction_getType(&steps.fSrcTF));
-        inp.src_tf[0] = steps.fSrcTF.g;
-        inp.src_tf[1] = steps.fSrcTF.a;
-        inp.src_tf[2] = steps.fSrcTF.b;
-        inp.src_tf[3] = steps.fSrcTF.c;
-        inp.src_tf[4] = steps.fSrcTF.d;
-        inp.src_tf[5] = steps.fSrcTF.e;
-        inp.src_tf[6] = steps.fSrcTF.f;
+        std::memcpy(inp.src_tf, &steps.fSrcTF, sizeof(inp.src_tf));
     }
     if (steps.fFlags.encode) {
         inp.dst_tf_inv_type = static_cast<int32_t>(skcms_TransferFunction_getType(&steps.fDstTFInv));
-        inp.dst_tf_inv[0] = steps.fDstTFInv.g;
-        inp.dst_tf_inv[1] = steps.fDstTFInv.a;
-        inp.dst_tf_inv[2] = steps.fDstTFInv.b;
-        inp.dst_tf_inv[3] = steps.fDstTFInv.c;
-        inp.dst_tf_inv[4] = steps.fDstTFInv.d;
-        inp.dst_tf_inv[5] = steps.fDstTFInv.e;
-        inp.dst_tf_inv[6] = steps.fDstTFInv.f;
+        std::memcpy(inp.dst_tf_inv, &steps.fDstTFInv, sizeof(inp.dst_tf_inv));
     }
-    if (steps.fFlags.src_ootf) {
-        std::memcpy(inp.src_ootf, steps.fSrcOotf, sizeof(inp.src_ootf));
-    }
-    if (steps.fFlags.dst_ootf) {
-        std::memcpy(inp.dst_ootf, steps.fDstOotf, sizeof(inp.dst_ootf));
-    }
+    if (steps.fFlags.src_ootf) std::memcpy(inp.src_ootf, steps.fSrcOotf, sizeof(inp.src_ootf));
+    if (steps.fFlags.dst_ootf) std::memcpy(inp.dst_ootf, steps.fDstOotf, sizeof(inp.dst_ootf));
     if (steps.fFlags.gamut_transform) {
         std::memcpy(inp.src_to_dst_matrix, steps.fSrcToDstMatrix, sizeof(inp.src_to_dst_matrix));
     }
 
     RsCsXformStage stages[5];
-    size_t numStages = skia_rs_graphite_shaders_plan_csxform(&inp, stages, 5);
-    SkASSERT(numStages <= 5);
-
-    for (size_t i = 0; i < numStages; ++i) {
+    size_t n = skia_rs_graphite_shaders_plan_csxform(&inp, stages, 5);
+    SkASSERT(n <= 5);
+    auto* g = kc.pipelineDataGatherer();
+    for (size_t i = 0; i < n; ++i) {
         const RsCsXformStage& st = stages[i];
-        BuiltInCodeSnippetID id = static_cast<BuiltInCodeSnippetID>(st.snippet_id);
+        auto id = static_cast<BuiltInCodeSnippetID>(st.snippet_id);
         switch (id) {
             case BuiltInCodeSnippetID::kCSXform_AlphaOnly:
             case BuiltInCodeSnippetID::kCSXform_PreAlpha:
             case BuiltInCodeSnippetID::kCSXform_PostAlpha: {
-                BEGIN_WRITE_UNIFORMS(keyContext, id)
-                keyContext.pipelineDataGatherer()->writeHalf(st.mode);
+                BEGIN_WRITE_UNIFORMS(kc, id)
+                g->writeHalf(st.mode);
                 break;
             }
             case BuiltInCodeSnippetID::kCSXform_sRGB: {
-                BEGIN_WRITE_UNIFORMS(keyContext, id)
-                keyContext.pipelineDataGatherer()->write(
-                        SkV4{st.v4[0], st.v4[1], st.v4[2], st.v4[3]});
-                keyContext.pipelineDataGatherer()->write(SkV3{st.v3_b[0], st.v3_b[1], st.v3_b[2]});
+                BEGIN_WRITE_UNIFORMS(kc, id)
+                g->write(SkV4{st.v4[0], st.v4[1], st.v4[2], st.v4[3]});
+                g->write(SkV3{st.v3_b[0], st.v3_b[1], st.v3_b[2]});
                 break;
             }
             case BuiltInCodeSnippetID::kCSXform_PQ: {
-                BEGIN_WRITE_UNIFORMS(keyContext, id)
-                keyContext.pipelineDataGatherer()->write(SkV3{st.v3_a[0], st.v3_a[1], st.v3_a[2]});
-                keyContext.pipelineDataGatherer()->write(SkV3{st.v3_b[0], st.v3_b[1], st.v3_b[2]});
+                BEGIN_WRITE_UNIFORMS(kc, id)
+                g->write(SkV3{st.v3_a[0], st.v3_a[1], st.v3_a[2]});
+                g->write(SkV3{st.v3_b[0], st.v3_b[1], st.v3_b[2]});
                 break;
             }
             case BuiltInCodeSnippetID::kCSXform_HLG:
             case BuiltInCodeSnippetID::kCSXform_HLGInv: {
-                BEGIN_WRITE_UNIFORMS(keyContext, id)
-                keyContext.pipelineDataGatherer()->write(
-                        SkV4{st.v4[0], st.v4[1], st.v4[2], st.v4[3]});
-                keyContext.pipelineDataGatherer()->write(SkV3{st.v3_a[0], st.v3_a[1], st.v3_a[2]});
-                keyContext.pipelineDataGatherer()->write(SkV3{st.v3_b[0], st.v3_b[1], st.v3_b[2]});
+                BEGIN_WRITE_UNIFORMS(kc, id)
+                g->write(SkV4{st.v4[0], st.v4[1], st.v4[2], st.v4[3]});
+                g->write(SkV3{st.v3_a[0], st.v3_a[1], st.v3_a[2]});
+                g->write(SkV3{st.v3_b[0], st.v3_b[1], st.v3_b[2]});
                 break;
             }
             case BuiltInCodeSnippetID::kCSXform_Gamut: {
-                BEGIN_WRITE_UNIFORMS(keyContext, id)
+                BEGIN_WRITE_UNIFORMS(kc, id)
                 const float* m = st.gamut_row_major;
-                SkMatrix gamut = SkMatrix::MakeAll(m[0], m[1], m[2],
-                                                   m[3], m[4], m[5],
-                                                   m[6], m[7], m[8]);
-                keyContext.pipelineDataGatherer()->writeHalf(gamut);
+                g->writeHalf(SkMatrix::MakeAll(m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8]));
                 break;
             }
-            default:
-                break;
+            default: break;
         }
     }
 
-    if (numStages == 0) {
-        keyContext.paintParamsKeyBuilder()->addBlock(BuiltInCodeSnippetID::kPriorOutput);
+    auto* b = kc.paintParamsKeyBuilder();
+    if (n == 0) {
+        b->addBlock(BuiltInCodeSnippetID::kPriorOutput);
     } else {
-        for (size_t i = 0; i + 1 < numStages; ++i) {
-            keyContext.paintParamsKeyBuilder()->beginBlock(BuiltInCodeSnippetID::kCompose);
-            keyContext.paintParamsKeyBuilder()->addBlock(
-                    static_cast<BuiltInCodeSnippetID>(stages[i].snippet_id));
+        for (size_t i = 0; i + 1 < n; ++i) {
+            b->beginBlock(BuiltInCodeSnippetID::kCompose);
+            b->addBlock(static_cast<BuiltInCodeSnippetID>(stages[i].snippet_id));
         }
-        keyContext.paintParamsKeyBuilder()->addBlock(
-                static_cast<BuiltInCodeSnippetID>(stages[numStages - 1].snippet_id));
-        for (size_t i = 0; i + 1 < numStages; ++i) {
-            keyContext.paintParamsKeyBuilder()->endBlock();
-        }
+        b->addBlock(static_cast<BuiltInCodeSnippetID>(stages[n - 1].snippet_id));
+        for (size_t i = 0; i + 1 < n; ++i) b->endBlock();
     }
 }
 
-void AddAnalyticClip(const KeyContext& keyContext, const NonMSAAClip& clip) {
+void AddAnalyticClip(const KeyContext& kc, const NonMSAAClip& clip) {
     SkASSERT(!clip.isEmpty());
-    sk_sp<TextureProxy> atlasTexture = clip.fAtlasClip.fAtlasTexture;
-    if (atlasTexture) {
-        BEGIN_WRITE_UNIFORMS(keyContext, BuiltInCodeSnippetID::kAnalyticAndAtlasClip)
-        add_analytic_clip_data(keyContext, clip.fAnalyticClip);
-        add_atlas_clip_data(keyContext, clip.fAtlasClip);
-
-        keyContext.paintParamsKeyBuilder()->beginBlock(
-                BuiltInCodeSnippetID::kAnalyticAndAtlasClip);
-        ImmutableSamplerInfo info =
-                keyContext.caps()->getImmutableSamplerInfo(atlasTexture->textureInfo());
-        SamplerDesc samplerDesc{SkSamplingOptions(SkFilterMode::kNearest, SkMipmapMode::kNone),
-                                {SkTileMode::kClamp, SkTileMode::kClamp},
-                                info};
-        keyContext.pipelineDataGatherer()->add(std::move(atlasTexture), samplerDesc);
-        keyContext.paintParamsKeyBuilder()->endBlock();
+    if (sk_sp<TextureProxy> atlasTex = clip.fAtlasClip.fAtlasTexture) {
+        BEGIN_WRITE_UNIFORMS(kc, BuiltInCodeSnippetID::kAnalyticAndAtlasClip)
+        add_analytic_clip_data(kc, clip.fAnalyticClip);
+        add_atlas_clip_data(kc, clip.fAtlasClip);
+        kc.paintParamsKeyBuilder()->beginBlock(BuiltInCodeSnippetID::kAnalyticAndAtlasClip);
+        SamplerDesc desc{SkSamplingOptions(SkFilterMode::kNearest, SkMipmapMode::kNone),
+                         {SkTileMode::kClamp, SkTileMode::kClamp},
+                         kc.caps()->getImmutableSamplerInfo(atlasTex->textureInfo())};
+        kc.pipelineDataGatherer()->add(std::move(atlasTex), desc);
+        kc.paintParamsKeyBuilder()->endBlock();
     } else {
-        BEGIN_WRITE_UNIFORMS(keyContext, BuiltInCodeSnippetID::kAnalyticClip)
-        add_analytic_clip_data(keyContext, clip.fAnalyticClip);
-        keyContext.paintParamsKeyBuilder()->addBlock(BuiltInCodeSnippetID::kAnalyticClip);
+        BEGIN_WRITE_UNIFORMS(kc, BuiltInCodeSnippetID::kAnalyticClip)
+        add_analytic_clip_data(kc, clip.fAnalyticClip);
+        kc.paintParamsKeyBuilder()->addBlock(BuiltInCodeSnippetID::kAnalyticClip);
     }
 }
 
-void AddPrimitiveColor(const KeyContext& keyContext,
-                       bool skipColorXform,
-                       SkColorSpace* primitiveColorSpace,
-                       SkAlphaType primitiveAlphaType) {
+void AddPrimitiveColor(const KeyContext& kc, bool skipColorXform,
+                       SkColorSpace* primCS, SkAlphaType primAT) {
     if (skipColorXform) {
-        keyContext.paintParamsKeyBuilder()->addBlock(BuiltInCodeSnippetID::kPrimitiveColor);
+        kc.paintParamsKeyBuilder()->addBlock(BuiltInCodeSnippetID::kPrimitiveColor);
         return;
     }
-    SkColorSpace* srcCS = primitiveColorSpace ? primitiveColorSpace : sk_srgb_singleton();
     ColorSpaceTransformBlock::ColorSpaceTransformData toDst(
-            srcCS, primitiveAlphaType,
-            keyContext.dstColorInfo().colorSpace(),
-            keyContext.dstColorInfo().alphaType());
-
-    Compose(keyContext,
-            [&]() {
-                keyContext.paintParamsKeyBuilder()->addBlock(BuiltInCodeSnippetID::kPrimitiveColor);
-            },
-            [&]() { ColorSpaceTransformBlock::AddBlock(keyContext, toDst); });
+            primCS ? primCS : sk_srgb_singleton(), primAT,
+            kc.dstColorInfo().colorSpace(), kc.dstColorInfo().alphaType());
+    Compose(kc, [&]() { kc.paintParamsKeyBuilder()->addBlock(BuiltInCodeSnippetID::kPrimitiveColor); },
+                [&]() { ColorSpaceTransformBlock::AddBlock(kc, toDst); });
 }
 
-void AddBlendModeColorFilter(const KeyContext& keyContext,
-                             SkBlendMode bm,
-                             const SkPMColor4f& srcColor) {
-    Blend(keyContext,
-          [&]() { AddBlendMode(keyContext, bm); },
-          [&]() { SolidColorShaderBlock::AddBlock(keyContext, srcColor); },
-          [&]() {
-              keyContext.paintParamsKeyBuilder()->addBlock(BuiltInCodeSnippetID::kPriorOutput);
-          });
+void AddBlendModeColorFilter(const KeyContext& kc, SkBlendMode bm, const SkPMColor4f& srcColor) {
+    Blend(kc, [&]() { AddBlendMode(kc, bm); },
+              [&]() { SolidColorShaderBlock::AddBlock(kc, srcColor); },
+              [&]() { kc.paintParamsKeyBuilder()->addBlock(BuiltInCodeSnippetID::kPriorOutput); });
 }
 
 RuntimeEffectBlock::ShaderData::ShaderData(sk_sp<const SkRuntimeEffect> effect)
         : fEffect(std::move(effect)) {}
-
 RuntimeEffectBlock::ShaderData::ShaderData(sk_sp<const SkRuntimeEffect> effect,
                                            sk_sp<const SkData> uniforms)
         : fEffect(std::move(effect)), fUniforms(std::move(uniforms)) {}
-
 bool RuntimeEffectBlock::ShaderData::operator==(const ShaderData& rhs) const {
-    return fEffect == rhs.fEffect && skdata_matches(fUniforms.get(), rhs.fUniforms.get());
+    return fEffect == rhs.fEffect &&
+           (fUniforms ? fUniforms->equals(rhs.fUniforms.get()) : (fUniforms == rhs.fUniforms));
 }
 
-bool RuntimeEffectBlock::BeginBlock(const KeyContext& keyContext, const ShaderData& shaderData) {
-    ShaderCodeDictionary* dict = keyContext.dict();
-    int codeSnippetID = dict->findOrCreateRuntimeEffectSnippet(shaderData.fEffect.get());
-    if (codeSnippetID < 0) {
-        return false;
+bool RuntimeEffectBlock::BeginBlock(const KeyContext& kc, const ShaderData& d) {
+    ShaderCodeDictionary* dict = kc.dict();
+    int id = dict->findOrCreateRuntimeEffectSnippet(d.fEffect.get());
+    if (id < 0) return false;
+    if (SkKnownRuntimeEffects::IsUserDefinedRuntimeEffect(id)) {
+        kc.rtEffectDict()->set(id, d.fEffect);
     }
-    if (SkKnownRuntimeEffects::IsUserDefinedRuntimeEffect(codeSnippetID)) {
-        keyContext.rtEffectDict()->set(codeSnippetID, shaderData.fEffect);
+    const ShaderSnippet* entry = dict->getEntry(id);
+    if (!entry) return false;
+    if (d.fUniforms) {
+        auto* g = kc.pipelineDataGatherer();
+        SkDEBUGCODE(UniformExpectationsValidator uev(g, entry->fUniforms);)
+        auto rtsUniforms = d.fEffect->uniforms();
+        const uint8_t* base = d.fUniforms->bytes();
+        for (size_t i = 0; i < rtsUniforms.size(); ++i) {
+            g->write(entry->fUniforms[i], SK_UNSAFE_TODO(base + rtsUniforms[i].offset));
+        }
     }
-    const ShaderSnippet* entry = dict->getEntry(codeSnippetID);
-    if (!entry) {
-        return false;
-    }
-    gather_runtime_effect_uniforms(keyContext,
-                                   shaderData.fEffect.get(),
-                                   entry->fUniforms,
-                                   shaderData.fUniforms.get(),
-                                   keyContext.pipelineDataGatherer());
-    keyContext.paintParamsKeyBuilder()->beginBlock(codeSnippetID);
+    kc.paintParamsKeyBuilder()->beginBlock(id);
     return true;
 }
 
-void RuntimeEffectBlock::AddNoOpEffect(const KeyContext& keyContext, SkRuntimeEffect* effect) {
-    if (effect->allowShader()) {
-        SolidColorShaderBlock::AddBlock(keyContext, SK_PMColor4fTRANSPARENT);
-    } else if (effect->allowColorFilter()) {
-        keyContext.paintParamsKeyBuilder()->addBlock(BuiltInCodeSnippetID::kPriorOutput);
+void RuntimeEffectBlock::AddNoOpEffect(const KeyContext& kc, SkRuntimeEffect* e) {
+    if (e->allowShader()) {
+        SolidColorShaderBlock::AddBlock(kc, SK_PMColor4fTRANSPARENT);
+    } else if (e->allowColorFilter()) {
+        kc.paintParamsKeyBuilder()->addBlock(BuiltInCodeSnippetID::kPriorOutput);
     } else {
-        SkASSERT(effect->allowBlender());
-        AddFixedBlendMode(keyContext, SkBlendMode::kSrcOver);
+        SkASSERT(e->allowBlender());
+        AddFixedBlendMode(kc, SkBlendMode::kSrcOver);
     }
 }
 
-void RuntimeEffectBlock::HandleIntrinsics(const KeyContext& keyContext,
-                                          const SkRuntimeEffect* effect) {
-    if (SkRuntimeEffectPriv::UsesColorTransform(effect)) {
-        SkColorSpace* dstCS = keyContext.dstColorInfo().colorSpace();
-        if (!dstCS) {
-            dstCS = sk_srgb_linear_singleton();
-        }
-        ColorSpaceTransformBlock::ColorSpaceTransformData dstToLinear(
-                dstCS, kOpaque_SkAlphaType, sk_srgb_linear_singleton(), kOpaque_SkAlphaType);
-        ColorSpaceTransformBlock::ColorSpaceTransformData linearToDst(
-                sk_srgb_linear_singleton(), kOpaque_SkAlphaType, dstCS, kOpaque_SkAlphaType);
-
-        KeyContext csContext{keyContext, KeyGenFlags::kSpecializeColorSpaceXform};
-        ColorSpaceTransformBlock::AddBlock(csContext, dstToLinear);
-        ColorSpaceTransformBlock::AddBlock(csContext, linearToDst);
+void RuntimeEffectBlock::HandleIntrinsics(const KeyContext& kc, const SkRuntimeEffect* e) {
+    if (SkRuntimeEffectPriv::UsesColorTransform(e)) {
+        SkColorSpace* dstCS = kc.dstColorInfo().colorSpace();
+        if (!dstCS) dstCS = sk_srgb_linear_singleton();
+        KeyContext csCtx{kc, KeyGenFlags::kSpecializeColorSpaceXform};
+        ColorSpaceTransformBlock::AddBlock(
+                csCtx, {dstCS, kOpaque_SkAlphaType, sk_srgb_linear_singleton(), kOpaque_SkAlphaType});
+        ColorSpaceTransformBlock::AddBlock(
+                csCtx, {sk_srgb_linear_singleton(), kOpaque_SkAlphaType, dstCS, kOpaque_SkAlphaType});
     }
 }
 
-void AddToKey(const KeyContext& keyContext, const SkBlender* blender) {
-    if (!blender) {
-        SkASSERT(false);
-        AddFixedBlendMode(keyContext, SkBlendMode::kSrcOver);
-        return;
-    }
-    switch (as_BB(blender)->type()) {
-#define M(type)                                                     \
-    case SkBlenderBase::BlenderType::k##type:                       \
-        add_to_key(keyContext,                                      \
-                   static_cast<const Sk##type##Blender*>(blender)); \
-        return;
+void AddToKey(const KeyContext& kc, const SkBlender* b) {
+    if (!b) { SkASSERT(false); AddFixedBlendMode(kc, SkBlendMode::kSrcOver); return; }
+    switch (as_BB(b)->type()) {
+#define M(type) case SkBlenderBase::BlenderType::k##type: \
+                    add_to_key(kc, static_cast<const Sk##type##Blender*>(b)); return;
         SK_ALL_BLENDERS(M)
 #undef M
     }
     SkUNREACHABLE;
 }
 
-void AddToKey(const KeyContext& keyContext, const SkColorFilter* filter) {
-    if (!filter) {
-        SkASSERT(false);
-        keyContext.paintParamsKeyBuilder()->addBlock(BuiltInCodeSnippetID::kPriorOutput);
-        return;
-    }
-    switch (as_CFB(filter)->type()) {
+void AddToKey(const KeyContext& kc, const SkColorFilter* f) {
+    if (!f) { SkASSERT(false); kc.paintParamsKeyBuilder()->addBlock(BuiltInCodeSnippetID::kPriorOutput); return; }
+    switch (as_CFB(f)->type()) {
         case SkColorFilterBase::Type::kNoop:
-            keyContext.paintParamsKeyBuilder()->addBlock(BuiltInCodeSnippetID::kPriorOutput);
+            kc.paintParamsKeyBuilder()->addBlock(BuiltInCodeSnippetID::kPriorOutput);
             return;
-#define M(type)                                                        \
-    case SkColorFilterBase::Type::k##type:                             \
-        add_to_key(keyContext,                                         \
-                   static_cast<const Sk##type##ColorFilter*>(filter)); \
-        return;
-            SK_ALL_COLOR_FILTERS(M)
+#define M(type) case SkColorFilterBase::Type::k##type: \
+                    add_to_key(kc, static_cast<const Sk##type##ColorFilter*>(f)); return;
+        SK_ALL_COLOR_FILTERS(M)
 #undef M
     }
     SkUNREACHABLE;
 }
 
-void AddToKey(const KeyContext& keyContext, const SkShader* shader) {
-    if (!shader) {
-        SkASSERT(false);
-        SolidColorShaderBlock::AddBlock(keyContext, SK_PMColor4fTRANSPARENT);
-        return;
-    }
-    switch (as_SB(shader)->type()) {
-#define M(type)                                                   \
-    case SkShaderBase::ShaderType::k##type:                       \
-        add_to_key(keyContext,                                    \
-                   static_cast<const Sk##type##Shader*>(shader)); \
-        return;
+void AddToKey(const KeyContext& kc, const SkShader* s) {
+    if (!s) { SkASSERT(false); SolidColorShaderBlock::AddBlock(kc, SK_PMColor4fTRANSPARENT); return; }
+    switch (as_SB(s)->type()) {
+#define M(type) case SkShaderBase::ShaderType::k##type: \
+                    add_to_key(kc, static_cast<const Sk##type##Shader*>(s)); return;
         SK_ALL_SHADERS(M)
 #undef M
     }
     SkUNREACHABLE;
 }
 
-void AddToKey(const KeyContext& keyContext, const PaintParams::SimpleImage& simpleImage) {
+void AddToKey(const KeyContext& kc, const PaintParams::SimpleImage& img) {
     add_local_matrix_to_key(
-            keyContext,
-            simpleImage.fLocalMatrix ? *simpleImage.fLocalMatrix : SkMatrix::I(),
-            get_image_origin_matrix(simpleImage.fImage),
-            [&](const KeyContext& childCtx) {
-                add_image_to_key(childCtx,
-                                 simpleImage.fImage,
-                                 simpleImage.fSubset,
-                                 simpleImage.fSamplingOptions,
-                                 SkTileMode::kClamp,
-                                 SkTileMode::kClamp,
-                                 /*isRaw=*/false);
+            kc, img.fLocalMatrix ? *img.fLocalMatrix : SkMatrix::I(),
+            get_image_origin_matrix(img.fImage),
+            [&](const KeyContext& c) {
+                add_image_to_key(c, img.fImage, img.fSubset, img.fSamplingOptions,
+                                 SkTileMode::kClamp, SkTileMode::kClamp, false);
             });
 }
 
-void AddFixedBlendMode(const KeyContext& keyContext, SkBlendMode bm) {
+void AddFixedBlendMode(const KeyContext& kc, SkBlendMode bm) {
     SkASSERT(bm <= SkBlendMode::kLastMode);
-    BuiltInCodeSnippetID id =
-            static_cast<BuiltInCodeSnippetID>(kFixedBlendIDOffset + static_cast<int>(bm));
-    keyContext.paintParamsKeyBuilder()->addBlock(id);
+    kc.paintParamsKeyBuilder()->addBlock(
+            static_cast<BuiltInCodeSnippetID>(kFixedBlendIDOffset + static_cast<int>(bm)));
 }
 
-void AddBlendMode(const KeyContext& keyContext, SkBlendMode bm) {
-    uint8_t kind = 2;
-    uint32_t snippet = 0;
-    float coeffs[4] = {};
-    skia_rs_graphite_shaders_classify_blend_mode(
-            static_cast<int32_t>(bm), &kind, &snippet, coeffs);
-    if (kind == 0) {
-        PorterDuffBlenderBlock::AddBlock(keyContext, SkSpan<const float>(coeffs, 4));
-    } else if (kind == 1) {
-        HSLCBlenderBlock::AddBlock(keyContext, SkSpan<const float>(coeffs, 2));
+void AddBlendMode(const KeyContext& kc, SkBlendMode bm) {
+    FfiBlendModeClass cls = skia_rs_graphite_shaders_classify_blend_mode(static_cast<int32_t>(bm));
+    if (cls.kind == 0) {
+        PorterDuffBlenderBlock::AddBlock(kc, SkSpan<const float>(cls.coeffs, 4));
+    } else if (cls.kind == 1) {
+        HSLCBlenderBlock::AddBlock(kc, SkSpan<const float>(cls.coeffs, 2));
     } else {
-        AddFixedBlendMode(keyContext, bm);
+        AddFixedBlendMode(kc, bm);
     }
 }
 
-void AddDitherBlock(const KeyContext& keyContext, SkColorType ct) {
+void AddDitherBlock(const KeyContext& kc, SkColorType ct) {
     static const SkBitmap gLUT = skgpu::MakeDitherLUT();
-    sk_sp<TextureProxy> proxy =
-            RecorderPriv::CreateCachedProxy(keyContext.recorder(), gLUT, "DitherLUT");
-    if (keyContext.recorder() && !proxy) {
+    sk_sp<TextureProxy> proxy = RecorderPriv::CreateCachedProxy(kc.recorder(), gLUT, "DitherLUT");
+    if (kc.recorder() && !proxy) {
         SKIA_LOG_W("Couldn't create dither shader's LUT");
-        keyContext.paintParamsKeyBuilder()->addBlock(BuiltInCodeSnippetID::kPriorOutput);
+        kc.paintParamsKeyBuilder()->addBlock(BuiltInCodeSnippetID::kPriorOutput);
         return;
     }
-    DitherShaderBlock::DitherData data(skgpu::DitherRangeForConfig(ct), std::move(proxy));
-    DitherShaderBlock::AddBlock(keyContext, data);
+    DitherShaderBlock::AddBlock(kc, {skgpu::DitherRangeForConfig(ct), std::move(proxy)});
 }
 
-void MeshShaderBlock::AddBlock(const KeyContext& keyContext,
+void MeshShaderBlock::AddBlock(const KeyContext& kc,
                                const SkMeshSpecification* spec,
                                SkSpan<const SkRuntimeEffect::ChildPtr> children) {
-    int meshSnippetID = keyContext.dict()->findOrCreateMeshSnippet(spec);
-    keyContext.rtEffectDict()->set(meshSnippetID, sk_ref_sp(spec));
-    keyContext.paintParamsKeyBuilder()->beginBlock(meshSnippetID);
-
+    int id = kc.dict()->findOrCreateMeshSnippet(spec);
+    kc.rtEffectDict()->set(id, sk_ref_sp(spec));
+    kc.paintParamsKeyBuilder()->beginBlock(id);
     SkSpan<const SkRuntimeEffect::Child> childInfo = spec->children();
     SkASSERT(children.size() == childInfo.size());
-
-    for (size_t index = 0; index < children.size(); ++index) {
-        const SkRuntimeEffect::ChildPtr& child = children[index];
-        KeyContext childContext = keyContext.forMeshSpecChild();
-        using ChildType = SkRuntimeEffect::ChildType;
-
-        std::optional<ChildType> type = child.type();
-        if (type == ChildType::kShader) {
-            AddToKey(childContext, child.shader());
-        } else if (type == ChildType::kColorFilter) {
-            AddToKey(childContext, child.colorFilter());
-        } else if (type == ChildType::kBlender) {
-            AddToKey(childContext, child.blender());
-        } else {
-            switch (childInfo[index].type) {
-                case ChildType::kShader:
-                    SolidColorShaderBlock::AddBlock(childContext, SK_PMColor4fTRANSPARENT);
-                    break;
-                case ChildType::kColorFilter:
-                    keyContext.paintParamsKeyBuilder()->addBlock(
-                            BuiltInCodeSnippetID::kPriorOutput);
-                    break;
-                case ChildType::kBlender:
-                    AddFixedBlendMode(childContext, SkBlendMode::kSrcOver);
-                    break;
-            }
-        }
+    for (size_t i = 0; i < children.size(); ++i) {
+        add_child_to_key(kc, kc.forMeshSpecChild(), children[i], childInfo[i].type);
     }
-
-    keyContext.paintParamsKeyBuilder()->endBlock();
+    kc.paintParamsKeyBuilder()->endBlock();
 }
 
 }  // namespace skgpu::graphite

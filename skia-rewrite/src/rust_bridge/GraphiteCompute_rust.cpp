@@ -5,10 +5,7 @@
  * found in the LICENSE file.
  */
 
-// Thin C++ bridge shim for Phase 4B Module P4.23 (`skia-rs-graphite-tasks`),
-// covering:
-//   - src/gpu/graphite/compute/ComputeStep.cpp
-//   - src/gpu/graphite/compute/DispatchGroup.cpp
+// Thin C++ bridge for `skia-rs-graphite-tasks` (ComputeStep, DispatchGroup).
 
 #include "src/gpu/graphite/compute/ComputeStep.h"
 #include "src/gpu/graphite/compute/DispatchGroup.h"
@@ -40,67 +37,29 @@
 #include "src/gpu/graphite/buffer/BufferManager.h"
 #include "src/gpu/graphite/layout/UniformManager.h"
 #include "src/gpu/graphite/task/ClearBuffersTask.h"
+#include "src/rust_bridge/gen/skia_rs_graphite_tasks.h"
 
 #include <cstdint>
 #include <utility>
 
 namespace {
 
-struct RsComputeResourceDesc {
-    uint32_t res_type;
-    uint32_t flow;
-    uint32_t policy;
-    int32_t slot;
-};
+static_assert(static_cast<uint32_t>(skgpu::graphite::ComputeStep::DataFlow::kPrivate) == 0 &&
+              static_cast<uint32_t>(skgpu::graphite::ComputeStep::DataFlow::kShared) == 1);
+static_assert(static_cast<uint32_t>(skgpu::graphite::ComputeStep::ResourceType::kUniformBuffer) == 0 &&
+              static_cast<uint32_t>(skgpu::graphite::ComputeStep::ResourceType::kSampledTexture) == 6);
+static_assert(static_cast<uint32_t>(skgpu::graphite::ComputeStep::ResourcePolicy::kNone) == 0 &&
+              static_cast<uint32_t>(skgpu::graphite::ComputeStep::ResourcePolicy::kMapped) == 2);
 
-struct RsBindingAssigner {
-    bool separate_sampler;
-    bool textures_use_distinct_idx_ranges;
-    uint32_t buffer_or_global_index;
-    uint32_t tex_index;
-};
-
-static_assert(static_cast<uint32_t>(skgpu::graphite::ComputeStep::DataFlow::kPrivate) == 0);
-static_assert(static_cast<uint32_t>(skgpu::graphite::ComputeStep::DataFlow::kShared) == 1);
-static_assert(static_cast<uint32_t>(skgpu::graphite::ComputeStep::ResourceType::kUniformBuffer) == 0);
-static_assert(static_cast<uint32_t>(skgpu::graphite::ComputeStep::ResourceType::kSampledTexture) == 6);
-static_assert(static_cast<uint32_t>(skgpu::graphite::ComputeStep::ResourcePolicy::kNone) == 0);
-static_assert(static_cast<uint32_t>(skgpu::graphite::ComputeStep::ResourcePolicy::kClear) == 1);
-static_assert(static_cast<uint32_t>(skgpu::graphite::ComputeStep::ResourcePolicy::kMapped) == 2);
-
-extern "C" {
-uint32_t skia_rs_graphite_tasks_compute_step_next_id();
-bool skia_rs_graphite_tasks_compute_step_validate_slots(const RsComputeResourceDesc* descs,
-                                                        size_t count);
-uint32_t skia_rs_graphite_tasks_dispatch_plan_resource_slot_action(RsComputeResourceDesc desc,
-                                                                   uint32_t existing_slot_kind);
-uint32_t skia_rs_graphite_tasks_dispatch_assigner_next_sampler(RsBindingAssigner* assigner);
-uint32_t skia_rs_graphite_tasks_dispatch_assigner_next_buffer(RsBindingAssigner* assigner);
-uint32_t skia_rs_graphite_tasks_dispatch_assigner_next_texture(RsBindingAssigner* assigner);
-bool skia_rs_graphite_tasks_dispatch_should_append_pipeline(bool has_last,
-                                                            uint32_t last_unique_id,
-                                                            uint32_t step_unique_id);
-}  // extern "C"
-
-inline RsComputeResourceDesc to_rs(const skgpu::graphite::ComputeStep::ResourceDesc& r) {
-    return {
-        static_cast<uint32_t>(r.fType),
-        static_cast<uint32_t>(r.fFlow),
-        static_cast<uint32_t>(r.fPolicy),
-        static_cast<int32_t>(r.fSlot),
-    };
+inline FfiComputeResourceDesc to_rs(const skgpu::graphite::ComputeStep::ResourceDesc& r) {
+    return {static_cast<uint32_t>(r.fType), static_cast<uint32_t>(r.fFlow),
+            static_cast<uint32_t>(r.fPolicy), static_cast<int32_t>(r.fSlot)};
 }
 
 inline uint32_t slot_kind(const skgpu::graphite::DispatchResourceOptional& v) {
-    if (std::holds_alternative<skgpu::graphite::BindBufferInfo>(v)) {
-        return 1;
-    }
-    if (std::holds_alternative<skgpu::graphite::TextureIndex>(v)) {
-        return 2;
-    }
-    if (std::holds_alternative<skgpu::graphite::SamplerIndex>(v)) {
-        return 3;
-    }
+    if (std::holds_alternative<skgpu::graphite::BindBufferInfo>(v)) { return 1; }
+    if (std::holds_alternative<skgpu::graphite::TextureIndex>(v)) { return 2; }
+    if (std::holds_alternative<skgpu::graphite::SamplerIndex>(v)) { return 3; }
     return 0;
 }
 
@@ -109,208 +68,132 @@ inline uint32_t slot_kind(const skgpu::graphite::DispatchResourceOptional& v) {
 namespace skgpu::graphite {
 
 // ============================================================================
-// ComputeStep (`src/gpu/graphite/compute/ComputeStep.cpp`)
+// ComputeStep
 // ============================================================================
 
-ComputeStep::ComputeStep(std::string_view name,
-                         WorkgroupSize localDispatchSize,
+ComputeStep::ComputeStep(std::string_view name, WorkgroupSize localDispatchSize,
                          SkSpan<const ResourceDesc> resources,
-                         SkSpan<const WorkgroupBufferDesc> workgroupBuffers,
-                         Flags baseFlags)
+                         SkSpan<const WorkgroupBufferDesc> workgroupBuffers, Flags baseFlags)
         : fUniqueID(skia_rs_graphite_tasks_compute_step_next_id())
-        , fFlags(baseFlags)
-        , fName(name)
+        , fFlags(baseFlags), fName(name)
         , fResources(resources.data(), resources.size())
         , fWorkgroupBuffers(workgroupBuffers.data(), workgroupBuffers.size())
         , fLocalDispatchSize(localDispatchSize) {
 #ifdef SK_DEBUG
-    skia_private::STArray<16, RsComputeResourceDesc> rsDescs;
+    skia_private::STArray<16, FfiComputeResourceDesc> rsDescs;
     rsDescs.reserve_exact(fResources.size());
-    for (const ResourceDesc& r : fResources) {
-        rsDescs.push_back(to_rs(r));
-    }
-    SkASSERT(skia_rs_graphite_tasks_compute_step_validate_slots(
-            rsDescs.data(), static_cast<size_t>(rsDescs.size())));
+    for (const ResourceDesc& r : fResources) { rsDescs.push_back(to_rs(r)); }
+    SkASSERT(skia_rs_graphite_tasks_compute_step_validate_slots(rsDescs.data(), static_cast<size_t>(rsDescs.size())));
 #endif
 }
 
-void ComputeStep::prepareStorageBuffer(int, const ResourceDesc&, BufferWriter&&) const {
-    SK_ABORT("ComputeSteps that initialize a mapped storage buffer must override "
-             "prepareStorageBuffer()");
-}
-
-void ComputeStep::prepareUniformBuffer(int, const ResourceDesc&, UniformManager*) const {
-    SK_ABORT("ComputeSteps that initialize a uniform buffer must override prepareUniformBuffer()");
-}
-
-std::string ComputeStep::computeSkSL() const {
-    SK_ABORT("ComputeSteps must override computeSkSL() unless they support native shader source");
-}
-
-ComputeStep::NativeShaderSource ComputeStep::nativeShaderSource(NativeShaderFormat) const {
-    SK_ABORT("ComputeSteps that support native shader source must override nativeShaderSource()");
-}
-
-size_t ComputeStep::calculateBufferSize(int, const ResourceDesc&) const {
-    SK_ABORT("ComputeSteps that initialize a storage buffer must override calculateBufferSize()");
-}
-
-std::tuple<SkISize, SkColorType> ComputeStep::calculateTextureParameters(
-        int, const ResourceDesc&) const {
-    SK_ABORT("ComputeSteps that initialize a texture must override calculateTextureParameters()");
-}
-
-SamplerDesc ComputeStep::calculateSamplerParameters(int, const ResourceDesc&) const {
-    SK_ABORT("ComputeSteps that initialize a sampler must override calculateSamplerParameters()");
-}
-
-WorkgroupSize ComputeStep::calculateGlobalDispatchSize() const {
-    SK_ABORT("ComputeSteps must override calculateGlobalDispatchSize() unless "
-             "the workgroup count is determined out-of-band");
-}
+void ComputeStep::prepareStorageBuffer(int, const ResourceDesc&, BufferWriter&&) const { SK_ABORT("must override prepareStorageBuffer()"); }
+void ComputeStep::prepareUniformBuffer(int, const ResourceDesc&, UniformManager*) const { SK_ABORT("must override prepareUniformBuffer()"); }
+std::string ComputeStep::computeSkSL() const { SK_ABORT("must override computeSkSL()"); }
+ComputeStep::NativeShaderSource ComputeStep::nativeShaderSource(NativeShaderFormat) const { SK_ABORT("must override nativeShaderSource()"); }
+size_t ComputeStep::calculateBufferSize(int, const ResourceDesc&) const { SK_ABORT("must override calculateBufferSize()"); }
+std::tuple<SkISize, SkColorType> ComputeStep::calculateTextureParameters(int, const ResourceDesc&) const { SK_ABORT("must override calculateTextureParameters()"); }
+SamplerDesc ComputeStep::calculateSamplerParameters(int, const ResourceDesc&) const { SK_ABORT("must override calculateSamplerParameters()"); }
+WorkgroupSize ComputeStep::calculateGlobalDispatchSize() const { SK_ABORT("must override calculateGlobalDispatchSize()"); }
 
 // ============================================================================
-// DispatchGroup (`src/gpu/graphite/compute/DispatchGroup.cpp`)
+// DispatchGroup
 // ============================================================================
 
 DispatchGroup::~DispatchGroup() = default;
 
-bool DispatchGroup::prepareResources(ResourceProvider* resourceProvider) {
+bool DispatchGroup::prepareResources(ResourceProvider* rp) {
     fPipelines.reserve(fPipelines.size() + fPipelineDescs.size());
     for (const ComputePipelineDesc& desc : fPipelineDescs) {
-        auto pipeline = resourceProvider->findOrCreateComputePipeline(desc);
-        if (!pipeline) {
-            SKIA_LOG_W("Failed to create ComputePipeline for dispatch group. Dropping group!");
-            return false;
-        }
+        auto pipeline = rp->findOrCreateComputePipeline(desc);
+        if (!pipeline) { SKIA_LOG_W("Failed to create ComputePipeline for dispatch group. Dropping group!"); return false; }
         fPipelines.push_back(std::move(pipeline));
     }
-
-    for (int i = 0; i < fTextures.size(); ++i) {
-        if (!fTextures[i]->textureInfo().isValid()) {
-            SKIA_LOG_W("Failed to validate bound texture. Dropping dispatch group!");
-            return false;
-        }
-        if (!TextureProxy::InstantiateIfNotLazy(resourceProvider, fTextures[i].get())) {
-            SKIA_LOG_W("Failed to instantiate bound texture. Dropping dispatch group!");
-            return false;
-        }
+    for (const auto& tex : fTextures) {
+        if (!tex->textureInfo().isValid()) { SKIA_LOG_W("Failed to validate bound texture. Dropping dispatch group!"); return false; }
+        if (!TextureProxy::InstantiateIfNotLazy(rp, tex.get())) { SKIA_LOG_W("Failed to instantiate bound texture. Dropping dispatch group!"); return false; }
     }
-
     for (const SamplerDesc& desc : fSamplerDescs) {
-        sk_sp<Sampler> sampler = resourceProvider->findOrCreateCompatibleSampler(desc);
-        if (!sampler) {
-            SKIA_LOG_W("Failed to create sampler. Dropping dispatch group!");
-            return false;
-        }
+        sk_sp<Sampler> sampler = rp->findOrCreateCompatibleSampler(desc);
+        if (!sampler) { SKIA_LOG_W("Failed to create sampler. Dropping dispatch group!"); return false; }
         fSamplers.push_back(std::move(sampler));
     }
-
     fPipelineDescs.clear();
     fSamplerDescs.clear();
     return true;
 }
 
-void DispatchGroup::addResourceRefs(CommandBuffer* commandBuffer) const {
-    for (int i = 0; i < fPipelines.size(); ++i) {
-        commandBuffer->trackResource(fPipelines[i]);
-    }
-    for (int i = 0; i < fTextures.size(); ++i) {
-        commandBuffer->trackResource(fTextures[i]->refTexture());
-    }
+void DispatchGroup::addResourceRefs(CommandBuffer* cb) const {
+    for (const auto& p : fPipelines) { cb->trackResource(p); }
+    for (const auto& t : fTextures) { cb->trackResource(t->refTexture()); }
 }
 
 sk_sp<Task> DispatchGroup::snapChildTask() {
-    if (fClearList.empty()) {
-        return nullptr;
-    }
-    return ClearBuffersTask::Make(std::move(fClearList));
+    return fClearList.empty() ? nullptr : ClearBuffersTask::Make(std::move(fClearList));
 }
 
 const Texture* DispatchGroup::getTexture(size_t index) const {
-    SkASSERT(index < SkToSizeT(fTextures.size()));
-    SkASSERT(fTextures[index]);
-    SkASSERT(fTextures[index]->texture());
+    SkASSERT(index < SkToSizeT(fTextures.size()) && fTextures[index] && fTextures[index]->texture());
     return fTextures[index]->texture();
 }
 
 const Sampler* DispatchGroup::getSampler(size_t index) const {
-    SkASSERT(index < SkToSizeT(fSamplers.size()));
-    SkASSERT(fSamplers[index]);
+    SkASSERT(index < SkToSizeT(fSamplers.size()) && fSamplers[index]);
     return fSamplers[index].get();
 }
 
 using Builder = DispatchGroup::Builder;
 
-Builder::Builder(Recorder* recorder) : fObj(new DispatchGroup()), fRecorder(recorder) {
-    SkASSERT(fRecorder);
-}
+Builder::Builder(Recorder* recorder) : fObj(new DispatchGroup()), fRecorder(recorder) { SkASSERT(fRecorder); }
 
 bool Builder::appendStep(const ComputeStep* step, std::optional<WorkgroupSize> globalSize) {
-    return this->appendStepInternal(step,
-                                    globalSize ? *globalSize : step->calculateGlobalDispatchSize());
+    return this->appendStepInternal(step, globalSize ? *globalSize : step->calculateGlobalDispatchSize());
 }
 
 bool Builder::appendStepIndirect(const ComputeStep* step, BindBufferInfo indirectBuffer) {
     return this->appendStepInternal(step, indirectBuffer);
 }
 
-bool Builder::appendStepInternal(
-        const ComputeStep* step,
-        const std::variant<WorkgroupSize, BindBufferInfo>& globalSizeOrIndirect) {
-    SkASSERT(fObj);
-    SkASSERT(step);
-
+bool Builder::appendStepInternal(const ComputeStep* step,
+                                 const std::variant<WorkgroupSize, BindBufferInfo>& globalSizeOrIndirect) {
+    SkASSERT(fObj && step);
     Dispatch dispatch;
     auto resources = step->resources();
     dispatch.fBindings.reserve(resources.size());
 
-    const auto& bindingReqs = fRecorder->priv().caps()->resourceBindingRequirements();
-    SkASSERT(!(bindingReqs.fSeparateTextureAndSamplerBinding &&
-               bindingReqs.fComputeUsesDistinctIdxRangesForTextures));
-
-    RsBindingAssigner assigner{
-        bindingReqs.fSeparateTextureAndSamplerBinding,
-        bindingReqs.fComputeUsesDistinctIdxRangesForTextures,
-        0,
-        0,
-    };
+    const auto& reqs = fRecorder->priv().caps()->resourceBindingRequirements();
+    SkASSERT(!(reqs.fSeparateTextureAndSamplerBinding && reqs.fComputeUsesDistinctIdxRangesForTextures));
+    FfiBindingAssigner assigner{reqs.fSeparateTextureAndSamplerBinding,
+                                reqs.fComputeUsesDistinctIdxRangesForTextures, 0, 0};
 
     int nextIndex = 0;
     for (const ComputeStep::ResourceDesc& r : resources) {
         SkASSERT(r.fSlot == -1 || (r.fSlot >= 0 && r.fSlot < kMaxComputeDataFlowSlots));
         const int index = nextIndex++;
-
-        DispatchResourceOptional* slot =
-                (r.fFlow == ComputeStep::DataFlow::kShared)
-                        ? SK_UNSAFE_TODO(&fOutputTable.fSharedSlots[r.fSlot])
-                        : nullptr;
-        uint32_t existingKind = slot ? slot_kind(*slot) : 0;
-        uint32_t action =
-                skia_rs_graphite_tasks_dispatch_plan_resource_slot_action(to_rs(r), existingKind);
+        DispatchResourceOptional* slot = (r.fFlow == ComputeStep::DataFlow::kShared)
+                ? SK_UNSAFE_TODO(&fOutputTable.fSharedSlots[r.fSlot]) : nullptr;
+        uint32_t action = skia_rs_graphite_tasks_dispatch_plan_resource_slot_action(
+                to_rs(r), slot ? slot_kind(*slot) : 0);
 
         DispatchResourceOptional maybeResource;
         switch (action) {
-            case 0: {  // AllocatePrivate
-                SkASSERT(r.fType != ComputeStep::ResourceType::kReadOnlyTexture);
-                SkASSERT(r.fType != ComputeStep::ResourceType::kSampledTexture);
+            case 0:
+                SkASSERT(r.fType != ComputeStep::ResourceType::kReadOnlyTexture &&
+                         r.fType != ComputeStep::ResourceType::kSampledTexture);
                 maybeResource = this->allocateResource(step, r, index);
                 break;
-            }
-            case 1: {  // AllocateShared
-                SkASSERT(slot);
-                SkASSERT(r.fType != ComputeStep::ResourceType::kReadOnlyTexture);
-                SkASSERT(r.fType != ComputeStep::ResourceType::kSampledTexture);
+            case 1:
+                SkASSERT(slot && r.fType != ComputeStep::ResourceType::kReadOnlyTexture &&
+                         r.fType != ComputeStep::ResourceType::kSampledTexture);
                 maybeResource = this->allocateResource(step, r, index);
                 *slot = maybeResource;
                 break;
-            }
-            case 2:    // ReuseShared
-            case 3: {  // ReuseSharedTextureAndAllocateSampler
+            case 2:
+            case 3:
                 SkASSERT(slot);
 #ifdef SK_DEBUG
-                const TextureIndex* texIdx = std::get_if<TextureIndex>(slot);
-                if (texIdx && r.fType == ComputeStep::ResourceType::kWriteOnlyStorageTexture) {
+                if (const TextureIndex* texIdx = std::get_if<TextureIndex>(slot);
+                    texIdx && r.fType == ComputeStep::ResourceType::kWriteOnlyStorageTexture) {
                     const TextureProxy* t = fObj->fTextures[texIdx->fValue].get();
                     SkASSERT(t);
                     auto [_, colorType] = step->calculateTextureParameters(index, r);
@@ -321,70 +204,50 @@ bool Builder::appendStepInternal(
                 maybeResource = *slot;
                 if (action == 3) {
                     SkASSERT(std::holds_alternative<TextureIndex>(*slot));
-                    auto samplerResource = this->allocateResource(step, r, index);
-                    const SamplerIndex* samplerIdx = std::get_if<SamplerIndex>(&samplerResource);
-                    SkASSERT(samplerIdx);
-                    uint32_t samplerBindingIdx =
-                            skia_rs_graphite_tasks_dispatch_assigner_next_sampler(&assigner);
-                    dispatch.fBindings.push_back(
-                            {static_cast<BindingIndex>(samplerBindingIdx), *samplerIdx});
+                    auto samplerRes = this->allocateResource(step, r, index);
+                    const SamplerIndex* sIdx = std::get_if<SamplerIndex>(&samplerRes);
+                    SkASSERT(sIdx);
+                    dispatch.fBindings.push_back({static_cast<BindingIndex>(
+                            skia_rs_graphite_tasks_dispatch_assigner_next_sampler(&assigner)), *sIdx});
                 }
                 break;
-            }
-            default:
-                SkUNREACHABLE;
+            default: SkUNREACHABLE;
         }
 
-        BindingIndex bindingIndex = 0;
-        DispatchResource dispatchResource;
-        if (const BindBufferInfo* buffer = std::get_if<BindBufferInfo>(&maybeResource)) {
-            dispatchResource = *buffer;
-            bindingIndex = skia_rs_graphite_tasks_dispatch_assigner_next_buffer(&assigner);
-        } else if (const TextureIndex* texIdx = std::get_if<TextureIndex>(&maybeResource)) {
-            dispatchResource = *texIdx;
-            bindingIndex = skia_rs_graphite_tasks_dispatch_assigner_next_texture(&assigner);
+        if (const BindBufferInfo* buf = std::get_if<BindBufferInfo>(&maybeResource)) {
+            dispatch.fBindings.push_back({skia_rs_graphite_tasks_dispatch_assigner_next_buffer(&assigner), *buf});
+        } else if (const TextureIndex* tex = std::get_if<TextureIndex>(&maybeResource)) {
+            dispatch.fBindings.push_back({skia_rs_graphite_tasks_dispatch_assigner_next_texture(&assigner), *tex});
         } else {
             SKIA_LOG_W("Failed to allocate resource for compute dispatch");
             return false;
         }
-        dispatch.fBindings.push_back({bindingIndex, dispatchResource});
     }
 
-    auto wgBufferDescs = step->workgroupBuffers();
-    if (!wgBufferDescs.empty()) {
-        dispatch.fWorkgroupBuffers.push_back_n(wgBufferDescs.size(), wgBufferDescs.data());
+    if (auto wg = step->workgroupBuffers(); !wg.empty()) {
+        dispatch.fWorkgroupBuffers.push_back_n(wg.size(), wg.data());
     }
-
     if (skia_rs_graphite_tasks_dispatch_should_append_pipeline(
                 !fObj->fPipelineDescs.empty(),
                 fObj->fPipelineDescs.empty() ? 0u : fObj->fPipelineDescs.back().uniqueID(),
                 step->uniqueID())) {
         fObj->fPipelineDescs.push_back(ComputePipelineDesc(step));
     }
-
     dispatch.fPipelineIndex = fObj->fPipelineDescs.size() - 1;
     dispatch.fLocalSize = step->localDispatchSize();
     dispatch.fGlobalSizeOrIndirect = globalSizeOrIndirect;
-
     fObj->fDispatchList.push_back(std::move(dispatch));
     return true;
 }
 
 void Builder::assignSharedBuffer(BindBufferInfo buffer, unsigned int slot, ClearBuffer cleared) {
-    SkASSERT(fObj);
-    SkASSERT(buffer);
-    SkASSERT(buffer.fSize);
-
+    SkASSERT(fObj && buffer && buffer.fSize);
     SK_UNSAFE_TODO(fOutputTable.fSharedSlots[slot]) = buffer;
-    if (cleared == ClearBuffer::kYes) {
-        fObj->fClearList.push_back(buffer);
-    }
+    if (cleared == ClearBuffer::kYes) { fObj->fClearList.push_back(buffer); }
 }
 
 void Builder::assignSharedTexture(sk_sp<TextureProxy> texture, unsigned int slot) {
-    SkASSERT(fObj);
-    SkASSERT(texture);
-
+    SkASSERT(fObj && texture);
     fObj->fTextures.push_back(std::move(texture));
     SK_UNSAFE_TODO(fOutputTable.fSharedSlots[slot]) = TextureIndex{fObj->fTextures.size() - 1u};
 }
@@ -396,112 +259,74 @@ std::unique_ptr<DispatchGroup> Builder::finalize() {
 }
 
 #if defined(GPU_TEST_UTILS)
-void Builder::reset() {
-    fOutputTable.reset();
-    fObj.reset(new DispatchGroup);
-}
+void Builder::reset() { fOutputTable.reset(); fObj.reset(new DispatchGroup); }
 #endif
 
 BindBufferInfo Builder::getSharedBufferResource(unsigned int slot) const {
     SkASSERT(fObj);
-
-    BindBufferInfo info;
-    if (const BindBufferInfo* slotValue =
-                std::get_if<BindBufferInfo>(SK_UNSAFE_TODO(&fOutputTable.fSharedSlots[slot]))) {
-        info = *slotValue;
-    }
-    return info;
+    const auto* v = std::get_if<BindBufferInfo>(SK_UNSAFE_TODO(&fOutputTable.fSharedSlots[slot]));
+    return v ? *v : BindBufferInfo{};
 }
 
 sk_sp<TextureProxy> Builder::getSharedTextureResource(unsigned int slot) const {
     SkASSERT(fObj);
-
-    const TextureIndex* idx =
-            std::get_if<TextureIndex>(SK_UNSAFE_TODO(&fOutputTable.fSharedSlots[slot]));
-    if (!idx) {
-        return nullptr;
-    }
-
+    const auto* idx = std::get_if<TextureIndex>(SK_UNSAFE_TODO(&fOutputTable.fSharedSlots[slot]));
+    if (!idx) { return nullptr; }
     SkASSERT(idx->fValue < SkToSizeT(fObj->fTextures.size()));
     return fObj->fTextures[idx->fValue];
 }
 
 DispatchResourceOptional Builder::allocateResource(const ComputeStep* step,
-                                                   const ComputeStep::ResourceDesc& resource,
-                                                   int resourceIdx) {
-    SkASSERT(step);
-    SkASSERT(fObj);
+                                                   const ComputeStep::ResourceDesc& resource, int resourceIdx) {
+    SkASSERT(step && fObj);
     using Type = ComputeStep::ResourceType;
-    using ResourcePolicy = ComputeStep::ResourcePolicy;
-
+    using Policy = ComputeStep::ResourcePolicy;
     DrawBufferManager* bufferMgr = fRecorder->priv().drawBufferManager();
     DispatchResourceOptional result;
+    const ClearBuffer clear = (resource.fPolicy == Policy::kClear) ? ClearBuffer::kYes : ClearBuffer::kNo;
+
     switch (resource.fType) {
         case Type::kReadOnlyStorageBuffer:
         case Type::kStorageBuffer: {
-            size_t bufferSize = step->calculateBufferSize(resourceIdx, resource);
-            SkASSERT(bufferSize);
-            if (resource.fPolicy == ResourcePolicy::kMapped) {
-                auto [writer, bufInfo, _] =
-                        bufferMgr->getMappedStorageBuffer(bufferSize, /*stride=*/1);
-                if (writer) {
-                    step->prepareStorageBuffer(resourceIdx, resource, std::move(writer));
-                    result = bufInfo;
+            size_t sz = step->calculateBufferSize(resourceIdx, resource);
+            SkASSERT(sz);
+            if (resource.fPolicy == Policy::kMapped) {
+                if (auto [w, buf, _] = bufferMgr->getMappedStorageBuffer(sz, 1); w) {
+                    step->prepareStorageBuffer(resourceIdx, resource, std::move(w));
+                    result = buf;
                 }
-            } else {
-                auto bufInfo = bufferMgr->getStorage(bufferSize,
-                                                     resource.fPolicy == ResourcePolicy::kClear
-                                                             ? ClearBuffer::kYes
-                                                             : ClearBuffer::kNo);
-                if (bufInfo) {
-                    result = bufInfo;
-                }
+            } else if (auto buf = bufferMgr->getStorage(sz, clear); buf) {
+                result = buf;
             }
             break;
         }
         case Type::kIndirectBuffer: {
-            SkASSERT(resource.fPolicy != ResourcePolicy::kMapped);
-
-            size_t bufferSize = step->calculateBufferSize(resourceIdx, resource);
-            SkASSERT(bufferSize);
-            auto bufInfo = bufferMgr->getIndirectStorage(bufferSize,
-                                                         resource.fPolicy == ResourcePolicy::kClear
-                                                                 ? ClearBuffer::kYes
-                                                                 : ClearBuffer::kNo);
-            if (bufInfo) {
-                result = bufInfo;
-            }
+            SkASSERT(resource.fPolicy != Policy::kMapped);
+            size_t sz = step->calculateBufferSize(resourceIdx, resource);
+            SkASSERT(sz);
+            if (auto buf = bufferMgr->getIndirectStorage(sz, clear); buf) { result = buf; }
             break;
         }
         case Type::kUniformBuffer: {
-            SkASSERT(resource.fPolicy == ResourcePolicy::kMapped);
-
-            const auto& resourceReqs = fRecorder->priv().caps()->resourceBindingRequirements();
-            UniformManager uboMgr(resourceReqs.fUniformBufferLayout);
+            SkASSERT(resource.fPolicy == Policy::kMapped);
+            UniformManager uboMgr(fRecorder->priv().caps()->resourceBindingRequirements().fUniformBufferLayout);
             step->prepareUniformBuffer(resourceIdx, resource, &uboMgr);
-
-            auto dataBlock = uboMgr.finish();
-            SkASSERT(!dataBlock.empty());
-
-            auto [writer, bufInfo, _] =
-                    bufferMgr->getMappedUniformBuffer(dataBlock.size(), /*headroom=*/0);
-            if (bufInfo) {
-                writer.write(dataBlock.data(), dataBlock.size());
-                result = bufInfo;
+            auto data = uboMgr.finish();
+            SkASSERT(!data.empty());
+            if (auto [w, buf, _] = bufferMgr->getMappedUniformBuffer(data.size(), 0); buf) {
+                w.write(data.data(), data.size());
+                result = buf;
             }
             break;
         }
         case Type::kWriteOnlyStorageTexture: {
             auto [size, colorType] = step->calculateTextureParameters(resourceIdx, resource);
-            SkASSERT(!size.isEmpty());
-            SkASSERT(colorType != kUnknown_SkColorType);
-
-            auto textureInfo = fRecorder->priv().caps()->getDefaultStorageTextureInfo(colorType);
-            sk_sp<TextureProxy> texture = TextureProxy::Make(
-                    fRecorder->priv().caps(), fRecorder->priv().resourceProvider(),
-                    size, textureInfo, skgpu::Budgeted::kYes, "DispatchWriteOnlyStorageTexture");
-            if (texture) {
-                fObj->fTextures.push_back(std::move(texture));
+            SkASSERT(!size.isEmpty() && colorType != kUnknown_SkColorType);
+            auto info = fRecorder->priv().caps()->getDefaultStorageTextureInfo(colorType);
+            if (sk_sp<TextureProxy> tex = TextureProxy::Make(
+                        fRecorder->priv().caps(), fRecorder->priv().resourceProvider(),
+                        size, info, skgpu::Budgeted::kYes, "DispatchWriteOnlyStorageTexture")) {
+                fObj->fTextures.push_back(std::move(tex));
                 result = TextureIndex{fObj->fTextures.size() - 1u};
             }
             break;
@@ -509,11 +334,10 @@ DispatchResourceOptional Builder::allocateResource(const ComputeStep* step,
         case Type::kReadOnlyTexture:
             SK_ABORT("a readonly texture must be externally assigned to a ComputeStep");
             break;
-        case Type::kSampledTexture: {
+        case Type::kSampledTexture:
             fObj->fSamplerDescs.push_back(step->calculateSamplerParameters(resourceIdx, resource));
             result = SamplerIndex{fObj->fSamplerDescs.size() - 1u};
             break;
-        }
     }
     return result;
 }

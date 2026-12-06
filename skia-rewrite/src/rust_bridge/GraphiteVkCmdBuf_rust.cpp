@@ -4,8 +4,9 @@
  * Use of this source code is governed by a BSD-style license that can be
  * found in the LICENSE file.
  */
-// Rust-backed bridge for:
-// - src/gpu/graphite/vk/VulkanCommandBuffer.cpp
+
+// Thin C++ bridge for VulkanCommandBuffer
+// with direct `VulkanInterface::fFunctions` execution in Rust.
 
 #include "include/gpu/MutableTextureState.h"
 #include "include/gpu/graphite/BackendSemaphore.h"
@@ -35,103 +36,71 @@
 #include "src/gpu/graphite/vk/VulkanSharedContext.h"
 #include "src/gpu/graphite/vk/VulkanTexture.h"
 #include "src/gpu/vk/VulkanMutableTextureStatePriv.h"
-#include "src/gpu/vk/VulkanUtilsPriv.h"
+#include "src/rust_bridge/gen/skia_rs_gpu_vk_shared.h"
+#include "src/rust_bridge/gen/skia_rs_graphite_vk_exec.h"
 
-#include <chrono>
-#include <cstddef>
 #include <cstdint>
-#include <cstring>
-#include <thread>
+#include <type_traits>
 
 using namespace skia_private;
 
 namespace {
 
-struct FfiImageStateUpdateDecision {
-    uint8_t kind;
-    uint32_t new_layout;
-    uint32_t new_queue_family_index;
+template <typename H> inline uint64_t vk_to_u64(H h) {
+    if constexpr (std::is_pointer_v<H>) { return reinterpret_cast<uintptr_t>(h); }
+    else { return static_cast<uint64_t>(h); }
+}
+template <typename H> inline H u64_to_vk(uint64_t v) {
+    if constexpr (std::is_pointer_v<H>) { return reinterpret_cast<H>(static_cast<uintptr_t>(v)); }
+    else { return static_cast<H>(v); }
+}
+
+bool vk_check_result_cb(void* ctx, int32_t res, const char* op, bool logOnErr) {
+    auto* sc = static_cast<const skgpu::graphite::VulkanSharedContext*>(ctx);
+    VkResult vkRes = static_cast<VkResult>(res);
+    if (logOnErr) {
+        SkASSERT(VK_SUCCESS == vkRes || VK_ERROR_DEVICE_LOST == vkRes);
+        VULKAN_LOG_IF_NOT_SUCCESS(sc, vkRes, "%s", op ? op : "");
+    }
+    return sc->checkVkResult(vkRes);
+}
+
+struct GrVkCtx {
+    SkiaRsVkDeviceCtx c;
+    explicit GrVkCtx(const skgpu::graphite::VulkanSharedContext* sc)
+            : c{&sc->interface()->fFunctions, sc->device(),
+                const_cast<skgpu::graphite::VulkanSharedContext*>(sc), vk_check_result_cb} {}
+    operator const SkiaRsVkDeviceCtx*() const { return &c; }
 };
 
-struct FfiSubmitFailureAction {
-    bool wait_queue_idle;
-    bool sleep_1ms;
-    bool destroy_fence;
+struct ImageStateUpdateInfo {
+    VkImageLayout fNewLayout;
+    VkAccessFlags fDstAccess;
+    VkPipelineStageFlags fDstStage;
+    uint32_t fNewQueueFamilyIndex;
 };
 
-struct FfiImageLayoutTransition {
-    uint32_t layout;
-    uint32_t access_mask;
-    uint32_t stage_flags;
-};
-
-struct FfiIRect {
-    int32_t left;
-    int32_t top;
-    int32_t right;
-    int32_t bottom;
-};
-
-struct FfiDrawBarrierParams {
-    uint32_t src_stage_mask;
-    uint32_t dst_stage_mask;
-    uint32_t src_access_mask;
-    uint32_t dst_access_mask;
-};
-
-extern "C" {
-uint32_t skia_rs_graphite_vk_exec_command_pool_create_flags(bool is_protected);
-uint64_t skia_rs_graphite_vk_exec_compute_elapsed_nanos(uint64_t start_ts,
-                                                        uint64_t end_ts,
-                                                        uint32_t valid_bits,
-                                                        float timestamp_period);
-bool skia_rs_graphite_vk_exec_decide_image_state_update(uint32_t current_layout,
-                                                        uint32_t current_queue,
-                                                        uint32_t requested_layout,
-                                                        uint32_t requested_queue,
-                                                        FfiImageStateUpdateDecision* out);
-uint8_t skia_rs_graphite_vk_exec_classify_fence_status(int32_t vk_result);
-bool skia_rs_graphite_vk_exec_classify_submit_failure(int32_t vk_result,
-                                                      bool sleep_after_lost_device_wait,
-                                                      FfiSubmitFailureAction* out);
-bool skia_rs_graphite_vk_exec_should_retry_fence_wait(int32_t vk_result);
-bool skia_rs_graphite_vk_exec_should_sleep_after_fence_wait(int32_t vk_result,
-                                                            bool sleep_after_lost_device_wait);
-bool skia_rs_graphite_vk_exec_color_texture_layout(bool rp_reads_dst_as_input,
-                                                   FfiImageLayoutTransition* out);
-bool skia_rs_graphite_vk_exec_resolve_texture_layout(bool load_msaa_from_resolve,
-                                                     FfiImageLayoutTransition* out);
-bool skia_rs_graphite_vk_exec_depth_stencil_texture_layout(FfiImageLayoutTransition* out);
-bool skia_rs_graphite_vk_exec_compute_render_area(FfiIRect src,
-                                                  uint32_t granularity_width,
-                                                  uint32_t granularity_height,
-                                                  int32_t max_width,
-                                                  int32_t max_height,
-                                                  FfiIRect* out);
-bool skia_rs_graphite_vk_exec_draw_barrier_params(uint8_t barrier_type,
-                                                  bool is_input_attachment_read_coherent,
-                                                  FfiDrawBarrierParams* out);
-int32_t skia_rs_graphite_vk_exec_uniform_slot_to_buffer_index(uint32_t slot);
-bool skia_rs_graphite_vk_exec_post_copy_buffer_access(uint32_t buffer_usage_flags,
-                                                      bool used_for_cpu_read,
-                                                      uint32_t* out_access,
-                                                      uint32_t* out_stage);
-uint32_t skia_rs_graphite_vk_exec_compute_buffer_row_length(size_t buffer_row_bytes,
-                                                            size_t bytes_per_block,
-                                                            int32_t one_block_width);
-bool skia_rs_graphite_vk_exec_validate_push_constants(uint32_t offset, uint32_t size);
-bool skia_rs_graphite_vk_exec_image_barrier_mip_overlap(uint32_t new_base_mip,
-                                                        uint32_t new_level_count,
-                                                        uint32_t old_base_mip,
-                                                        uint32_t old_level_count);
-uint8_t skia_rs_graphite_vk_exec_decide_clear_buffer(size_t offset,
-                                                     size_t size,
-                                                     size_t buffer_size,
-                                                     uint32_t usage_flags);
-uint32_t skia_rs_graphite_vk_exec_resolve_storage_fallback_stage_flags(uint32_t vk_stage_flags);
-bool skia_rs_graphite_vk_exec_compute_dispatch_texture_transition(
-        uint32_t vk_descriptor_type,
-        FfiImageLayoutTransition* out);
+std::optional<ImageStateUpdateInfo> get_state_update_info(
+        const skgpu::graphite::VulkanCaps& caps,
+        VkImageLayout currentLayout,
+        uint32_t currentQueue,
+        VkImageUsageFlags usageFlags,
+        const skgpu::MutableTextureState* newState) {
+    FfiImageStateUpdateDecision dec{};
+    skia_rs_graphite_vk_exec_decide_image_state_update(
+            static_cast<uint32_t>(currentLayout), currentQueue,
+            static_cast<uint32_t>(skgpu::MutableTextureStates::GetVkImageLayout(newState)),
+            skgpu::MutableTextureStates::GetVkQueueFamilyIndex(newState), &dec);
+    if (dec.kind == 0) { return std::nullopt; }
+    VkImageLayout resolved = static_cast<VkImageLayout>(dec.new_layout);
+    if (dec.kind == 1) {
+        return ImageStateUpdateInfo{resolved, 0, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
+                                    dec.new_queue_family_index};
+    }
+    return ImageStateUpdateInfo{resolved,
+                                skgpu::graphite::VkImageLayoutToSrcAccessMask(resolved, usageFlags),
+                                skgpu::graphite::VkImageLayoutToPipelineSrcStageFlags(resolved, caps),
+                                dec.new_queue_family_index};
 }
 
 }  // namespace
@@ -142,48 +111,16 @@ std::unique_ptr<VulkanCommandBuffer> VulkanCommandBuffer::Make(
         const VulkanSharedContext* sharedContext,
         VulkanResourceProvider* resourceProvider,
         Protected isProtected) {
-    VkCommandPoolCreateFlags cmdPoolCreateFlags =
-            skia_rs_graphite_vk_exec_command_pool_create_flags(isProtected == Protected::kYes);
-
-    const VkCommandPoolCreateInfo cmdPoolInfo = {
-            VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
-            nullptr,
-            cmdPoolCreateFlags,
-            sharedContext->queueIndex(),
-    };
-    VkResult result;
-    VkCommandPool pool;
-    VULKAN_CALL_RESULT(sharedContext,
-                       result,
-                       CreateCommandPool(sharedContext->device(), &cmdPoolInfo, nullptr, &pool));
-    if (result != VK_SUCCESS) {
+    uint64_t rawPool = 0;
+    void* rawCmdBuf = nullptr;
+    if (!skia_rs_graphite_vk_exec_create_cmd_pool_and_buf(
+                GrVkCtx(sharedContext), sharedContext->queueIndex(),
+                isProtected == Protected::kYes, &rawPool, &rawCmdBuf)) {
         return nullptr;
     }
-
-    const VkCommandBufferAllocateInfo cmdInfo = {
-            VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
-            nullptr,
-            pool,
-            VK_COMMAND_BUFFER_LEVEL_PRIMARY,
-            1
-    };
-
-    VkCommandBuffer primaryCmdBuffer;
-    VULKAN_CALL_RESULT(
-            sharedContext,
-            result,
-            AllocateCommandBuffers(sharedContext->device(), &cmdInfo, &primaryCmdBuffer));
-    if (result != VK_SUCCESS) {
-        VULKAN_CALL(sharedContext->interface(),
-                    DestroyCommandPool(sharedContext->device(), pool, nullptr));
-        return nullptr;
-    }
-
-    return std::unique_ptr<VulkanCommandBuffer>(new VulkanCommandBuffer(pool,
-                                                                        primaryCmdBuffer,
-                                                                        sharedContext,
-                                                                        resourceProvider,
-                                                                        isProtected));
+    return std::unique_ptr<VulkanCommandBuffer>(new VulkanCommandBuffer(
+            u64_to_vk<VkCommandPool>(rawPool), static_cast<VkCommandBuffer>(rawCmdBuf),
+            sharedContext, resourceProvider, isProtected));
 }
 
 VulkanCommandBuffer::VulkanCommandBuffer(VkCommandPool pool,
@@ -200,162 +137,53 @@ VulkanCommandBuffer::VulkanCommandBuffer(VkCommandPool pool,
 }
 
 VulkanCommandBuffer::~VulkanCommandBuffer() {
-    if (fActive) {
-        VULKAN_CALL(fSharedContext->interface(), EndCommandBuffer(fPrimaryCommandBuffer));
-        fActive = false;
-    }
-
-    if (fTimestampQueryPool != VK_NULL_HANDLE) {
-        VULKAN_CALL(fSharedContext->interface(),
-                    DestroyQueryPool(fSharedContext->device(), fTimestampQueryPool, nullptr));
-    }
-
-    if (fOcclusionQueryPool != VK_NULL_HANDLE) {
-        VULKAN_CALL(fSharedContext->interface(),
-                    DestroyQueryPool(fSharedContext->device(), fOcclusionQueryPool, nullptr));
-    }
-
-    if (VK_NULL_HANDLE != fSubmitFence) {
-        VULKAN_CALL(fSharedContext->interface(),
-                    DestroyFence(fSharedContext->device(), fSubmitFence, nullptr));
-    }
-
-    VULKAN_CALL(fSharedContext->interface(),
-                DestroyCommandPool(fSharedContext->device(), fPool, nullptr));
+    skia_rs_graphite_vk_exec_destroy_cmd_buf_resources(
+            GrVkCtx(fSharedContext), fPrimaryCommandBuffer, fActive,
+            vk_to_u64(fTimestampQueryPool), vk_to_u64(fOcclusionQueryPool),
+            vk_to_u64(fSubmitFence), vk_to_u64(fPool));
+    fActive = false;
 }
 
 bool VulkanCommandBuffer::startStatsQuery(GpuStatsFlags flags) {
-    if (fHasStatsQuery) {
-        SKIA_LOG_W(
-                "startTimerQuery called more than once for the same command "
-                "buffer. Currently, stats queries are only supported when "
-                "each recording gets its own submission.");
+    if (fHasStatsQuery) { return false; }
+    uint64_t tsPool = vk_to_u64(fTimestampQueryPool), occPool = vk_to_u64(fOcclusionQueryPool);
+    if (!skia_rs_graphite_vk_exec_start_stats_query(
+                GrVkCtx(fSharedContext), fPrimaryCommandBuffer,
+                SkToBool(flags & GpuStatsFlags::kElapsedTime),
+                SkToBool(flags & GpuStatsFlags::kOcclusionPassSamples), &tsPool, &occPool)) {
         return false;
     }
-    bool hasElapsedTime = SkToBool(flags & GpuStatsFlags::kElapsedTime);
-    bool hasOcclusion = SkToBool(flags & GpuStatsFlags::kOcclusionPassSamples);
-
-    if (hasElapsedTime) {
-        if (fTimestampQueryPool == VK_NULL_HANDLE) {
-            VkQueryPoolCreateInfo info = {};
-            info.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO;
-            info.queryType = VK_QUERY_TYPE_TIMESTAMP;
-            info.queryCount = 2;
-
-            VkResult result;
-            VULKAN_CALL_RESULT(
-                    fSharedContext,
-                    result,
-                    CreateQueryPool(
-                            fSharedContext->device(), &info, nullptr, &fTimestampQueryPool));
-            if (result != VK_SUCCESS) {
-                return false;
-            }
-        }
-        VULKAN_CALL(fSharedContext->interface(),
-                    CmdResetQueryPool(fPrimaryCommandBuffer, fTimestampQueryPool, 0, 2));
-        VULKAN_CALL(fSharedContext->interface(),
-                    CmdWriteTimestamp(fPrimaryCommandBuffer,
-                                      VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
-                                      fTimestampQueryPool,
-                                      0));
-    }
-
-    if (hasOcclusion) {
-        if (fOcclusionQueryPool == VK_NULL_HANDLE) {
-            VkQueryPoolCreateInfo info = {};
-            info.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO;
-            info.queryType = VK_QUERY_TYPE_OCCLUSION;
-            info.queryCount = 1;
-
-            VkResult result;
-            VULKAN_CALL_RESULT(
-                    fSharedContext,
-                    result,
-                    CreateQueryPool(
-                            fSharedContext->device(), &info, nullptr, &fOcclusionQueryPool));
-            if (result != VK_SUCCESS) {
-                return false;
-            }
-        }
-        VULKAN_CALL(fSharedContext->interface(),
-                    CmdResetQueryPool(fPrimaryCommandBuffer, fOcclusionQueryPool, 0, 1));
-        VULKAN_CALL(fSharedContext->interface(),
-                    CmdBeginQuery(fPrimaryCommandBuffer,
-                                  fOcclusionQueryPool,
-                                  0,
-                                  VK_QUERY_CONTROL_PRECISE_BIT));
-    }
-
+    fTimestampQueryPool = u64_to_vk<VkQueryPool>(tsPool);
+    fOcclusionQueryPool = u64_to_vk<VkQueryPool>(occPool);
     fHasStatsQuery = true;
     return true;
 }
 
 void VulkanCommandBuffer::endStatsQuery(GpuStatsFlags flags) {
-    if (flags & GpuStatsFlags::kOcclusionPassSamples) {
-        VULKAN_CALL(fSharedContext->interface(),
-                    CmdEndQuery(fPrimaryCommandBuffer, fOcclusionQueryPool, 0));
-    }
-    if (flags & GpuStatsFlags::kElapsedTime) {
-        VULKAN_CALL(fSharedContext->interface(),
-                    CmdWriteTimestamp(fPrimaryCommandBuffer,
-                                      VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
-                                      fTimestampQueryPool,
-                                      1));
-    }
+    skia_rs_graphite_vk_exec_end_stats_query(
+            GrVkCtx(fSharedContext), fPrimaryCommandBuffer,
+            SkToBool(flags & GpuStatsFlags::kElapsedTime),
+            SkToBool(flags & GpuStatsFlags::kOcclusionPassSamples),
+            vk_to_u64(fTimestampQueryPool), vk_to_u64(fOcclusionQueryPool));
 }
 
 std::optional<GpuStats> VulkanCommandBuffer::gpuStats() {
     GpuStats stats;
-
-    if (fTimestampQueryPool != VK_NULL_HANDLE) {
-        uint64_t timestamps[2];
-        VkResult result;
-        VULKAN_CALL_RESULT(fSharedContext,
-                           result,
-                           GetQueryPoolResults(fSharedContext->device(),
-                                               fTimestampQueryPool,
-                                               0,
-                                               2,
-                                               sizeof(timestamps),
-                                               timestamps,
-                                               sizeof(uint64_t),
-                                               VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT));
-        if (result == VK_SUCCESS) {
-            uint32_t validBits =
-                    fSharedContext->vulkanCaps().timestampValidBits(fSharedContext->queueIndex());
-            stats.elapsedTime = skia_rs_graphite_vk_exec_compute_elapsed_nanos(
-                    timestamps[0],
-                    timestamps[1],
-                    validBits,
-                    fSharedContext->vulkanCaps().timestampPeriod());
-        }
-    }
-
-    if (fOcclusionQueryPool != VK_NULL_HANDLE) {
-        uint64_t occlusion = 0;
-        VkResult result;
-        VULKAN_CALL_RESULT(fSharedContext,
-                           result,
-                           GetQueryPoolResults(fSharedContext->device(),
-                                               fOcclusionQueryPool,
-                                               0,
-                                               1,
-                                               sizeof(occlusion),
-                                               &occlusion,
-                                               sizeof(uint64_t),
-                                               VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT));
-        if (result == VK_SUCCESS) {
-            stats.numOcclusionPassSamples = occlusion;
-        }
-    }
-
+    bool hasElapsed = false, hasOcc = false;
+    uint64_t elapsed = 0, occ = 0;
+    skia_rs_graphite_vk_exec_read_gpu_stats(
+            GrVkCtx(fSharedContext), vk_to_u64(fTimestampQueryPool),
+            vk_to_u64(fOcclusionQueryPool),
+            fSharedContext->vulkanCaps().timestampValidBits(fSharedContext->queueIndex()),
+            fSharedContext->vulkanCaps().timestampPeriod(),
+            &hasElapsed, &elapsed, &hasOcc, &occ);
+    if (hasElapsed) { stats.elapsedTime = elapsed; }
+    if (hasOcc) { stats.numOcclusionPassSamples = occ; }
     return stats;
 }
 
 void VulkanCommandBuffer::onResetCommandBuffer() {
-    SkASSERT(!fActive);
-    VULKAN_CALL_ERRCHECK(fSharedContext, ResetCommandPool(fSharedContext->device(), fPool, 0));
+    skia_rs_graphite_vk_exec_reset_cmd_pool(GrVkCtx(fSharedContext), vk_to_u64(fPool));
     fActiveGraphicsPipeline = nullptr;
     fBindUniformBuffers = true;
     fBoundIndirectBuffer = VK_NULL_HANDLE;
@@ -365,613 +193,171 @@ void VulkanCommandBuffer::onResetCommandBuffer() {
     fTextureSamplerDescSetToBind = VK_NULL_HANDLE;
     fNumTextureSamplers = 0;
     fUniformBuffersToBind.fill({});
-    for (int i = 0; i < 4; ++i) {
-        fCachedBlendConstant[i] = -1.0;
-    }
+    fCachedBlendConstant.fill(-1.0f);
     fHasStatsQuery = false;
 }
 
-bool VulkanCommandBuffer::setNewCommandBufferResources() {
-    this->begin();
-    return true;
-}
+bool VulkanCommandBuffer::setNewCommandBufferResources() { this->begin(); return true; }
 
 void VulkanCommandBuffer::begin() {
-    SkASSERT(!fActive);
-    VkCommandBufferBeginInfo cmdBufferBeginInfo = {};
-    cmdBufferBeginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
-    cmdBufferBeginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-
-    VULKAN_CALL_ERRCHECK(fSharedContext,
-                         BeginCommandBuffer(fPrimaryCommandBuffer, &cmdBufferBeginInfo));
+    skia_rs_graphite_vk_exec_begin_cmd_buf(
+            GrVkCtx(fSharedContext), fPrimaryCommandBuffer,
+            fSharedContext->caps()->useBasicDynamicState());
     fActive = true;
-
-    if (fSharedContext->caps()->useBasicDynamicState()) {
-        VULKAN_CALL(fSharedContext->interface(),
-                    CmdSetLineWidth(fPrimaryCommandBuffer, 1.0));
-        VULKAN_CALL(fSharedContext->interface(),
-                    CmdSetDepthBias(fPrimaryCommandBuffer, 0.0f, 0.0f, 0.0f));
-        VULKAN_CALL(fSharedContext->interface(),
-                    CmdSetDepthBounds(fPrimaryCommandBuffer, 0.0f, 1.0f));
-        VULKAN_CALL(fSharedContext->interface(),
-                    CmdSetDepthBoundsTestEnable(fPrimaryCommandBuffer, VK_FALSE));
-        VULKAN_CALL(fSharedContext->interface(),
-                    CmdSetDepthBiasEnable(fPrimaryCommandBuffer, VK_FALSE));
-        VULKAN_CALL(fSharedContext->interface(),
-                    CmdSetPrimitiveRestartEnable(fPrimaryCommandBuffer, VK_FALSE));
-        VULKAN_CALL(fSharedContext->interface(),
-                    CmdSetCullMode(fPrimaryCommandBuffer, VK_CULL_MODE_NONE));
-        VULKAN_CALL(fSharedContext->interface(),
-                    CmdSetFrontFace(fPrimaryCommandBuffer, VK_FRONT_FACE_COUNTER_CLOCKWISE));
-        VULKAN_CALL(fSharedContext->interface(),
-                    CmdSetRasterizerDiscardEnable(fPrimaryCommandBuffer, VK_FALSE));
-    }
 }
 
 void VulkanCommandBuffer::end() {
-    SkASSERT(fActive);
-    SkASSERT(!fActiveRenderPass);
-
     this->submitPipelineBarriers();
-
-    VULKAN_CALL_ERRCHECK(fSharedContext, EndCommandBuffer(fPrimaryCommandBuffer));
+    skia_rs_graphite_vk_exec_end_cmd_buf(GrVkCtx(fSharedContext), fPrimaryCommandBuffer);
     fActive = false;
 }
 
-void VulkanCommandBuffer::addWaitSemaphores(size_t numWaitSemaphores,
-                                            const BackendSemaphore* waitSemaphores) {
-    if (!waitSemaphores) {
-        SkASSERT(numWaitSemaphores == 0);
-        return;
-    }
-
-    for (size_t i = 0; i < numWaitSemaphores; ++i) {
-        auto& semaphore = SK_UNSAFE_TODO(waitSemaphores[i]);
-        if (semaphore.isValid() && semaphore.backend() == BackendApi::kVulkan) {
-            fWaitSemaphores.push_back(BackendSemaphores::GetVkSemaphore(semaphore));
+void VulkanCommandBuffer::addWaitSemaphores(size_t n, const BackendSemaphore* sems) {
+    if (!sems) { return; }
+    for (size_t i = 0; i < n; ++i) {
+        auto& s = SK_UNSAFE_TODO(sems[i]);
+        if (s.isValid() && s.backend() == BackendApi::kVulkan) {
+            fWaitSemaphores.push_back(BackendSemaphores::GetVkSemaphore(s));
         }
     }
 }
 
-void VulkanCommandBuffer::addSignalSemaphores(size_t numSignalSemaphores,
-                                              const BackendSemaphore* signalSemaphores) {
-    if (!signalSemaphores) {
-        SkASSERT(numSignalSemaphores == 0);
-        return;
-    }
-
-    for (size_t i = 0; i < numSignalSemaphores; ++i) {
-        auto& semaphore = SK_UNSAFE_TODO(signalSemaphores[i]);
-        if (semaphore.isValid() && semaphore.backend() == BackendApi::kVulkan) {
-            fSignalSemaphores.push_back(BackendSemaphores::GetVkSemaphore(semaphore));
+void VulkanCommandBuffer::addSignalSemaphores(size_t n, const BackendSemaphore* sems) {
+    if (!sems) { return; }
+    for (size_t i = 0; i < n; ++i) {
+        auto& s = SK_UNSAFE_TODO(sems[i]);
+        if (s.isValid() && s.backend() == BackendApi::kVulkan) {
+            fSignalSemaphores.push_back(BackendSemaphores::GetVkSemaphore(s));
         }
     }
 }
-
-namespace {
-
-struct ImageStateUpdateInfo {
-    VkImageLayout fNewLayout;
-    VkAccessFlags fDstAccess;
-    VkPipelineStageFlags fDstStage;
-    uint32_t fNewQueueFamilyIndex;
-};
-
-std::optional<ImageStateUpdateInfo> get_state_update_info(const VulkanCaps& caps,
-                                                          VkImageLayout currentLayout,
-                                                          uint32_t currentQueueFamilyIndex,
-                                                          VkImageUsageFlags usageFlags,
-                                                          const MutableTextureState* newState) {
-    VkImageLayout reqLayout = skgpu::MutableTextureStates::GetVkImageLayout(newState);
-    uint32_t reqQueue = skgpu::MutableTextureStates::GetVkQueueFamilyIndex(newState);
-
-    FfiImageStateUpdateDecision dec = {};
-    skia_rs_graphite_vk_exec_decide_image_state_update(
-            static_cast<uint32_t>(currentLayout),
-            currentQueueFamilyIndex,
-            static_cast<uint32_t>(reqLayout),
-            reqQueue,
-            &dec);
-
-    if (dec.kind == 0) {
-        return std::nullopt;
-    }
-    VkImageLayout resolvedLayout = static_cast<VkImageLayout>(dec.new_layout);
-    if (dec.kind == 1) {
-        return ImageStateUpdateInfo{
-                resolvedLayout, 0, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, dec.new_queue_family_index};
-    }
-    return ImageStateUpdateInfo{
-            resolvedLayout,
-            VkImageLayoutToSrcAccessMask(resolvedLayout, usageFlags),
-            VkImageLayoutToPipelineSrcStageFlags(resolvedLayout, caps),
-            dec.new_queue_family_index};
-}
-
-VkResult submit_to_queue(const VulkanSharedContext* sharedContext,
-                         VkQueue queue,
-                         VkFence fence,
-                         uint32_t waitCount,
-                         const VkSemaphore* waitSemaphores,
-                         const VkPipelineStageFlags* waitStages,
-                         uint32_t commandBufferCount,
-                         const VkCommandBuffer* commandBuffers,
-                         uint32_t signalCount,
-                         const VkSemaphore* signalSemaphores,
-                         Protected protectedContext,
-                         MarkFrameBoundary markFrameBoundary,
-                         uint64_t frameID) {
-    VkSubmitInfo submitInfo = {};
-    submitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
-
-    VkProtectedSubmitInfo protectedSubmitInfo = {};
-    if (protectedContext == Protected::kYes) {
-        protectedSubmitInfo.sType = VK_STRUCTURE_TYPE_PROTECTED_SUBMIT_INFO;
-        protectedSubmitInfo.protectedSubmit = VK_TRUE;
-        AddToPNextChain(&submitInfo, &protectedSubmitInfo);
-    }
-
-    VkFrameBoundaryEXT frameBoundary;
-    if (markFrameBoundary == MarkFrameBoundary::kYes &&
-        sharedContext->vulkanCaps().supportsFrameBoundary()) {
-        memset(&frameBoundary, 0, sizeof(VkFrameBoundaryEXT));
-        frameBoundary.sType = VK_STRUCTURE_TYPE_FRAME_BOUNDARY_EXT;
-        frameBoundary.flags = VK_FRAME_BOUNDARY_FRAME_END_BIT_EXT;
-        frameBoundary.frameID = frameID;
-        AddToPNextChain(&submitInfo, &frameBoundary);
-    }
-
-    submitInfo.waitSemaphoreCount = waitCount;
-    submitInfo.pWaitSemaphores = waitSemaphores;
-    submitInfo.pWaitDstStageMask = waitStages;
-    submitInfo.commandBufferCount = commandBufferCount;
-    submitInfo.pCommandBuffers = commandBuffers;
-    submitInfo.signalSemaphoreCount = signalCount;
-    submitInfo.pSignalSemaphores = signalSemaphores;
-
-    VkResult result;
-    VULKAN_CALL_RESULT(sharedContext, result, QueueSubmit(queue, 1, &submitInfo, fence));
-    return result;
-}
-
-void setup_texture_layouts(VulkanCommandBuffer* cmdBuf,
-                           VulkanTexture* colorTexture,
-                           VulkanTexture* resolveTexture,
-                           VulkanTexture* depthStencilTexture,
-                           bool loadMSAAFromResolve,
-                           bool rpReadsDstAsInput) {
-    if (colorTexture) {
-        FfiImageLayoutTransition t = {};
-        skia_rs_graphite_vk_exec_color_texture_layout(rpReadsDstAsInput, &t);
-        colorTexture->setImageLayout(cmdBuf,
-                                     static_cast<VkImageLayout>(t.layout),
-                                     t.access_mask,
-                                     t.stage_flags);
-        if (resolveTexture) {
-            FfiImageLayoutTransition rt = {};
-            skia_rs_graphite_vk_exec_resolve_texture_layout(loadMSAAFromResolve, &rt);
-            resolveTexture->setImageLayout(cmdBuf,
-                                           static_cast<VkImageLayout>(rt.layout),
-                                           rt.access_mask,
-                                           rt.stage_flags);
-        }
-    }
-
-    if (depthStencilTexture) {
-        FfiImageLayoutTransition dt = {};
-        skia_rs_graphite_vk_exec_depth_stencil_texture_layout(&dt);
-        depthStencilTexture->setImageLayout(cmdBuf,
-                                            static_cast<VkImageLayout>(dt.layout),
-                                            dt.access_mask,
-                                            dt.stage_flags);
-    }
-}
-
-static constexpr int kMaxNumAttachments = 3;
-void gather_clear_values(const RenderPassDesc& rpDesc,
-                         STArray<kMaxNumAttachments, VkClearValue>* clearValues) {
-    if (rpDesc.fColorAttachment.fFormat != TextureFormat::kUnsupported) {
-        VkClearValue& colorAttachmentClear = clearValues->push_back();
-        colorAttachmentClear.color = {{rpDesc.fClearColor[0],
-                                       rpDesc.fClearColor[1],
-                                       rpDesc.fClearColor[2],
-                                       rpDesc.fClearColor[3]}};
-    }
-    if (rpDesc.fColorResolveAttachment.fFormat != TextureFormat::kUnsupported) {
-        SkASSERT(rpDesc.fColorResolveAttachment.fLoadOp != LoadOp::kClear);
-        clearValues->push_back({});
-    }
-    if (rpDesc.fDepthStencilAttachment.fFormat != TextureFormat::kUnsupported) {
-        VkClearValue& depthStencilAttachmentClear = clearValues->push_back();
-        depthStencilAttachmentClear.depthStencil = {rpDesc.fClearDepth, rpDesc.fClearStencil};
-    }
-}
-
-void populate_write_info(VulkanDescriptorSet* set,
-                         TArray<VkDescriptorImageInfo>& descriptorImageInfos,
-                         TArray<VkWriteDescriptorSet>& writeDescriptorSets,
-                         const VulkanTexture* texture,
-                         const VulkanSampler* sampler,
-                         int32_t binding) {
-    SkASSERT(set);
-    VkDescriptorImageInfo& textureInfo = descriptorImageInfos.push_back();
-    textureInfo = {};
-    textureInfo.sampler = sampler ? sampler->vkSampler() : VK_NULL_HANDLE;
-    textureInfo.imageView =
-            texture->getImageView(VulkanImageView::Usage::kShaderInput)->imageView();
-    textureInfo.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-
-    VkWriteDescriptorSet& writeInfo = writeDescriptorSets.push_back();
-    writeInfo = {};
-    writeInfo.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-    writeInfo.dstSet = *set->descriptorSet();
-    writeInfo.dstBinding = binding;
-    writeInfo.dstArrayElement = 0;
-    writeInfo.descriptorCount = 1;
-    writeInfo.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-    writeInfo.pImageInfo = &textureInfo;
-}
-
-void update_uniform_descriptor_set(SkSpan<DescriptorData> requestedDescriptors,
-                                   SkSpan<BindBufferInfo> bindUniformBufferInfo,
-                                   const Texture* boundStorageFallbackTexture,
-                                   VkDescriptorSet descSet,
-                                   VulkanResourceProvider* resourceProvider,
-                                   const VulkanSharedContext* sharedContext) {
-    for (size_t i = 0; i < requestedDescriptors.size(); i++) {
-        int descriptorBindingIndex = requestedDescriptors[i].fBindingIndex;
-        if (requestedDescriptors[i].fType == DescriptorType::kTexture) {
-            VkDescriptorImageInfo imageInfo = {};
-            imageInfo.sampler = VK_NULL_HANDLE;
-
-            const VulkanTexture* vkTex = nullptr;
-            if (boundStorageFallbackTexture) {
-                vkTex = static_cast<const VulkanTexture*>(boundStorageFallbackTexture);
-            } else {
-                SkASSERT(resourceProvider);
-                vkTex = resourceProvider->getOrCreateNullTexture();
-            }
-            SkASSERT(vkTex);
-
-            const VulkanImageView* view = vkTex->getImageView(VulkanImageView::Usage::kShaderInput);
-            SkASSERT(view);
-            imageInfo.imageView = view ? view->imageView() : VK_NULL_HANDLE;
-            imageInfo.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-
-            VkWriteDescriptorSet writeInfo = {};
-            writeInfo.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-            writeInfo.dstSet = descSet;
-            writeInfo.dstBinding = descriptorBindingIndex;
-            writeInfo.dstArrayElement = 0;
-            writeInfo.descriptorCount = requestedDescriptors[i].fCount;
-            writeInfo.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
-            writeInfo.pImageInfo = &imageInfo;
-
-            VULKAN_CALL(sharedContext->interface(),
-                        UpdateDescriptorSets(sharedContext->device(),
-                                             1,
-                                             &writeInfo,
-                                             0,
-                                             nullptr));
-            continue;
-        }
-
-        SkASSERT(SkTo<unsigned long>(descriptorBindingIndex) < bindUniformBufferInfo.size());
-        const auto& bindInfo = bindUniformBufferInfo[descriptorBindingIndex];
-        if (bindInfo.fBuffer) {
-#if defined(SK_DEBUG)
-            static uint64_t maxBufferRange =
-                sharedContext->caps()->storageBufferSupport()
-                    ? sharedContext->vulkanCaps().maxStorageBufferRange()
-                    : sharedContext->vulkanCaps().maxUniformBufferRange();
-            SkASSERT(bindInfo.fSize <= maxBufferRange);
-#endif
-            VkDescriptorBufferInfo bufferInfo = {};
-            auto vulkanBuffer = static_cast<const VulkanBuffer*>(bindInfo.fBuffer);
-            bufferInfo.buffer = vulkanBuffer->vkBuffer();
-            bufferInfo.offset = 0;
-            bufferInfo.range = bindInfo.fSize;
-
-            VkWriteDescriptorSet writeInfo = {};
-            writeInfo.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-            writeInfo.dstSet = descSet;
-            writeInfo.dstBinding = descriptorBindingIndex;
-            writeInfo.dstArrayElement = 0;
-            writeInfo.descriptorCount = requestedDescriptors[i].fCount;
-            writeInfo.descriptorType = DsTypeEnumToVkDs(requestedDescriptors[i].fType);
-            writeInfo.pBufferInfo = &bufferInfo;
-
-            VULKAN_CALL(sharedContext->interface(),
-                        UpdateDescriptorSets(sharedContext->device(),
-                                             1,
-                                             &writeInfo,
-                                             0,
-                                             nullptr));
-        }
-    }
-}
-
-}  // anonymous namespace
 
 void VulkanCommandBuffer::prepareSurfaceForStateUpdate(SkSurface* targetSurface,
                                                        const MutableTextureState* newState) {
-    TextureProxy* textureProxy = static_cast<Surface*>(targetSurface)->target().proxy();
-    VulkanTexture* texture = static_cast<VulkanTexture*>(textureProxy->texture());
-
-    std::optional<ImageStateUpdateInfo> update =
-            get_state_update_info(fSharedContext->vulkanCaps(),
-                                  texture->currentLayout(),
-                                  texture->currentQueueFamilyIndex(),
-                                  texture->vulkanTextureInfo().fImageUsageFlags,
-                                  newState);
-    if (!update) {
-        return;
-    }
-
-    this->trackResource(sk_ref_sp(texture));
-    texture->setImageLayoutAndQueueIndex(this,
-                                         update->fNewLayout,
-                                         update->fDstAccess,
-                                         update->fDstStage,
-                                         update->fNewQueueFamilyIndex);
+    auto* tex = static_cast<VulkanTexture*>(static_cast<Surface*>(targetSurface)->target().proxy()->texture());
+    auto upd = get_state_update_info(
+            fSharedContext->vulkanCaps(), tex->currentLayout(), tex->currentQueueFamilyIndex(),
+            tex->vulkanTextureInfo().fImageUsageFlags, newState);
+    if (!upd) { return; }
+    this->trackResource(sk_ref_sp(tex));
+    tex->setImageLayoutAndQueueIndex(
+            this, upd->fNewLayout, upd->fDstAccess, upd->fDstStage, upd->fNewQueueFamilyIndex);
 }
 
-void VulkanCommandBuffer::prepareBackendTextureForStateUpdate(
-        const BackendTexture& texture,
-        const MutableTextureState* newState) {
-    const auto& vulkanTextureInfo = TextureInfoPriv::Get<VulkanTextureInfo>(texture.info());
-    VkImageLayout currentLayout = BackendTextures::GetVkImageLayout(texture);
-    uint32_t currentQueueIndex = BackendTextures::GetVkQueueFamilyIndex(texture);
-
-    std::optional<ImageStateUpdateInfo> update =
-            get_state_update_info(fSharedContext->vulkanCaps(),
-                                  currentLayout,
-                                  currentQueueIndex,
-                                  vulkanTextureInfo.fImageUsageFlags,
-                                  newState);
-    if (!update) {
-        return;
-    }
-
-    std::optional<VkImageMemoryBarrier> imageMemoryBarrier =
-            CreateVulkanImageMemoryBarrier(*fSharedContext,
-                                           BackendTextures::GetVkImage(texture),
-                                           vulkanTextureInfo,
-                                           currentLayout,
-                                           currentQueueIndex,
-                                           update->fNewLayout,
-                                           update->fDstAccess,
-                                           update->fNewQueueFamilyIndex);
-    if (!imageMemoryBarrier) {
-        return;
-    }
-
-    VkPipelineStageFlags srcStageMask =
-            VkImageLayoutToPipelineSrcStageFlags(currentLayout,
-                                                 fSharedContext->vulkanCaps());
-    this->addImageMemoryBarrier(srcStageMask, update->fDstStage,
-                                /*byRegion=*/false, &imageMemoryBarrier.value());
-
-    MutableTextureState* mutableState = BackendTextures::GetMutableState(texture).get();
-    skgpu::MutableTextureStates::SetVkImageLayout(mutableState, imageMemoryBarrier->newLayout);
-    skgpu::MutableTextureStates::SetVkQueueFamilyIndex(mutableState,
-                                                       imageMemoryBarrier->dstQueueFamilyIndex);
+void VulkanCommandBuffer::prepareBackendTextureForStateUpdate(const BackendTexture& texture,
+                                                              const MutableTextureState* newState) {
+    const auto& info = TextureInfoPriv::Get<VulkanTextureInfo>(texture.info());
+    VkImageLayout curLayout = BackendTextures::GetVkImageLayout(texture);
+    uint32_t curQueue = BackendTextures::GetVkQueueFamilyIndex(texture);
+    auto upd = get_state_update_info(
+            fSharedContext->vulkanCaps(), curLayout, curQueue, info.fImageUsageFlags, newState);
+    if (!upd) { return; }
+    auto barrier = CreateVulkanImageMemoryBarrier(
+            *fSharedContext, BackendTextures::GetVkImage(texture), info, curLayout, curQueue,
+            upd->fNewLayout, upd->fDstAccess, upd->fNewQueueFamilyIndex);
+    if (!barrier) { return; }
+    this->addImageMemoryBarrier(
+            VkImageLayoutToPipelineSrcStageFlags(curLayout, fSharedContext->vulkanCaps()),
+            upd->fDstStage, false, &barrier.value());
+    MutableTextureState* mts = BackendTextures::GetMutableState(texture).get();
+    skgpu::MutableTextureStates::SetVkImageLayout(mts, barrier->newLayout);
+    skgpu::MutableTextureStates::SetVkQueueFamilyIndex(mts, barrier->dstQueueFamilyIndex);
 }
 
 const Sampler* VulkanCommandBuffer::getSampler(
-        const DrawPassCommands::BindTexturesAndSamplers* command, int32_t index) {
-    auto desc = SK_UNSAFE_TODO(command->fSamplers[index]);
+        const DrawPassCommands::BindTexturesAndSamplers* cmd, int32_t index) {
+    auto desc = SK_UNSAFE_TODO(cmd->fSamplers[index]);
     if (desc.isImmutable()) {
-        const VulkanSampler* immutableSampler = fActiveGraphicsPipeline->immutableSampler(index);
-        if (immutableSampler) {
-            this->trackResource(sk_ref_sp<Sampler>(immutableSampler));
-        }
-        return immutableSampler;
-    } else {
-        return fSharedContext->globalCache()->getDynamicSampler(desc);
+        const VulkanSampler* imm = fActiveGraphicsPipeline->immutableSampler(index);
+        if (imm) { this->trackResource(sk_ref_sp<Sampler>(imm)); }
+        return imm;
     }
+    return fSharedContext->globalCache()->getDynamicSampler(desc);
 }
 
 bool VulkanCommandBuffer::submit(VkQueue queue, const SubmitInfo& submitInfo, bool includeFence) {
     this->end();
-
-    auto device = fSharedContext->device();
-    VkResult err;
-
-    if (includeFence) {
-        if (fSubmitFence == VK_NULL_HANDLE) {
-            VkFenceCreateInfo fenceInfo = {};
-            fenceInfo.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
-            VULKAN_CALL_RESULT(
-                    fSharedContext, err, CreateFence(device, &fenceInfo, nullptr, &fSubmitFence));
-            if (err) {
-                fSubmitFence = VK_NULL_HANDLE;
-                return false;
-            }
-        } else {
-            VULKAN_CALL_RESULT(fSharedContext, err, ResetFences(device, 1, &fSubmitFence));
-            SkASSERT(err == VK_SUCCESS);
-        }
-        SkASSERT(fSubmitFence != VK_NULL_HANDLE);
-    }
-
-    int waitCount = fWaitSemaphores.size();
-    TArray<VkPipelineStageFlags> vkWaitStages(waitCount);
-    for (int i = 0; i < waitCount; ++i) {
-        vkWaitStages.push_back(VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT |
-                               VK_PIPELINE_STAGE_TRANSFER_BIT);
-    }
-
-    VkResult submitResult = submit_to_queue(fSharedContext,
-                                            queue,
-                                            includeFence ? fSubmitFence : VK_NULL_HANDLE,
-                                            waitCount,
-                                            fWaitSemaphores.data(),
-                                            vkWaitStages.data(),
-                                            1,
-                                            &fPrimaryCommandBuffer,
-                                            fSignalSemaphores.size(),
-                                            fSignalSemaphores.data(),
-                                            this->isProtected(),
-                                            submitInfo.fMarkBoundary,
-                                            submitInfo.fFrameID);
+    STArray<4, uint64_t> waitSems, sigSems;
+    for (VkSemaphore s : fWaitSemaphores) { waitSems.push_back(vk_to_u64(s)); }
+    for (VkSemaphore s : fSignalSemaphores) { sigSems.push_back(vk_to_u64(s)); }
     fWaitSemaphores.clear();
     fSignalSemaphores.clear();
-    if (submitResult != VK_SUCCESS) {
-        FfiSubmitFailureAction act = {};
-        skia_rs_graphite_vk_exec_classify_submit_failure(
-                static_cast<int32_t>(submitResult),
-                fSharedContext->vulkanCaps().sleepAfterLostDeviceWait(),
-                &act);
 
-        if (act.wait_queue_idle) {
-            VULKAN_CALL(fSharedContext->interface(), QueueWaitIdle(queue));
-            if (act.sleep_1ms) {
-                std::this_thread::sleep_for(std::chrono::milliseconds(1));
-            }
-        } else {
-            SkASSERT(submitResult == VK_ERROR_OUT_OF_HOST_MEMORY ||
-                     submitResult == VK_ERROR_OUT_OF_DEVICE_MEMORY);
-        }
-
-        if (act.destroy_fence && fSubmitFence != VK_NULL_HANDLE) {
-            VULKAN_CALL(fSharedContext->interface(), DestroyFence(device, fSubmitFence, nullptr));
-            fSubmitFence = VK_NULL_HANDLE;
-        }
-        return false;
-    }
-    return true;
+    uint64_t fence = vk_to_u64(fSubmitFence);
+    bool ok = skia_rs_graphite_vk_exec_submit_cmd_buf(
+            GrVkCtx(fSharedContext), queue, fPrimaryCommandBuffer, &fence, includeFence,
+            waitSems.data(), waitSems.size(), sigSems.data(), sigSems.size(),
+            this->isProtected() == Protected::kYes,
+            submitInfo.fMarkBoundary == MarkFrameBoundary::kYes,
+            fSharedContext->vulkanCaps().supportsFrameBoundary(), submitInfo.fFrameID,
+            fSharedContext->vulkanCaps().sleepAfterLostDeviceWait());
+    fSubmitFence = u64_to_vk<VkFence>(fence);
+    return ok;
 }
 
 bool VulkanCommandBuffer::isFinished() {
-    SkASSERT(!fActive);
-    if (VK_NULL_HANDLE == fSubmitFence) {
-        return true;
-    }
-
-    VkResult err;
-    VULKAN_CALL_RESULT_NOCHECK(fSharedContext->interface(), err,
-                               GetFenceStatus(fSharedContext->device(), fSubmitFence));
-    uint8_t status = skia_rs_graphite_vk_exec_classify_fence_status(static_cast<int32_t>(err));
-    if (status == 0) {
-        return true;
-    } else if (status == 1) {
-        return false;
-    } else {
-        SK_ABORT("Error calling vkGetFenceStatus. Error: %d", err);
-        return false;
-    }
+    int32_t err = VK_SUCCESS;
+    uint8_t status = skia_rs_graphite_vk_exec_is_fence_finished(
+            GrVkCtx(fSharedContext), vk_to_u64(fSubmitFence), &err);
+    if (status == 0) { return true; }
+    if (status == 1) { return false; }
+    SK_ABORT("Error calling vkGetFenceStatus. Error: %d", err);
 }
 
 void VulkanCommandBuffer::waitUntilFinished() {
-    if (fSubmitFence == VK_NULL_HANDLE) {
-        return;
-    }
-    VkResult result = VK_TIMEOUT;
-    while (skia_rs_graphite_vk_exec_should_retry_fence_wait(static_cast<int32_t>(result))) {
-        VULKAN_CALL_RESULT_NOCHECK(fSharedContext->interface(),
-                                   result,
-                                   WaitForFences(fSharedContext->device(),
-                                                 1,
-                                                 &fSubmitFence,
-                                                 /*waitAll=*/true,
-                                                 /*timeout=*/UINT64_MAX));
-    }
-    if (skia_rs_graphite_vk_exec_should_sleep_after_fence_wait(
-                static_cast<int32_t>(result),
-                fSharedContext->vulkanCaps().sleepAfterLostDeviceWait())) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    }
-    if (result != VK_SUCCESS && !fSharedContext->isDeviceLost()) {
-        SkDebugf("vkWaitForFences() failed. Error: %d\n", result);
-    }
-    SkASSERT(VK_SUCCESS == result || VK_ERROR_DEVICE_LOST == result);
-    fSharedContext->checkVkResult(result);
+    skia_rs_graphite_vk_exec_wait_for_fence(
+            GrVkCtx(fSharedContext), vk_to_u64(fSubmitFence),
+            fSharedContext->vulkanCaps().sleepAfterLostDeviceWait());
 }
 
-void VulkanCommandBuffer::pushConstants(const PushConstantInfo& pushConstantInfo,
-                                        VkPipelineLayout compatibleLayout) {
-    SkASSERT(skia_rs_graphite_vk_exec_validate_push_constants(
-            pushConstantInfo.fOffset, pushConstantInfo.fSize));
-
-    VULKAN_CALL(fSharedContext->interface(),
-                CmdPushConstants(fPrimaryCommandBuffer,
-                                 compatibleLayout,
-                                 pushConstantInfo.fShaderStageFlagBits,
-                                 pushConstantInfo.fOffset,
-                                 pushConstantInfo.fSize,
-                                 pushConstantInfo.fValues));
+void VulkanCommandBuffer::pushConstants(const PushConstantInfo& info, VkPipelineLayout layout) {
+    skia_rs_graphite_vk_exec_cmd_push_constants(
+            GrVkCtx(fSharedContext), fPrimaryCommandBuffer, vk_to_u64(layout),
+            info.fShaderStageFlagBits, info.fOffset, info.fSize, info.fValues);
 }
 
 bool VulkanCommandBuffer::onAddRenderPass(const RenderPassDesc& rpDesc,
                                           const Texture* colorTexture,
                                           const Texture* resolveTexture,
                                           const Texture* depthStencilTexture,
-                                          SkIPoint resolveOffset,
+                                          SkIPoint,
                                           SkIRect viewport,
                                           const DrawPassList& drawPasses) {
-    SkASSERT(resolveOffset.isZero());
     for (const auto& drawPass : drawPasses) {
-        if (!drawPass->addResourceRefs(fResourceProvider, this)) SK_UNLIKELY {
-            return false;
+        if (!drawPass->addResourceRefs(fResourceProvider, this)) SK_UNLIKELY { return false; }
+        for (const auto& tp : drawPass->sampledTextures()) {
+            const_cast<VulkanTexture*>(static_cast<const VulkanTexture*>(tp->texture()))
+                    ->setImageLayout(this, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                                     VK_ACCESS_SHADER_READ_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
         }
-
-        for (const sk_sp<TextureProxy>& textureProxy : drawPass->sampledTextures()) {
-            VulkanTexture* vulkanTexture = const_cast<VulkanTexture*>(
-                    static_cast<const VulkanTexture*>(textureProxy->texture()));
-            vulkanTexture->setImageLayout(this,
-                                          VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                                          VK_ACCESS_SHADER_READ_BIT,
-                                          VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
-        }
-
-        if (const TextureProxy* storageProxy = drawPass->storageFallbackTexture()) {
-            const Texture* texture = storageProxy->texture();
-            SkASSERT(texture);
-            auto* vulkanTexture =
-                    const_cast<VulkanTexture*>(static_cast<const VulkanTexture*>(texture));
+        if (const TextureProxy* sp = drawPass->storageFallbackTexture()) {
             VkPipelineStageFlags stageFlags =
                     skia_rs_graphite_vk_exec_resolve_storage_fallback_stage_flags(
-                            PipelineStageFlagsToVkPipelineStageFlags(
-                                    drawPass->storageBufferStages()));
-            vulkanTexture->setImageLayout(this,
-                                          VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                                          VK_ACCESS_SHADER_READ_BIT,
-                                          stageFlags);
+                            PipelineStageFlagsToVkPipelineStageFlags(drawPass->storageBufferStages()));
+            const_cast<VulkanTexture*>(static_cast<const VulkanTexture*>(sp->texture()))
+                    ->setImageLayout(this, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                                     VK_ACCESS_SHADER_READ_BIT, stageFlags);
         } else if (!fSharedContext->caps()->storageBufferSupport() &&
                    SkToBool(drawPass->storageBufferStages())) {
             if (const VulkanTexture* nullTex = fResourceProvider->getOrCreateNullTexture()) {
-                VulkanTexture* vulkanTexture = const_cast<VulkanTexture*>(nullTex);
-                vulkanTexture->setImageLayout(this,
-                                              VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                                              VK_ACCESS_SHADER_READ_BIT,
-                                              VK_PIPELINE_STAGE_VERTEX_SHADER_BIT |
-                                              VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
+                const_cast<VulkanTexture*>(nullTex)->setImageLayout(
+                        this, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_ACCESS_SHADER_READ_BIT,
+                        VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
                 this->trackResource(sk_ref_sp(nullTex));
             }
         }
     }
     if (fDstCopy.first) {
-        VulkanTexture* vulkanTexture =
-                const_cast<VulkanTexture*>(static_cast<const VulkanTexture*>(fDstCopy.first));
-        vulkanTexture->setImageLayout(this,
-                                      VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                                      VK_ACCESS_SHADER_READ_BIT,
-                                      VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
+        const_cast<VulkanTexture*>(static_cast<const VulkanTexture*>(fDstCopy.first))
+                ->setImageLayout(this, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                                 VK_ACCESS_SHADER_READ_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
     }
-
-    if (!this->beginRenderPass(
-                rpDesc, viewport, colorTexture, resolveTexture, depthStencilTexture)) {
+    if (!this->beginRenderPass(rpDesc, viewport, colorTexture, resolveTexture, depthStencilTexture)) {
         return false;
     }
-
     this->performOncePerRPUpdates(
             viewport, rpDesc.fDstReadStrategy == DstReadStrategy::kReadFromInput);
-
-    for (const auto& drawPass : drawPasses) {
-        this->addDrawPass(drawPass.get());
-    }
-
+    for (const auto& drawPass : drawPasses) { this->addDrawPass(drawPass.get()); }
     this->endRenderPass();
     return true;
 }
@@ -980,15 +366,9 @@ void VulkanCommandBuffer::performOncePerRPUpdates(SkIRect viewport, bool bindDst
     UniformManager intrinsicValues{Layout::kStd140};
     CollectIntrinsicUniforms(fSharedContext->caps(), viewport, fDstReadBounds, &intrinsicValues);
     SkSpan<const char> bytes = intrinsicValues.finish();
-    SkASSERT(bytes.size_bytes() == VulkanResourceProvider::kIntrinsicConstantSize);
-
-    PushConstantInfo pushConstantInfo;
-    pushConstantInfo.fOffset = 0;
-    pushConstantInfo.fSize = VulkanResourceProvider::kIntrinsicConstantSize;
-    pushConstantInfo.fShaderStageFlagBits = VulkanResourceProvider::kIntrinsicConstantStageFlags;
-    pushConstantInfo.fValues = bytes.data();
-    this->pushConstants(pushConstantInfo, fResourceProvider->mockPipelineLayout());
-
+    this->pushConstants({0, VulkanResourceProvider::kIntrinsicConstantSize,
+                         VulkanResourceProvider::kIntrinsicConstantStageFlags, bytes.data()},
+                        fResourceProvider->mockPipelineLayout());
     if (bindDstAsInputAttachment) {
         this->updateAndBindInputAttachment(*fTargetTexture,
                                            VulkanGraphicsPipeline::kDstAsInputDescSetIndex,
@@ -998,46 +378,14 @@ void VulkanCommandBuffer::performOncePerRPUpdates(SkIRect viewport, bool bindDst
 
 bool VulkanCommandBuffer::updateAndBindInputAttachment(const VulkanTexture& texture,
                                                        const int setIdx,
-                                                       VkPipelineLayout piplineLayout) {
-    STArray<1, DescriptorData> inputDesc = {VulkanGraphicsPipeline::GetInputAttachmentDescriptor()};
-    sk_sp<VulkanDescriptorSet> set = fResourceProvider->findOrCreateDescriptorSet(
-            {&inputDesc.front(), (size_t)inputDesc.size()});
-    if (!set) {
-        return false;
-    }
-
-    VkDescriptorImageInfo textureInfo = {};
-    textureInfo.sampler = VK_NULL_HANDLE;
-    textureInfo.imageView =
-            texture.getImageView(VulkanImageView::Usage::kAttachment)->imageView();
-    textureInfo.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
-
-    VkWriteDescriptorSet writeInfo = {};
-    writeInfo.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-    writeInfo.dstSet = *set->descriptorSet();
-    writeInfo.dstBinding = 0;
-    writeInfo.dstArrayElement = 0;
-    writeInfo.descriptorCount = 1;
-    writeInfo.descriptorType = DsTypeEnumToVkDs(DescriptorType::kInputAttachment);
-    writeInfo.pImageInfo = &textureInfo;
-
-    VULKAN_CALL(fSharedContext->interface(),
-                UpdateDescriptorSets(fSharedContext->device(),
-                                     1,
-                                     &writeInfo,
-                                     0,
-                                     nullptr));
-
-    VULKAN_CALL(fSharedContext->interface(),
-                CmdBindDescriptorSets(fPrimaryCommandBuffer,
-                                      VK_PIPELINE_BIND_POINT_GRAPHICS,
-                                      piplineLayout,
-                                      setIdx,
-                                      1,
-                                      set->descriptorSet(),
-                                      0,
-                                      nullptr));
-
+                                                       VkPipelineLayout pipelineLayout) {
+    STArray<1, DescriptorData> desc = {VulkanGraphicsPipeline::GetInputAttachmentDescriptor()};
+    auto set = fResourceProvider->findOrCreateDescriptorSet({desc.data(), (size_t)desc.size()});
+    if (!set) { return false; }
+    skia_rs_graphite_vk_exec_update_and_bind_input_attachment(
+            GrVkCtx(fSharedContext), fPrimaryCommandBuffer, vk_to_u64(*set->descriptorSet()),
+            vk_to_u64(texture.getImageView(VulkanImageView::Usage::kAttachment)->imageView()),
+            vk_to_u64(pipelineLayout), static_cast<uint32_t>(setIdx));
     this->trackResource(std::move(set));
     return true;
 }
@@ -1045,35 +393,21 @@ bool VulkanCommandBuffer::updateAndBindInputAttachment(const VulkanTexture& text
 bool VulkanCommandBuffer::loadMSAAFromResolve(const RenderPassDesc& rpDesc,
                                               VulkanTexture& resolveTexture,
                                               SkIRect renderArea) {
-    sk_sp<VulkanGraphicsPipeline> loadPipeline =
-            fResourceProvider->findOrCreateLoadMSAAPipeline(rpDesc);
-    if (!loadPipeline) {
-        SKIA_LOG_E("Unable to create pipeline to load resolve texture into MSAA attachment");
-        return false;
-    }
-
+    auto loadPipe = fResourceProvider->findOrCreateLoadMSAAPipeline(rpDesc);
+    if (!loadPipe) { return false; }
     this->setViewport(renderArea);
     this->setScissor(renderArea);
-
-    this->bindGraphicsPipeline(loadPipeline.get());
-
+    this->bindGraphicsPipeline(loadPipe.get());
     fBindUniformBuffers = false;
     fBindTextureSamplers = false;
-
     if (!this->updateAndBindInputAttachment(
-            resolveTexture,
-            VulkanGraphicsPipeline::kLoadMsaaFromResolveInputDescSetIndex,
-            fActiveGraphicsPipeline->layout())) {
-        SKIA_LOG_E("Unable to update and bind an input attachment descriptor for loading MSAA "
-                   "from resolve");
+                resolveTexture, VulkanGraphicsPipeline::kLoadMsaaFromResolveInputDescSetIndex,
+                fActiveGraphicsPipeline->layout())) {
         return false;
     }
-
-    this->draw(PrimitiveType::kTriangleStrip, /*baseVertex=*/0, /*vertexCount=*/4);
-
+    this->draw(PrimitiveType::kTriangleStrip, 0, 4);
     this->nextSubpass();
     resolveTexture.updateImageLayout(VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
-
     fBindUniformBuffers = true;
     fBindTextureSamplers = true;
     return true;
@@ -1084,112 +418,73 @@ bool VulkanCommandBuffer::beginRenderPass(const RenderPassDesc& rpDesc,
                                           const Texture* colorTexture,
                                           const Texture* resolveTexture,
                                           const Texture* depthStencilTexture) {
-    SkDEBUGCODE(const auto& colorInfo = rpDesc.fColorAttachment;)
-    SkDEBUGCODE(const auto& resolveInfo = rpDesc.fColorResolveAttachment;)
-    SkDEBUGCODE(const auto& depthStencilInfo = rpDesc.fDepthStencilAttachment;)
-    SkASSERT(colorTexture ? colorInfo.isCompatible(colorTexture->textureInfo())
-                          : colorInfo.fFormat == TextureFormat::kUnsupported);
-    SkASSERT(resolveTexture ? resolveInfo.isCompatible(resolveTexture->textureInfo())
-                            : resolveInfo.fFormat == TextureFormat::kUnsupported);
-    SkASSERT(depthStencilTexture ? depthStencilInfo.isCompatible(depthStencilTexture->textureInfo())
-                                 : depthStencilInfo.fFormat == TextureFormat::kUnsupported);
-
-    fTargetTexture =
-            const_cast<VulkanTexture*>(static_cast<const VulkanTexture*>(colorTexture));
-    VulkanTexture* vulkanResolveTexture =
-            const_cast<VulkanTexture*>(static_cast<const VulkanTexture*>(resolveTexture));
-    VulkanTexture* vulkanDepthStencilTexture =
-            const_cast<VulkanTexture*>(static_cast<const VulkanTexture*>(depthStencilTexture));
-
-    const bool loadMSAAFromResolve = RenderPassDescWillLoadMSAAFromResolve(rpDesc);
-    if (loadMSAAFromResolve && (!vulkanResolveTexture || !fTargetTexture ||
-                                !vulkanResolveTexture->supportsInputAttachmentUsage())) {
-        SKIA_LOG_E("Cannot begin render pass. In order to load MSAA from resolve, the color "
-                   "attachment must have input attachment usage and both the color and resolve "
-                   "attachments must be valid.");
+    fTargetTexture = const_cast<VulkanTexture*>(static_cast<const VulkanTexture*>(colorTexture));
+    auto* vkResolve = const_cast<VulkanTexture*>(static_cast<const VulkanTexture*>(resolveTexture));
+    auto* vkDS = const_cast<VulkanTexture*>(static_cast<const VulkanTexture*>(depthStencilTexture));
+    const bool loadMSAA = RenderPassDescWillLoadMSAAFromResolve(rpDesc);
+    if (loadMSAA && (!vkResolve || !fTargetTexture || !vkResolve->supportsInputAttachmentUsage())) {
         return false;
     }
 
-    setup_texture_layouts(
-            this,
-            fTargetTexture,
-            vulkanResolveTexture,
-            vulkanDepthStencilTexture,
-            loadMSAAFromResolve,
-            /*rpReadsDstAsInput=*/rpDesc.fDstReadStrategy == DstReadStrategy::kReadFromInput);
-
-    STArray<kMaxNumAttachments, VkClearValue> clearValues;
-    gather_clear_values(rpDesc, &clearValues);
-
-    sk_sp<VulkanRenderPass> vulkanRenderPass =
-            fResourceProvider->findOrCreateRenderPass(rpDesc, /*compatibleOnly=*/false);
-    if (!vulkanRenderPass) {
-        SKIA_LOG_W("Could not create Vulkan RenderPass");
-        return false;
+    if (fTargetTexture) {
+        FfiImageLayoutTransition t{};
+        skia_rs_graphite_vk_exec_color_texture_layout(
+                rpDesc.fDstReadStrategy == DstReadStrategy::kReadFromInput, &t);
+        fTargetTexture->setImageLayout(
+                this, static_cast<VkImageLayout>(t.layout), t.access_mask, t.stage_flags);
+        if (vkResolve) {
+            FfiImageLayoutTransition rt{};
+            skia_rs_graphite_vk_exec_resolve_texture_layout(loadMSAA, &rt);
+            vkResolve->setImageLayout(
+                    this, static_cast<VkImageLayout>(rt.layout), rt.access_mask, rt.stage_flags);
+        }
     }
+    if (vkDS) {
+        FfiImageLayoutTransition dt{};
+        skia_rs_graphite_vk_exec_depth_stencil_texture_layout(&dt);
+        vkDS->setImageLayout(
+                this, static_cast<VkImageLayout>(dt.layout), dt.access_mask, dt.stage_flags);
+    }
+
+    auto vulkanRP = fResourceProvider->findOrCreateRenderPass(rpDesc, false);
+    if (!vulkanRP) { return false; }
     this->submitPipelineBarriers();
-    this->trackResource(vulkanRenderPass);
+    this->trackResource(vulkanRP);
 
-    sk_sp<VulkanFramebuffer> framebuffer =
-            fResourceProvider->findOrCreateFramebuffer(fSharedContext,
-                                                       fTargetTexture,
-                                                       vulkanResolveTexture,
-                                                       vulkanDepthStencilTexture,
-                                                       rpDesc,
-                                                       *vulkanRenderPass);
-    if (!framebuffer) {
-        SKIA_LOG_W("Could not find or create Vulkan Framebuffer");
-        return false;
-    }
+    auto fb = fResourceProvider->findOrCreateFramebuffer(
+            fSharedContext, fTargetTexture, vkResolve, vkDS, rpDesc, *vulkanRP);
+    if (!fb) { return false; }
 
-    bool useFullBounds = loadMSAAFromResolve &&
-                         fSharedContext->vulkanCaps().mustLoadFullImageForMSAA();
-
-    SkISize framebufferDims = framebuffer->dimensions();
-    SkIRect srcBounds = useFullBounds ? SkIRect::MakeSize(framebufferDims) : fRenderAreaBounds;
-    VkExtent2D granularity = vulkanRenderPass->granularity();
-    FfiIRect outArea = {};
-    skia_rs_graphite_vk_exec_compute_render_area(
+    SkISize fbDims = fb->dimensions();
+    SkIRect srcBounds = (loadMSAA && fSharedContext->vulkanCaps().mustLoadFullImageForMSAA())
+            ? SkIRect::MakeSize(fbDims) : fRenderAreaBounds;
+    FfiIRect outArea{};
+    this->submitPipelineBarriers();
+    skia_rs_graphite_vk_exec_begin_render_pass(
+            GrVkCtx(fSharedContext), fPrimaryCommandBuffer,
+            vk_to_u64(vulkanRP->renderPass()), vk_to_u64(fb->framebuffer()),
+            rpDesc.fColorAttachment.fFormat != TextureFormat::kUnsupported,
+            rpDesc.fClearColor[0], rpDesc.fClearColor[1], rpDesc.fClearColor[2], rpDesc.fClearColor[3],
+            rpDesc.fColorResolveAttachment.fFormat != TextureFormat::kUnsupported,
+            rpDesc.fDepthStencilAttachment.fFormat != TextureFormat::kUnsupported,
+            rpDesc.fClearDepth, rpDesc.fClearStencil,
             {srcBounds.fLeft, srcBounds.fTop, srcBounds.fRight, srcBounds.fBottom},
-            granularity.width,
-            granularity.height,
-            framebufferDims.width(),
-            framebufferDims.height(),
-            &outArea);
-    SkIRect renderArea = SkIRect::MakeLTRB(outArea.left, outArea.top, outArea.right, outArea.bottom);
-
-    VkRenderPassBeginInfo beginInfo = {};
-    beginInfo.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
-    beginInfo.renderPass = vulkanRenderPass->renderPass();
-    beginInfo.framebuffer = framebuffer->framebuffer();
-    beginInfo.renderArea.offset = {renderArea.fLeft, renderArea.fTop};
-    beginInfo.renderArea.extent = { (uint32_t)renderArea.width(), (uint32_t)renderArea.height() };
-    beginInfo.clearValueCount = clearValues.size();
-    beginInfo.pClearValues = clearValues.begin();
-
-    this->submitPipelineBarriers();
-    VULKAN_CALL(fSharedContext->interface(),
-                CmdBeginRenderPass(fPrimaryCommandBuffer,
-                                   &beginInfo,
-                                   VK_SUBPASS_CONTENTS_INLINE));
+            vulkanRP->granularity().width, vulkanRP->granularity().height,
+            fbDims.width(), fbDims.height(), &outArea);
     fActiveRenderPass = true;
 
-    if (loadMSAAFromResolve && !this->loadMSAAFromResolve(rpDesc,
-                                                          *vulkanResolveTexture,
-                                                          renderArea)) {
-        SKIA_LOG_E("Failed to load MSAA from resolve");
+    SkIRect renderArea = SkIRect::MakeLTRB(outArea.left, outArea.top, outArea.right, outArea.bottom);
+    if (loadMSAA && !this->loadMSAAFromResolve(rpDesc, *vkResolve, renderArea)) {
         this->endRenderPass();
         return false;
     }
-
     this->setViewport(viewport);
-    this->trackResource(std::move(framebuffer));
+    this->trackResource(std::move(fb));
     return true;
 }
 
 void VulkanCommandBuffer::endRenderPass() {
-    SkASSERT(fActive);
-    VULKAN_CALL(fSharedContext->interface(), CmdEndRenderPass(fPrimaryCommandBuffer));
+    skia_rs_graphite_vk_exec_end_render_pass(GrVkCtx(fSharedContext), fPrimaryCommandBuffer);
     fActiveRenderPass = false;
     fTargetTexture = nullptr;
     fBoundStorageFallbackTexture = nullptr;
@@ -1203,419 +498,295 @@ void VulkanCommandBuffer::addDrawPass(DrawPass* drawPass) {
         fBoundStorageFallbackTexture = proxy ? proxy->texture() : nullptr;
         fBindUniformBuffers = true;
     }
-
     for (auto [type, cmdPtr] : drawPass->commands()) {
         switch (type) {
-            case DrawPassCommands::Type::kBindGraphicsPipeline: {
-                auto bgp = static_cast<DrawPassCommands::BindGraphicsPipeline*>(cmdPtr);
-                this->bindGraphicsPipeline(drawPass->getPipeline(bgp->fPipelineIndex));
+            case DrawPassCommands::Type::kBindGraphicsPipeline:
+                this->bindGraphicsPipeline(drawPass->getPipeline(
+                        static_cast<DrawPassCommands::BindGraphicsPipeline*>(cmdPtr)->fPipelineIndex));
                 break;
-            }
-            case DrawPassCommands::Type::kSetBlendConstants: {
-                auto sbc = static_cast<DrawPassCommands::SetBlendConstants*>(cmdPtr);
-                this->setBlendConstants(sbc->fBlendConstants);
+            case DrawPassCommands::Type::kSetBlendConstants:
+                this->setBlendConstants(
+                        static_cast<DrawPassCommands::SetBlendConstants*>(cmdPtr)->fBlendConstants);
                 break;
-            }
             case DrawPassCommands::Type::kBindUniformBuffer: {
-                auto bub = static_cast<DrawPassCommands::BindUniformBuffer*>(cmdPtr);
-                this->recordBufferBindingInfo(bub->fInfo, bub->fSlot);
+                auto* c = static_cast<DrawPassCommands::BindUniformBuffer*>(cmdPtr);
+                this->recordBufferBindingInfo(c->fInfo, c->fSlot);
                 break;
             }
             case DrawPassCommands::Type::kBindStaticDataBuffer: {
-                auto bdb = static_cast<DrawPassCommands::BindStaticDataBuffer*>(cmdPtr);
-                this->bindInputBuffer(bdb->fStaticData.fBuffer, bdb->fStaticData.fOffset,
+                auto* c = static_cast<DrawPassCommands::BindStaticDataBuffer*>(cmdPtr);
+                this->bindInputBuffer(c->fStaticData.fBuffer, c->fStaticData.fOffset,
                                       VulkanGraphicsPipeline::kStaticDataBufferIndex);
                 break;
             }
             case DrawPassCommands::Type::kBindAppendDataBuffer: {
-                auto bdb = static_cast<DrawPassCommands::BindAppendDataBuffer*>(cmdPtr);
-                this->bindInputBuffer(bdb->fAppendData.fBuffer, bdb->fAppendData.fOffset,
+                auto* c = static_cast<DrawPassCommands::BindAppendDataBuffer*>(cmdPtr);
+                this->bindInputBuffer(c->fAppendData.fBuffer, c->fAppendData.fOffset,
                                       VulkanGraphicsPipeline::kAppendDataBufferIndex);
                 break;
             }
             case DrawPassCommands::Type::kBindIndexBuffer: {
-                auto bdb = static_cast<DrawPassCommands::BindIndexBuffer*>(cmdPtr);
-                this->bindIndexBuffer(bdb->fIndices.fBuffer, bdb->fIndices.fOffset);
+                auto* c = static_cast<DrawPassCommands::BindIndexBuffer*>(cmdPtr);
+                this->bindIndexBuffer(c->fIndices.fBuffer, c->fIndices.fOffset);
                 break;
             }
             case DrawPassCommands::Type::kBindIndirectBuffer: {
-                auto bdb = static_cast<DrawPassCommands::BindIndirectBuffer*>(cmdPtr);
-                this->bindIndirectBuffer(bdb->fIndirect.fBuffer, bdb->fIndirect.fOffset);
+                auto* c = static_cast<DrawPassCommands::BindIndirectBuffer*>(cmdPtr);
+                this->bindIndirectBuffer(c->fIndirect.fBuffer, c->fIndirect.fOffset);
                 break;
             }
-            case DrawPassCommands::Type::kBindTexturesAndSamplers: {
-                auto bts = static_cast<DrawPassCommands::BindTexturesAndSamplers*>(cmdPtr);
-                this->recordTextureAndSamplerDescSet(drawPass, bts);
+            case DrawPassCommands::Type::kBindTexturesAndSamplers:
+                this->recordTextureAndSamplerDescSet(
+                        drawPass, static_cast<DrawPassCommands::BindTexturesAndSamplers*>(cmdPtr));
                 break;
-            }
-            case DrawPassCommands::Type::kSetScissor: {
-                auto ss = static_cast<DrawPassCommands::SetScissor*>(cmdPtr);
-                this->setScissor(ss->fScissor);
+            case DrawPassCommands::Type::kSetScissor:
+                this->setScissor(static_cast<DrawPassCommands::SetScissor*>(cmdPtr)->fScissor);
                 break;
-            }
             case DrawPassCommands::Type::kDraw: {
-                auto draw = static_cast<DrawPassCommands::Draw*>(cmdPtr);
-                this->draw(draw->fType, draw->fBaseVertex, draw->fVertexCount);
+                auto* d = static_cast<DrawPassCommands::Draw*>(cmdPtr);
+                this->draw(d->fType, d->fBaseVertex, d->fVertexCount);
                 break;
             }
             case DrawPassCommands::Type::kDrawIndexed: {
-                auto draw = static_cast<DrawPassCommands::DrawIndexed*>(cmdPtr);
-                this->drawIndexed(
-                        draw->fType, draw->fBaseIndex, draw->fIndexCount, draw->fBaseVertex);
+                auto* d = static_cast<DrawPassCommands::DrawIndexed*>(cmdPtr);
+                this->drawIndexed(d->fType, d->fBaseIndex, d->fIndexCount, d->fBaseVertex);
                 break;
             }
             case DrawPassCommands::Type::kDrawInstanced: {
-                auto draw = static_cast<DrawPassCommands::DrawInstanced*>(cmdPtr);
-                this->drawInstanced(draw->fType,
-                                    draw->fBaseVertex,
-                                    draw->fVertexCount,
-                                    draw->fBaseInstance,
-                                    draw->fInstanceCount);
+                auto* d = static_cast<DrawPassCommands::DrawInstanced*>(cmdPtr);
+                this->drawInstanced(d->fType, d->fBaseVertex, d->fVertexCount,
+                                    d->fBaseInstance, d->fInstanceCount);
                 break;
             }
             case DrawPassCommands::Type::kDrawIndexedInstanced: {
-                auto draw = static_cast<DrawPassCommands::DrawIndexedInstanced*>(cmdPtr);
-                this->drawIndexedInstanced(draw->fType,
-                                           draw->fBaseIndex,
-                                           draw->fIndexCount,
-                                           draw->fBaseVertex,
-                                           draw->fBaseInstance,
-                                           draw->fInstanceCount);
+                auto* d = static_cast<DrawPassCommands::DrawIndexedInstanced*>(cmdPtr);
+                this->drawIndexedInstanced(d->fType, d->fBaseIndex, d->fIndexCount,
+                                           d->fBaseVertex, d->fBaseInstance, d->fInstanceCount);
                 break;
             }
-            case DrawPassCommands::Type::kDrawIndirect: {
-                auto draw = static_cast<DrawPassCommands::DrawIndirect*>(cmdPtr);
-                this->drawIndirect(draw->fType);
+            case DrawPassCommands::Type::kDrawIndirect:
+                this->drawIndirect(static_cast<DrawPassCommands::DrawIndirect*>(cmdPtr)->fType);
                 break;
-            }
-            case DrawPassCommands::Type::kDrawIndexedIndirect: {
-                auto draw = static_cast<DrawPassCommands::DrawIndexedIndirect*>(cmdPtr);
-                this->drawIndexedIndirect(draw->fType);
+            case DrawPassCommands::Type::kDrawIndexedIndirect:
+                this->drawIndexedIndirect(
+                        static_cast<DrawPassCommands::DrawIndexedIndirect*>(cmdPtr)->fType);
                 break;
-            }
-            case DrawPassCommands::Type::kAddBarrier: {
-                auto barrierCmd = static_cast<DrawPassCommands::AddBarrier*>(cmdPtr);
-                this->addBarrier(barrierCmd->fType);
+            case DrawPassCommands::Type::kAddBarrier:
+                this->addBarrier(static_cast<DrawPassCommands::AddBarrier*>(cmdPtr)->fType);
                 break;
-            }
         }
     }
 }
 
 void VulkanCommandBuffer::bindGraphicsPipeline(const GraphicsPipeline* graphicsPipeline) {
-    SkASSERT(fActiveRenderPass);
-    const auto* previousGraphicsPipeline = fActiveGraphicsPipeline;
+    const auto* prev = fActiveGraphicsPipeline;
     fActiveGraphicsPipeline = static_cast<const VulkanGraphicsPipeline*>(graphicsPipeline);
-    VULKAN_CALL(fSharedContext->interface(), CmdBindPipeline(fPrimaryCommandBuffer,
-                                                             VK_PIPELINE_BIND_POINT_GRAPHICS,
-                                                             fActiveGraphicsPipeline->pipeline()));
+    skia_rs_graphite_vk_exec_cmd_bind_pipeline(
+            GrVkCtx(fSharedContext), fPrimaryCommandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
+            vk_to_u64(fActiveGraphicsPipeline->pipeline()));
     fBindUniformBuffers = true;
-
-    fActiveGraphicsPipeline->updateDynamicState(
-            fSharedContext, fPrimaryCommandBuffer, previousGraphicsPipeline);
+    fActiveGraphicsPipeline->updateDynamicState(fSharedContext, fPrimaryCommandBuffer, prev);
 }
 
-void VulkanCommandBuffer::setBlendConstants(std::array<float, 4> blendConstants) {
-    SkASSERT(fActive);
-    if (fCachedBlendConstant != blendConstants) {
-        VULKAN_CALL(fSharedContext->interface(),
-                    CmdSetBlendConstants(fPrimaryCommandBuffer, blendConstants.data()));
-        fCachedBlendConstant = blendConstants;
+void VulkanCommandBuffer::setBlendConstants(std::array<float, 4> c) {
+    if (fCachedBlendConstant != c) {
+        skia_rs_graphite_vk_exec_cmd_set_blend_constants(
+                GrVkCtx(fSharedContext), fPrimaryCommandBuffer, c.data());
+        fCachedBlendConstant = c;
     }
 }
 
 void VulkanCommandBuffer::addBarrier(BarrierType type) {
-    SkASSERT(fTargetTexture);
-
-    FfiDrawBarrierParams params = {};
+    FfiDrawBarrierParams p{};
     if (!skia_rs_graphite_vk_exec_draw_barrier_params(
                 static_cast<uint8_t>(type),
-                fSharedContext->vulkanCaps().isInputAttachmentReadCoherent(),
-                &params)) {
+                fSharedContext->vulkanCaps().isInputAttachmentReadCoherent(), &p)) {
         return;
     }
-
-    VkImageMemoryBarrier imageMemoryBarrier = {
-            VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
-            nullptr,
-            params.src_access_mask,
-            params.dst_access_mask,
-            VK_IMAGE_LAYOUT_GENERAL,
-            VK_IMAGE_LAYOUT_GENERAL,
-            VK_QUEUE_FAMILY_IGNORED,
-            VK_QUEUE_FAMILY_IGNORED,
-            fTargetTexture->vkImage(),
-            { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 }};
-    this->addImageMemoryBarrier(params.src_stage_mask,
-                                params.dst_stage_mask,
-                                /*byRegion=*/true,
-                                &imageMemoryBarrier);
+    VkImageMemoryBarrier b = {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, nullptr,
+                              p.src_access_mask, p.dst_access_mask,
+                              VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL,
+                              VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED,
+                              fTargetTexture->vkImage(), {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
+    this->addImageMemoryBarrier(p.src_stage_mask, p.dst_stage_mask, true, &b);
 }
 
 void VulkanCommandBuffer::recordBufferBindingInfo(const BindBufferInfo& info, UniformSlot slot) {
-    int32_t idx = skia_rs_graphite_vk_exec_uniform_slot_to_buffer_index(
-            static_cast<uint32_t>(slot));
-    SkASSERT(idx >= 0);
-    unsigned int bufferIndex = idx >= 0 ? static_cast<unsigned int>(idx) : 0;
-    fUniformBuffersToBind[bufferIndex] = info;
+    int32_t idx = skia_rs_graphite_vk_exec_uniform_slot_to_buffer_index(static_cast<uint32_t>(slot));
+    fUniformBuffersToBind[idx >= 0 ? static_cast<unsigned int>(idx) : 0] = info;
     fBindUniformBuffers = true;
 }
 
 void VulkanCommandBuffer::syncDescriptorSets() {
-    if (fBindUniformBuffers) {
-        this->bindUniformBuffers();
-        fBindTextureSamplers = true;
-    }
-    if (fBindTextureSamplers) {
-        this->bindTextureSamplers();
-    }
+    if (fBindUniformBuffers) { this->bindUniformBuffers(); fBindTextureSamplers = true; }
+    if (fBindTextureSamplers) { this->bindTextureSamplers(); }
 }
 
 void VulkanCommandBuffer::bindUniformBuffers() {
     fBindUniformBuffers = false;
-    using Pipeline = VulkanGraphicsPipeline;
+    using P = VulkanGraphicsPipeline;
+    const bool hasUbo = fActiveGraphicsPipeline->hasCombinedUniforms() &&
+                        fUniformBuffersToBind[P::kCombinedUniformIndex].fBuffer;
+    const bool hasStorage = fActiveGraphicsPipeline->usesStorageBuffer();
+    if (!hasUbo && !hasStorage) { return; }
 
-    const bool hasCombinedUbo =
-            fActiveGraphicsPipeline->hasCombinedUniforms() &&
-            fUniformBuffersToBind[Pipeline::kCombinedUniformIndex].fBuffer;
-    const bool hasStorageSlot = fActiveGraphicsPipeline->usesStorageBuffer();
-
-    if (!hasCombinedUbo && !hasStorageSlot) {
-        return;
+    STArray<2, DescriptorData> descs;
+    STArray<2, uint32_t> dynOffsets;
+    const VulkanBuffer* vkBuf = nullptr;
+    uint32_t uboSize = 0;
+    if (hasUbo) {
+        const auto& info = fUniformBuffersToBind[P::kCombinedUniformIndex];
+        vkBuf = static_cast<const VulkanBuffer*>(info.fBuffer);
+        uboSize = info.fSize;
+        descs.push_back({fSharedContext->caps()->storageBufferSupport()
+                                 ? DescriptorType::kStorageBufferDynamic
+                                 : DescriptorType::kUniformBufferDynamic,
+                         1, P::kCombinedUniformIndex,
+                         PipelineStageFlags::kVertexShader | PipelineStageFlags::kFragmentShader});
+        dynOffsets.push_back(info.fOffset);
     }
-
-    skia_private::STArray<2, DescriptorData> uniformDescriptorData;
-    skia_private::STArray<2, uint32_t> dynamicOffsets;
-
-    const VulkanBuffer* vulkanBuffer = nullptr;
-    uint32_t combinedUboSize = 0;
-    if (hasCombinedUbo) {
-        const auto& combinedUboInfo = fUniformBuffersToBind[Pipeline::kCombinedUniformIndex];
-        vulkanBuffer = static_cast<const VulkanBuffer*>(combinedUboInfo.fBuffer);
-        combinedUboSize = combinedUboInfo.fSize;
-
-        DescriptorType uniformBufferType =
-                fSharedContext->caps()->storageBufferSupport()
-                        ? DescriptorType::kStorageBufferDynamic
-                        : DescriptorType::kUniformBufferDynamic;
-
-        SkASSERT(uniformBufferType != DescriptorType::kStorageBufferDynamic ||
-                 vulkanBuffer->bufferUsageFlags() | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
-
-        uniformDescriptorData.push_back({
-                uniformBufferType,
-                1,
-                Pipeline::kCombinedUniformIndex,
-                PipelineStageFlags::kVertexShader | PipelineStageFlags::kFragmentShader });
-        dynamicOffsets.push_back(combinedUboInfo.fOffset);
-    }
-
-    if (hasStorageSlot) {
+    if (hasStorage) {
         if (fSharedContext->caps()->storageBufferSupport()) {
-            uniformDescriptorData.push_back({DescriptorType::kStorageBufferDynamic,
-                                             1,
-                                             Pipeline::kStorageBufferIndex,
-                                             fActiveGraphicsPipeline->storageBufferStages()});
-            dynamicOffsets.push_back(fUniformBuffersToBind[Pipeline::kStorageBufferIndex].fOffset);
+            descs.push_back({DescriptorType::kStorageBufferDynamic, 1, P::kStorageBufferIndex,
+                             fActiveGraphicsPipeline->storageBufferStages()});
+            dynOffsets.push_back(fUniformBuffersToBind[P::kStorageBufferIndex].fOffset);
         } else {
-            uniformDescriptorData.push_back({DescriptorType::kTexture,
-                                             1,
-                                             Pipeline::kStorageBufferIndex,
-                                             fActiveGraphicsPipeline->storageBufferStages()});
+            descs.push_back({DescriptorType::kTexture, 1, P::kStorageBufferIndex,
+                             fActiveGraphicsPipeline->storageBufferStages()});
         }
     }
 
     sk_sp<VulkanDescriptorSet> descSet;
-    if (hasStorageSlot || !vulkanBuffer ||
-        !(descSet = vulkanBuffer->getCachedSingleBufferDescriptorSet(combinedUboSize))) {
-
-        descSet = fResourceProvider->findOrCreateDescriptorSet(uniformDescriptorData);
-        if (!descSet) {
-            SKIA_LOG_E("Unable to find or create uniform descriptor set");
-            return;
+    if (hasStorage || !vkBuf || !(descSet = vkBuf->getCachedSingleBufferDescriptorSet(uboSize))) {
+        descSet = fResourceProvider->findOrCreateDescriptorSet(descs);
+        if (!descSet) { return; }
+        STArray<2, FfiDescriptorWriteEntry> writes;
+        for (const auto& d : descs) {
+            if (d.fType == DescriptorType::kTexture) {
+                const auto* vt = fBoundStorageFallbackTexture
+                        ? static_cast<const VulkanTexture*>(fBoundStorageFallbackTexture)
+                        : fResourceProvider->getOrCreateNullTexture();
+                writes.push_back({static_cast<uint32_t>(d.fBindingIndex), d.fCount,
+                                  VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, true, 0,
+                                  vk_to_u64(vt->getImageView(VulkanImageView::Usage::kShaderInput)
+                                                    ->imageView()),
+                                  VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL});
+            } else if (const auto& bi = fUniformBuffersToBind[d.fBindingIndex]; bi.fBuffer) {
+                writes.push_back({static_cast<uint32_t>(d.fBindingIndex), d.fCount,
+                                  static_cast<uint32_t>(DsTypeEnumToVkDs(d.fType)), false,
+                                  vk_to_u64(static_cast<const VulkanBuffer*>(bi.fBuffer)->vkBuffer()),
+                                  0, bi.fSize});
+            }
         }
-
-        update_uniform_descriptor_set(uniformDescriptorData,
-                                      fUniformBuffersToBind,
-                                      fBoundStorageFallbackTexture,
-                                      *descSet->descriptorSet(),
-                                      fResourceProvider,
-                                      fSharedContext);
-
-        if (!hasStorageSlot && vulkanBuffer) {
-            const_cast<VulkanBuffer*>(vulkanBuffer)->
-                    addCachedSingleBufferDescriptorSet(combinedUboSize, descSet);
+        skia_rs_graphite_vk_exec_update_desc_set(
+                GrVkCtx(fSharedContext), vk_to_u64(*descSet->descriptorSet()),
+                writes.data(), writes.size());
+        if (!hasStorage && vkBuf) {
+            const_cast<VulkanBuffer*>(vkBuf)->addCachedSingleBufferDescriptorSet(uboSize, descSet);
         }
     }
-
-    VULKAN_CALL(fSharedContext->interface(),
-                CmdBindDescriptorSets(fPrimaryCommandBuffer,
-                                      VK_PIPELINE_BIND_POINT_GRAPHICS,
-                                      fActiveGraphicsPipeline->layout(),
-                                      Pipeline::kUniformBufferDescSetIndex,
-                                      1,
-                                      descSet->descriptorSet(),
-                                      dynamicOffsets.size(),
-                                      dynamicOffsets.data()));
-
+    skia_rs_graphite_vk_exec_cmd_bind_desc_set(
+            GrVkCtx(fSharedContext), fPrimaryCommandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
+            vk_to_u64(fActiveGraphicsPipeline->layout()), P::kUniformBufferDescSetIndex,
+            vk_to_u64(*descSet->descriptorSet()), dynOffsets.data(), dynOffsets.size());
     this->trackResource(std::move(descSet));
 }
 
-void VulkanCommandBuffer::bindInputBuffer(const Buffer* inputBuffer, VkDeviceSize offset,
-                                          uint32_t binding) {
-    if (inputBuffer) {
-        SkASSERT(inputBuffer->isProtected() == Protected::kNo);
-        VkBuffer vkBuffer = static_cast<const VulkanBuffer*>(inputBuffer)->vkBuffer();
-        SkASSERT(vkBuffer != VK_NULL_HANDLE);
-        VULKAN_CALL(fSharedContext->interface(), CmdBindVertexBuffers(fPrimaryCommandBuffer,
-                                                                      binding,
-                                                                      1,
-                                                                      &vkBuffer,
-                                                                      &offset));
+void VulkanCommandBuffer::bindInputBuffer(const Buffer* buf, VkDeviceSize offset, uint32_t binding) {
+    if (buf) {
+        skia_rs_graphite_vk_exec_cmd_bind_vertex_buffer(
+                GrVkCtx(fSharedContext), fPrimaryCommandBuffer, binding,
+                vk_to_u64(static_cast<const VulkanBuffer*>(buf)->vkBuffer()), offset);
     }
 }
 
-void VulkanCommandBuffer::bindIndexBuffer(const Buffer* indexBuffer, size_t offset) {
-    if (indexBuffer) {
-        SkASSERT(indexBuffer->isProtected() == Protected::kNo);
-        VkBuffer vkBuffer = static_cast<const VulkanBuffer*>(indexBuffer)->vkBuffer();
-        SkASSERT(vkBuffer != VK_NULL_HANDLE);
-        VULKAN_CALL(fSharedContext->interface(), CmdBindIndexBuffer(fPrimaryCommandBuffer,
-                                                                     vkBuffer,
-                                                                     offset,
-                                                                     VK_INDEX_TYPE_UINT16));
+void VulkanCommandBuffer::bindIndexBuffer(const Buffer* buf, size_t offset) {
+    if (buf) {
+        skia_rs_graphite_vk_exec_cmd_bind_index_buffer(
+                GrVkCtx(fSharedContext), fPrimaryCommandBuffer,
+                vk_to_u64(static_cast<const VulkanBuffer*>(buf)->vkBuffer()), offset);
     }
 }
 
-void VulkanCommandBuffer::bindIndirectBuffer(const Buffer* indirectBuffer, size_t offset) {
-    if (indirectBuffer) {
-        SkASSERT(indirectBuffer->isProtected() == Protected::kNo);
-        fBoundIndirectBuffer = static_cast<const VulkanBuffer*>(indirectBuffer)->vkBuffer();
-        fBoundIndirectBufferOffset = offset;
-    } else {
-        fBoundIndirectBuffer = VK_NULL_HANDLE;
-        fBoundIndirectBufferOffset = 0;
-    }
+void VulkanCommandBuffer::bindIndirectBuffer(const Buffer* buf, size_t offset) {
+    fBoundIndirectBuffer = buf ? static_cast<const VulkanBuffer*>(buf)->vkBuffer() : VK_NULL_HANDLE;
+    fBoundIndirectBufferOffset = buf ? offset : 0;
 }
 
 void VulkanCommandBuffer::recordTextureAndSamplerDescSet(
-        const DrawPass* drawPass, const DrawPassCommands::BindTexturesAndSamplers* command) {
-    SkASSERT(SkToBool(drawPass) == SkToBool(command));
-    SkASSERT(fActiveGraphicsPipeline);
-    auto resetTextureAndSamplerState = [&]() {
+        const DrawPass*, const DrawPassCommands::BindTexturesAndSamplers* cmd) {
+    auto reset = [&]() {
         fNumTextureSamplers = 0;
         fTextureSamplerDescSetToBind = VK_NULL_HANDLE;
         fBindTextureSamplers = false;
     };
-
     bool hasDstCopy = fActiveGraphicsPipeline->dstReadStrategy() == DstReadStrategy::kTextureCopy;
-    int numTexSamplers = (command ? command->fNumTexSamplers : 0) + hasDstCopy;
-    if (numTexSamplers == 0) {
-        resetTextureAndSamplerState();
-        return;
-    }
+    int num = (cmd ? cmd->fNumTexSamplers : 0) + hasDstCopy;
+    if (num == 0) { reset(); return; }
 
     sk_sp<VulkanDescriptorSet> set;
-    const VulkanTexture* singleTexture = nullptr;
-    sk_sp<Sampler> singleSampler = nullptr;
-    if (numTexSamplers == 1) {
-        SkASSERT(hasDstCopy || command);
-        singleTexture = static_cast<const VulkanTexture*>(
-                hasDstCopy ? fDstCopy.first : command->fTextures[0]->texture());
-        singleSampler = sk_ref_sp<Sampler>(hasDstCopy ? fDstCopy.second : getSampler(command, 0));
-        SkASSERT(singleTexture && singleSampler);
-        set = singleTexture->getCachedSingleTextureDescriptorSet(singleSampler.get());
+    const VulkanTexture* singleTex = nullptr;
+    sk_sp<Sampler> singleSamp;
+    if (num == 1) {
+        singleTex = static_cast<const VulkanTexture*>(
+                hasDstCopy ? fDstCopy.first : cmd->fTextures[0]->texture());
+        singleSamp = sk_ref_sp<Sampler>(hasDstCopy ? fDstCopy.second : getSampler(cmd, 0));
+        set = singleTex->getCachedSingleTextureDescriptorSet(singleSamp.get());
     }
-
     if (!set) {
-        TArray<DescriptorData> descriptors(numTexSamplers);
-        if (command) {
-            for (int i = 0; i < command->fNumTexSamplers; i++) {
-                const Sampler* immutableSampler = fActiveGraphicsPipeline->immutableSampler(i);
-                SkASSERT(SkToBool(immutableSampler) ==
-                         SK_UNSAFE_TODO(command->fSamplers[i].isImmutable()));
-                descriptors.push_back({DescriptorType::kCombinedTextureSampler,
-                                       1,
-                                       i,
-                                       PipelineStageFlags::kFragmentShader,
-                                       immutableSampler});
+        TArray<DescriptorData> descs(num);
+        if (cmd) {
+            for (int i = 0; i < cmd->fNumTexSamplers; ++i) {
+                descs.push_back({DescriptorType::kCombinedTextureSampler, 1, i,
+                                 PipelineStageFlags::kFragmentShader,
+                                 fActiveGraphicsPipeline->immutableSampler(i)});
             }
         }
         if (hasDstCopy) {
-            descriptors.push_back({DescriptorType::kCombinedTextureSampler,
-                                   1,
-                                   numTexSamplers - 1,
-                                   PipelineStageFlags::kFragmentShader,
-                                   nullptr});
+            descs.push_back({DescriptorType::kCombinedTextureSampler, 1, num - 1,
+                             PipelineStageFlags::kFragmentShader, nullptr});
         }
-        SkASSERT(descriptors.size() == numTexSamplers);
-        set = fResourceProvider->findOrCreateDescriptorSet(
-                {&descriptors.front(), (size_t)descriptors.size()});
-        if (!set) {
-            SKIA_LOG_E("Unable to find or create descriptor set");
-            resetTextureAndSamplerState();
-            return;
-        }
+        set = fResourceProvider->findOrCreateDescriptorSet({descs.data(), (size_t)descs.size()});
+        if (!set) { reset(); return; }
 
-        TArray<VkWriteDescriptorSet> writeDescriptorSets(numTexSamplers);
-        TArray<VkDescriptorImageInfo> descriptorImageInfos(numTexSamplers);
-        if (command) {
-            for (int i = 0; i < command->fNumTexSamplers; ++i) {
-                auto texture = static_cast<const VulkanTexture*>(
-                        SK_UNSAFE_TODO(command->fTextures[i]->texture()));
-                if (!texture) {
-                    SKIA_LOG_E("Invalid texture in BindTexturesAndSamplers command.");
-                    resetTextureAndSamplerState();
-                    return;
-                }
-
-                if (SK_UNSAFE_TODO(command->fSamplers[i].isImmutable())) {
-                    populate_write_info(set.get(), descriptorImageInfos, writeDescriptorSets,
-                                        texture, nullptr, i);
-                } else {
-                    auto sampler = static_cast<const VulkanSampler*>(
+        TArray<FfiDescriptorWriteEntry> writes(num);
+        auto pushTex = [&](const VulkanTexture* tex, const VulkanSampler* samp, int32_t binding) {
+            writes.push_back({static_cast<uint32_t>(binding), 1,
+                              VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, true,
+                              samp ? vk_to_u64(samp->vkSampler()) : 0,
+                              vk_to_u64(tex->getImageView(VulkanImageView::Usage::kShaderInput)
+                                                ->imageView()),
+                              VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL});
+        };
+        if (cmd) {
+            for (int i = 0; i < cmd->fNumTexSamplers; ++i) {
+                auto* tex = static_cast<const VulkanTexture*>(
+                        SK_UNSAFE_TODO(cmd->fTextures[i]->texture()));
+                if (!tex) { reset(); return; }
+                const VulkanSampler* samp = nullptr;
+                if (!SK_UNSAFE_TODO(cmd->fSamplers[i].isImmutable())) {
+                    samp = static_cast<const VulkanSampler*>(
                             fSharedContext->globalCache()->getDynamicSampler(
-                                    SK_UNSAFE_TODO(command->fSamplers[i])));
-                    if (!sampler) {
-                        SKIA_LOG_E("Invalid dynamic sampler.");
-                        resetTextureAndSamplerState();
-                        return;
-                    }
-                    populate_write_info(set.get(), descriptorImageInfos, writeDescriptorSets,
-                                        texture, sampler, i);
+                                    SK_UNSAFE_TODO(cmd->fSamplers[i])));
+                    if (!samp) { reset(); return; }
                 }
+                pushTex(tex, samp, i);
             }
         }
-
-        if (fActiveGraphicsPipeline->dstReadStrategy() == DstReadStrategy::kTextureCopy) {
-            auto texture = static_cast<const VulkanTexture*>(fDstCopy.first);
-            auto sampler = static_cast<const VulkanSampler*>(fDstCopy.second);
-            if (!texture || !sampler) {
-                SKIA_LOG_E("Invalid texture or sampler for dst-copy path.");
-                resetTextureAndSamplerState();
-                return;
-            }
-            populate_write_info(set.get(), descriptorImageInfos, writeDescriptorSets,
-                                texture, sampler, numTexSamplers - 1);
+        if (hasDstCopy) {
+            auto* tex = static_cast<const VulkanTexture*>(fDstCopy.first);
+            auto* samp = static_cast<const VulkanSampler*>(fDstCopy.second);
+            if (!tex || !samp) { reset(); return; }
+            pushTex(tex, samp, num - 1);
         }
-
-        SkASSERT(writeDescriptorSets.size() == numTexSamplers);
-        VULKAN_CALL(fSharedContext->interface(),
-                    UpdateDescriptorSets(fSharedContext->device(),
-                                         writeDescriptorSets.size(),
-                                         writeDescriptorSets.begin(),
-                                         0,
-                                         nullptr));
-
-        if (numTexSamplers == 1) {
-            SkASSERT(singleTexture && singleSampler);
-            singleTexture->addCachedSingleTextureDescriptorSet(set, singleSampler);
-        }
+        skia_rs_graphite_vk_exec_update_desc_set(
+                GrVkCtx(fSharedContext), vk_to_u64(*set->descriptorSet()),
+                writes.data(), writes.size());
+        if (num == 1) { singleTex->addCachedSingleTextureDescriptorSet(set, singleSamp); }
     }
-
     fTextureSamplerDescSetToBind = *set->descriptorSet();
     fBindTextureSamplers = true;
-    fNumTextureSamplers = numTexSamplers;
+    fNumTextureSamplers = num;
     this->trackResource(std::move(set));
 }
 
@@ -1623,228 +794,118 @@ void VulkanCommandBuffer::bindTextureSamplers() {
     fBindTextureSamplers = false;
     if (fTextureSamplerDescSetToBind != VK_NULL_HANDLE &&
         fActiveGraphicsPipeline->numFragTexturesAndSamplers() == fNumTextureSamplers) {
-        VULKAN_CALL(fSharedContext->interface(),
-                    CmdBindDescriptorSets(fPrimaryCommandBuffer,
-                                          VK_PIPELINE_BIND_POINT_GRAPHICS,
-                                          fActiveGraphicsPipeline->layout(),
-                                          VulkanGraphicsPipeline::kTextureBindDescSetIndex,
-                                          1,
-                                          &fTextureSamplerDescSetToBind,
-                                          0,
-                                          nullptr));
+        skia_rs_graphite_vk_exec_cmd_bind_desc_set(
+                GrVkCtx(fSharedContext), fPrimaryCommandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
+                vk_to_u64(fActiveGraphicsPipeline->layout()),
+                VulkanGraphicsPipeline::kTextureBindDescSetIndex,
+                vk_to_u64(fTextureSamplerDescSetToBind), nullptr, 0);
     }
 }
 
-void VulkanCommandBuffer::setScissor(const Scissor& scissor) {
-    this->setScissor(scissor.getRect(fReplayTranslation, fRenderAreaBounds));
+void VulkanCommandBuffer::setScissor(const Scissor& s) {
+    this->setScissor(s.getRect(fReplayTranslation, fRenderAreaBounds));
+}
+void VulkanCommandBuffer::setScissor(const SkIRect& r) {
+    skia_rs_graphite_vk_exec_cmd_set_scissor(
+            GrVkCtx(fSharedContext), fPrimaryCommandBuffer, r.x(), r.y(),
+            static_cast<uint32_t>(r.width()), static_cast<uint32_t>(r.height()));
 }
 
-void VulkanCommandBuffer::setScissor(const SkIRect& rect) {
-    VkRect2D scissor = {
-            {rect.x(), rect.y()},
-            {static_cast<unsigned int>(rect.width()), static_cast<unsigned int>(rect.height())}};
-    VULKAN_CALL(fSharedContext->interface(),
-                CmdSetScissor(fPrimaryCommandBuffer, 0, 1, &scissor));
-}
-
-void VulkanCommandBuffer::draw(PrimitiveType,
-                               unsigned int baseVertex,
-                               unsigned int vertexCount) {
-    SkASSERT(fActiveRenderPass);
+void VulkanCommandBuffer::draw(PrimitiveType, unsigned int baseVertex, unsigned int vertexCount) {
     this->syncDescriptorSets();
-    VULKAN_CALL(fSharedContext->interface(),
-                CmdDraw(fPrimaryCommandBuffer, vertexCount, 1, baseVertex, 0));
+    skia_rs_graphite_vk_exec_cmd_draw(
+            GrVkCtx(fSharedContext), fPrimaryCommandBuffer, vertexCount, 1, baseVertex, 0);
 }
-
-void VulkanCommandBuffer::drawIndexed(PrimitiveType,
-                                      unsigned int baseIndex,
-                                      unsigned int indexCount,
-                                      unsigned int baseVertex) {
-    SkASSERT(fActiveRenderPass);
+void VulkanCommandBuffer::drawIndexed(PrimitiveType, unsigned int baseIndex,
+                                      unsigned int indexCount, unsigned int baseVertex) {
     this->syncDescriptorSets();
-    VULKAN_CALL(fSharedContext->interface(),
-                CmdDrawIndexed(fPrimaryCommandBuffer, indexCount, 1, baseIndex, baseVertex, 0));
+    skia_rs_graphite_vk_exec_cmd_draw_indexed(
+            GrVkCtx(fSharedContext), fPrimaryCommandBuffer, indexCount, 1, baseIndex, baseVertex, 0);
 }
-
-void VulkanCommandBuffer::drawInstanced(PrimitiveType,
-                                        unsigned int baseVertex,
-                                        unsigned int vertexCount,
-                                        unsigned int baseInstance,
+void VulkanCommandBuffer::drawInstanced(PrimitiveType, unsigned int baseVertex,
+                                        unsigned int vertexCount, unsigned int baseInstance,
                                         unsigned int instanceCount) {
-    SkASSERT(fActiveRenderPass);
     this->syncDescriptorSets();
-    VULKAN_CALL(fSharedContext->interface(),
-                CmdDraw(fPrimaryCommandBuffer,
-                        vertexCount,
-                        instanceCount,
-                        baseVertex,
-                        baseInstance));
+    skia_rs_graphite_vk_exec_cmd_draw(
+            GrVkCtx(fSharedContext), fPrimaryCommandBuffer, vertexCount, instanceCount,
+            baseVertex, baseInstance);
 }
-
-void VulkanCommandBuffer::drawIndexedInstanced(PrimitiveType,
-                                               unsigned int baseIndex,
-                                               unsigned int indexCount,
-                                               unsigned int baseVertex,
-                                               unsigned int baseInstance,
-                                               unsigned int instanceCount) {
-    SkASSERT(fActiveRenderPass);
+void VulkanCommandBuffer::drawIndexedInstanced(PrimitiveType, unsigned int baseIndex,
+                                               unsigned int indexCount, unsigned int baseVertex,
+                                               unsigned int baseInstance, unsigned int instanceCount) {
     this->syncDescriptorSets();
-    VULKAN_CALL(fSharedContext->interface(),
-                CmdDrawIndexed(fPrimaryCommandBuffer,
-                               indexCount,
-                               instanceCount,
-                               baseIndex,
-                               baseVertex,
-                               baseInstance));
+    skia_rs_graphite_vk_exec_cmd_draw_indexed(
+            GrVkCtx(fSharedContext), fPrimaryCommandBuffer, indexCount, instanceCount,
+            baseIndex, baseVertex, baseInstance);
 }
-
 void VulkanCommandBuffer::drawIndirect(PrimitiveType) {
-    SkASSERT(fActiveRenderPass);
     this->syncDescriptorSets();
-    VULKAN_CALL(fSharedContext->interface(),
-                CmdDrawIndirect(fPrimaryCommandBuffer,
-                                fBoundIndirectBuffer,
-                                fBoundIndirectBufferOffset,
-                                1,
-                                0));
+    skia_rs_graphite_vk_exec_cmd_draw_indirect(
+            GrVkCtx(fSharedContext), fPrimaryCommandBuffer,
+            vk_to_u64(fBoundIndirectBuffer), fBoundIndirectBufferOffset, false);
 }
-
 void VulkanCommandBuffer::drawIndexedIndirect(PrimitiveType) {
-    SkASSERT(fActiveRenderPass);
     this->syncDescriptorSets();
-    VULKAN_CALL(fSharedContext->interface(),
-                CmdDrawIndexedIndirect(fPrimaryCommandBuffer,
-                                       fBoundIndirectBuffer,
-                                       fBoundIndirectBufferOffset,
-                                       1,
-                                       0));
+    skia_rs_graphite_vk_exec_cmd_draw_indirect(
+            GrVkCtx(fSharedContext), fPrimaryCommandBuffer,
+            vk_to_u64(fBoundIndirectBuffer), fBoundIndirectBufferOffset, true);
 }
 
 bool VulkanCommandBuffer::bindDispatchResources(const DispatchGroup& group,
                                                 const DispatchGroup::Dispatch& dispatch) {
-    SkASSERT(fActiveComputePipeline);
+    if (dispatch.fBindings.empty()) { return true; }
+    auto descSet = fResourceProvider->findOrCreateDescriptorSet(
+            fActiveComputePipeline->descriptorData());
+    if (!descSet) { return false; }
 
-    if (dispatch.fBindings.empty()) {
-        return true;
-    }
-
-    sk_sp<VulkanDescriptorSet> descSet =
-            fResourceProvider->findOrCreateDescriptorSet(fActiveComputePipeline->descriptorData());
-    if (!descSet) {
-        SKIA_LOG_E("Unable to find or create compute descriptor set");
-        return false;
-    }
-
-    struct BindingWrite {
-        VkDescriptorType fType = VK_DESCRIPTOR_TYPE_MAX_ENUM;
-        VkDescriptorBufferInfo fBufferInfo = {};
-        VkDescriptorImageInfo fImageInfo = {};
-        bool fHasBuffer = false;
-        bool fHasTexture = false;
-        bool fHasSampler = false;
+    struct Slot {
+        uint32_t type = VK_DESCRIPTOR_TYPE_MAX_ENUM;
+        bool hasBuf = false, hasImg = false;
+        uint64_t a = 0, b = 0, c = 0;
     };
-
-    size_t numBindings = fActiveComputePipeline->descriptorData().size();
-    constexpr int kInlineBindings = 8;
-    STArray<kInlineBindings, BindingWrite> bindingWrites;
-    bindingWrites.resize(numBindings);
-    for (size_t i = 0; i < numBindings; ++i) {
-        bindingWrites[i].fType = fActiveComputePipeline->bindingType(i);
-    }
-
-    for (const ResourceBinding& binding : dispatch.fBindings) {
-        SkASSERT(binding.fIndex < SkTo<uint32_t>(bindingWrites.size()));
-        BindingWrite& bWrite = bindingWrites[binding.fIndex];
-
-        if (const BindBufferInfo* buffer = std::get_if<BindBufferInfo>(&binding.fResource)) {
-            if (!buffer->fBuffer) {
-                SKIA_LOG_E("Encountered null buffer binding for compute dispatch");
-                return false;
-            }
-            SkASSERT(buffer->fSize > 0);
-#if defined(SK_DEBUG)
-            if (bWrite.fType == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER) {
-                SkASSERT(buffer->fSize <= fSharedContext->vulkanCaps().maxUniformBufferRange());
-            } else if (bWrite.fType == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER) {
-                SkASSERT(buffer->fSize <= fSharedContext->vulkanCaps().maxStorageBufferRange());
-            }
-#endif
-            const auto* vkBuffer = static_cast<const VulkanBuffer*>(buffer->fBuffer);
-            bWrite.fBufferInfo.buffer = vkBuffer->vkBuffer();
-            bWrite.fBufferInfo.offset = buffer->fOffset;
-            bWrite.fBufferInfo.range = buffer->fSize;
-            bWrite.fHasBuffer = true;
-            VkAccessFlags accessFlags = fActiveComputePipeline->bufferAccessFlags(binding.fIndex);
-            SkASSERT(accessFlags != 0);
-            vkBuffer->setBufferAccess(this, accessFlags, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
-        } else if (const TextureIndex* texIdx = std::get_if<TextureIndex>(&binding.fResource)) {
-            const auto* texture =
-                    static_cast<const VulkanTexture*>(group.getTexture(texIdx->fValue));
-            SkASSERT(texture);
-            FfiImageLayoutTransition t = {};
-            skia_rs_graphite_vk_exec_compute_dispatch_texture_transition(
-                    static_cast<uint32_t>(bWrite.fType), &t);
-            const_cast<VulkanTexture*>(texture)->setImageLayout(
-                    this,
-                    static_cast<VkImageLayout>(t.layout),
-                    t.access_mask,
-                    t.stage_flags);
-            bWrite.fImageInfo.imageLayout = static_cast<VkImageLayout>(t.layout);
-            bWrite.fImageInfo.imageView =
-                    texture->getImageView(VulkanImageView::Usage::kShaderInput)->imageView();
-            bWrite.fHasTexture = true;
-        } else if (const SamplerIndex* samplerIdx = std::get_if<SamplerIndex>(&binding.fResource)) {
-            const auto* sampler =
-                    static_cast<const VulkanSampler*>(group.getSampler(samplerIdx->fValue));
-            SkASSERT(sampler);
-            bWrite.fImageInfo.sampler = sampler->vkSampler();
-            bWrite.fHasSampler = true;
-        }
-    }
-
-    STArray<kInlineBindings, VkWriteDescriptorSet> writes;
-    writes.reserve_exact(bindingWrites.size());
     const auto& descData = fActiveComputePipeline->descriptorData();
-    for (int i = 0; i < bindingWrites.size(); ++i) {
-        BindingWrite& bWrite = bindingWrites[i];
-        VkWriteDescriptorSet write = {};
-        write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-        write.dstSet = *descSet->descriptorSet();
-        write.dstBinding = descData[i].fBindingIndex;
-        write.dstArrayElement = 0;
-        write.descriptorCount = 1;
-        write.descriptorType = bWrite.fType;
-
-        if (bWrite.fHasBuffer) {
-            write.pBufferInfo = &bWrite.fBufferInfo;
-            writes.push_back(write);
-        } else if (bWrite.fHasTexture || bWrite.fHasSampler) {
-            SkASSERT(bWrite.fType != VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER ||
-                     (bWrite.fHasTexture && bWrite.fHasSampler));
-            write.pImageInfo = &bWrite.fImageInfo;
-            writes.push_back(write);
+    STArray<8, Slot> slots;
+    slots.resize(descData.size());
+    for (size_t i = 0; i < descData.size(); ++i) {
+        slots[i].type = static_cast<uint32_t>(fActiveComputePipeline->bindingType(i));
+    }
+    for (const ResourceBinding& rb : dispatch.fBindings) {
+        Slot& s = slots[rb.fIndex];
+        if (const auto* buf = std::get_if<BindBufferInfo>(&rb.fResource)) {
+            if (!buf->fBuffer) { return false; }
+            auto* vb = static_cast<const VulkanBuffer*>(buf->fBuffer);
+            s.hasBuf = true; s.a = vk_to_u64(vb->vkBuffer()); s.b = buf->fOffset; s.c = buf->fSize;
+            vb->setBufferAccess(this, fActiveComputePipeline->bufferAccessFlags(rb.fIndex),
+                                VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
+        } else if (const auto* ti = std::get_if<TextureIndex>(&rb.fResource)) {
+            auto* vt = static_cast<const VulkanTexture*>(group.getTexture(ti->fValue));
+            FfiImageLayoutTransition t{};
+            skia_rs_graphite_vk_exec_compute_dispatch_texture_transition(s.type, &t);
+            const_cast<VulkanTexture*>(vt)->setImageLayout(
+                    this, static_cast<VkImageLayout>(t.layout), t.access_mask, t.stage_flags);
+            s.hasImg = true;
+            s.b = vk_to_u64(vt->getImageView(VulkanImageView::Usage::kShaderInput)->imageView());
+            s.c = t.layout;
+        } else if (const auto* si = std::get_if<SamplerIndex>(&rb.fResource)) {
+            auto* vs = static_cast<const VulkanSampler*>(group.getSampler(si->fValue));
+            s.hasImg = true;
+            s.a = vk_to_u64(vs->vkSampler());
         }
     }
-
-    if (!writes.empty()) {
-        VULKAN_CALL(fSharedContext->interface(),
-                    UpdateDescriptorSets(fSharedContext->device(),
-                                         writes.size(),
-                                         writes.data(),
-                                         0,
-                                         nullptr));
+    STArray<8, FfiDescriptorWriteEntry> writes;
+    for (int i = 0; i < slots.size(); ++i) {
+        if (slots[i].hasBuf || slots[i].hasImg) {
+            writes.push_back({static_cast<uint32_t>(descData[i].fBindingIndex), 1,
+                              slots[i].type, slots[i].hasImg, slots[i].a, slots[i].b, slots[i].c});
+        }
     }
-
-    VULKAN_CALL(fSharedContext->interface(),
-                CmdBindDescriptorSets(fPrimaryCommandBuffer,
-                                      VK_PIPELINE_BIND_POINT_COMPUTE,
-                                      fActiveComputePipeline->vkPipelineLayout(),
-                                      0,
-                                      1,
-                                      descSet->descriptorSet(),
-                                      0,
-                                      nullptr));
-
+    skia_rs_graphite_vk_exec_update_desc_set(
+            GrVkCtx(fSharedContext), vk_to_u64(*descSet->descriptorSet()),
+            writes.data(), writes.size());
+    skia_rs_graphite_vk_exec_cmd_bind_desc_set(
+            GrVkCtx(fSharedContext), fPrimaryCommandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE,
+            vk_to_u64(fActiveComputePipeline->vkPipelineLayout()), 0,
+            vk_to_u64(*descSet->descriptorSet()), nullptr, 0);
     this->trackResource(std::move(descSet));
     return true;
 }
@@ -1853,51 +914,35 @@ bool VulkanCommandBuffer::onAddComputePass(DispatchGroupSpan groups) {
     for (const auto& group : groups) {
         group->addResourceRefs(this);
         for (const auto& dispatch : group->dispatches()) {
-            const ComputePipeline* pipeline = group->getPipeline(dispatch.fPipelineIndex);
-            if (!pipeline) {
-                fActiveComputePipeline = nullptr;
-                return false;
+            const ComputePipeline* pipe = group->getPipeline(dispatch.fPipelineIndex);
+            if (!pipe) { fActiveComputePipeline = nullptr; return false; }
+            auto* vkPipe = static_cast<const VulkanComputePipeline*>(pipe);
+            if (fActiveComputePipeline != vkPipe) {
+                fActiveComputePipeline = vkPipe;
+                skia_rs_graphite_vk_exec_cmd_bind_pipeline(
+                        GrVkCtx(fSharedContext), fPrimaryCommandBuffer,
+                        VK_PIPELINE_BIND_POINT_COMPUTE, vk_to_u64(vkPipe->vkPipeline()));
             }
-            const auto* vkComputePipeline = static_cast<const VulkanComputePipeline*>(pipeline);
-            if (fActiveComputePipeline != vkComputePipeline) {
-                fActiveComputePipeline = vkComputePipeline;
-                VULKAN_CALL(fSharedContext->interface(),
-                            CmdBindPipeline(fPrimaryCommandBuffer,
-                                            VK_PIPELINE_BIND_POINT_COMPUTE,
-                                            vkComputePipeline->vkPipeline()));
-            }
-
             if (!this->bindDispatchResources(*group, dispatch)) {
                 fActiveComputePipeline = nullptr;
                 return false;
             }
-
-            if (const BindBufferInfo* indirect =
-                        std::get_if<BindBufferInfo>(&dispatch.fGlobalSizeOrIndirect)) {
-                const auto* indirectBuffer = static_cast<const VulkanBuffer*>(indirect->fBuffer);
-                indirectBuffer->setBufferAccess(this,
-                                                VK_ACCESS_INDIRECT_COMMAND_READ_BIT,
-                                                VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT);
+            if (const auto* ind = std::get_if<BindBufferInfo>(&dispatch.fGlobalSizeOrIndirect)) {
+                static_cast<const VulkanBuffer*>(ind->fBuffer)->setBufferAccess(
+                        this, VK_ACCESS_INDIRECT_COMMAND_READ_BIT,
+                        VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT);
             }
-
             this->submitPipelineBarriers();
-
-            if (const WorkgroupSize* globalSize =
-                        std::get_if<WorkgroupSize>(&dispatch.fGlobalSizeOrIndirect)) {
-                VULKAN_CALL(fSharedContext->interface(),
-                            CmdDispatch(fPrimaryCommandBuffer,
-                                        globalSize->fWidth,
-                                        globalSize->fHeight,
-                                        globalSize->fDepth));
+            if (const auto* gs = std::get_if<WorkgroupSize>(&dispatch.fGlobalSizeOrIndirect)) {
+                skia_rs_graphite_vk_exec_cmd_dispatch(
+                        GrVkCtx(fSharedContext), fPrimaryCommandBuffer,
+                        gs->fWidth, gs->fHeight, gs->fDepth);
             } else {
-                SkASSERT(std::holds_alternative<BindBufferInfo>(dispatch.fGlobalSizeOrIndirect));
-                const BindBufferInfo& indirect =
-                        *std::get_if<BindBufferInfo>(&dispatch.fGlobalSizeOrIndirect);
-                const auto* indirectBuffer = static_cast<const VulkanBuffer*>(indirect.fBuffer);
-                VULKAN_CALL(fSharedContext->interface(),
-                            CmdDispatchIndirect(fPrimaryCommandBuffer,
-                                                indirectBuffer->vkBuffer(),
-                                                indirect.fOffset));
+                const auto& ind = *std::get_if<BindBufferInfo>(&dispatch.fGlobalSizeOrIndirect);
+                skia_rs_graphite_vk_exec_cmd_dispatch_indirect(
+                        GrVkCtx(fSharedContext), fPrimaryCommandBuffer,
+                        vk_to_u64(static_cast<const VulkanBuffer*>(ind.fBuffer)->vkBuffer()),
+                        ind.fOffset);
             }
         }
     }
@@ -1905,330 +950,170 @@ bool VulkanCommandBuffer::onAddComputePass(DispatchGroupSpan groups) {
     return true;
 }
 
-bool VulkanCommandBuffer::onCopyBufferToBuffer(const Buffer* srcBuffer,
-                                               size_t srcOffset,
-                                               const Buffer* dstBuffer,
-                                               size_t dstOffset,
-                                               size_t size) {
-    auto vkSrcBuffer = static_cast<const VulkanBuffer*>(srcBuffer);
-    auto vkDstBuffer = static_cast<const VulkanBuffer*>(dstBuffer);
-
-    SkASSERT(vkSrcBuffer->bufferUsageFlags() & VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
-    SkASSERT(vkDstBuffer->bufferUsageFlags() & VK_BUFFER_USAGE_TRANSFER_DST_BIT);
-
-    vkSrcBuffer->setBufferAccess(this, VK_ACCESS_TRANSFER_READ_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
-    vkDstBuffer->setBufferAccess(
-            this, VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
-
-    VkBufferCopy region = {};
-    region.srcOffset = srcOffset;
-    region.dstOffset = dstOffset;
-    region.size = size;
-
+bool VulkanCommandBuffer::onCopyBufferToBuffer(const Buffer* src, size_t srcOff,
+                                               const Buffer* dst, size_t dstOff, size_t size) {
+    auto* s = static_cast<const VulkanBuffer*>(src);
+    auto* d = static_cast<const VulkanBuffer*>(dst);
+    s->setBufferAccess(this, VK_ACCESS_TRANSFER_READ_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
+    d->setBufferAccess(this, VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
     this->submitPipelineBarriers();
-
-    VULKAN_CALL(fSharedContext->interface(),
-                CmdCopyBuffer(fPrimaryCommandBuffer,
-                              vkSrcBuffer->vkBuffer(),
-                              vkDstBuffer->vkBuffer(),
-                              1,
-                              &region));
-
-    uint32_t dstAccess = 0;
-    uint32_t dstStageMask = 0;
+    skia_rs_graphite_vk_exec_cmd_copy_buffer(
+            GrVkCtx(fSharedContext), fPrimaryCommandBuffer,
+            vk_to_u64(s->vkBuffer()), vk_to_u64(d->vkBuffer()), srcOff, dstOff, size);
+    uint32_t acc = 0, stg = 0;
     if (!skia_rs_graphite_vk_exec_post_copy_buffer_access(
-                vkDstBuffer->bufferUsageFlags(),
-                vkDstBuffer->bufferUsedForCpuRead(),
-                &dstAccess,
-                &dstStageMask)) {
-        SkDEBUGFAIL("Unhandled type of buffer to buffer copy\n");
+                d->bufferUsageFlags(), d->bufferUsedForCpuRead(), &acc, &stg)) {
         return false;
     }
-    SkASSERT(dstAccess);
-    vkDstBuffer->setBufferAccess(this, dstAccess, dstStageMask);
-
+    d->setBufferAccess(this, acc, stg);
     return true;
 }
 
-bool VulkanCommandBuffer::onCopyTextureToBuffer(const Texture* texture,
-                                                SkIRect srcRect,
-                                                const Buffer* buffer,
-                                                size_t bufferOffset,
+bool VulkanCommandBuffer::onCopyTextureToBuffer(const Texture* texture, SkIRect srcRect,
+                                                const Buffer* buffer, size_t bufferOffset,
                                                 size_t bufferRowBytes) {
-    const VulkanTexture* srcTexture = static_cast<const VulkanTexture*>(texture);
-    auto dstBuffer = static_cast<const VulkanBuffer*>(buffer);
-    SkASSERT(dstBuffer->bufferUsageFlags() & VK_BUFFER_USAGE_TRANSFER_DST_BIT);
-
-    const size_t bytesPerBlock = TextureFormatBytesPerBlock(
-            TextureInfoPriv::ViewFormat(srcTexture->textureInfo()));
-
-    VkBufferImageCopy region = {};
-    region.bufferOffset = bufferOffset;
-    region.bufferRowLength = skia_rs_graphite_vk_exec_compute_buffer_row_length(
-            bufferRowBytes, bytesPerBlock, 1);
-    region.bufferImageHeight = 0;
-    region.imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 };
-    region.imageOffset = { srcRect.left(), srcRect.top(), 0 };
-    region.imageExtent = { (uint32_t)srcRect.width(), (uint32_t)srcRect.height(), 1 };
-
-    const_cast<VulkanTexture*>(srcTexture)->setImageLayout(this,
-                                                           VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                                                           VK_ACCESS_TRANSFER_READ_BIT,
-                                                           VK_PIPELINE_STAGE_TRANSFER_BIT);
-    const_cast<VulkanBuffer*>(dstBuffer)->setBufferAccess(this,
-                                                          VK_ACCESS_TRANSFER_WRITE_BIT,
-                                                          VK_PIPELINE_STAGE_TRANSFER_BIT);
-
+    auto* srcTex = static_cast<const VulkanTexture*>(texture);
+    auto* dstBuf = static_cast<const VulkanBuffer*>(buffer);
+    const_cast<VulkanTexture*>(srcTex)->setImageLayout(
+            this, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+            VK_ACCESS_TRANSFER_READ_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
+    dstBuf->setBufferAccess(this, VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
     this->submitPipelineBarriers();
-
-    VULKAN_CALL(fSharedContext->interface(),
-                CmdCopyImageToBuffer(fPrimaryCommandBuffer,
-                                     srcTexture->vkImage(),
-                                     VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                                     dstBuffer->vkBuffer(),
-                                     1,
-                                     &region));
+    skia_rs_graphite_vk_exec_cmd_copy_image_to_buffer(
+            GrVkCtx(fSharedContext), fPrimaryCommandBuffer,
+            vk_to_u64(srcTex->vkImage()), vk_to_u64(dstBuf->vkBuffer()),
+            bufferOffset, bufferRowBytes,
+            TextureFormatBytesPerBlock(TextureInfoPriv::ViewFormat(srcTex->textureInfo())),
+            srcRect.left(), srcRect.top(), srcRect.width(), srcRect.height());
     return true;
 }
 
-bool VulkanCommandBuffer::onCopyBufferToTexture(const Buffer* buffer,
-                                                const Texture* texture,
-                                                const BufferTextureCopyData* copyData,
-                                                int count) {
-    auto srcBuffer = static_cast<const VulkanBuffer*>(buffer);
-    SkASSERT(srcBuffer->bufferUsageFlags() & VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
-    const VulkanTexture* dstTexture = static_cast<const VulkanTexture*>(texture);
-
-    TextureFormat format = TextureInfoPriv::ViewFormat(dstTexture->textureInfo());
-    int bytesPerBlock = TextureFormatBytesPerBlock(format);
-    SkISize oneBlockDims = CompressedDimensions(TextureFormatCompressionType(format), {1, 1});
-
-    TArray<VkBufferImageCopy> regions(count);
+bool VulkanCommandBuffer::onCopyBufferToTexture(const Buffer* buffer, const Texture* texture,
+                                                const BufferTextureCopyData* copyData, int count) {
+    auto* srcBuf = static_cast<const VulkanBuffer*>(buffer);
+    auto* dstTex = static_cast<const VulkanTexture*>(texture);
+    TextureFormat fmt = TextureInfoPriv::ViewFormat(dstTex->textureInfo());
+    TArray<FfiBufferTextureCopyRegion> regions(count);
     for (int i = 0; i < count; ++i) {
-        VkBufferImageCopy& region = regions.push_back();
-        region = {};
-        region.bufferOffset = SK_UNSAFE_TODO(copyData[i].fBufferOffset);
-        region.bufferRowLength = skia_rs_graphite_vk_exec_compute_buffer_row_length(
-                SK_UNSAFE_TODO(copyData[i].fBufferRowBytes),
-                static_cast<size_t>(bytesPerBlock),
-                oneBlockDims.fWidth);
-        region.bufferImageHeight = 0;
-        region.imageSubresource = {
-                VK_IMAGE_ASPECT_COLOR_BIT, SK_UNSAFE_TODO(copyData[i].fMipLevel), 0, 1};
-        region.imageOffset = {SK_UNSAFE_TODO(copyData[i].fRect.left()),
-                              SK_UNSAFE_TODO(copyData[i].fRect.top()),
-                              0};
-        region.imageExtent = {(uint32_t)SK_UNSAFE_TODO(copyData[i].fRect.width()),
-                              (uint32_t)SK_UNSAFE_TODO(copyData[i].fRect.height()),
-                              1};
+        const auto& c = SK_UNSAFE_TODO(copyData[i]);
+        regions.push_back({c.fBufferOffset, c.fBufferRowBytes, c.fMipLevel,
+                           c.fRect.left(), c.fRect.top(),
+                           static_cast<uint32_t>(c.fRect.width()),
+                           static_cast<uint32_t>(c.fRect.height())});
     }
-
-    const_cast<VulkanTexture*>(dstTexture)->setImageLayout(this,
-                                                           VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                                                           VK_ACCESS_TRANSFER_WRITE_BIT,
-                                                           VK_PIPELINE_STAGE_TRANSFER_BIT);
-
+    const_cast<VulkanTexture*>(dstTex)->setImageLayout(
+            this, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+            VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
     this->submitPipelineBarriers();
-
-    VULKAN_CALL(fSharedContext->interface(),
-                CmdCopyBufferToImage(fPrimaryCommandBuffer,
-                                     srcBuffer->vkBuffer(),
-                                     dstTexture->vkImage(),
-                                     VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                                     regions.size(),
-                                     regions.begin()));
+    skia_rs_graphite_vk_exec_cmd_copy_buffer_to_image(
+            GrVkCtx(fSharedContext), fPrimaryCommandBuffer,
+            vk_to_u64(srcBuf->vkBuffer()), vk_to_u64(dstTex->vkImage()),
+            regions.data(), regions.size(), TextureFormatBytesPerBlock(fmt),
+            CompressedDimensions(TextureFormatCompressionType(fmt), {1, 1}).fWidth);
     return true;
 }
 
-bool VulkanCommandBuffer::onCopyTextureToTexture(const Texture* src,
-                                                 SkIRect srcRect,
-                                                 const Texture* dst,
-                                                 SkIPoint dstPoint,
-                                                 int mipLevel) {
-    const VulkanTexture* srcTexture = static_cast<const VulkanTexture*>(src);
-    const VulkanTexture* dstTexture = static_cast<const VulkanTexture*>(dst);
-
-    VkImageCopy copyRegion = {};
-    copyRegion.srcSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 };
-    copyRegion.srcOffset = { srcRect.fLeft, srcRect.fTop, 0 };
-    copyRegion.dstSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, (uint32_t)mipLevel, 0, 1 };
-    copyRegion.dstOffset = { dstPoint.fX, dstPoint.fY, 0 };
-    copyRegion.extent = { (uint32_t)srcRect.width(), (uint32_t)srcRect.height(), 1 };
-
-    const_cast<VulkanTexture*>(srcTexture)->setImageLayout(this,
-                                                           VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                                                           VK_ACCESS_TRANSFER_READ_BIT,
-                                                           VK_PIPELINE_STAGE_TRANSFER_BIT);
-    const_cast<VulkanTexture*>(dstTexture)->setImageLayout(this,
-                                                           VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                                                           VK_ACCESS_TRANSFER_WRITE_BIT,
-                                                           VK_PIPELINE_STAGE_TRANSFER_BIT);
-
+bool VulkanCommandBuffer::onCopyTextureToTexture(const Texture* src, SkIRect srcRect,
+                                                 const Texture* dst, SkIPoint dstPoint, int mip) {
+    auto* s = static_cast<const VulkanTexture*>(src);
+    auto* d = static_cast<const VulkanTexture*>(dst);
+    const_cast<VulkanTexture*>(s)->setImageLayout(
+            this, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+            VK_ACCESS_TRANSFER_READ_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
+    const_cast<VulkanTexture*>(d)->setImageLayout(
+            this, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+            VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
     this->submitPipelineBarriers();
-
-    VULKAN_CALL(fSharedContext->interface(),
-                CmdCopyImage(fPrimaryCommandBuffer,
-                             srcTexture->vkImage(),
-                             VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                             dstTexture->vkImage(),
-                             VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                             1,
-                             &copyRegion));
-
+    skia_rs_graphite_vk_exec_cmd_copy_image(
+            GrVkCtx(fSharedContext), fPrimaryCommandBuffer,
+            vk_to_u64(s->vkImage()), vk_to_u64(d->vkImage()),
+            srcRect.fLeft, srcRect.fTop, dstPoint.fX, dstPoint.fY,
+            srcRect.width(), srcRect.height(), static_cast<uint32_t>(mip));
     return true;
 }
 
-bool VulkanCommandBuffer::onSynchronizeBufferToCpu(const Buffer* buffer, bool* outDidResultInWork) {
-    static_cast<const VulkanBuffer*>(buffer)->setBufferAccess(this,
-                                                              VK_ACCESS_HOST_READ_BIT,
-                                                              VK_PIPELINE_STAGE_HOST_BIT);
-
-    *outDidResultInWork = true;
+bool VulkanCommandBuffer::onSynchronizeBufferToCpu(const Buffer* buffer, bool* outDidWork) {
+    static_cast<const VulkanBuffer*>(buffer)->setBufferAccess(
+            this, VK_ACCESS_HOST_READ_BIT, VK_PIPELINE_STAGE_HOST_BIT);
+    *outDidWork = true;
     return true;
 }
 
 bool VulkanCommandBuffer::onClearBuffer(const Buffer* buffer, size_t offset, size_t size) {
-    SkASSERT(fActive);
-    SkASSERT(!fActiveRenderPass);
-
-    const auto* vkBuffer = static_cast<const VulkanBuffer*>(buffer);
-    uint8_t dec = skia_rs_graphite_vk_exec_decide_clear_buffer(
-            offset, size, vkBuffer->size(), vkBuffer->bufferUsageFlags());
-    if (dec == 0) {
+    auto* vb = static_cast<const VulkanBuffer*>(buffer);
+    if (skia_rs_graphite_vk_exec_decide_clear_buffer(
+                offset, size, vb->size(), vb->bufferUsageFlags()) == 0) {
         return true;
     }
-    SkASSERT(dec == 1);
-
-    vkBuffer->setBufferAccess(this, VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
+    vb->setBufferAccess(this, VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
     this->submitPipelineBarriers();
-
-    VULKAN_CALL(fSharedContext->interface(),
-                CmdFillBuffer(fPrimaryCommandBuffer,
-                              vkBuffer->vkBuffer(),
-                              offset,
-                              size,
-                              0));
-
+    skia_rs_graphite_vk_exec_cmd_fill_buffer(
+            GrVkCtx(fSharedContext), fPrimaryCommandBuffer, vk_to_u64(vb->vkBuffer()), offset, size);
     return true;
 }
 
-void VulkanCommandBuffer::addBufferMemoryBarrier(VkPipelineStageFlags srcStageMask,
-                                                 VkPipelineStageFlags dstStageMask,
+void VulkanCommandBuffer::addBufferMemoryBarrier(VkPipelineStageFlags srcStage,
+                                                 VkPipelineStageFlags dstStage,
                                                  VkBufferMemoryBarrier* barrier) {
-    this->pipelineBarrier(srcStageMask,
-                          dstStageMask,
-                          /*byRegion=*/false,
-                          kBufferMemory_BarrierType,
-                          barrier);
+    this->pipelineBarrier(srcStage, dstStage, false, kBufferMemory_BarrierType, barrier);
 }
 
-void VulkanCommandBuffer::addImageMemoryBarrier(VkPipelineStageFlags srcStageMask,
-                                                VkPipelineStageFlags dstStageMask,
+void VulkanCommandBuffer::addImageMemoryBarrier(VkPipelineStageFlags srcStage,
+                                                VkPipelineStageFlags dstStage,
                                                 bool byRegion,
                                                 VkImageMemoryBarrier* barrier) {
-    this->pipelineBarrier(srcStageMask,
-                          dstStageMask,
-                          byRegion,
-                          kImageMemory_BarrierType,
-                          barrier);
+    this->pipelineBarrier(srcStage, dstStage, byRegion, kImageMemory_BarrierType, barrier);
 }
 
-void VulkanCommandBuffer::pipelineBarrier(VkPipelineStageFlags srcStageMask,
-                                          VkPipelineStageFlags dstStageMask,
+void VulkanCommandBuffer::pipelineBarrier(VkPipelineStageFlags srcStage,
+                                          VkPipelineStageFlags dstStage,
                                           bool byRegion,
                                           PipelineBarrierType barrierType,
                                           void* barrier) {
-    SkASSERT(fActive);
-#ifdef SK_DEBUG
-    bool isValidSubpassBarrier = false;
-    if (barrierType == kImageMemory_BarrierType) {
-        VkImageMemoryBarrier* imgBarrier = static_cast<VkImageMemoryBarrier*>(barrier);
-        isValidSubpassBarrier = (imgBarrier->newLayout == imgBarrier->oldLayout) &&
-            (imgBarrier->srcQueueFamilyIndex == VK_QUEUE_FAMILY_IGNORED) &&
-            (imgBarrier->dstQueueFamilyIndex == VK_QUEUE_FAMILY_IGNORED) &&
-            byRegion;
-    }
-    SkASSERT(!fActiveRenderPass || isValidSubpassBarrier);
-#endif
-
     if (barrierType == kBufferMemory_BarrierType) {
-        const VkBufferMemoryBarrier* barrierPtr = static_cast<VkBufferMemoryBarrier*>(barrier);
-        fBufferBarriers.push_back(*barrierPtr);
+        fBufferBarriers.push_back(*static_cast<const VkBufferMemoryBarrier*>(barrier));
     } else {
-        SkASSERT(barrierType == kImageMemory_BarrierType);
-        const VkImageMemoryBarrier* barrierPtr = static_cast<VkImageMemoryBarrier*>(barrier);
+        auto* bp = static_cast<const VkImageMemoryBarrier*>(barrier);
         for (int i = 0; i < fImageBarriers.size(); ++i) {
-            VkImageMemoryBarrier& currentBarrier = fImageBarriers[i];
-            if (barrierPtr->image == currentBarrier.image) {
-                const VkImageSubresourceRange newRange = barrierPtr->subresourceRange;
-                const VkImageSubresourceRange oldRange = currentBarrier.subresourceRange;
-                SkASSERT(newRange.aspectMask == oldRange.aspectMask);
-                SkASSERT(newRange.baseArrayLayer == oldRange.baseArrayLayer);
-                SkASSERT(newRange.layerCount == oldRange.layerCount);
-                if (skia_rs_graphite_vk_exec_image_barrier_mip_overlap(
-                            newRange.baseMipLevel,
-                            newRange.levelCount,
-                            oldRange.baseMipLevel,
-                            oldRange.levelCount)) {
-                    this->submitPipelineBarriers();
-                    break;
-                }
+            if (bp->image == fImageBarriers[i].image &&
+                skia_rs_graphite_vk_exec_image_barrier_mip_overlap(
+                        bp->subresourceRange.baseMipLevel, bp->subresourceRange.levelCount,
+                        fImageBarriers[i].subresourceRange.baseMipLevel,
+                        fImageBarriers[i].subresourceRange.levelCount)) {
+                this->submitPipelineBarriers();
+                break;
             }
         }
-        fImageBarriers.push_back(*barrierPtr);
+        fImageBarriers.push_back(*bp);
     }
     fBarriersByRegion |= byRegion;
-    fSrcStageMask = fSrcStageMask | srcStageMask;
-    fDstStageMask = fDstStageMask | dstStageMask;
-
-    if (fActiveRenderPass) {
-        this->submitPipelineBarriers(true);
-    }
+    fSrcStageMask |= srcStage;
+    fDstStageMask |= dstStage;
+    if (fActiveRenderPass) { this->submitPipelineBarriers(true); }
 }
 
-void VulkanCommandBuffer::submitPipelineBarriers(bool forSelfDependency) {
-    SkASSERT(fActive);
-
+void VulkanCommandBuffer::submitPipelineBarriers(bool) {
     if (!fBufferBarriers.empty() || !fImageBarriers.empty()) {
-        SkASSERT(!fActiveRenderPass || forSelfDependency);
-        SkASSERT(fSrcStageMask && fDstStageMask);
-
-        VkDependencyFlags dependencyFlags = fBarriersByRegion ? VK_DEPENDENCY_BY_REGION_BIT : 0;
-        VULKAN_CALL(fSharedContext->interface(),
-                    CmdPipelineBarrier(fPrimaryCommandBuffer, fSrcStageMask, fDstStageMask,
-                                       dependencyFlags,
-                                       0, nullptr,
-                                       fBufferBarriers.size(), fBufferBarriers.begin(),
-                                       fImageBarriers.size(), fImageBarriers.begin()));
+        skia_rs_graphite_vk_exec_cmd_pipeline_barrier(
+                GrVkCtx(fSharedContext), fPrimaryCommandBuffer, fSrcStageMask, fDstStageMask,
+                fBarriersByRegion, fBufferBarriers.begin(), fBufferBarriers.size(),
+                fImageBarriers.begin(), fImageBarriers.size());
         fBufferBarriers.clear();
         fImageBarriers.clear();
         fBarriersByRegion = false;
         fSrcStageMask = 0;
         fDstStageMask = 0;
     }
-    SkASSERT(fBufferBarriers.empty());
-    SkASSERT(fImageBarriers.empty());
-    SkASSERT(!fBarriersByRegion);
-    SkASSERT(!fSrcStageMask);
-    SkASSERT(!fDstStageMask);
 }
 
 void VulkanCommandBuffer::nextSubpass() {
-    VULKAN_CALL(fSharedContext->interface(),
-                CmdNextSubpass(fPrimaryCommandBuffer, VK_SUBPASS_CONTENTS_INLINE));
+    skia_rs_graphite_vk_exec_next_subpass(GrVkCtx(fSharedContext), fPrimaryCommandBuffer);
 }
 
-void VulkanCommandBuffer::setViewport(SkIRect viewport) {
-    VkViewport vkViewport = {
-        (float)viewport.fLeft,
-        (float)viewport.fTop,
-        (float)viewport.width(),
-        (float)viewport.height(),
-        0.0f,
-        1.0f,
-    };
-    VULKAN_CALL(fSharedContext->interface(),
-                CmdSetViewport(fPrimaryCommandBuffer, 0, 1, &vkViewport));
+void VulkanCommandBuffer::setViewport(SkIRect v) {
+    skia_rs_graphite_vk_exec_cmd_set_viewport(
+            GrVkCtx(fSharedContext), fPrimaryCommandBuffer,
+            (float)v.fLeft, (float)v.fTop, (float)v.width(), (float)v.height());
 }
 
 }  // namespace skgpu::graphite

@@ -441,13 +441,11 @@ bool skia_rs_ganesh_ops_draw_ops_task_can_reorder(const float* a4, const float* 
 bool skia_rs_ganesh_ops_draw_ops_task_pre_concat_compatible(uint32_t class_id_a, uint32_t class_id_b, bool has_clip_a, bool has_clip_b, bool clips_equal, bool req_non_overlapping_a, bool req_non_overlapping_b, const float* bounds_a4, const float* bounds_b4, bool req_dst_tex_a, bool req_dst_tex_b, bool dst_proxy_equal);
 bool skia_rs_ganesh_ops_draw_ops_task_do_concat_live(const FfiOpNode* chain_a, size_t len_a, const FfiOpNode* chain_b, size_t len_b, FfiDoConcatCombineCb combine_cb, FfiDoConcatActionCb action_cb, void* ctx);
 size_t skia_rs_ganesh_ops_draw_ops_task_do_concat(const FfiOpNode* chain_a, size_t len_a, const FfiOpNode* chain_b, size_t len_b, FfiDoConcatCombineCb combine_cb, void* combine_ctx, size_t* out_ids);
-ptrdiff_t skia_rs_ganesh_ops_draw_ops_task_record_op_search(float (*chain_bounds4)[4], size_t count, const float* op_bounds4, FfiTryAppendCb try_append_cb, void* ctx);
-void skia_rs_ganesh_ops_draw_ops_task_forward_combine(float (*chain_bounds4)[4], size_t count, FfiTryPrependCb try_prepend_cb, void* ctx);
+ptrdiff_t skia_rs_ganesh_ops_draw_ops_task_record_op_search(const float* chain_bounds4, size_t count, const float* op_bounds4, FfiTryAppendCb try_append_cb, void* ctx);
+void skia_rs_ganesh_ops_draw_ops_task_forward_combine(float* chain_bounds4, size_t count, FfiTryPrependCb try_prepend_cb, void* ctx);
 void skia_rs_ganesh_ops_draw_ops_task_plan_stencil_pass(const FfiStencilPassInput* inp, FfiStencilPassDecision* out);
 bool skia_rs_ganesh_ops_draw_ops_task_compute_closed_bounds(bool is_color_noop, const float* backing_store_bounds4, const float* total_bounds4, bool bottom_left_origin, int32_t backing_store_height, int32_t* out_clipped_irect4, int32_t* out_target_update_irect4);
 int32_t skia_rs_ganesh_ops_draw_ops_task_merge_stencil_content(int32_t current, int32_t incoming);
-bool skia_rs_ganesh_ops_draw_ops_task_can_continue_concat(int32_t combine_result);
-bool skia_rs_ganesh_ops_draw_load_op_is_clear(int32_t load_op);
 
 #ifdef __cplusplus
 }  // extern "C"

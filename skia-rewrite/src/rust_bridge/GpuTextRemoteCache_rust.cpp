@@ -1,11 +1,7 @@
 /*
- * Safe Rust bridge for Phase 4A.2 `skia-rs-gpu-text` (Remote Glyph Cache):
- *   src/text/gpu/SkChromeRemoteGlyphCache.cpp
- * (GN target :gpu_shared)
+ * Thin C++ bridge for `skia-rs-gpu-text` Remote Glyph Cache (`SkChromeRemoteGlyphCache.cpp`).
  */
-
 #include "include/private/chromium/SkChromeRemoteGlyphCache.h"
-
 #include "include/core/SkCanvas.h"
 #include "include/core/SkColorSpace.h"
 #include "include/core/SkData.h"
@@ -40,13 +36,13 @@
 #include "src/core/SkTypeface_remote.h"
 #include "src/core/SkWriteBuffer.h"
 #include "src/partition_alloc/raw_ptr.h"
+#include "src/rust_bridge/gen/skia_rs_gpu_text.h"
 #include "src/text/GlyphRun.h"
 #include "src/text/StrikeForGPU.h"
 #include "src/text/gpu/SubRunAllocator.h"
 #include "src/text/gpu/SubRunContainer.h"
 #include "src/text/gpu/SubRunControl.h"
 #include "src/text/gpu/TextBlob.h"
-
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -55,229 +51,78 @@
 #include <unordered_map>
 #include <utility>
 #include <vector>
-
 class SkPaint;
-
 using namespace skia_private;
 using namespace sktext;
 using namespace sktext::gpu;
 using namespace skglyph;
 
 namespace {
-
-struct RsSubRunControlParams {
-    float min_distance_field_font_size;
-    float max_distance_field_font_size;
-    bool able_to_use_sdft;
-    bool able_to_use_perspective_sdft;
-    bool force_path_aa;
-    bool use_bilerp;
-};
-
-struct RsReadFailureData {
-    size_t memory_size;
-    size_t bytes_read;
-    uint64_t typeface_size;
-    uint64_t strike_count;
-    uint64_t glyph_images_count;
-    uint64_t glyph_paths_count;
-};
-
-struct RsStrikeServerTracker;
-struct RsStrikeDataReadState;
-struct RsTypefaceIdMap;
-
-extern "C" {
-
-void skia_rs_gpu_text_remote_analysis_control(uint8_t platform,
-                                              bool dft_support,
-                                              bool use_device_independent_fonts,
-                                              bool dft_persp_support,
-                                              RsSubRunControlParams* out);
-
-RsStrikeServerTracker* skia_rs_gpu_text_remote_server_tracker_new();
-void skia_rs_gpu_text_remote_server_tracker_free(RsStrikeServerTracker* ptr);
-void skia_rs_gpu_text_remote_server_set_max_entries(RsStrikeServerTracker* ptr, size_t count);
-bool skia_rs_gpu_text_remote_server_register_typeface(RsStrikeServerTracker* ptr,
-                                                      uint32_t typeface_id);
-void skia_rs_gpu_text_remote_server_mark_pending(RsStrikeServerTracker* ptr, size_t strike_token);
-bool skia_rs_gpu_text_remote_server_is_pending(const RsStrikeServerTracker* ptr,
-                                               size_t strike_token);
-void skia_rs_gpu_text_remote_server_clear_pending(RsStrikeServerTracker* ptr);
-bool skia_rs_gpu_text_remote_server_is_over_max_entries(const RsStrikeServerTracker* ptr,
-                                                        size_t current_map_size);
-bool skia_rs_gpu_text_remote_server_should_evict(const RsStrikeServerTracker* ptr,
-                                                 size_t current_map_size,
-                                                 size_t strike_token,
-                                                 bool handle_is_deleted);
-bool skia_rs_gpu_text_remote_has_data_to_write(size_t strikes_with_pending_glyphs,
-                                               size_t typefaces_to_send);
-
-RsStrikeDataReadState* skia_rs_gpu_text_remote_read_state_new(size_t memory_size);
-void skia_rs_gpu_text_remote_read_state_free(RsStrikeDataReadState* ptr);
-void skia_rs_gpu_text_remote_read_state_set_typeface(RsStrikeDataReadState* ptr, int32_t idx);
-void skia_rs_gpu_text_remote_read_state_set_strike(RsStrikeDataReadState* ptr, int32_t idx);
-bool skia_rs_gpu_text_remote_read_state_validate_u32(RsStrikeDataReadState* ptr,
-                                                     uint32_t value,
-                                                     bool buf_valid,
-                                                     uint8_t err_code);
-bool skia_rs_gpu_text_remote_read_state_validate_bool(RsStrikeDataReadState* ptr,
-                                                      bool value,
-                                                      bool buf_valid);
-bool skia_rs_gpu_text_remote_read_state_validate_new_strike_metrics(RsStrikeDataReadState* ptr,
-                                                                    bool font_metrics_initialized);
-void skia_rs_gpu_text_remote_read_state_build_failure(RsStrikeDataReadState* ptr,
-                                                      size_t bytes_read,
-                                                      RsReadFailureData* out);
-
-RsTypefaceIdMap* skia_rs_gpu_text_remote_tf_map_new();
-void skia_rs_gpu_text_remote_tf_map_free(RsTypefaceIdMap* ptr);
-void skia_rs_gpu_text_remote_tf_map_insert(RsTypefaceIdMap* ptr,
-                                           uint32_t server_id,
-                                           uint32_t client_id);
-bool skia_rs_gpu_text_remote_tf_map_translate(const RsTypefaceIdMap* ptr,
-                                              uint32_t server_id,
-                                              uint32_t* out_client_id);
-
-}  // extern "C"
-
 struct RsReadStateGuard {
-    RsStrikeDataReadState* ptr;
-    explicit RsReadStateGuard(size_t memorySize)
-            : ptr(skia_rs_gpu_text_remote_read_state_new(memorySize)) {}
+    StrikeDataReadState* ptr;
+    explicit RsReadStateGuard(size_t sz) : ptr(skia_rs_gpu_text_remote_read_state_new(sz)) {}
     ~RsReadStateGuard() { skia_rs_gpu_text_remote_read_state_free(ptr); }
     RsReadStateGuard(const RsReadStateGuard&) = delete;
     RsReadStateGuard& operator=(const RsReadStateGuard&) = delete;
 };
 
-// -- RemoteStrike ---------------------------------------------------------------------------------
 class RemoteStrike final : public sktext::StrikeForGPU {
-public:
-    RemoteStrike(const SkStrikeSpec& strikeSpec,
-                 std::unique_ptr<SkScalerContext> context,
-                 SkDiscardableHandleId discardableHandleId)
-            : fDescriptor{strikeSpec.descriptor()}
+public: RemoteStrike(const SkStrikeSpec& strikeSpec, std::unique_ptr<SkScalerContext> context,
+                 SkDiscardableHandleId discardableHandleId) : fDescriptor{strikeSpec.descriptor()}
             , fDiscardableHandleId(discardableHandleId)
             , fRoundingSpec{context->isSubpixel(), context->computeAxisAlignmentForHText()}
             , fContext{std::move(context)}
             , fStrikeSpecTypefaceId(strikeSpec.typeface().uniqueID()) {
-        SkASSERT(fDescriptor.getDesc() != nullptr);
-        SkASSERT(fContext != nullptr);
+        SkASSERT(fDescriptor.getDesc() != nullptr && fContext != nullptr);
     }
-    ~RemoteStrike() override = default;
-
     void lock() override {}
     void unlock() override {}
-
     SkGlyphDigest digestFor(skglyph::ActionType actionType, SkPackedGlyphID packedGlyphID) override {
         SkGlyphDigest* digestPtr = fSentGlyphs.find(packedGlyphID);
-        if (digestPtr != nullptr && digestPtr->actionFor(actionType) != GlyphAction::kUnset) {
-            return *digestPtr;
-        }
-
-        SkGlyph* glyph;
+        if (digestPtr && digestPtr->actionFor(actionType) != GlyphAction::kUnset) { return *digestPtr; }
         this->ensureScalerContext();
-        switch (actionType) {
-            case skglyph::kPath: {
-                fPathsToSend.emplace_back(fContext->makeGlyph(packedGlyphID, &fAlloc));
-                glyph = &fPathsToSend.back();
-                break;
-            }
-            case skglyph::kDrawable: {
-                fDrawablesToSend.emplace_back(fContext->makeGlyph(packedGlyphID, &fAlloc));
-                glyph = &fDrawablesToSend.back();
-                break;
-            }
-            default: {
-                fMasksToSend.emplace_back(fContext->makeGlyph(packedGlyphID, &fAlloc));
-                glyph = &fMasksToSend.back();
-                break;
-            }
-        }
-
-        if (digestPtr == nullptr) {
-            digestPtr = fSentGlyphs.set(SkGlyphDigest{0, *glyph});
-        }
-
+        auto& vec = actionType == skglyph::kPath     ? fPathsToSend
+                  : actionType == skglyph::kDrawable ? fDrawablesToSend : fMasksToSend;
+        vec.emplace_back(fContext->makeGlyph(packedGlyphID, &fAlloc));
+        SkGlyph* glyph = &vec.back();
+        if (!digestPtr) { digestPtr = fSentGlyphs.set(SkGlyphDigest{0, *glyph}); }
         digestPtr->setActionFor(actionType, glyph, this);
         return *digestPtr;
     }
-
-    bool prepareForImage(SkGlyph* glyph) override {
-        this->ensureScalerContext();
-        glyph->setImage(&fAlloc, fContext.get());
-        return glyph->image() != nullptr;
-    }
-
-    bool prepareForPath(SkGlyph* glyph) override {
-        this->ensureScalerContext();
-        glyph->setPath(&fAlloc, fContext.get());
-        return glyph->path() != nullptr;
-    }
-
-    bool prepareForDrawable(SkGlyph* glyph) override {
-        this->ensureScalerContext();
-        glyph->setDrawable(&fAlloc, fContext.get());
-        return glyph->drawable() != nullptr;
-    }
-
+    bool prepareForImage(SkGlyph* g) override { this->ensureScalerContext(); g->setImage(&fAlloc, fContext.get()); return g->image() != nullptr; }
+    bool prepareForPath(SkGlyph* g) override { this->ensureScalerContext(); g->setPath(&fAlloc, fContext.get()); return g->path() != nullptr; }
+    bool prepareForDrawable(SkGlyph* g) override { this->ensureScalerContext(); g->setDrawable(&fAlloc, fContext.get()); return g->drawable() != nullptr; }
     void writePendingGlyphs(SkWriteBuffer& buffer) {
         SkASSERT(this->hasPendingGlyphs());
-
         buffer.writeUInt(fStrikeSpecTypefaceId);
         buffer.writeUInt(fDiscardableHandleId);
         fDescriptor.getDesc()->flatten(buffer);
-
         buffer.writeBool(fHaveSentFontMetrics);
         if (!fHaveSentFontMetrics) {
-            SkFontMetrics fontMetrics;
-            fContext->getFontMetrics(&fontMetrics);
-            SkFontMetricsPriv::Flatten(buffer, fontMetrics);
+            SkFontMetrics fm;
+            fContext->getFontMetrics(&fm);
+            SkFontMetricsPriv::Flatten(buffer, fm);
             fHaveSentFontMetrics = true;
         }
-
-        for (SkGlyph& glyph : fMasksToSend) {
-            if (SkGlyphDigest::FitsInAtlas(glyph)) {
-                this->prepareForImage(&glyph);
-            }
-        }
-        for (SkGlyph& glyph : fPathsToSend) {
-            this->prepareForPath(&glyph);
-        }
-        for (SkGlyph& glyph : fDrawablesToSend) {
-            this->prepareForDrawable(&glyph);
-        }
-
+        for (SkGlyph& g : fMasksToSend) { if (SkGlyphDigest::FitsInAtlas(g)) { this->prepareForImage(&g); } }
+        for (SkGlyph& g : fPathsToSend) { this->prepareForPath(&g); }
+        for (SkGlyph& g : fDrawablesToSend) { this->prepareForDrawable(&g); }
         SkStrike::FlattenGlyphsByType(buffer, fMasksToSend, fPathsToSend, fDrawablesToSend);
-
         fMasksToSend.clear();
         fPathsToSend.clear();
         fDrawablesToSend.clear();
         fAlloc.reset();
     }
-
     SkDiscardableHandleId discardableHandleId() const { return fDiscardableHandleId; }
     const SkDescriptor& getDescriptor() const override { return *fDescriptor.getDesc(); }
-    void setStrikeSpec(const SkStrikeSpec& strikeSpec) { fStrikeSpec = &strikeSpec; }
+    void setStrikeSpec(const SkStrikeSpec& s) { fStrikeSpec = &s; }
     const SkGlyphPositionRoundingSpec& roundingSpec() const override { return fRoundingSpec; }
-    sktext::SkStrikePromise strikePromise() override {
-        return sktext::SkStrikePromise{*this->fStrikeSpec};
-    }
+    sktext::SkStrikePromise strikePromise() override { return sktext::SkStrikePromise{*fStrikeSpec}; }
     bool hasPendingGlyphs() const {
         return !fMasksToSend.empty() || !fPathsToSend.empty() || !fDrawablesToSend.empty();
     }
-    void resetScalerContext() {
-        fContext = nullptr;
-        fStrikeSpec = nullptr;
-    }
-
-private:
-    void ensureScalerContext() {
-        if (fContext == nullptr) {
-            fContext = fStrikeSpec->createScalerContext();
-        }
-    }
-
+    void resetScalerContext() { fContext = nullptr; fStrikeSpec = nullptr; }
+private: void ensureScalerContext() { if (!fContext) { fContext = fStrikeSpec->createScalerContext(); } }
     const SkAutoDescriptor fDescriptor;
     const SkDiscardableHandleId fDiscardableHandleId;
     const SkGlyphPositionRoundingSpec fRoundingSpec;
@@ -286,238 +131,140 @@ private:
     raw_ptr<const SkStrikeSpec> fStrikeSpec;
     bool fHaveSentFontMetrics{false};
     THashTable<SkGlyphDigest, SkPackedGlyphID, SkGlyphDigest> fSentGlyphs;
-    std::vector<SkGlyph> fMasksToSend;
-    std::vector<SkGlyph> fPathsToSend;
-    std::vector<SkGlyph> fDrawablesToSend;
+    std::vector<SkGlyph> fMasksToSend, fPathsToSend, fDrawablesToSend;
     SkArenaAllocWithReset fAlloc{256};
 };
-
 }  // namespace
 
-// -- SkStrikeServerImpl ---------------------------------------------------------------------------
 class SkStrikeServerImpl final : public sktext::StrikeForGPUCacheInterface {
-public:
-    explicit SkStrikeServerImpl(SkStrikeServer::DiscardableHandleManager* dhm)
-            : fDiscardableHandleManager(dhm)
-            , fTracker(skia_rs_gpu_text_remote_server_tracker_new()) {
-        SkASSERT(fDiscardableHandleManager);
-    }
-
+public: explicit SkStrikeServerImpl(SkStrikeServer::DiscardableHandleManager* dhm) : fDiscardableHandleManager(dhm)
+            , fTracker(skia_rs_gpu_text_remote_server_tracker_new()) { SkASSERT(fDiscardableHandleManager); }
     ~SkStrikeServerImpl() override { skia_rs_gpu_text_remote_server_tracker_free(fTracker); }
-
     void writeStrikeData(std::vector<uint8_t>* memory) {
         SkBinaryWriteBuffer buffer{nullptr, 0, {}};
-
         size_t strikesToSend = 0;
-        fRemoteStrikesToSend.foreach([&](RemoteStrike* strike) {
-            if (strike->hasPendingGlyphs()) {
-                strikesToSend++;
-            } else {
-                strike->resetScalerContext();
-            }
+        fRemoteStrikesToSend.foreach([&](RemoteStrike* s) {
+            if (s->hasPendingGlyphs()) { ++strikesToSend; } else { s->resetScalerContext(); }
         });
-
         if (!skia_rs_gpu_text_remote_has_data_to_write(strikesToSend, fTypefacesToSend.size())) {
             fRemoteStrikesToSend.reset();
             skia_rs_gpu_text_remote_server_clear_pending(fTracker);
             return;
         }
-
         SkASSERT_RELEASE(SkTFitsIn<int>(fTypefacesToSend.size()));
         buffer.writeInt(fTypefacesToSend.size());
-        for (const auto& typeface : fTypefacesToSend) {
-            SkTypefaceProxyPrototype proto{typeface};
-            proto.flatten(buffer);
-        }
+        for (const auto& tf : fTypefacesToSend) { SkTypefaceProxyPrototype{tf}.flatten(buffer); }
         fTypefacesToSend.clear();
-
         buffer.writeInt(strikesToSend);
-        fRemoteStrikesToSend.foreach([&](RemoteStrike* strike) {
-            if (strike->hasPendingGlyphs()) {
-                strike->writePendingGlyphs(buffer);
-                strike->resetScalerContext();
-            }
+        fRemoteStrikesToSend.foreach([&](RemoteStrike* s) {
+            if (s->hasPendingGlyphs()) { s->writePendingGlyphs(buffer); s->resetScalerContext(); }
         });
         fRemoteStrikesToSend.reset();
         skia_rs_gpu_text_remote_server_clear_pending(fTracker);
-
         auto data = buffer.snapshotAsData();
         memory->assign(data->bytes(), data->bytes() + data->size());
     }
-
-    sk_sp<sktext::StrikeForGPU> findOrCreateScopedStrike(const SkStrikeSpec& strikeSpec) override {
-        return this->getOrCreateCache(strikeSpec);
+    sk_sp<sktext::StrikeForGPU> findOrCreateScopedStrike(const SkStrikeSpec& s) override {
+        return this->getOrCreateCache(s);
     }
-
     void setMaxEntriesInDescriptorMapForTesting(size_t count) {
         skia_rs_gpu_text_remote_server_set_max_entries(fTracker, count);
     }
-
     size_t remoteStrikeMapSizeForTesting() const { return fDescToRemoteStrike.size(); }
-
-private:
-    void checkForDeletedEntries() {
-        auto it = fDescToRemoteStrike.begin();
-        while (skia_rs_gpu_text_remote_server_is_over_max_entries(
-                       fTracker, fDescToRemoteStrike.size()) &&
-               it != fDescToRemoteStrike.end()) {
-            RemoteStrike* strike = it->second.get();
-            const size_t currentSize = fDescToRemoteStrike.size();
-            const bool isDeleted =
-                    fDiscardableHandleManager->isHandleDeleted(strike->discardableHandleId());
+private: void checkForDeletedEntries() {
+        for (auto it = fDescToRemoteStrike.begin();
+             skia_rs_gpu_text_remote_server_is_over_max_entries(fTracker, fDescToRemoteStrike.size()) &&
+             it != fDescToRemoteStrike.end();) {
+            RemoteStrike* s = it->second.get();
+            bool del = fDiscardableHandleManager->isHandleDeleted(s->discardableHandleId());
             if (skia_rs_gpu_text_remote_server_should_evict(
-                        fTracker, currentSize, reinterpret_cast<size_t>(strike), isDeleted)) {
+                        fTracker, fDescToRemoteStrike.size(), reinterpret_cast<size_t>(s), del)) {
                 it = fDescToRemoteStrike.erase(it);
-                continue;
-            }
-            ++it;
+            } else { ++it; }
         }
     }
-
     sk_sp<RemoteStrike> getOrCreateCache(const SkStrikeSpec& strikeSpec) {
-        TRACE_EVENT1("skia",
-                     "RecForDesc",
-                     "rec",
-                     TRACE_STR_COPY([&strikeSpec]() {
-                         auto ptr = strikeSpec.descriptor().findEntry(kRec_SkDescriptorTag, nullptr);
-                         SkScalerContextRec rec;
-                         std::memcpy((void*)&rec, ptr, sizeof(rec));
-                         return rec.dump();
-                     }()
-                                            .c_str()));
-
         if (auto it = fDescToRemoteStrike.find(&strikeSpec.descriptor());
             it != fDescToRemoteStrike.end()) {
             sk_sp<RemoteStrike> strike = it->second;
             strike->setStrikeSpec(strikeSpec);
-            const size_t token = reinterpret_cast<size_t>(strike.get());
-            if (skia_rs_gpu_text_remote_server_is_pending(fTracker, token)) {
-                return strike;
-            }
-
-            bool locked = fDiscardableHandleManager->lockHandle(it->second->discardableHandleId());
-            if (locked) {
+            const size_t tok = reinterpret_cast<size_t>(strike.get());
+            if (skia_rs_gpu_text_remote_server_is_pending(fTracker, tok)) { return strike; }
+            if (fDiscardableHandleManager->lockHandle(strike->discardableHandleId())) {
                 fRemoteStrikesToSend.add(strike.get());
-                skia_rs_gpu_text_remote_server_mark_pending(fTracker, token);
+                skia_rs_gpu_text_remote_server_mark_pending(fTracker, tok);
                 return strike;
             }
-
             fDescToRemoteStrike.erase(it);
         }
-
         const SkTypeface& typeface = strikeSpec.typeface();
-        const SkTypefaceID typefaceId = typeface.uniqueID();
-        if (skia_rs_gpu_text_remote_server_register_typeface(fTracker, typefaceId)) {
+        if (skia_rs_gpu_text_remote_server_register_typeface(fTracker, typeface.uniqueID())) {
             fTypefacesToSend.emplace_back(typeface);
         }
-
-        auto context = strikeSpec.createScalerContext();
-        auto newHandle = fDiscardableHandleManager->createHandle();
-        auto remoteStrike = sk_make_sp<RemoteStrike>(strikeSpec, std::move(context), newHandle);
+        auto remoteStrike = sk_make_sp<RemoteStrike>(strikeSpec, strikeSpec.createScalerContext(),
+                fDiscardableHandleManager->createHandle());
         remoteStrike->setStrikeSpec(strikeSpec);
         fRemoteStrikesToSend.add(remoteStrike.get());
-        skia_rs_gpu_text_remote_server_mark_pending(
-                fTracker, reinterpret_cast<size_t>(remoteStrike.get()));
-        auto d = &remoteStrike->getDescriptor();
-        fDescToRemoteStrike[d] = remoteStrike;
-
+        skia_rs_gpu_text_remote_server_mark_pending(fTracker, reinterpret_cast<size_t>(remoteStrike.get()));
+        fDescToRemoteStrike[&remoteStrike->getDescriptor()] = remoteStrike;
         checkForDeletedEntries();
-
         return remoteStrike;
     }
-
     struct MapOps {
-        size_t operator()(const SkDescriptor* key) const { return key->getChecksum(); }
-        bool operator()(const SkDescriptor* lhs, const SkDescriptor* rhs) const {
-            return *lhs == *rhs;
-        }
+        size_t operator()(const SkDescriptor* k) const { return k->getChecksum(); }
+        bool operator()(const SkDescriptor* a, const SkDescriptor* b) const { return *a == *b; }
     };
-
-    using DescToRemoteStrike =
-            std::unordered_map<const SkDescriptor*, sk_sp<RemoteStrike>, MapOps, MapOps>;
-    DescToRemoteStrike fDescToRemoteStrike;
+    std::unordered_map<const SkDescriptor*, sk_sp<RemoteStrike>, MapOps, MapOps> fDescToRemoteStrike;
     const raw_ptr<SkStrikeServer::DiscardableHandleManager> fDiscardableHandleManager;
-    RsStrikeServerTracker* fTracker;
+    StrikeServerTracker* fTracker;
     THashSet<RemoteStrike*> fRemoteStrikesToSend;
     std::vector<SkTypefaceProxyPrototype> fTypefacesToSend;
 };
 
-// -- GlyphTrackingDevice --------------------------------------------------------------------------
 namespace {
-
 class GlyphTrackingDevice final : public SkNoPixelsDevice {
-public:
-    GlyphTrackingDevice(const SkISize& dimensions,
-                        const SkSurfaceProps& props,
-                        SkStrikeServerImpl* server,
-                        sk_sp<SkColorSpace> colorSpace,
-                        sktext::gpu::SubRunControl subRunControl)
-            : SkNoPixelsDevice(SkIRect::MakeSize(dimensions), props, std::move(colorSpace))
-            , fStrikeServerImpl(server)
-            , fSubRunControl(subRunControl) {
-        SkASSERT(fStrikeServerImpl != nullptr);
+public: GlyphTrackingDevice(const SkISize& dim, const SkSurfaceProps& props,
+                        SkStrikeServerImpl* server, sk_sp<SkColorSpace> cs, SubRunControl ctrl)
+            : SkNoPixelsDevice(SkIRect::MakeSize(dim), props, std::move(cs))
+            , fStrikeServerImpl(server), fSubRunControl(ctrl) { SkASSERT(fStrikeServerImpl != nullptr); }
+    sk_sp<SkDevice> createDevice(const CreateInfo& ci, const SkPaint*) override {
+        return sk_make_sp<GlyphTrackingDevice>(ci.fInfo.dimensions(),
+                this->surfaceProps().cloneWithPixelGeometry(ci.fPixelGeometry),
+                fStrikeServerImpl, ci.fInfo.refColorSpace(), fSubRunControl);
     }
-
-    sk_sp<SkDevice> createDevice(const CreateInfo& cinfo, const SkPaint*) override {
-        const SkSurfaceProps surfaceProps =
-                this->surfaceProps().cloneWithPixelGeometry(cinfo.fPixelGeometry);
-        return sk_make_sp<GlyphTrackingDevice>(cinfo.fInfo.dimensions(),
-                                               surfaceProps,
-                                               fStrikeServerImpl,
-                                               cinfo.fInfo.refColorSpace(),
-                                               fSubRunControl);
-    }
-
     SkStrikeDeviceInfo strikeDeviceInfo() const override {
         return {this->surfaceProps(), this->scalerContextFlags(), &fSubRunControl};
     }
-
-protected:
-    void onDrawGlyphRunList(SkCanvas*,
-                            const sktext::GlyphRunList& glyphRunList,
-                            const SkPaint& paint) override {
-        SkMatrix drawMatrix = this->localToDevice();
-        drawMatrix.preTranslate(glyphRunList.origin().x(), glyphRunList.origin().y());
-
-        STSubRunAllocator<sizeof(SubRunContainer), alignof(SubRunContainer)> tempAlloc;
-        auto container = SubRunContainer::MakeInAlloc(glyphRunList,
-                                                      drawMatrix,
-                                                      paint,
-                                                      this->strikeDeviceInfo(),
-                                                      fStrikeServerImpl,
-                                                      &tempAlloc,
-                                                      SubRunContainer::kStrikeCalculationsOnly,
-                                                      "Cache Diff");
-        SkASSERT(container->isEmpty());
+protected: void onDrawGlyphRunList(SkCanvas*, const sktext::GlyphRunList& list, const SkPaint& paint) override {
+        SkMatrix m = this->localToDevice();
+        m.preTranslate(list.origin().x(), list.origin().y());
+        STSubRunAllocator<sizeof(SubRunContainer), alignof(SubRunContainer)> alloc;
+        auto c = SubRunContainer::MakeInAlloc(list, m, paint, this->strikeDeviceInfo(), fStrikeServerImpl, &alloc,
+                                              SubRunContainer::kStrikeCalculationsOnly, "Cache Diff");
+        SkASSERT(c->isEmpty());
     }
-
-    sk_sp<sktext::gpu::Slug> convertGlyphRunListToSlug(const sktext::GlyphRunList& glyphRunList,
+    sk_sp<sktext::gpu::Slug> convertGlyphRunListToSlug(const sktext::GlyphRunList& list,
                                                        const SkPaint& paint) override {
-        return sktext::gpu::MakeSlug(this->localToDevice(),
-                                     glyphRunList,
-                                     paint,
-                                     this->strikeDeviceInfo(),
-                                     fStrikeServerImpl);
+        return sktext::gpu::MakeSlug(this->localToDevice(), list, paint, this->strikeDeviceInfo(), fStrikeServerImpl);
     }
-
-private:
-    const raw_ptr<SkStrikeServerImpl> fStrikeServerImpl;
-    const sktext::gpu::SubRunControl fSubRunControl;
+private: const raw_ptr<SkStrikeServerImpl> fStrikeServerImpl;
+    const SubRunControl fSubRunControl;
 };
 
+class DiscardableStrikePinner : public SkStrikePinner {
+public: DiscardableStrikePinner(SkDiscardableHandleId id, sk_sp<SkStrikeClient::DiscardableHandleManager> mgr)
+            : fId(id), fManager(std::move(mgr)) {}
+    bool canDelete() override { return fManager->deleteHandle(fId); }
+    void assertValid() override { fManager->assertHandleValid(fId); }
+private: const SkDiscardableHandleId fId;
+    sk_sp<SkStrikeClient::DiscardableHandleManager> fManager;
+};
 }  // namespace
 
-// -- SkStrikeServer -------------------------------------------------------------------------------
-SkStrikeServer::SkStrikeServer(DiscardableHandleManager* dhm)
-        : fImpl(new SkStrikeServerImpl{dhm}) {}
-
+SkStrikeServer::SkStrikeServer(DiscardableHandleManager* dhm) : fImpl(new SkStrikeServerImpl{dhm}) {}
 SkStrikeServer::~SkStrikeServer() = default;
-
-std::unique_ptr<SkCanvas> SkStrikeServer::makeAnalysisCanvas(int width,
-                                                             int height,
-                                                             const SkSurfaceProps& props,
-                                                             sk_sp<SkColorSpace> colorSpace,
-                                                             bool DFTSupport,
+std::unique_ptr<SkCanvas> SkStrikeServer::makeAnalysisCanvas(int width, int height, const SkSurfaceProps& props,
+                                                             sk_sp<SkColorSpace> colorSpace, bool DFTSupport,
                                                              bool DFTPerspSupport) {
 #if !defined(SK_DISABLE_SDF_TEXT)
 #if defined(SK_BUILD_FOR_ANDROID)
@@ -527,263 +274,125 @@ std::unique_ptr<SkCanvas> SkStrikeServer::makeAnalysisCanvas(int width,
 #else
     constexpr uint8_t kPlatform = 0;
 #endif
-    RsSubRunControlParams cfg{};
-    skia_rs_gpu_text_remote_analysis_control(
-            kPlatform, DFTSupport, props.isUseDeviceIndependentFonts(), DFTPerspSupport, &cfg);
-    auto control = sktext::gpu::SubRunControl{cfg.able_to_use_sdft,
-                                              props.isUseDeviceIndependentFonts(),
-                                              cfg.able_to_use_perspective_sdft,
-                                              18.f,
-                                              cfg.max_distance_field_font_size};
+    auto cfg = skia_rs_gpu_text_remote_analysis_control(
+            kPlatform, DFTSupport, props.isUseDeviceIndependentFonts(), DFTPerspSupport);
+    SubRunControl control{cfg.able_to_use_sdft, props.isUseDeviceIndependentFonts(),
+                          cfg.able_to_use_perspective_sdft, 18.f, cfg.max_distance_field_font_size};
 #else
-    auto control = sktext::gpu::SubRunControl{};
+    SubRunControl control{};
 #endif
-
-    sk_sp<SkDevice> trackingDevice = sk_make_sp<GlyphTrackingDevice>(
-            SkISize::Make(width, height), props, this->impl(), std::move(colorSpace), control);
-    return std::make_unique<SkCanvas>(std::move(trackingDevice));
+    return std::make_unique<SkCanvas>(sk_make_sp<GlyphTrackingDevice>(
+            SkISize::Make(width, height), props, this->impl(), std::move(colorSpace), control));
 }
 
-void SkStrikeServer::writeStrikeData(std::vector<uint8_t>* memory) {
-    fImpl->writeStrikeData(memory);
-}
-
+void SkStrikeServer::writeStrikeData(std::vector<uint8_t>* m) { fImpl->writeStrikeData(m); }
 SkStrikeServerImpl* SkStrikeServer::impl() { return fImpl.get(); }
-
-void SkStrikeServer::setMaxEntriesInDescriptorMapForTesting(size_t count) {
-    fImpl->setMaxEntriesInDescriptorMapForTesting(count);
+void SkStrikeServer::setMaxEntriesInDescriptorMapForTesting(size_t n) {
+    fImpl->setMaxEntriesInDescriptorMapForTesting(n);
 }
-
-size_t SkStrikeServer::remoteStrikeMapSizeForTesting() const {
-    return fImpl->remoteStrikeMapSizeForTesting();
-}
-
-// -- DiscardableStrikePinner ----------------------------------------------------------------------
-namespace {
-
-class DiscardableStrikePinner : public SkStrikePinner {
-public:
-    DiscardableStrikePinner(SkDiscardableHandleId discardableHandleId,
-                            sk_sp<SkStrikeClient::DiscardableHandleManager> manager)
-            : fDiscardableHandleId(discardableHandleId), fManager(std::move(manager)) {}
-
-    ~DiscardableStrikePinner() override = default;
-    bool canDelete() override { return fManager->deleteHandle(fDiscardableHandleId); }
-    void assertValid() override { fManager->assertHandleValid(fDiscardableHandleId); }
-
-private:
-    const SkDiscardableHandleId fDiscardableHandleId;
-    sk_sp<SkStrikeClient::DiscardableHandleManager> fManager;
-};
-
-}  // namespace
-
-// -- SkStrikeClientImpl ---------------------------------------------------------------------------
+size_t SkStrikeServer::remoteStrikeMapSizeForTesting() const { return fImpl->remoteStrikeMapSizeForTesting(); }
 class SkStrikeClientImpl {
-public:
-    explicit SkStrikeClientImpl(sk_sp<SkStrikeClient::DiscardableHandleManager> discardableManager,
-                                bool isLogging = true,
-                                SkStrikeCache* strikeCache = nullptr)
-            : fDiscardableHandleManager(std::move(discardableManager))
-            , fStrikeCache{strikeCache ? strikeCache : SkStrikeCache::GlobalStrikeCache()}
+public: explicit SkStrikeClientImpl(sk_sp<SkStrikeClient::DiscardableHandleManager> mgr,
+                                bool isLogging = true, SkStrikeCache* cache = nullptr)
+            : fDiscardableHandleManager(std::move(mgr))
+            , fStrikeCache{cache ? cache : SkStrikeCache::GlobalStrikeCache()}
             , fIsLogging{isLogging}
             , fTypefaceIdMap(skia_rs_gpu_text_remote_tf_map_new()) {}
-
     ~SkStrikeClientImpl() { skia_rs_gpu_text_remote_tf_map_free(fTypefaceIdMap); }
-
     bool readStrikeData(const volatile void* memory, size_t memorySize) {
-        SkASSERT(memorySize != 0);
-        SkASSERT(memory != nullptr);
-
-        sk_sp<SkData> safeMemory =
-                SkData::MakeWithCopy(const_cast<const void*>(memory), memorySize);
-
+        SkASSERT(memorySize != 0 && memory != nullptr);
+        sk_sp<SkData> safeMemory = SkData::MakeWithCopy(const_cast<const void*>(memory), memorySize);
         SkReadBuffer buffer{safeMemory->data(), safeMemory->size()};
         buffer.setAllowSkSL(false);
-
-        RsReadStateGuard readState{memorySize};
-
-        auto postError = [&](int line) {
+        RsReadStateGuard rs{memorySize};
+        auto fail = [&](int line) {
             SkDebugf("Read Error Posted %s : %d", __FILE__, line);
-            RsReadFailureData rsData{};
-            skia_rs_gpu_text_remote_read_state_build_failure(
-                    readState.ptr, buffer.offset(), &rsData);
-            SkStrikeClient::DiscardableHandleManager::ReadFailureData data{
-                    rsData.memory_size,
-                    rsData.bytes_read,
-                    rsData.typeface_size,
-                    rsData.strike_count,
-                    rsData.glyph_images_count,
-                    rsData.glyph_paths_count};
-            fDiscardableHandleManager->notifyReadFailure(data);
+            auto d = skia_rs_gpu_text_remote_read_state_build_failure(rs.ptr, buffer.offset());
+            fDiscardableHandleManager->notifyReadFailure({d.memory_size, d.bytes_read, d.typeface_size, d.strike_count,
+                     d.glyph_images_count, d.glyph_paths_count});
+            return false;
         };
-
         const int typefaceCount = buffer.readInt();
         int curTypeface = 0;
         for (; curTypeface < typefaceCount; ++curTypeface) {
-            skia_rs_gpu_text_remote_read_state_set_typeface(readState.ptr, curTypeface);
+            skia_rs_gpu_text_remote_read_state_set_typeface(rs.ptr, curTypeface);
             auto proto = SkTypefaceProxyPrototype::MakeFromBuffer(buffer);
-            if (proto) {
-                this->addTypeface(proto.value());
-            } else {
-                postError(__LINE__);
-                return false;
-            }
+            if (!proto) { return fail(__LINE__); }
+            this->addTypeface(proto.value());
         }
-        skia_rs_gpu_text_remote_read_state_set_typeface(readState.ptr, curTypeface);
-
+        skia_rs_gpu_text_remote_read_state_set_typeface(rs.ptr, curTypeface);
         const int strikeCount = buffer.readInt();
         for (int curStrike = 0; curStrike < strikeCount; ++curStrike) {
-            skia_rs_gpu_text_remote_read_state_set_strike(readState.ptr, curStrike);
-
+            skia_rs_gpu_text_remote_read_state_set_strike(rs.ptr, curStrike);
             const SkTypefaceID serverTypefaceID = buffer.readUInt();
-            if (!skia_rs_gpu_text_remote_read_state_validate_u32(
-                        readState.ptr, serverTypefaceID, buffer.isValid(), 2)) {
-                postError(__LINE__);
-                return false;
+            if (!skia_rs_gpu_text_remote_read_state_validate_u32(rs.ptr, serverTypefaceID, buffer.isValid(), 2)) { return fail(__LINE__); }
+            const SkDiscardableHandleId handleID = buffer.readUInt();
+            if (!skia_rs_gpu_text_remote_read_state_validate_u32(rs.ptr, handleID, buffer.isValid(), 3)) { return fail(__LINE__); }
+            auto serverDesc = SkAutoDescriptor::MakeFromBuffer(buffer);
+            if (!buffer.validate(serverDesc.has_value())) { return fail(__LINE__); }
+            const bool fmInit = buffer.readBool();
+            if (!skia_rs_gpu_text_remote_read_state_validate_bool(rs.ptr, fmInit, buffer.isValid())) { return fail(__LINE__); }
+            std::optional<SkFontMetrics> fm;
+            if (!fmInit) {
+                fm = SkFontMetricsPriv::MakeFromBuffer(buffer);
+                if (!fm || !buffer.isValid()) { return fail(__LINE__); }
             }
-
-            const SkDiscardableHandleId discardableHandleID = buffer.readUInt();
-            if (!skia_rs_gpu_text_remote_read_state_validate_u32(
-                        readState.ptr, discardableHandleID, buffer.isValid(), 3)) {
-                postError(__LINE__);
-                return false;
-            }
-
-            std::optional<SkAutoDescriptor> serverDescriptor =
-                    SkAutoDescriptor::MakeFromBuffer(buffer);
-            if (!buffer.validate(serverDescriptor.has_value())) {
-                postError(__LINE__);
-                return false;
-            }
-
-            const bool fontMetricsInitialized = buffer.readBool();
-            if (!skia_rs_gpu_text_remote_read_state_validate_bool(
-                        readState.ptr, fontMetricsInitialized, buffer.isValid())) {
-                postError(__LINE__);
-                return false;
-            }
-
-            std::optional<SkFontMetrics> fontMetrics;
-            if (!fontMetricsInitialized) {
-                fontMetrics = SkFontMetricsPriv::MakeFromBuffer(buffer);
-                if (!fontMetrics || !buffer.isValid()) {
-                    postError(__LINE__);
-                    return false;
+            auto* clientTf = fServerTypefaceIdToTypeface.find(serverTypefaceID);
+            if (!clientTf || !this->translateTypefaceID(&serverDesc.value())) { return fail(__LINE__); }
+            SkDescriptor* clientDesc = serverDesc->getDesc();
+            auto strike = fStrikeCache->findStrike(*clientDesc);
+            if (!strike) {
+                if (!skia_rs_gpu_text_remote_read_state_validate_new_strike_metrics(rs.ptr, fmInit)) {
+                    return fail(__LINE__);
                 }
+                strike = fStrikeCache->createStrike(SkStrikeSpec{*clientDesc, *clientTf}, &fm.value(),
+                        std::make_unique<DiscardableStrikePinner>(handleID, fDiscardableHandleManager));
             }
-
-            auto* clientTypeface = fServerTypefaceIdToTypeface.find(serverTypefaceID);
-            if (clientTypeface == nullptr) {
-                postError(__LINE__);
-                return false;
-            }
-
-            if (!this->translateTypefaceID(&serverDescriptor.value())) {
-                postError(__LINE__);
-                return false;
-            }
-
-            SkDescriptor* clientDescriptor = serverDescriptor->getDesc();
-            auto strike = fStrikeCache->findStrike(*clientDescriptor);
-
-            if (strike == nullptr) {
-                if (!skia_rs_gpu_text_remote_read_state_validate_new_strike_metrics(
-                            readState.ptr, fontMetricsInitialized)) {
-                    postError(__LINE__);
-                    return false;
-                }
-                SkStrikeSpec strikeSpec{*clientDescriptor, *clientTypeface};
-                strike = fStrikeCache->createStrike(
-                        strikeSpec,
-                        &fontMetrics.value(),
-                        std::make_unique<DiscardableStrikePinner>(
-                                discardableHandleID, fDiscardableHandleManager));
-            }
-
             strike->verifyPinnedStrike();
-
-            if (!strike->mergeFromBuffer(buffer)) {
-                postError(__LINE__);
-                return false;
-            }
+            if (!strike->mergeFromBuffer(buffer)) { return fail(__LINE__); }
         }
-
         return true;
     }
-
     bool translateTypefaceID(SkAutoDescriptor* toChange) const {
-        SkDescriptor& descriptor = *toChange->getDesc();
-        {
-            uint32_t size;
-            void* ptr = const_cast<void*>(descriptor.findEntry(kRec_SkDescriptorTag, &size));
-            SkScalerContextRec rec;
-            if (!ptr || size != sizeof(rec)) {
-                return false;
-            }
-            std::memcpy((void*)&rec, ptr, size);
-            uint32_t clientId = 0;
-            if (!skia_rs_gpu_text_remote_tf_map_translate(
-                        fTypefaceIdMap, rec.fTypefaceID, &clientId)) {
-                return false;
-            }
-            rec.fTypefaceID = clientId;
-            std::memcpy(ptr, &rec, size);
-        }
-        descriptor.computeChecksum();
+        SkDescriptor& desc = *toChange->getDesc();
+        uint32_t size = 0;
+        void* ptr = const_cast<void*>(desc.findEntry(kRec_SkDescriptorTag, &size));
+        SkScalerContextRec rec;
+        if (!ptr || size != sizeof(rec)) { return false; }
+        std::memcpy((void*)&rec, ptr, size);
+        uint32_t clientId = 0;
+        if (!skia_rs_gpu_text_remote_tf_map_translate(fTypefaceIdMap, rec.fTypefaceID, &clientId)) { return false; }
+        rec.fTypefaceID = clientId;
+        std::memcpy(ptr, &rec, size);
+        desc.computeChecksum();
         return true;
     }
-
-    sk_sp<SkTypeface> retrieveTypefaceUsingServerID(SkTypefaceID typefaceID) const {
-        auto* tfPtr = fServerTypefaceIdToTypeface.find(typefaceID);
-        return tfPtr != nullptr ? *tfPtr : nullptr;
+    sk_sp<SkTypeface> retrieveTypefaceUsingServerID(SkTypefaceID id) const {
+        auto* p = fServerTypefaceIdToTypeface.find(id);
+        return p ? *p : nullptr;
     }
-
-private:
-    sk_sp<SkTypeface> addTypeface(const SkTypefaceProxyPrototype& typefaceProto) {
-        sk_sp<SkTypeface>* typeface =
-                fServerTypefaceIdToTypeface.find(typefaceProto.serverTypefaceID());
-        if (typeface != nullptr) {
-            return *typeface;
-        }
-
-        auto newTypeface = sk_make_sp<SkTypefaceProxy>(
-                typefaceProto, fDiscardableHandleManager, fIsLogging);
-        fServerTypefaceIdToTypeface.set(typefaceProto.serverTypefaceID(), newTypeface);
-        skia_rs_gpu_text_remote_tf_map_insert(
-                fTypefaceIdMap, typefaceProto.serverTypefaceID(), newTypeface->uniqueID());
-        return newTypeface;
+private: sk_sp<SkTypeface> addTypeface(const SkTypefaceProxyPrototype& proto) {
+        if (auto* tf = fServerTypefaceIdToTypeface.find(proto.serverTypefaceID())) { return *tf; }
+        auto newTf = sk_make_sp<SkTypefaceProxy>(proto, fDiscardableHandleManager, fIsLogging);
+        fServerTypefaceIdToTypeface.set(proto.serverTypefaceID(), newTf);
+        skia_rs_gpu_text_remote_tf_map_insert(fTypefaceIdMap, proto.serverTypefaceID(), newTf->uniqueID());
+        return newTf;
     }
-
     THashMap<SkTypefaceID, sk_sp<SkTypeface>> fServerTypefaceIdToTypeface;
     sk_sp<SkStrikeClient::DiscardableHandleManager> fDiscardableHandleManager;
     const raw_ptr<SkStrikeCache> fStrikeCache;
     const bool fIsLogging;
-    RsTypefaceIdMap* fTypefaceIdMap;
+    TypefaceIdTranslationMap* fTypefaceIdMap;
 };
 
-// -- SkStrikeClient -------------------------------------------------------------------------------
-SkStrikeClient::SkStrikeClient(sk_sp<DiscardableHandleManager> discardableManager,
-                               bool isLogging,
-                               SkStrikeCache* strikeCache)
-        : fImpl{new SkStrikeClientImpl{std::move(discardableManager), isLogging, strikeCache}} {}
-
+SkStrikeClient::SkStrikeClient(sk_sp<DiscardableHandleManager> mgr, bool isLogging, SkStrikeCache* cache)
+        : fImpl{new SkStrikeClientImpl{std::move(mgr), isLogging, cache}} {}
 SkStrikeClient::~SkStrikeClient() = default;
-
-bool SkStrikeClient::readStrikeData(const volatile void* memory, size_t memorySize) {
-    return fImpl->readStrikeData(memory, memorySize);
+bool SkStrikeClient::readStrikeData(const volatile void* m, size_t sz) { return fImpl->readStrikeData(m, sz); }
+sk_sp<SkTypeface> SkStrikeClient::retrieveTypefaceUsingServerIDForTest(SkTypefaceID id) const {
+    return fImpl->retrieveTypefaceUsingServerID(id);
 }
-
-sk_sp<SkTypeface> SkStrikeClient::retrieveTypefaceUsingServerIDForTest(
-        SkTypefaceID typefaceID) const {
-    return fImpl->retrieveTypefaceUsingServerID(typefaceID);
-}
-
-bool SkStrikeClient::translateTypefaceID(SkAutoDescriptor* descriptor) const {
-    return fImpl->translateTypefaceID(descriptor);
-}
-
-sk_sp<sktext::gpu::Slug> SkStrikeClient::deserializeSlugForTest(const void* data,
-                                                                size_t size) const {
-    return sktext::gpu::Slug::Deserialize(data, size, this);
+bool SkStrikeClient::translateTypefaceID(SkAutoDescriptor* d) const { return fImpl->translateTypefaceID(d); }
+sk_sp<sktext::gpu::Slug> SkStrikeClient::deserializeSlugForTest(const void* d, size_t sz) const {
+    return sktext::gpu::Slug::Deserialize(d, sz, this);
 }

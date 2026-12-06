@@ -28,10 +28,6 @@ typedef struct AtlasPlacement AtlasPlacement;
 #define SKIA_RS_FWD_AtlasSizeConfig_DEFINED
 typedef struct AtlasSizeConfig AtlasSizeConfig;
 #endif
-#ifndef SKIA_RS_FWD_BezierVertex_DEFINED
-#define SKIA_RS_FWD_BezierVertex_DEFINED
-typedef struct BezierVertex BezierVertex;
-#endif
 #ifndef SKIA_RS_FWD_ChopPathCheckResult_DEFINED
 #define SKIA_RS_FWD_ChopPathCheckResult_DEFINED
 typedef struct ChopPathCheckResult ChopPathCheckResult;
@@ -43,10 +39,6 @@ typedef struct ConvexDraw ConvexDraw;
 #ifndef SKIA_RS_FWD_ConvexPathGeometry_DEFINED
 #define SKIA_RS_FWD_ConvexPathGeometry_DEFINED
 typedef struct ConvexPathGeometry ConvexPathGeometry;
-#endif
-#ifndef SKIA_RS_FWD_ConvexVertex_DEFINED
-#define SKIA_RS_FWD_ConvexVertex_DEFINED
-typedef struct ConvexVertex ConvexVertex;
 #endif
 #ifndef SKIA_RS_FWD_DefaultGeoChunks_DEFINED
 #define SKIA_RS_FWD_DefaultGeoChunks_DEFINED
@@ -68,9 +60,25 @@ typedef struct DfMipParams DfMipParams;
 #define SKIA_RS_FWD_FfiAtlasInjectedSksl_DEFINED
 typedef struct FfiAtlasInjectedSksl FfiAtlasInjectedSksl;
 #endif
+#ifndef SKIA_RS_FWD_FfiBezierVertex_DEFINED
+#define SKIA_RS_FWD_FfiBezierVertex_DEFINED
+typedef struct FfiBezierVertex FfiBezierVertex;
+#endif
 #ifndef SKIA_RS_FWD_FfiChainSelectionState_DEFINED
 #define SKIA_RS_FWD_FfiChainSelectionState_DEFINED
 typedef struct FfiChainSelectionState FfiChainSelectionState;
+#endif
+#ifndef SKIA_RS_FWD_FfiConvexVertex_DEFINED
+#define SKIA_RS_FWD_FfiConvexVertex_DEFINED
+typedef struct FfiConvexVertex FfiConvexVertex;
+#endif
+#ifndef SKIA_RS_FWD_FfiIterPathRecord_DEFINED
+#define SKIA_RS_FWD_FfiIterPathRecord_DEFINED
+typedef struct FfiIterPathRecord FfiIterPathRecord;
+#endif
+#ifndef SKIA_RS_FWD_FfiLineVertex_DEFINED
+#define SKIA_RS_FWD_FfiLineVertex_DEFINED
+typedef struct FfiLineVertex FfiLineVertex;
 #endif
 #ifndef SKIA_RS_FWD_GatheredHairlineGeometry_DEFINED
 #define SKIA_RS_FWD_GatheredHairlineGeometry_DEFINED
@@ -92,21 +100,9 @@ typedef struct ISize ISize;
 #define SKIA_RS_FWD_InnerTriangulatePlan_DEFINED
 typedef struct InnerTriangulatePlan InnerTriangulatePlan;
 #endif
-#ifndef SKIA_RS_FWD_IterPathRecord_DEFINED
-#define SKIA_RS_FWD_IterPathRecord_DEFINED
-typedef struct IterPathRecord IterPathRecord;
-#endif
-#ifndef SKIA_RS_FWD_LineVertex_DEFINED
-#define SKIA_RS_FWD_LineVertex_DEFINED
-typedef struct LineVertex LineVertex;
-#endif
 #ifndef SKIA_RS_FWD_OwnedString_DEFINED
 #define SKIA_RS_FWD_OwnedString_DEFINED
 typedef struct OwnedString OwnedString;
-#endif
-#ifndef SKIA_RS_FWD_Point_DEFINED
-#define SKIA_RS_FWD_Point_DEFINED
-typedef struct Point Point;
 #endif
 #ifndef SKIA_RS_FWD_Point3_DEFINED
 #define SKIA_RS_FWD_Point3_DEFINED
@@ -116,6 +112,10 @@ typedef struct Point3 Point3;
 #define SKIA_RS_FWD_Rect_DEFINED
 typedef struct Rect Rect;
 #endif
+#ifndef SKIA_RS_FWD_SkiaRsPoint_DEFINED
+#define SKIA_RS_FWD_SkiaRsPoint_DEFINED
+typedef struct SkiaRsPoint SkiaRsPoint;
+#endif
 #ifndef SKIA_RS_FWD_TessCombineResult_DEFINED
 #define SKIA_RS_FWD_TessCombineResult_DEFINED
 typedef struct TessCombineResult TessCombineResult;
@@ -123,6 +123,144 @@ typedef struct TessCombineResult TessCombineResult;
 #ifndef SKIA_RS_FWD_TessInfo_DEFINED
 #define SKIA_RS_FWD_TessInfo_DEFINED
 typedef struct TessInfo TessInfo;
+#endif
+
+#ifndef SKIA_RS_TYPE_ChopPathAction_DEFINED
+#define SKIA_RS_TYPE_ChopPathAction_DEFINED
+typedef uint32_t ChopPathAction;
+enum {
+    ChopPathAction_AllowedNoChop = 0,
+    ChopPathAction_AllowedPreChop = 1,
+    ChopPathAction_Disallowed = 2,
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_DefaultStencilPass_DEFINED
+#define SKIA_RS_TYPE_DefaultStencilPass_DEFINED
+typedef uint32_t DefaultStencilPass;
+enum {
+    DefaultStencilPass_User = 0,
+    DefaultStencilPass_DirectToStencil = 1,
+    DefaultStencilPass_EoStencilPass = 2,
+    DefaultStencilPass_EoColorPass = 3,
+    DefaultStencilPass_InvEoColorPass = 4,
+    DefaultStencilPass_WindStencilPass = 5,
+    DefaultStencilPass_WindColorPass = 6,
+    DefaultStencilPass_InvWindColorPass = 7,
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_InnerFanPassKind_DEFINED
+#define SKIA_RS_TYPE_InnerFanPassKind_DEFINED
+typedef uint32_t InnerFanPassKind;
+enum {
+    InnerFanPassKind_None = 0,
+    InnerFanPassKind_RedbookStencilOnly = 1,
+    InnerFanPassKind_RedbookStencilAndFill = 2,
+    InnerFanPassKind_LinearDirectFill = 3,
+    InnerFanPassKind_NoClipFillOrIncrDecr = 4,
+    InnerFanPassKind_NoClipFillOrInvert = 5,
+    InnerFanPassKind_StencilClipFillThenIncrDecr = 6,
+    InnerFanPassKind_StencilClipFillThenInvert = 7,
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_Rect_DEFINED
+#define SKIA_RS_TYPE_Rect_DEFINED
+struct Rect {
+    float left;
+    float top;
+    float right;
+    float bottom;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_AtlasClosePlan_DEFINED
+#define SKIA_RS_TYPE_AtlasClosePlan_DEFINED
+struct AtlasClosePlan {
+    bool clear_as_draw;
+    bool reset_stencil_on_cover;
+    Rect cover_rect;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_AtlasPathKeyData_DEFINED
+#define SKIA_RS_TYPE_AtlasPathKeyData_DEFINED
+struct AtlasPathKeyData {
+    uint64_t path_gen_id;
+    float affine_matrix[6];
+    uint32_t fill_rule;
+    uint32_t padding;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_IRect_DEFINED
+#define SKIA_RS_TYPE_IRect_DEFINED
+struct IRect {
+    int32_t left;
+    int32_t top;
+    int32_t right;
+    int32_t bottom;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_AtlasPlacement_DEFINED
+#define SKIA_RS_TYPE_AtlasPlacement_DEFINED
+struct AtlasPlacement {
+    IRect dev_ibounds;
+    int32_t width_in_atlas;
+    int32_t height_in_atlas;
+    bool transposed_in_atlas;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_AtlasSizeConfig_DEFINED
+#define SKIA_RS_TYPE_AtlasSizeConfig_DEFINED
+struct AtlasSizeConfig {
+    float atlas_max_size;
+    float atlas_max_path_width;
+    int32_t atlas_initial_size;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_ChopPathCheckResult_DEFINED
+#define SKIA_RS_TYPE_ChopPathCheckResult_DEFINED
+struct ChopPathCheckResult {
+    ChopPathAction action;
+    Rect viewport;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_ConvexDraw_DEFINED
+#define SKIA_RS_TYPE_ConvexDraw_DEFINED
+struct ConvexDraw {
+    int32_t vertex_count;
+    int32_t index_count;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_DefaultPassPlan_DEFINED
+#define SKIA_RS_TYPE_DefaultPassPlan_DEFINED
+struct DefaultPassPlan {
+    int32_t pass_count;
+    DefaultStencilPass passes[2];
+    bool reverse;
+    bool last_pass_is_bounds;
+    uint8_t new_coverage;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_DfMipParams_DEFINED
+#define SKIA_RS_TYPE_DfMipParams_DEFINED
+struct DfMipParams {
+    int32_t ceil_desired_dimension;
+    float scale;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_FfiAtlasClosePlan_DEFINED
+#define SKIA_RS_TYPE_FfiAtlasClosePlan_DEFINED
+typedef AtlasClosePlan FfiAtlasClosePlan;
 #endif
 
 #ifndef SKIA_RS_TYPE_FfiAtlasInjectedSksl_DEFINED
@@ -137,6 +275,40 @@ struct FfiAtlasInjectedSksl {
 };
 #endif
 
+#ifndef SKIA_RS_TYPE_FfiAtlasPathKeyData_DEFINED
+#define SKIA_RS_TYPE_FfiAtlasPathKeyData_DEFINED
+typedef AtlasPathKeyData FfiAtlasPathKeyData;
+#endif
+
+#ifndef SKIA_RS_TYPE_FfiAtlasPlacement_DEFINED
+#define SKIA_RS_TYPE_FfiAtlasPlacement_DEFINED
+typedef AtlasPlacement FfiAtlasPlacement;
+#endif
+
+#ifndef SKIA_RS_TYPE_FfiAtlasSizeConfig_DEFINED
+#define SKIA_RS_TYPE_FfiAtlasSizeConfig_DEFINED
+typedef AtlasSizeConfig FfiAtlasSizeConfig;
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsPoint_DEFINED
+#define SKIA_RS_TYPE_SkiaRsPoint_DEFINED
+struct SkiaRsPoint {
+    float x;
+    float y;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_FfiBezierVertex_DEFINED
+#define SKIA_RS_TYPE_FfiBezierVertex_DEFINED
+struct FfiBezierVertex {
+    SkiaRsPoint pos;
+    float k_or_u;
+    float l_or_v;
+    float m;
+    float pad;
+};
+#endif
+
 #ifndef SKIA_RS_TYPE_FfiChainSelectionState_DEFINED
 #define SKIA_RS_TYPE_FfiChainSelectionState_DEFINED
 struct FfiChainSelectionState {
@@ -145,6 +317,153 @@ struct FfiChainSelectionState {
     uint32_t best_stencil_support;
     bool rejected_early;
 };
+#endif
+
+#ifndef SKIA_RS_TYPE_FfiChopPathCheckResult_DEFINED
+#define SKIA_RS_TYPE_FfiChopPathCheckResult_DEFINED
+typedef ChopPathCheckResult FfiChopPathCheckResult;
+#endif
+
+#ifndef SKIA_RS_TYPE_FfiConvexDraw_DEFINED
+#define SKIA_RS_TYPE_FfiConvexDraw_DEFINED
+typedef ConvexDraw FfiConvexDraw;
+#endif
+
+#ifndef SKIA_RS_TYPE_FfiConvexGeom_DEFINED
+#define SKIA_RS_TYPE_FfiConvexGeom_DEFINED
+typedef ConvexPathGeometry FfiConvexGeom;
+#endif
+
+#ifndef SKIA_RS_TYPE_FfiConvexVertex_DEFINED
+#define SKIA_RS_TYPE_FfiConvexVertex_DEFINED
+struct FfiConvexVertex {
+    SkiaRsPoint pos;
+    SkiaRsPoint uv;
+    float d0;
+    float d1;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_FfiDefaultBuilder_DEFINED
+#define SKIA_RS_TYPE_FfiDefaultBuilder_DEFINED
+typedef DefaultPathGeoBuilder FfiDefaultBuilder;
+#endif
+
+#ifndef SKIA_RS_TYPE_FfiDefaultChunks_DEFINED
+#define SKIA_RS_TYPE_FfiDefaultChunks_DEFINED
+typedef DefaultGeoChunks FfiDefaultChunks;
+#endif
+
+#ifndef SKIA_RS_TYPE_FfiDefaultPassPlan_DEFINED
+#define SKIA_RS_TYPE_FfiDefaultPassPlan_DEFINED
+typedef DefaultPassPlan FfiDefaultPassPlan;
+#endif
+
+#ifndef SKIA_RS_TYPE_FfiDfMipParams_DEFINED
+#define SKIA_RS_TYPE_FfiDfMipParams_DEFINED
+typedef DfMipParams FfiDfMipParams;
+#endif
+
+#ifndef SKIA_RS_TYPE_FfiHairlineGather_DEFINED
+#define SKIA_RS_TYPE_FfiHairlineGather_DEFINED
+typedef GatheredHairlineGeometry FfiHairlineGather;
+#endif
+
+#ifndef SKIA_RS_TYPE_FfiIRect_DEFINED
+#define SKIA_RS_TYPE_FfiIRect_DEFINED
+typedef IRect FfiIRect;
+#endif
+
+#ifndef SKIA_RS_TYPE_InnerTriangulatePlan_DEFINED
+#define SKIA_RS_TYPE_InnerTriangulatePlan_DEFINED
+struct InnerTriangulatePlan {
+    bool needs_stencil_pipeline;
+    bool wireframe_pipeline;
+    bool needs_fill_pipeline;
+    bool stencil_curves;
+    InnerFanPassKind fan_pass;
+    bool cover_hulls;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_FfiInnerTriangulatePlan_DEFINED
+#define SKIA_RS_TYPE_FfiInnerTriangulatePlan_DEFINED
+typedef InnerTriangulatePlan FfiInnerTriangulatePlan;
+#endif
+
+#ifndef SKIA_RS_TYPE_FfiIterPathRecord_DEFINED
+#define SKIA_RS_TYPE_FfiIterPathRecord_DEFINED
+struct FfiIterPathRecord {
+    uint8_t verb;
+    uint8_t pad[3];
+    float conic_weight;
+    SkiaRsPoint pts[4];
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_FfiLineVertex_DEFINED
+#define SKIA_RS_TYPE_FfiLineVertex_DEFINED
+struct FfiLineVertex {
+    SkiaRsPoint pos;
+    float coverage;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_FfiOwnedString_DEFINED
+#define SKIA_RS_TYPE_FfiOwnedString_DEFINED
+typedef OwnedString FfiOwnedString;
+#endif
+
+#ifndef SKIA_RS_TYPE_FfiPoint_DEFINED
+#define SKIA_RS_TYPE_FfiPoint_DEFINED
+typedef SkiaRsPoint FfiPoint;
+#endif
+
+#ifndef SKIA_RS_TYPE_Point3_DEFINED
+#define SKIA_RS_TYPE_Point3_DEFINED
+struct Point3 {
+    float x;
+    float y;
+    float z;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_FfiPoint3_DEFINED
+#define SKIA_RS_TYPE_FfiPoint3_DEFINED
+typedef Point3 FfiPoint3;
+#endif
+
+#ifndef SKIA_RS_TYPE_FfiRect_DEFINED
+#define SKIA_RS_TYPE_FfiRect_DEFINED
+typedef Rect FfiRect;
+#endif
+
+#ifndef SKIA_RS_TYPE_TessCombineResult_DEFINED
+#define SKIA_RS_TYPE_TessCombineResult_DEFINED
+struct TessCombineResult {
+    bool can_merge;
+    int32_t merged_verb_cnt;
+    uint32_t merged_patch_attribs;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_FfiTessCombineResult_DEFINED
+#define SKIA_RS_TYPE_FfiTessCombineResult_DEFINED
+typedef TessCombineResult FfiTessCombineResult;
+#endif
+
+#ifndef SKIA_RS_TYPE_TessInfo_DEFINED
+#define SKIA_RS_TYPE_TessInfo_DEFINED
+struct TessInfo {
+    int32_t num_vertices;
+    bool is_linear;
+    float tolerance;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_FfiTessInfo_DEFINED
+#define SKIA_RS_TYPE_FfiTessInfo_DEFINED
+typedef TessInfo FfiTessInfo;
 #endif
 
 #ifndef SKIA_RS_TYPE_IPoint_DEFINED
@@ -164,7 +483,6 @@ struct ISize {
 #endif
 
 const char* skia_rs_ganesh_ops_path_string_data(const OwnedString* s);
-size_t skia_rs_ganesh_ops_path_string_len(const OwnedString* s);
 void skia_rs_ganesh_ops_path_string_free(OwnedString* s);
 void skia_rs_ganesh_ops_path_get_path_dev_bounds(const Rect* path_bounds, bool is_inverse_fill, ISize dev_size, const float* m9, Rect* out_bounds);
 size_t skia_rs_ganesh_ops_path_build_chain_order(uint32_t gpu_path_renderers_mask, bool atlas_supported, bool tessellation_supported, bool optimize_size, uint32_t* out_kinds, size_t out_capacity);
@@ -173,26 +491,26 @@ bool skia_rs_ganesh_ops_path_chain_select_consider(FfiChainSelectionState* state
 uint32_t skia_rs_ganesh_ops_path_select_random_stencil(bool avoid_stencil_buffers, uint32_t random_u);
 uint32_t skia_rs_ganesh_ops_path_aa_convex_can_draw(bool shader_derivative_support, uint32_t aa_type, bool is_simple_fill, bool inverse_filled, bool known_to_be_convex, bool known_direction);
 bool skia_rs_ganesh_ops_path_aa_convex_can_combine(bool helper_compatible, bool uses_local_coords, const float* mat_a9, const float* mat_b9);
-ConvexPathGeometry* skia_rs_ganesh_ops_path_aa_convex_build(const IterPathRecord* records, size_t record_count, const float* m9, uint32_t raw_first_dir);
+ConvexPathGeometry* skia_rs_ganesh_ops_path_aa_convex_build(const FfiIterPathRecord* records, size_t record_count, const float* m9, uint32_t raw_first_dir);
 void skia_rs_ganesh_ops_path_aa_convex_geom_counts(const ConvexPathGeometry* geom, int32_t* out_alloc_verts, int32_t* out_alloc_indices, size_t* out_vert_len, size_t* out_idx_len, size_t* out_draw_len);
-const ConvexVertex* skia_rs_ganesh_ops_path_aa_convex_geom_verts(const ConvexPathGeometry* geom);
+const FfiConvexVertex* skia_rs_ganesh_ops_path_aa_convex_geom_verts(const ConvexPathGeometry* geom);
 const uint16_t* skia_rs_ganesh_ops_path_aa_convex_geom_indices(const ConvexPathGeometry* geom);
 const ConvexDraw* skia_rs_ganesh_ops_path_aa_convex_geom_draws(const ConvexPathGeometry* geom);
 void skia_rs_ganesh_ops_path_aa_convex_geom_free(ConvexPathGeometry* geom);
 OwnedString* skia_rs_ganesh_ops_path_quad_edge_frag_sksl(const char* fs_in, const char* output_coverage);
 uint32_t skia_rs_ganesh_ops_path_aa_linearizing_can_draw(uint32_t aa_type, bool known_to_be_convex, bool has_path_effect, bool inverse_filled, const Rect* shape_bounds, uint32_t stroke_style, float stroke_width_raw, uint32_t join, bool is_rect, bool known_to_be_closed, const float* m9);
 void skia_rs_ganesh_ops_path_aa_linearizing_dev_bounds(const Rect* path_bounds, const float* m9, float stroke_width, uint32_t join, float miter_limit, Rect* out_bounds);
-void skia_rs_ganesh_ops_path_aa_linearizing_extract(const Point* points, size_t num_pts, const int32_t* src_indices, size_t num_indices, const float* local_matrix9, uint16_t first_index, Point* out_local_coords, uint16_t* out_indices);
+void skia_rs_ganesh_ops_path_aa_linearizing_extract(const SkiaRsPoint* points, size_t num_pts, const int32_t* src_indices, size_t num_indices, const float* local_matrix9, uint16_t first_index, SkiaRsPoint* out_local_coords, uint16_t* out_indices);
 bool skia_rs_ganesh_ops_path_aa_linearizing_grow_cap(int64_t current_count, int64_t additional, int64_t current_max, size_t elem_size, int64_t* out_new_max);
 uint32_t skia_rs_ganesh_ops_path_aa_hairline_can_draw(uint32_t aa_type, bool is_hairline_or_equiv, bool has_path_effect, uint32_t segment_mask, bool shader_derivative_support);
 void skia_rs_ganesh_ops_path_aa_hairline_cov_and_cap(bool is_hairline_or_equiv, float hairline_coverage, uint32_t cap, uint8_t* out_coverage, float* out_cap_length);
 uint8_t skia_rs_ganesh_ops_path_aa_hairline_predict_programs(const uint32_t* segment_masks, size_t count, bool float_is_32_bits);
 bool skia_rs_ganesh_ops_path_aa_hairline_can_combine(bool helper_compatible, const float* mat_a9, const float* mat_b9, uint8_t cov_a, uint8_t cov_b, const float* color_a, const float* color_b, bool uses_local_coords);
 GatheredHairlineGeometry* skia_rs_ganesh_ops_path_aa_hairline_gather_new(void);
-int32_t skia_rs_ganesh_ops_path_aa_hairline_gather_add(GatheredHairlineGeometry* geom, const IterPathRecord* records, size_t record_count, const Rect* path_bounds, const float* m9, const IRect* dev_clip_bounds, float cap_length, bool convert_conics_to_quads);
+int32_t skia_rs_ganesh_ops_path_aa_hairline_gather_add(GatheredHairlineGeometry* geom, const FfiIterPathRecord* records, size_t record_count, const Rect* path_bounds, const float* m9, const IRect* dev_clip_bounds, float cap_length, bool convert_conics_to_quads);
 void skia_rs_ganesh_ops_path_aa_hairline_gather_counts(const GatheredHairlineGeometry* geom, int32_t* out_line_count, int32_t* out_unsubdiv_quad_count, int32_t* out_total_quad_count, int32_t* out_conic_count);
-size_t skia_rs_ganesh_ops_path_aa_hairline_emit_lines(const GatheredHairlineGeometry* geom, const float* to_src_m9, uint8_t coverage, LineVertex* out_verts, size_t out_vert_capacity);
-bool skia_rs_ganesh_ops_path_aa_hairline_emit_beziers(const GatheredHairlineGeometry* geom, const float* to_device_m9, const float* to_src_m9, BezierVertex* out_verts, size_t out_vert_capacity);
+size_t skia_rs_ganesh_ops_path_aa_hairline_emit_lines(const GatheredHairlineGeometry* geom, const float* to_src_m9, uint8_t coverage, FfiLineVertex* out_verts, size_t out_vert_capacity);
+bool skia_rs_ganesh_ops_path_aa_hairline_emit_beziers(const GatheredHairlineGeometry* geom, const float* to_device_m9, const float* to_src_m9, FfiBezierVertex* out_verts, size_t out_vert_capacity);
 void skia_rs_ganesh_ops_path_aa_hairline_gather_free(GatheredHairlineGeometry* geom);
 uint32_t skia_rs_ganesh_ops_path_dash_line_can_draw(bool is_dashed, bool is_line, bool can_draw_dash_line);
 uint32_t skia_rs_ganesh_ops_path_dash_line_aa_mode(uint32_t aa_type);
@@ -201,14 +519,14 @@ uint32_t skia_rs_ganesh_ops_path_default_stencil_support(bool single_pass);
 uint32_t skia_rs_ganesh_ops_path_default_can_draw(bool single_pass, bool is_hairline, bool can_use_stencil, uint32_t aa_type, bool is_simple_fill, bool avoid_line_draws, int32_t verb_count);
 void skia_rs_ganesh_ops_path_default_plan_draw(bool is_hairline, float hairline_coverage, bool single_pass, uint32_t fill_type, bool stencil_only, DefaultPassPlan* out_plan);
 bool skia_rs_ganesh_ops_path_default_cover_geom(const Rect* path_bounds, const Rect* dev_bounds, const float* view_m9, bool reverse, Rect* out_bounds, float* out_view_m9, float* out_local_m9);
-bool skia_rs_ganesh_ops_path_default_has_multiple_subpaths(const IterPathRecord* records, size_t count);
+bool skia_rs_ganesh_ops_path_default_has_multiple_subpaths(const FfiIterPathRecord* records, size_t count);
 uint32_t skia_rs_ganesh_ops_path_default_choose_prim_type(bool is_hairline, size_t instance_count, bool first_has_multiple_subpaths);
 bool skia_rs_ganesh_ops_path_default_can_combine(bool helper_compatible, const float* color_a, const float* color_b, uint8_t cov_a, uint8_t cov_b, const float* mat_a9, const float* mat_b9, bool is_hairline_a, bool is_hairline_b);
 DefaultPathGeoBuilder* skia_rs_ganesh_ops_path_default_builder_new(uint32_t prim_type);
-void skia_rs_ganesh_ops_path_default_builder_add_path(DefaultPathGeoBuilder* builder, const IterPathRecord* records, size_t count, float src_space_tol);
+void skia_rs_ganesh_ops_path_default_builder_add_path(DefaultPathGeoBuilder* builder, const FfiIterPathRecord* records, size_t count, float src_space_tol);
 DefaultGeoChunks* skia_rs_ganesh_ops_path_default_builder_finish(DefaultPathGeoBuilder* builder);
 size_t skia_rs_ganesh_ops_path_default_chunks_count(const DefaultGeoChunks* chunks);
-bool skia_rs_ganesh_ops_path_default_chunks_get(const DefaultGeoChunks* chunks, size_t idx, const Point**out_verts, size_t* out_vert_count, const uint16_t**out_indices, size_t* out_index_count);
+bool skia_rs_ganesh_ops_path_default_chunks_get(const DefaultGeoChunks* chunks, size_t idx, const SkiaRsPoint**out_verts, size_t* out_vert_count, const uint16_t**out_indices, size_t* out_index_count);
 void skia_rs_ganesh_ops_path_default_chunks_free(DefaultGeoChunks* chunks);
 uint32_t skia_rs_ganesh_ops_path_software_can_draw(bool style_applies, bool has_proxy_provider, uint32_t aa_type);
 bool skia_rs_ganesh_ops_path_software_shape_and_clip_bounds(const Rect* shape_bounds, const float* m9, const IRect* dev_clip_bounds, IRect* out_unclipped, IRect* out_clipped);

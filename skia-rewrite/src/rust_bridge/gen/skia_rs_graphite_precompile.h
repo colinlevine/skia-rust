@@ -16,9 +16,41 @@ extern "C" {
 #define SKIA_RS_FWD_BlenderInputDescFfi_DEFINED
 typedef struct BlenderInputDescFfi BlenderInputDescFfi;
 #endif
+#ifndef SKIA_RS_FWD_BlenderListHeaderFfi_DEFINED
+#define SKIA_RS_FWD_BlenderListHeaderFfi_DEFINED
+typedef struct BlenderListHeaderFfi BlenderListHeaderFfi;
+#endif
 #ifndef SKIA_RS_FWD_BlurMaskStageFfi_DEFINED
 #define SKIA_RS_FWD_BlurMaskStageFfi_DEFINED
 typedef struct BlurMaskStageFfi BlurMaskStageFfi;
+#endif
+#ifndef SKIA_RS_FWD_FfiBlurDecomp_DEFINED
+#define SKIA_RS_FWD_FfiBlurDecomp_DEFINED
+typedef struct FfiBlurDecomp FfiBlurDecomp;
+#endif
+#ifndef SKIA_RS_FWD_FfiIndexedSel_DEFINED
+#define SKIA_RS_FWD_FfiIndexedSel_DEFINED
+typedef struct FfiIndexedSel FfiIndexedSel;
+#endif
+#ifndef SKIA_RS_FWD_FfiLmDecomp_DEFINED
+#define SKIA_RS_FWD_FfiLmDecomp_DEFINED
+typedef struct FfiLmDecomp FfiLmDecomp;
+#endif
+#ifndef SKIA_RS_FWD_FfiOptionSel_DEFINED
+#define SKIA_RS_FWD_FfiOptionSel_DEFINED
+typedef struct FfiOptionSel FfiOptionSel;
+#endif
+#ifndef SKIA_RS_FWD_FfiPairI32_DEFINED
+#define SKIA_RS_FWD_FfiPairI32_DEFINED
+typedef struct FfiPairI32 FfiPairI32;
+#endif
+#ifndef SKIA_RS_FWD_FfiQuadI32_DEFINED
+#define SKIA_RS_FWD_FfiQuadI32_DEFINED
+typedef struct FfiQuadI32 FfiQuadI32;
+#endif
+#ifndef SKIA_RS_FWD_FfiTripleI32_DEFINED
+#define SKIA_RS_FWD_FfiTripleI32_DEFINED
+typedef struct FfiTripleI32 FfiTripleI32;
 #endif
 #ifndef SKIA_RS_FWD_FinalBlendDecisionFfi_DEFINED
 #define SKIA_RS_FWD_FinalBlendDecisionFfi_DEFINED
@@ -55,6 +87,16 @@ struct BlenderInputDescFfi {
 };
 #endif
 
+#ifndef SKIA_RS_TYPE_BlenderListHeaderFfi_DEFINED
+#define SKIA_RS_TYPE_BlenderListHeaderFfi_DEFINED
+struct BlenderListHeaderFfi {
+    bool has_pd;
+    bool has_hslc;
+    size_t fixed_len;
+    int32_t num_combos;
+};
+#endif
+
 #ifndef SKIA_RS_TYPE_BlurMaskStageFfi_DEFINED
 #define SKIA_RS_TYPE_BlurMaskStageFfi_DEFINED
 struct BlurMaskStageFfi {
@@ -63,6 +105,68 @@ struct BlurMaskStageFfi {
     bool with_primitive_blender;
     int32_t coverage;
     int32_t blend_mode;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_FfiBlurDecomp_DEFINED
+#define SKIA_RS_TYPE_FfiBlurDecomp_DEFINED
+struct FfiBlurDecomp {
+    uint32_t stable_key;
+    int32_t wrapped;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_FfiIndexedSel_DEFINED
+#define SKIA_RS_TYPE_FfiIndexedSel_DEFINED
+struct FfiIndexedSel {
+    bool found;
+    int32_t kind;
+    size_t index;
+    int32_t child_combo;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_FfiLmDecomp_DEFINED
+#define SKIA_RS_TYPE_FfiLmDecomp_DEFINED
+struct FfiLmDecomp {
+    bool with_lm;
+    int32_t wrapped;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_FfiOptionSel_DEFINED
+#define SKIA_RS_TYPE_FfiOptionSel_DEFINED
+struct FfiOptionSel {
+    bool found;
+    size_t index;
+    int32_t child_combo;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_FfiPairI32_DEFINED
+#define SKIA_RS_TYPE_FfiPairI32_DEFINED
+struct FfiPairI32 {
+    int32_t a;
+    int32_t b;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_FfiQuadI32_DEFINED
+#define SKIA_RS_TYPE_FfiQuadI32_DEFINED
+struct FfiQuadI32 {
+    int32_t a;
+    int32_t b;
+    int32_t c;
+    int32_t d;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_FfiTripleI32_DEFINED
+#define SKIA_RS_TYPE_FfiTripleI32_DEFINED
+struct FfiTripleI32 {
+    int32_t a;
+    int32_t b;
+    int32_t c;
 };
 #endif
 
@@ -130,13 +234,10 @@ struct YuvShaderComboParamsFfi {
 };
 #endif
 
-bool skia_rs_graphite_precompile_select_option_index(const int32_t* counts_ptr, size_t counts_len, int32_t desired_option, size_t* out_index, int32_t* out_child_combo);
+FfiOptionSel skia_rs_graphite_precompile_select_option_index(const int32_t* counts_ptr, size_t counts_len, int32_t desired_option);
 int32_t skia_rs_graphite_precompile_sum_option_combos(const int32_t* counts_ptr, size_t counts_len);
 int64_t skia_rs_graphite_precompile_compute_purge_cutoff_ns(int64_t now_ns, int64_t ms_not_used);
 int32_t skia_rs_graphite_precompile_decide_stats_action(int32_t stat_option);
-bool skia_rs_graphite_precompile_execute_precompile(bool precompile_enabled, void* ctx, bool (*deserialize_cb)(void*), void (*create_handle_cb)(void*));
-bool skia_rs_graphite_precompile_execute_get_label(bool precompile_enabled, bool want_hash, void* ctx, bool (*deserialize_cb)(void*), bool (*has_step_cb)(void*), uint32_t (*compute_hash_cb)(void*), void (*format_label_cb)(void*), uint32_t* out_hash);
-int32_t skia_rs_graphite_precompile_execute_contains_ext_format(bool precompile_enabled, void* ctx, bool (*check_ext_cb)(void*, bool*));
 bool skia_rs_graphite_precompile_renderer_matches_pass(uint16_t r_draw_types, bool r_emits_prim_color, int32_t r_coverage, bool r_requires_depth, bool r_uses_stencil, bool r_requires_msaa, uint16_t p_draw_types, bool p_with_prim_blender, int32_t p_coverage, bool p_ds_has_depth, bool p_ds_has_stencil, bool p_is_single_sampled);
 uint32_t skia_rs_graphite_precompile_step_paint_id(bool performs_shading, uint32_t unique_id, uint32_t invalid_id);
 size_t skia_rs_graphite_precompile_compute_load_ops(bool requires_msaa, bool msaa_rtss, bool load_op_affects_msaa, uint8_t* out_ops);
@@ -154,21 +255,20 @@ int32_t skia_rs_graphite_precompile_num_cf_combos(const int32_t* counts, size_t 
 int32_t skia_rs_graphite_precompile_num_blend_combos(int32_t num_blend_modes, const int32_t* blender_child_combos, size_t len);
 int32_t skia_rs_graphite_precompile_num_clip_combos(const int32_t* counts, size_t len);
 int32_t skia_rs_graphite_precompile_num_total_combos(int32_t num_shaders, int32_t num_cfs, int32_t num_blends, int32_t num_clips);
-void skia_rs_graphite_precompile_decompose_paint_combo(int32_t desired, int32_t num_clip, int32_t num_blend, int32_t num_cf, int32_t* out_shader, int32_t* out_cf, int32_t* out_blend, int32_t* out_clip);
-void skia_rs_graphite_precompile_select_final_blender(size_t num_blend_modes, const int32_t* blender_combos, size_t num_blenders, int32_t desired_blend, int32_t* out_kind, size_t* out_index, int32_t* out_child_combo);
+FfiQuadI32 skia_rs_graphite_precompile_decompose_paint_combo(int32_t desired, int32_t num_clip, int32_t num_blend, int32_t num_cf);
+FfiIndexedSel skia_rs_graphite_precompile_select_final_blender(size_t num_blend_modes, const int32_t* blender_combos, size_t num_blenders, int32_t desired_blend);
 bool skia_rs_graphite_precompile_prefer_fixed_src_blend(uint16_t draw_types, int32_t coverage);
 bool skia_rs_graphite_precompile_has_analytic_clip(uint16_t draw_types);
-int32_t skia_rs_graphite_precompile_classify_blend_mode(int32_t blend_mode);
-void skia_rs_graphite_precompile_blender_list_from_blenders(const BlenderInputDescFfi* inputs_ptr, size_t inputs_len, bool* out_has_pd, bool* out_has_hslc, size_t* out_fixed_indices, size_t* out_fixed_len, int32_t* out_num_combos);
-void skia_rs_graphite_precompile_blender_list_from_modes(const int32_t* modes_ptr, size_t modes_len, bool* out_has_pd, bool* out_has_hslc, size_t* out_fixed_indices, size_t* out_fixed_len, int32_t* out_num_combos);
-bool skia_rs_graphite_precompile_blender_list_select(bool has_pd, bool has_hslc, const int32_t* fixed_combos_ptr, size_t fixed_len, int32_t desired_combination, int32_t* out_kind, size_t* out_fixed_index, int32_t* out_child_combo);
+BlenderListHeaderFfi skia_rs_graphite_precompile_blender_list_from_blenders(const BlenderInputDescFfi* inputs_ptr, size_t inputs_len, size_t* out_fixed_indices);
+BlenderListHeaderFfi skia_rs_graphite_precompile_blender_list_from_modes(const int32_t* modes_ptr, size_t modes_len, size_t* out_fixed_indices);
+FfiIndexedSel skia_rs_graphite_precompile_blender_list_select(bool has_pd, bool has_hslc, const int32_t* fixed_combos_ptr, size_t fixed_len, int32_t desired_combination);
 size_t skia_rs_graphite_precompile_all_blend_modes(int32_t* out_modes);
 bool skia_rs_graphite_precompile_cf_is_empty(const bool* non_null_flags, size_t len);
-void skia_rs_graphite_precompile_decompose_compose_cf(int32_t desired, int32_t num_outer, int32_t num_inner, int32_t* out_inner, int32_t* out_outer);
+FfiPairI32 skia_rs_graphite_precompile_decompose_compose_cf(int32_t desired, int32_t num_outer, int32_t num_inner);
 int32_t skia_rs_graphite_precompile_decide_compose_cf_action(bool has_inner, bool has_outer);
 bool skia_rs_graphite_precompile_blend_cf_is_alpha_unchanged(int32_t blend_mode);
 bool skia_rs_graphite_precompile_matrix_cf_is_alpha_unchanged(int32_t desired);
-void skia_rs_graphite_precompile_decompose_cs_xform_cf(int32_t desired, int32_t num_src, int32_t* out_src, int32_t* out_dst);
+FfiPairI32 skia_rs_graphite_precompile_decompose_cs_xform_cf(int32_t desired, int32_t num_src);
 int32_t skia_rs_graphite_precompile_simplify_blend_if(bool has_blender, bool has_blend_mode, int32_t blend_mode);
 int32_t skia_rs_graphite_precompile_decide_cf_if(bool has_cf, bool has_input, bool input_is_cf_node);
 bool skia_rs_graphite_precompile_if_can_as_cf(bool has_cf_node, bool has_input_0);
@@ -179,29 +279,29 @@ int32_t skia_rs_graphite_precompile_rt_total_child_combos(const int32_t* slot_co
 void skia_rs_graphite_precompile_rt_decompose_slots(int32_t desired, const int32_t* slot_counts, size_t len, int32_t* out_slot_opts);
 int32_t skia_rs_graphite_precompile_rt_child_noop(int32_t child_type);
 bool skia_rs_graphite_precompile_color_shader_is_opaque(int32_t desired);
-void skia_rs_graphite_precompile_decompose_blend_shader(int32_t desired, int32_t num_dst, int32_t num_src, int32_t* out_dst, int32_t* out_src, int32_t* out_blend);
+FfiTripleI32 skia_rs_graphite_precompile_decompose_blend_shader(int32_t desired, int32_t num_dst, int32_t num_src);
 bool skia_rs_graphite_precompile_blend_shader_mode_is_opaque(int32_t blend_mode, bool src_is_opaque, bool dst_is_opaque);
 int32_t skia_rs_graphite_precompile_image_extra_combos(uint16_t flags);
 int32_t skia_rs_graphite_precompile_image_default_color_infos(bool has_client_color_infos, bool raw, uint16_t flags);
 uint16_t skia_rs_graphite_precompile_raw_image_flags(uint16_t flags);
 int32_t skia_rs_graphite_precompile_image_num_intrinsic(int32_t num_color_infos, int32_t num_tile_modes, int32_t num_extra);
 int32_t skia_rs_graphite_precompile_image_color_info_index(int32_t desired, int32_t num_tile_modes, int32_t num_extra);
-void skia_rs_graphite_precompile_decompose_image_shader(int32_t desired, const int32_t* tile_modes_ptr, size_t num_tile_modes, int32_t num_extra, ImageShaderComboParamsFfi* out_params);
+ImageShaderComboParamsFfi skia_rs_graphite_precompile_decompose_image_shader(int32_t desired, const int32_t* tile_modes_ptr, size_t num_tile_modes, int32_t num_extra);
 size_t skia_rs_graphite_precompile_setup_yuv_tiling_modes(uint16_t flags, int32_t* out_modes);
-void skia_rs_graphite_precompile_decompose_yuv_shader(int32_t desired, const int32_t* modes_ptr, int32_t num_modes, YuvShaderComboParamsFfi* out_params);
+YuvShaderComboParamsFfi skia_rs_graphite_precompile_decompose_yuv_shader(int32_t desired, const int32_t* modes_ptr, int32_t num_modes);
 size_t skia_rs_graphite_precompile_setup_gradient_stops(uint16_t flags, int32_t* out_stops);
 int32_t skia_rs_graphite_precompile_gradient_num_intrinsic(int32_t num_stops);
 bool skia_rs_graphite_precompile_gradient_is_opaque(int32_t desired, int32_t num_stops);
 int32_t skia_rs_graphite_precompile_gradient_stop_count(int32_t desired, const int32_t* stops_ptr, int32_t num_stops);
 int32_t skia_rs_graphite_precompile_lm_num_intrinsic(uint32_t flags);
-void skia_rs_graphite_precompile_decompose_lm(int32_t desired, uint32_t flags, bool* out_with_lm, int32_t* out_wrapped);
+FfiLmDecomp skia_rs_graphite_precompile_decompose_lm(int32_t desired, uint32_t flags);
 bool skia_rs_graphite_precompile_collapse_lm_flags(uint32_t existing_flags, bool is_perspective, uint32_t* out_new_flags);
-void skia_rs_graphite_precompile_decompose_cf_shader(int32_t desired, int32_t num_shader, int32_t* out_shader, int32_t* out_cf);
-void skia_rs_graphite_precompile_decompose_wcs_shader(int32_t desired, int32_t num_shader, int32_t* out_shader, int32_t* out_cs);
-void skia_rs_graphite_precompile_decompose_blur_shader(int32_t desired, uint32_t* out_stable_key, int32_t* out_wrapped);
+FfiPairI32 skia_rs_graphite_precompile_decompose_cf_shader(int32_t desired, int32_t num_shader);
+FfiPairI32 skia_rs_graphite_precompile_decompose_wcs_shader(int32_t desired, int32_t num_shader);
+FfiBlurDecomp skia_rs_graphite_precompile_decompose_blur_shader(int32_t desired);
 int32_t skia_rs_graphite_precompile_mc_num_intrinsic(int32_t num_raw);
-void skia_rs_graphite_precompile_decompose_mc_shader(int32_t desired, int32_t num_wrapped, MatrixConvComboParamsFfi* out_params);
-void skia_rs_graphite_precompile_decompose_disp_shader(int32_t desired, int32_t num_disp, int32_t* out_disp, int32_t* out_color);
+MatrixConvComboParamsFfi skia_rs_graphite_precompile_decompose_mc_shader(int32_t desired, int32_t num_wrapped);
+FfiPairI32 skia_rs_graphite_precompile_decompose_disp_shader(int32_t desired, int32_t num_disp);
 
 #ifdef __cplusplus
 }  // extern "C"

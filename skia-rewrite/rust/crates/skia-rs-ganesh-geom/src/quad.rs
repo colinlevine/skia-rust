@@ -1121,7 +1121,7 @@ pub fn will_use_hairline(quad: &Quad, aa_type: AAType, edge_flags: u32) -> bool 
 // TessellationHelper (exact port of GrQuadUtils::TessellationHelper)
 // ============================================================================
 
-#[repr(C)]
+#[repr(C, align(16))]
 #[derive(Copy, Clone, Debug, Default)]
 pub struct EdgeVectors {
     pub x2d: F4,
@@ -1170,7 +1170,7 @@ impl EdgeVectors {
     }
 }
 
-#[repr(C)]
+#[repr(C, align(16))]
 #[derive(Copy, Clone, Debug, Default)]
 pub struct EdgeEquations {
     pub a: F4,
@@ -1356,7 +1356,7 @@ impl EdgeEquations {
     }
 }
 
-#[repr(C)]
+#[repr(C, align(16))]
 #[derive(Copy, Clone, Debug, Default)]
 pub struct OutsetRequest {
     pub edge_distances: F4,
@@ -1397,7 +1397,7 @@ impl OutsetRequest {
     }
 }
 
-#[repr(C)]
+#[repr(C, align(16))]
 #[derive(Copy, Clone, Debug, Default)]
 pub struct Vertices {
     pub x: F4,
@@ -1608,7 +1608,7 @@ impl Vertices {
 
 /// Exact state mirror of `GrQuadUtils::TessellationHelper` so C++ stack-allocated instances
 /// can pass `&mut TessellationHelper` directly across FFI with zero heap allocation.
-#[repr(C)]
+#[repr(C, align(16))]
 #[derive(Copy, Clone, Debug, Default)]
 pub struct TessellationHelper {
     pub original: Vertices,

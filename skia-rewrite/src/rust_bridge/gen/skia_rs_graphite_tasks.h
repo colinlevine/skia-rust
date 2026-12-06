@@ -24,6 +24,10 @@ typedef struct FfiAttachmentDesc FfiAttachmentDesc;
 #define SKIA_RS_FWD_FfiBindingAssigner_DEFINED
 typedef struct FfiBindingAssigner FfiBindingAssigner;
 #endif
+#ifndef SKIA_RS_FWD_FfiCombinedBufferPlan_DEFINED
+#define SKIA_RS_FWD_FfiCombinedBufferPlan_DEFINED
+typedef struct FfiCombinedBufferPlan FfiCombinedBufferPlan;
+#endif
 #ifndef SKIA_RS_FWD_FfiComputeResourceDesc_DEFINED
 #define SKIA_RS_FWD_FfiComputeResourceDesc_DEFINED
 typedef struct FfiComputeResourceDesc FfiComputeResourceDesc;
@@ -52,13 +56,13 @@ typedef struct FfiDrawTaskPrepareDecision FfiDrawTaskPrepareDecision;
 #define SKIA_RS_FWD_FfiDrawWriterFlushPlan_DEFINED
 typedef struct FfiDrawWriterFlushPlan FfiDrawWriterFlushPlan;
 #endif
+#ifndef SKIA_RS_FWD_FfiGpuStatsFlagFilter_DEFINED
+#define SKIA_RS_FWD_FfiGpuStatsFlagFilter_DEFINED
+typedef struct FfiGpuStatsFlagFilter FfiGpuStatsFlagFilter;
+#endif
 #ifndef SKIA_RS_FWD_FfiIPoint_DEFINED
 #define SKIA_RS_FWD_FfiIPoint_DEFINED
 typedef struct FfiIPoint FfiIPoint;
-#endif
-#ifndef SKIA_RS_FWD_FfiIRect_DEFINED
-#define SKIA_RS_FWD_FfiIRect_DEFINED
-typedef struct FfiIRect FfiIRect;
 #endif
 #ifndef SKIA_RS_FWD_FfiISize_DEFINED
 #define SKIA_RS_FWD_FfiISize_DEFINED
@@ -67,6 +71,10 @@ typedef struct FfiISize FfiISize;
 #ifndef SKIA_RS_FWD_FfiLevelOffsetRowBytes_DEFINED
 #define SKIA_RS_FWD_FfiLevelOffsetRowBytes_DEFINED
 typedef struct FfiLevelOffsetRowBytes FfiLevelOffsetRowBytes;
+#endif
+#ifndef SKIA_RS_FWD_FfiMergedGpuStats_DEFINED
+#define SKIA_RS_FWD_FfiMergedGpuStats_DEFINED
+typedef struct FfiMergedGpuStats FfiMergedGpuStats;
 #endif
 #ifndef SKIA_RS_FWD_FfiPlannedMipCopy_DEFINED
 #define SKIA_RS_FWD_FfiPlannedMipCopy_DEFINED
@@ -88,6 +96,10 @@ typedef struct FfiRenderPassPlan FfiRenderPassPlan;
 #define SKIA_RS_FWD_FfiRenderPassTaskAddCommandsPlan_DEFINED
 typedef struct FfiRenderPassTaskAddCommandsPlan FfiRenderPassTaskAddCommandsPlan;
 #endif
+#ifndef SKIA_RS_FWD_FfiReplayClipResult_DEFINED
+#define SKIA_RS_FWD_FfiReplayClipResult_DEFINED
+typedef struct FfiReplayClipResult FfiReplayClipResult;
+#endif
 #ifndef SKIA_RS_FWD_FfiTransformedReplayCopy_DEFINED
 #define SKIA_RS_FWD_FfiTransformedReplayCopy_DEFINED
 typedef struct FfiTransformedReplayCopy FfiTransformedReplayCopy;
@@ -95,6 +107,10 @@ typedef struct FfiTransformedReplayCopy FfiTransformedReplayCopy;
 #ifndef SKIA_RS_FWD_GpuStats_DEFINED
 #define SKIA_RS_FWD_GpuStats_DEFINED
 typedef struct GpuStats GpuStats;
+#endif
+#ifndef SKIA_RS_FWD_IRect_DEFINED
+#define SKIA_RS_FWD_IRect_DEFINED
+typedef struct IRect IRect;
 #endif
 #ifndef SKIA_RS_FWD_SortKey_DEFINED
 #define SKIA_RS_FWD_SortKey_DEFINED
@@ -131,6 +147,15 @@ struct FfiBindingAssigner {
 };
 #endif
 
+#ifndef SKIA_RS_TYPE_FfiCombinedBufferPlan_DEFINED
+#define SKIA_RS_TYPE_FfiCombinedBufferPlan_DEFINED
+struct FfiCombinedBufferPlan {
+    size_t levels_len;
+    size_t combined_size;
+    size_t min_alignment;
+};
+#endif
+
 #ifndef SKIA_RS_TYPE_FfiComputeResourceDesc_DEFINED
 #define SKIA_RS_TYPE_FfiComputeResourceDesc_DEFINED
 struct FfiComputeResourceDesc {
@@ -150,14 +175,19 @@ struct FfiComputeTaskStep {
 };
 #endif
 
-#ifndef SKIA_RS_TYPE_FfiIRect_DEFINED
-#define SKIA_RS_TYPE_FfiIRect_DEFINED
-struct FfiIRect {
+#ifndef SKIA_RS_TYPE_IRect_DEFINED
+#define SKIA_RS_TYPE_IRect_DEFINED
+struct IRect {
     int32_t left;
     int32_t top;
     int32_t right;
     int32_t bottom;
 };
+#endif
+
+#ifndef SKIA_RS_TYPE_FfiIRect_DEFINED
+#define SKIA_RS_TYPE_FfiIRect_DEFINED
+typedef IRect FfiIRect;
 #endif
 
 #ifndef SKIA_RS_TYPE_FfiDrawContextFlushPlan_DEFINED
@@ -224,6 +254,14 @@ struct FfiDrawWriterFlushPlan {
 };
 #endif
 
+#ifndef SKIA_RS_TYPE_FfiGpuStatsFlagFilter_DEFINED
+#define SKIA_RS_TYPE_FfiGpuStatsFlagFilter_DEFINED
+struct FfiGpuStatsFlagFilter {
+    uint32_t active;
+    uint32_t unsupported;
+};
+#endif
+
 #ifndef SKIA_RS_TYPE_FfiIPoint_DEFINED
 #define SKIA_RS_TYPE_FfiIPoint_DEFINED
 struct FfiIPoint {
@@ -245,6 +283,22 @@ struct FfiISize {
 struct FfiLevelOffsetRowBytes {
     size_t offset;
     size_t row_bytes;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_GpuStats_DEFINED
+#define SKIA_RS_TYPE_GpuStats_DEFINED
+struct GpuStats {
+    uint64_t elapsed_time;
+    uint64_t num_occlusion_pass_samples;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_FfiMergedGpuStats_DEFINED
+#define SKIA_RS_TYPE_FfiMergedGpuStats_DEFINED
+struct FfiMergedGpuStats {
+    bool valid;
+    GpuStats stats;
 };
 #endif
 
@@ -315,6 +369,14 @@ struct FfiRenderPassTaskAddCommandsPlan {
 };
 #endif
 
+#ifndef SKIA_RS_TYPE_FfiReplayClipResult_DEFINED
+#define SKIA_RS_TYPE_FfiReplayClipResult_DEFINED
+struct FfiReplayClipResult {
+    bool has_intersection;
+    FfiIRect render_target_bounds;
+};
+#endif
+
 #ifndef SKIA_RS_TYPE_FfiTransformedReplayCopy_DEFINED
 #define SKIA_RS_TYPE_FfiTransformedReplayCopy_DEFINED
 struct FfiTransformedReplayCopy {
@@ -324,26 +386,18 @@ struct FfiTransformedReplayCopy {
 };
 #endif
 
-#ifndef SKIA_RS_TYPE_GpuStats_DEFINED
-#define SKIA_RS_TYPE_GpuStats_DEFINED
-struct GpuStats {
-    uint64_t elapsed_time;
-    uint64_t num_occlusion_pass_samples;
-};
-#endif
-
 bool skia_rs_graphite_tasks_attachment_is_compatible(FfiAttachmentDesc desc, uint8_t view_format, uint8_t sample_count);
 size_t skia_rs_graphite_tasks_attachment_to_string(FfiAttachmentDesc desc, const char* format_name, uint8_t* out_buf, size_t out_cap);
-void skia_rs_graphite_tasks_render_pass_desc_make(const FfiRenderPassMakeParams* params, uint8_t (*ds_format_cb)(void*, uint32_t), void* cb_ctx, FfiRenderPassDesc* out_desc);
+FfiRenderPassDesc skia_rs_graphite_tasks_render_pass_desc_make(const FfiRenderPassMakeParams* params, uint8_t (*ds_format_cb)(void*, uint32_t), void* cb_ctx);
 size_t skia_rs_graphite_tasks_render_pass_desc_to_string(const FfiRenderPassDesc* desc, const char* color_name, const char* resolve_name, const char* ds_name, uint8_t* out_buf, size_t out_cap);
 size_t skia_rs_graphite_tasks_render_pass_desc_to_pipeline_label(const FfiRenderPassDesc* desc, const char* color_name, const char* ds_name, uint8_t* out_buf, size_t out_cap);
-bool skia_rs_graphite_tasks_cb_set_replay_translation_and_clip(FfiIPoint translation, FfiIRect clip, FfiIRect render_target_bounds, FfiIRect* out_rt_bounds);
-void skia_rs_graphite_tasks_cb_plan_render_pass(const FfiIRect* draw_pass_bounds, const int32_t* draw_pass_cmd_counts, size_t draw_pass_count, uint8_t color_load_op, FfiIRect render_target_bounds, FfiIPoint replay_translation, FfiIRect dst_read_bounds_in, bool has_dst_copy, FfiISize dst_copy_dims, FfiISize viewport_dims, FfiRenderPassPlan* out_plan);
+FfiReplayClipResult skia_rs_graphite_tasks_cb_set_replay_translation_and_clip(FfiIPoint translation, FfiIRect clip, FfiIRect render_target_bounds);
+FfiRenderPassPlan skia_rs_graphite_tasks_cb_plan_render_pass(const FfiIRect* draw_pass_bounds, const int32_t* draw_pass_cmd_counts, size_t draw_pass_count, uint8_t color_load_op, FfiIRect render_target_bounds, FfiIPoint replay_translation, FfiIRect dst_read_bounds_in, bool has_dst_copy, FfiISize dst_copy_dims, FfiISize viewport_dims);
 bool skia_rs_graphite_tasks_cb_validate_copy_t2t(bool src_protected, bool dst_protected);
 bool skia_rs_graphite_tasks_submission_is_finished(bool backend_is_finished, bool has_async_map_counter, bool async_map_counter_unique);
-bool skia_rs_graphite_tasks_submission_merge_gpu_stats(bool has_unprotected, GpuStats unprotected, bool has_protected, GpuStats protected_, GpuStats* out_stats);
+FfiMergedGpuStats skia_rs_graphite_tasks_submission_merge_gpu_stats(bool has_unprotected, GpuStats unprotected, bool has_protected, GpuStats protected_);
 uint32_t skia_rs_graphite_tasks_submission_finished_proc_action(bool success, bool has_stats);
-void skia_rs_graphite_tasks_qm_filter_gpu_stats_flags(uint32_t requested, uint32_t supported, uint32_t* out_active, uint32_t* out_unsupported);
+FfiGpuStatsFlagFilter skia_rs_graphite_tasks_qm_filter_gpu_stats_flags(uint32_t requested, uint32_t supported);
 bool skia_rs_graphite_tasks_qm_check_recording_order(uint32_t recorder_id, bool has_prev, uint32_t prev_id, uint32_t unique_id);
 uint32_t skia_rs_graphite_tasks_qm_decide_submit(bool has_unprotected_cb, bool has_protected_cb, bool has_callback, bool has_outstanding_submissions);
 bool skia_rs_graphite_tasks_qm_has_pending_work(bool has_unprotected_cb, bool has_protected_cb);
@@ -356,30 +410,30 @@ uint32_t skia_rs_graphite_tasks_dispatch_assigner_next_texture(FfiBindingAssigne
 bool skia_rs_graphite_tasks_dispatch_should_append_pipeline(bool has_last, uint32_t last_unique_id, uint32_t step_unique_id);
 bool skia_rs_graphite_tasks_draw_context_validate_make(bool has_target, int32_t alpha_type, bool allow_unpremul, bool is_renderable, bool color_type_format_compatible);
 uint8_t skia_rs_graphite_tasks_draw_context_compute_barrier(uint8_t dst_read_strategy, uint8_t usage, bool supports_hw_advanced_blend, bool advanced_blends_require_barrier);
-void skia_rs_graphite_tasks_draw_context_plan_flush(bool modifies_target, int32_t render_step_count, bool avoid_depth, uint32_t initial_ds_flags, bool draws_read_dst, uint8_t ctx_dst_read_strategy, FfiIRect dst_read_bounds_round_out, FfiDrawContextFlushPlan* out_plan);
+FfiDrawContextFlushPlan skia_rs_graphite_tasks_draw_context_plan_flush(bool modifies_target, int32_t render_step_count, bool avoid_depth, uint32_t initial_ds_flags, bool draws_read_dst, uint8_t ctx_dst_read_strategy, FfiIRect dst_read_bounds_round_out);
 void skia_rs_graphite_tasks_draw_list_sort_keys(SortKey* keys, size_t count);
-void skia_rs_graphite_tasks_draw_list_plan_step(uint32_t pipeline_index, uint32_t last_pipeline, bool uniform_binding_change, bool texture_binding_tracker_changed, bool rebind_textures_on_pipeline_change, uint32_t texture_binding_index, uint32_t invalid_texture_index, bool has_new_scissor, uint8_t barrier_before_draws, uint16_t paint_order_bits, uint16_t prior_paint_order_bits, FfiDrawStepStatePlan* out_plan);
-void skia_rs_graphite_tasks_draw_list_layer_plan_step(bool bindings_are_invariant, uint32_t pipeline_index, uint32_t last_pipeline, bool uniform_binding_change, bool texture_binding_tracker_changed, bool rebind_textures_on_pipeline_change, uint32_t texture_binding_index, uint32_t invalid_texture_index, bool has_new_scissor, uint8_t barrier_before_draws, bool start_of_layer, FfiDrawStepStatePlan* out_plan);
-void skia_rs_graphite_tasks_draw_list_layer_compute_masks(uint32_t renderer_ds_flags, bool paint_id_valid, uint8_t usage, bool avoid_depth, uint8_t barrier_before_draws, int32_t num_render_steps, FfiDrawLayerMasks* out_masks);
+FfiDrawStepStatePlan skia_rs_graphite_tasks_draw_list_plan_step(uint32_t pipeline_index, uint32_t last_pipeline, bool uniform_binding_change, bool texture_binding_tracker_changed, bool rebind_textures_on_pipeline_change, uint32_t texture_binding_index, uint32_t invalid_texture_index, bool has_new_scissor, uint8_t barrier_before_draws, uint16_t paint_order_bits, uint16_t prior_paint_order_bits);
+FfiDrawStepStatePlan skia_rs_graphite_tasks_draw_list_layer_plan_step(bool bindings_are_invariant, uint32_t pipeline_index, uint32_t last_pipeline, bool uniform_binding_change, bool texture_binding_tracker_changed, bool rebind_textures_on_pipeline_change, uint32_t texture_binding_index, uint32_t invalid_texture_index, bool has_new_scissor, uint8_t barrier_before_draws, bool start_of_layer);
+FfiDrawLayerMasks skia_rs_graphite_tasks_draw_list_layer_compute_masks(uint32_t renderer_ds_flags, bool paint_id_valid, uint8_t usage, bool avoid_depth, uint8_t barrier_before_draws, int32_t num_render_steps);
 uint32_t skia_rs_graphite_tasks_draw_list_layer_compute_step_mask(uint32_t base_layer_mask, uint32_t step_ds_flags, bool step_performs_shading, bool paint_id_valid);
 bool skia_rs_graphite_tasks_draw_pass_is_proxy_ready(bool is_instantiated, bool is_lazy);
-void skia_rs_graphite_tasks_draw_writer_plan_flush(uint8_t render_state, uint8_t primitive_type, uint8_t barrier_to_issue, uint32_t static_stride, uint32_t append_stride, uint32_t template_count, uint32_t pending_count, BufferBinding append_data, BufferBinding static_data, BufferBinding indices, BufferBinding bound_append, BufferBinding bound_static, BufferBinding bound_indices, FfiDrawWriterFlushPlan* out_plan);
+FfiDrawWriterFlushPlan skia_rs_graphite_tasks_draw_writer_plan_flush(uint8_t render_state, uint8_t primitive_type, uint8_t barrier_to_issue, uint32_t static_stride, uint32_t append_stride, uint32_t template_count, uint32_t pending_count, BufferBinding append_data, BufferBinding static_data, BufferBinding indices, BufferBinding bound_append, BufferBinding bound_static, BufferBinding bound_indices);
 uint32_t skia_rs_graphite_tasks_clear_buffers_status(bool all_succeeded);
 uint32_t skia_rs_graphite_tasks_sync_to_cpu_status(bool ok);
 size_t skia_rs_graphite_tasks_compute_task_plan_steps(const bool* has_child_task, size_t group_count, FfiComputeTaskStep* out_steps, size_t out_cap);
 bool skia_rs_graphite_tasks_copy_t2t_validate(bool has_src, bool has_dst, uint8_t src_format, uint8_t dst_format);
 bool skia_rs_graphite_tasks_copy_b2b_validate_bounds(size_t src_size, size_t src_offset, size_t dst_size, size_t dst_offset, size_t copy_size);
-void skia_rs_graphite_tasks_draw_task_prepare_decision(int32_t pending_read_count, bool already_prepared, FfiDrawTaskPrepareDecision* out);
-void skia_rs_graphite_tasks_render_pass_task_plan_add_commands(bool target_is_replay_target, FfiIPoint replay_translation_in, FfiIRect replay_clip_in, FfiISize target_size, FfiIRect draw_bounds, bool has_resolve_attachment, uint8_t color_load_op, uint8_t policy, FfiRenderPassTaskAddCommandsPlan* out_plan);
+FfiDrawTaskPrepareDecision skia_rs_graphite_tasks_draw_task_prepare_decision(int32_t pending_read_count, bool already_prepared);
+FfiRenderPassTaskAddCommandsPlan skia_rs_graphite_tasks_render_pass_task_plan_add_commands(bool target_is_replay_target, FfiIPoint replay_translation_in, FfiIRect replay_clip_in, FfiISize target_size, FfiIRect draw_bounds, bool has_resolve_attachment, uint8_t color_load_op, uint8_t policy);
 FfiISize skia_rs_graphite_tasks_render_pass_task_depth_dims(FfiISize base_dims, uint8_t policy);
 uint32_t skia_rs_graphite_tasks_task_list_finish(size_t total_count, size_t discard_count, bool failed);
 int32_t skia_rs_graphite_tasks_task_list_find_last_non_null(const bool* present, size_t count);
-void skia_rs_graphite_tasks_upload_compute_combined_buffer_size(size_t required_transfer_buffer_alignment, size_t texture_data_row_bytes_alignment, size_t bytes_per_block, int32_t compression_type, size_t mip_level_count, FfiISize base_dimensions, FfiLevelOffsetRowBytes* out_levels, size_t out_levels_cap, size_t* out_levels_len, size_t* out_combined_size, size_t* out_min_alignment);
+FfiCombinedBufferPlan skia_rs_graphite_tasks_upload_compute_combined_buffer_size(size_t required_transfer_buffer_alignment, size_t texture_data_row_bytes_alignment, size_t bytes_per_block, int32_t compression_type, size_t mip_level_count, FfiISize base_dimensions, FfiLevelOffsetRowBytes* out_levels, size_t out_levels_cap);
 bool skia_rs_graphite_tasks_upload_validate_source(FfiIRect dst_rect, bool dst_is_fully_lazy, FfiISize dst_dimensions, bool dst_mipmapped, size_t mip_level_count);
 bool skia_rs_graphite_tasks_upload_plan_compressed_levels(int32_t compression_type, FfiISize dimensions, bool mipmapped, size_t data_size, FfiLevelOffsetRowBytes* out_levels, size_t out_levels_cap, size_t* out_levels_len);
 bool skia_rs_graphite_tasks_upload_can_attempt_on_host(bool xfer_is_identity, bool is_instantiated, bool texture_can_upload_on_host, bool proxy_is_unique);
 size_t skia_rs_graphite_tasks_upload_plan_mip_copies(FfiIRect dst_rect, int32_t compression_type, bool align_compressed_to_block_dims, size_t base_buffer_offset, const FfiLevelOffsetRowBytes* levels, size_t level_count, FfiPlannedMipCopy* out_copies, size_t out_copies_cap);
-void skia_rs_graphite_tasks_upload_transform_replay_copy(FfiIRect orig_rect, size_t orig_buffer_offset, size_t buffer_row_bytes, size_t bytes_per_block, FfiIPoint replay_translation, FfiIRect replay_clip, FfiISize texture_dimensions, FfiTransformedReplayCopy* out);
+FfiTransformedReplayCopy skia_rs_graphite_tasks_upload_transform_replay_copy(FfiIRect orig_rect, size_t orig_buffer_offset, size_t buffer_row_bytes, size_t bytes_per_block, FfiIPoint replay_translation, FfiIRect replay_clip, FfiISize texture_dimensions);
 uint32_t skia_rs_graphite_tasks_status_from_bool(bool ok);
 
 #ifdef __cplusplus

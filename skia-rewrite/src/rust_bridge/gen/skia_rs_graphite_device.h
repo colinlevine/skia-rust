@@ -72,10 +72,6 @@ typedef struct FfiGraphiteRect FfiGraphiteRect;
 #define SKIA_RS_FWD_FfiIPoint_DEFINED
 typedef struct FfiIPoint FfiIPoint;
 #endif
-#ifndef SKIA_RS_FWD_FfiIRect_DEFINED
-#define SKIA_RS_FWD_FfiIRect_DEFINED
-typedef struct FfiIRect FfiIRect;
-#endif
 #ifndef SKIA_RS_FWD_FfiISize_DEFINED
 #define SKIA_RS_FWD_FfiISize_DEFINED
 typedef struct FfiISize FfiISize;
@@ -91,14 +87,6 @@ typedef struct FfiPathMaskBoundsResult FfiPathMaskBoundsResult;
 #ifndef SKIA_RS_FWD_FfiPixelTransferPlan_DEFINED
 #define SKIA_RS_FWD_FfiPixelTransferPlan_DEFINED
 typedef struct FfiPixelTransferPlan FfiPixelTransferPlan;
-#endif
-#ifndef SKIA_RS_FWD_FfiRect_DEFINED
-#define SKIA_RS_FWD_FfiRect_DEFINED
-typedef struct FfiRect FfiRect;
-#endif
-#ifndef SKIA_RS_FWD_FfiRectSubtractResult_DEFINED
-#define SKIA_RS_FWD_FfiRectSubtractResult_DEFINED
-typedef struct FfiRectSubtractResult FfiRectSubtractResult;
 #endif
 #ifndef SKIA_RS_FWD_FfiResolvedWrapTextureFormat_DEFINED
 #define SKIA_RS_FWD_FfiResolvedWrapTextureFormat_DEFINED
@@ -124,10 +112,6 @@ typedef struct FfiSwizzleResult FfiSwizzleResult;
 #define SKIA_RS_FWD_FfiTextAtlasConfig_DEFINED
 typedef struct FfiTextAtlasConfig FfiTextAtlasConfig;
 #endif
-#ifndef SKIA_RS_FWD_FfiTextStrikeInsertResult_DEFINED
-#define SKIA_RS_FWD_FfiTextStrikeInsertResult_DEFINED
-typedef struct FfiTextStrikeInsertResult FfiTextStrikeInsertResult;
-#endif
 #ifndef SKIA_RS_FWD_FfiTransform_DEFINED
 #define SKIA_RS_FWD_FfiTransform_DEFINED
 typedef struct FfiTransform FfiTransform;
@@ -148,23 +132,32 @@ typedef struct FfiYuvaScaleResult FfiYuvaScaleResult;
 #define SKIA_RS_FWD_GlyphInstanceData_DEFINED
 typedef struct GlyphInstanceData GlyphInstanceData;
 #endif
+#ifndef SKIA_RS_FWD_IRect_DEFINED
+#define SKIA_RS_FWD_IRect_DEFINED
+typedef struct IRect IRect;
+#endif
+#ifndef SKIA_RS_FWD_Rect_DEFINED
+#define SKIA_RS_FWD_Rect_DEFINED
+typedef struct Rect Rect;
+#endif
 #ifndef SKIA_RS_FWD_SafeIntersectionTreeSet_DEFINED
 #define SKIA_RS_FWD_SafeIntersectionTreeSet_DEFINED
 typedef struct SafeIntersectionTreeSet SafeIntersectionTreeSet;
 #endif
-#ifndef SKIA_RS_FWD_SafeTextStrike_DEFINED
-#define SKIA_RS_FWD_SafeTextStrike_DEFINED
-typedef struct SafeTextStrike SafeTextStrike;
-#endif
 
-#ifndef SKIA_RS_TYPE_FfiRect_DEFINED
-#define SKIA_RS_TYPE_FfiRect_DEFINED
-struct FfiRect {
+#ifndef SKIA_RS_TYPE_Rect_DEFINED
+#define SKIA_RS_TYPE_Rect_DEFINED
+struct Rect {
     float left;
     float top;
     float right;
     float bottom;
 };
+#endif
+
+#ifndef SKIA_RS_TYPE_FfiRect_DEFINED
+#define SKIA_RS_TYPE_FfiRect_DEFINED
+typedef Rect FfiRect;
 #endif
 
 #ifndef SKIA_RS_TYPE_FfiAnalyticClipParams_DEFINED
@@ -236,14 +229,19 @@ struct FfiClipKeyElementInput {
 };
 #endif
 
-#ifndef SKIA_RS_TYPE_FfiIRect_DEFINED
-#define SKIA_RS_TYPE_FfiIRect_DEFINED
-struct FfiIRect {
+#ifndef SKIA_RS_TYPE_IRect_DEFINED
+#define SKIA_RS_TYPE_IRect_DEFINED
+struct IRect {
     int32_t left;
     int32_t top;
     int32_t right;
     int32_t bottom;
 };
+#endif
+
+#ifndef SKIA_RS_TYPE_FfiIRect_DEFINED
+#define SKIA_RS_TYPE_FfiIRect_DEFINED
+typedef IRect FfiIRect;
 #endif
 
 #ifndef SKIA_RS_TYPE_FfiClipMaskKeyPlan_DEFINED
@@ -363,14 +361,6 @@ struct FfiPixelTransferPlan {
 };
 #endif
 
-#ifndef SKIA_RS_TYPE_FfiRectSubtractResult_DEFINED
-#define SKIA_RS_TYPE_FfiRectSubtractResult_DEFINED
-struct FfiRectSubtractResult {
-    bool is_exact;
-    FfiRect rect;
-};
-#endif
-
 #ifndef SKIA_RS_TYPE_FfiResolvedWrapTextureFormat_DEFINED
 #define SKIA_RS_TYPE_FfiResolvedWrapTextureFormat_DEFINED
 struct FfiResolvedWrapTextureFormat {
@@ -417,14 +407,6 @@ struct FfiSwizzleResult {
 struct FfiTextAtlasConfig {
     FfiISize argb_dimensions;
     int32_t max_texture_size;
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_FfiTextStrikeInsertResult_DEFINED
-#define SKIA_RS_TYPE_FfiTextStrikeInsertResult_DEFINED
-struct FfiTextStrikeInsertResult {
-    size_t index;
-    bool inserted;
 };
 #endif
 
@@ -483,7 +465,6 @@ struct GlyphInstanceData {
 uint32_t skia_rs_graphite_device_next_context_id(void);
 uint32_t skia_rs_graphite_device_next_recorder_id(void);
 void skia_rs_graphite_device_set_disable_small_size_read_cpu_fallback(bool disable);
-bool skia_rs_graphite_device_disable_small_size_read_cpu_fallback(void);
 FfiSubmitSyncResult skia_rs_graphite_device_resolve_submit_sync(bool requested_sync, bool allow_cpu_sync);
 bool skia_rs_graphite_device_validate_async_params(bool has_src, bool is_protected, FfiISize src_dims, FfiIRect src_rect, bool dst_info_valid);
 FfiAsyncReadConversionPlan skia_rs_graphite_device_plan_async_read_conversion(bool has_view, bool is_copyable_src, FfiISize src_rect_dims, bool is_bottom_left, bool has_xfer_fn, bool xfer_is_identity);
@@ -491,7 +472,6 @@ FfiPixelTransferPlan skia_rs_graphite_device_plan_pixel_transfer(uint8_t format,
 void skia_rs_graphite_device_build_yuv420_plane_matrices(const float* base_m, float* out_y, float* out_u, float* out_v);
 FfiISize skia_rs_graphite_device_yuv420_uv_dimensions(FfiISize ya_dims);
 uint8_t skia_rs_graphite_device_validate_deferred_target(bool surface_mipmapped, bool target_mipmapped, bool target_is_fully_lazy, FfiISize target_dims, FfiISize surface_dims, FfiIPoint target_translation, FfiIRect target_clip);
-int32_t skia_rs_graphite_device_expected_backend_texture_mip_levels(FfiISize dims, bool mipmapped);
 bool skia_rs_graphite_device_validate_update_backend_texture(bool tex_valid, bool backend_matches, bool has_src_data, int32_t num_levels, FfiISize dims, bool mipmapped);
 uint32_t skia_rs_graphite_device_recording_order_id(bool require_ordered_recordings, uint32_t recorder_unique_id);
 bool skia_rs_graphite_device_can_use_hardware_blending(uint8_t dst_read_strategy, bool supports_hardware_advanced_blending, bool dual_source_blending_support, uint8_t target_format, int32_t blend_mode, uint8_t coverage);
@@ -500,7 +480,6 @@ size_t skia_rs_graphite_device_emit_sampler_layout(bool separate_texture_and_sam
 size_t skia_rs_graphite_device_get_pipeline_label(const uint8_t* render_pass_label, size_t render_pass_len, const uint8_t* render_step_name, size_t render_step_len, const uint8_t* paint_id_str, size_t paint_id_len, uint8_t* out_buf, size_t out_cap);
 size_t skia_rs_graphite_device_build_compute_sksl(uint32_t local_size_x, uint32_t local_size_y, uint32_t local_size_z, const FfiComputeResourceDecl* resources_ptr, size_t resources_len, const uint8_t* compute_sksl_ptr, size_t compute_sksl_len, bool separate_texture_and_sampler_binding, bool compute_uses_distinct_idx_ranges_for_textures, uint32_t backend_api, uint8_t* out_buf, size_t out_cap);
 bool skia_rs_graphite_device_strategy_requires_msaa_target(uint8_t strategy);
-bool skia_rs_graphite_device_rect_nearly_equals(FfiGraphiteRect a, FfiGraphiteRect b, float tol);
 FfiSnapRectResult skia_rs_graphite_device_snap_rect_to_pixels(const FfiTransform* local_to_device, FfiGraphiteRect rect, bool has_stroke_width, float stroke_width);
 FfiSnapSrcDstResult skia_rs_graphite_device_snap_src_and_dst_rect_to_pixels(const FfiTransform* local_to_device, FfiRect src_rect, FfiRect dst_rect);
 FfiGraphiteRect skia_rs_graphite_device_compute_inner_fill_bounds(FfiGraphiteRect candidate_rect, const FfiTransform* local_to_device);
@@ -520,8 +499,6 @@ void skia_rs_graphite_device_intersection_tree_set_free(SafeIntersectionTreeSet*
 uint16_t skia_rs_graphite_device_intersection_tree_set_add(SafeIntersectionTreeSet* ptr, uint16_t draw_order, FfiGraphiteRect rect);
 void skia_rs_graphite_device_intersection_tree_set_reset(SafeIntersectionTreeSet* ptr);
 uint32_t skia_rs_graphite_device_next_clip_gen_id(void);
-bool skia_rs_graphite_device_is_relatively_circular(float rx, float ry, float tol);
-FfiRectSubtractResult skia_rs_graphite_device_sk_rect_subtract(FfiRect a, FfiRect b);
 FfiGraphiteRect skia_rs_graphite_device_subtract_rect(FfiGraphiteRect a, FfiGraphiteRect b, bool exact);
 FfiGraphiteRect skia_rs_graphite_device_snap_scissor(FfiGraphiteRect a, FfiGraphiteRect device_bounds);
 uint8_t skia_rs_graphite_device_clipped_edges(FfiGraphiteRect shape, FfiGraphiteRect other);
@@ -558,10 +535,6 @@ int32_t skia_rs_graphite_device_resolve_mask_format(int32_t format, bool rgb565_
 FfiGlyphAtlasPaddingSize skia_rs_graphite_device_compute_glyph_atlas_padding_and_size(int32_t src_padding, bool is_sdf, int32_t glyph_width, int32_t glyph_height);
 bool skia_rs_graphite_device_pack_glyph_image(const uint8_t* src, size_t glyph_width, size_t glyph_height, size_t src_row_bytes, uint8_t glyph_mask_format, int32_t expected_mask_format, uint8_t* dst, size_t dst_row_bytes, bool bgra_is_native);
 GlyphInstanceData skia_rs_graphite_device_pack_glyph_instance(uint16_t uv0, uint16_t uv1, uint16_t uv2, uint16_t uv3, float left, float top, uint16_t flags, uint32_t ssbo_index, float depth);
-SafeTextStrike* skia_rs_graphite_device_text_strike_new(void);
-void skia_rs_graphite_device_text_strike_free(SafeTextStrike* ptr);
-FfiTextStrikeInsertResult skia_rs_graphite_device_text_strike_get_or_insert(SafeTextStrike* ptr, uint32_t packed_glyph_id, size_t entry_byte_size);
-size_t skia_rs_graphite_device_text_strike_memory_used(const SafeTextStrike* ptr);
 bool skia_rs_graphite_device_validate_backend_texture(bool tex_valid, int32_t width, int32_t height, bool color_info_valid, bool caps_allows_usage, int32_t color_type, uint8_t view_format);
 int32_t skia_rs_graphite_device_wrap_surface_default_color_type(uint8_t view_format);
 FfiResolvedWrapTextureFormat skia_rs_graphite_device_resolve_wrap_texture_format(uint8_t format, int32_t requested_at);

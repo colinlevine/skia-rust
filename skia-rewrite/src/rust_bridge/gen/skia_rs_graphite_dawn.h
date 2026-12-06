@@ -12,21 +12,9 @@
 extern "C" {
 #endif
 
-#ifndef SKIA_RS_FWD_DawnBlitEncodePlan_DEFINED
-#define SKIA_RS_FWD_DawnBlitEncodePlan_DEFINED
-typedef struct DawnBlitEncodePlan DawnBlitEncodePlan;
-#endif
-#ifndef SKIA_RS_FWD_DawnBufferCreatePlan_DEFINED
-#define SKIA_RS_FWD_DawnBufferCreatePlan_DEFINED
-typedef struct DawnBufferCreatePlan DawnBufferCreatePlan;
-#endif
 #ifndef SKIA_RS_FWD_DawnCapsInitOutput_DEFINED
 #define SKIA_RS_FWD_DawnCapsInitOutput_DEFINED
 typedef struct DawnCapsInitOutput DawnCapsInitOutput;
-#endif
-#ifndef SKIA_RS_FWD_DawnComputeBglEntryPlan_DEFINED
-#define SKIA_RS_FWD_DawnComputeBglEntryPlan_DEFINED
-typedef struct DawnComputeBglEntryPlan DawnComputeBglEntryPlan;
 #endif
 #ifndef SKIA_RS_FWD_DawnDeviceCapsInput_DEFINED
 #define SKIA_RS_FWD_DawnDeviceCapsInput_DEFINED
@@ -36,10 +24,6 @@ typedef struct DawnDeviceCapsInput DawnDeviceCapsInput;
 #define SKIA_RS_FWD_DawnEmulateLoadMsaaPlan_DEFINED
 typedef struct DawnEmulateLoadMsaaPlan DawnEmulateLoadMsaaPlan;
 #endif
-#ifndef SKIA_RS_FWD_DawnErrorScopePopState_DEFINED
-#define SKIA_RS_FWD_DawnErrorScopePopState_DEFINED
-typedef struct DawnErrorScopePopState DawnErrorScopePopState;
-#endif
 #ifndef SKIA_RS_FWD_DawnFormatSupportEntry_DEFINED
 #define SKIA_RS_FWD_DawnFormatSupportEntry_DEFINED
 typedef struct DawnFormatSupportEntry DawnFormatSupportEntry;
@@ -48,93 +32,37 @@ typedef struct DawnFormatSupportEntry DawnFormatSupportEntry;
 #define SKIA_RS_FWD_DawnGraphicsPipelineInput_DEFINED
 typedef struct DawnGraphicsPipelineInput DawnGraphicsPipelineInput;
 #endif
-#ifndef SKIA_RS_FWD_DawnGraphicsPipelinePlan_DEFINED
-#define SKIA_RS_FWD_DawnGraphicsPipelinePlan_DEFINED
-typedef struct DawnGraphicsPipelinePlan DawnGraphicsPipelinePlan;
-#endif
 #ifndef SKIA_RS_FWD_DawnIRect_DEFINED
 #define SKIA_RS_FWD_DawnIRect_DEFINED
 typedef struct DawnIRect DawnIRect;
-#endif
-#ifndef SKIA_RS_FWD_DawnNullBufferPlan_DEFINED
-#define SKIA_RS_FWD_DawnNullBufferPlan_DEFINED
-typedef struct DawnNullBufferPlan DawnNullBufferPlan;
-#endif
-#ifndef SKIA_RS_FWD_DawnNullTexturePlan_DEFINED
-#define SKIA_RS_FWD_DawnNullTexturePlan_DEFINED
-typedef struct DawnNullTexturePlan DawnNullTexturePlan;
-#endif
-#ifndef SKIA_RS_FWD_DawnPassTimestampsPlan_DEFINED
-#define SKIA_RS_FWD_DawnPassTimestampsPlan_DEFINED
-typedef struct DawnPassTimestampsPlan DawnPassTimestampsPlan;
 #endif
 #ifndef SKIA_RS_FWD_DawnRenderPassInput_DEFINED
 #define SKIA_RS_FWD_DawnRenderPassInput_DEFINED
 typedef struct DawnRenderPassInput DawnRenderPassInput;
 #endif
-#ifndef SKIA_RS_FWD_DawnRenderPassPlan_DEFINED
-#define SKIA_RS_FWD_DawnRenderPassPlan_DEFINED
-typedef struct DawnRenderPassPlan DawnRenderPassPlan;
-#endif
-#ifndef SKIA_RS_FWD_DawnSamplerCreatePlan_DEFINED
-#define SKIA_RS_FWD_DawnSamplerCreatePlan_DEFINED
-typedef struct DawnSamplerCreatePlan DawnSamplerCreatePlan;
-#endif
 #ifndef SKIA_RS_FWD_DawnShaderCapsOutput_DEFINED
 #define SKIA_RS_FWD_DawnShaderCapsOutput_DEFINED
 typedef struct DawnShaderCapsOutput DawnShaderCapsOutput;
-#endif
-#ifndef SKIA_RS_FWD_DawnSingleTextureSamplerBglPlan_DEFINED
-#define SKIA_RS_FWD_DawnSingleTextureSamplerBglPlan_DEFINED
-typedef struct DawnSingleTextureSamplerBglPlan DawnSingleTextureSamplerBglPlan;
-#endif
-#ifndef SKIA_RS_FWD_DawnStatsQueryEndPlan_DEFINED
-#define SKIA_RS_FWD_DawnStatsQueryEndPlan_DEFINED
-typedef struct DawnStatsQueryEndPlan DawnStatsQueryEndPlan;
 #endif
 #ifndef SKIA_RS_FWD_DawnStatsQueryStartPlan_DEFINED
 #define SKIA_RS_FWD_DawnStatsQueryStartPlan_DEFINED
 typedef struct DawnStatsQueryStartPlan DawnStatsQueryStartPlan;
 #endif
-#ifndef SKIA_RS_FWD_DawnSyncUniformBuffersPlan_DEFINED
-#define SKIA_RS_FWD_DawnSyncUniformBuffersPlan_DEFINED
-typedef struct DawnSyncUniformBuffersPlan DawnSyncUniformBuffersPlan;
-#endif
-#ifndef SKIA_RS_FWD_DawnTexSamplerBindEntry_DEFINED
-#define SKIA_RS_FWD_DawnTexSamplerBindEntry_DEFINED
-typedef struct DawnTexSamplerBindEntry DawnTexSamplerBindEntry;
-#endif
-#ifndef SKIA_RS_FWD_DawnTextureCreatePlan_DEFINED
-#define SKIA_RS_FWD_DawnTextureCreatePlan_DEFINED
-typedef struct DawnTextureCreatePlan DawnTextureCreatePlan;
-#endif
 #ifndef SKIA_RS_FWD_DawnTextureInfoData_DEFINED
 #define SKIA_RS_FWD_DawnTextureInfoData_DEFINED
 typedef struct DawnTextureInfoData DawnTextureInfoData;
+#endif
+#ifndef SKIA_RS_FWD_DawnTextureResourceKeyWords_DEFINED
+#define SKIA_RS_FWD_DawnTextureResourceKeyWords_DEFINED
+typedef struct DawnTextureResourceKeyWords DawnTextureResourceKeyWords;
 #endif
 #ifndef SKIA_RS_FWD_DawnTextureUsageResult_DEFINED
 #define SKIA_RS_FWD_DawnTextureUsageResult_DEFINED
 typedef struct DawnTextureUsageResult DawnTextureUsageResult;
 #endif
-#ifndef SKIA_RS_FWD_DawnTextureViewsPlan_DEFINED
-#define SKIA_RS_FWD_DawnTextureViewsPlan_DEFINED
-typedef struct DawnTextureViewsPlan DawnTextureViewsPlan;
-#endif
-#ifndef SKIA_RS_FWD_DawnUniformBglPlan_DEFINED
-#define SKIA_RS_FWD_DawnUniformBglPlan_DEFINED
-typedef struct DawnUniformBglPlan DawnUniformBglPlan;
-#endif
-#ifndef SKIA_RS_FWD_DawnVertexAttributePlan_DEFINED
-#define SKIA_RS_FWD_DawnVertexAttributePlan_DEFINED
-typedef struct DawnVertexAttributePlan DawnVertexAttributePlan;
-#endif
 #ifndef SKIA_RS_FWD_ExtractedDawnGraphicsDescs_DEFINED
 #define SKIA_RS_FWD_ExtractedDawnGraphicsDescs_DEFINED
 typedef struct ExtractedDawnGraphicsDescs ExtractedDawnGraphicsDescs;
-#endif
-#ifndef SKIA_RS_FWD_FfiShaderCompilationMessage_DEFINED
-#define SKIA_RS_FWD_FfiShaderCompilationMessage_DEFINED
-typedef struct FfiShaderCompilationMessage FfiShaderCompilationMessage;
 #endif
 #ifndef SKIA_RS_FWD_ImmutableSamplerInfoData_DEFINED
 #define SKIA_RS_FWD_ImmutableSamplerInfoData_DEFINED
@@ -148,13 +76,91 @@ typedef struct IntrinsicConstantsTracker IntrinsicConstantsTracker;
 #define SKIA_RS_FWD_IntrinsicLookupResult_DEFINED
 typedef struct IntrinsicLookupResult IntrinsicLookupResult;
 #endif
-#ifndef SKIA_RS_FWD_TextureResourceKeyWords_DEFINED
-#define SKIA_RS_FWD_TextureResourceKeyWords_DEFINED
-typedef struct TextureResourceKeyWords TextureResourceKeyWords;
+#ifndef SKIA_RS_FWD_SkiaRsDawnBufToTexCopy_DEFINED
+#define SKIA_RS_FWD_SkiaRsDawnBufToTexCopy_DEFINED
+typedef struct SkiaRsDawnBufToTexCopy SkiaRsDawnBufToTexCopy;
+#endif
+#ifndef SKIA_RS_FWD_SkiaRsDawnComputeBinding_DEFINED
+#define SKIA_RS_FWD_SkiaRsDawnComputeBinding_DEFINED
+typedef struct SkiaRsDawnComputeBinding SkiaRsDawnComputeBinding;
+#endif
+#ifndef SKIA_RS_FWD_SkiaRsDawnEndStatsFlags_DEFINED
+#define SKIA_RS_FWD_SkiaRsDawnEndStatsFlags_DEFINED
+typedef struct SkiaRsDawnEndStatsFlags SkiaRsDawnEndStatsFlags;
+#endif
+#ifndef SKIA_RS_FWD_SkiaRsDawnGraphicsPipelineOut_DEFINED
+#define SKIA_RS_FWD_SkiaRsDawnGraphicsPipelineOut_DEFINED
+typedef struct SkiaRsDawnGraphicsPipelineOut SkiaRsDawnGraphicsPipelineOut;
 #endif
 #ifndef SKIA_RS_FWD_YcbcrVkDescriptor_DEFINED
 #define SKIA_RS_FWD_YcbcrVkDescriptor_DEFINED
 typedef struct YcbcrVkDescriptor YcbcrVkDescriptor;
+#endif
+
+#ifndef SKIA_RS_TYPE_DawnCapsInitOutput_DEFINED
+#define SKIA_RS_TYPE_DawnCapsInitOutput_DEFINED
+struct DawnCapsInitOutput {
+    int32_t max_texture_size;
+    uint32_t required_transfer_buffer_alignment;
+    uint32_t required_uniform_buffer_alignment;
+    uint32_t required_storage_buffer_alignment;
+    int32_t max_varyings;
+    uint32_t texture_data_row_bytes_alignment;
+    uint8_t supports_half_precision;
+    uint32_t backend_api;
+    uint8_t uniform_buffer_layout;
+    uint8_t storage_buffer_layout;
+    uint8_t separate_texture_and_sampler_binding;
+    uint8_t use_push_constants_for_intrinsic_constants;
+    uint32_t uniforms_set_idx;
+    uint32_t texture_sampler_set_idx;
+    uint32_t intrinsic_buffer_binding;
+    uint32_t combined_uniform_buffer_binding;
+    uint32_t storage_buffer_binding;
+    int32_t max_storage_buffer_bytes;
+    uint8_t storage_buffer_support;
+    uint8_t draw_buffer_can_be_mapped;
+    uint8_t compute_support;
+    uint8_t clamp_to_border_support;
+    uint8_t buffer_maps_are_async;
+    uint8_t draw_buffer_can_be_mapped_for_readback;
+    uint8_t msaa_render_to_single_sampled_support;
+    uint64_t supported_transient_attachment_usage;
+    uint8_t has_resolve_texture_load_op;
+    uint32_t resolve_texture_load_op;
+    uint8_t supports_partial_load_resolve;
+    uint8_t supports_render_pass_render_area;
+    uint32_t discard_load_op;
+    uint32_t discard_store_op;
+    uint8_t emulate_load_store_resolve;
+    uint8_t attachment_size_policy;
+    uint8_t has_attachment_size_policy_override;
+    uint8_t supports_command_buffer_timestamps;
+    uint32_t supported_gpu_stats;
+    uint8_t allow_cpu_sync;
+    uint8_t use_async_pipeline_creation;
+    uint8_t allow_scoped_error_checks;
+    uint8_t full_compressed_upload_size_must_align_to_block_dims;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_DawnDeviceCapsInput_DEFINED
+#define SKIA_RS_TYPE_DawnDeviceCapsInput_DEFINED
+struct DawnDeviceCapsInput {
+    uint32_t max_texture_dimension_2d;
+    uint32_t min_uniform_buffer_offset_alignment;
+    uint32_t min_storage_buffer_offset_alignment;
+    uint32_t max_inter_stage_shader_variables;
+    uint32_t max_immediate_size;
+    uint64_t max_storage_buffer_binding_size;
+    uint32_t max_storage_buffers_in_vertex_stage;
+    uint32_t max_storage_buffers_in_fragment_stage;
+    uint32_t min_texel_copy_buffer_row_alignment;
+    uint32_t backend_type;
+    uint32_t feature_bits;
+    uint8_t has_tick;
+    uint8_t has_subgroup_id_wgsl;
+};
 #endif
 
 #ifndef SKIA_RS_TYPE_DawnIRect_DEFINED
@@ -167,14 +173,195 @@ struct DawnIRect {
 };
 #endif
 
-#ifndef SKIA_RS_TYPE_FfiShaderCompilationMessage_DEFINED
-#define SKIA_RS_TYPE_FfiShaderCompilationMessage_DEFINED
-struct FfiShaderCompilationMessage {
-    uint32_t msg_type;
-    uint64_t line_num;
-    uint64_t line_pos;
-    const uint8_t* message_ptr;
-    size_t message_len;
+#ifndef SKIA_RS_TYPE_DawnEmulateLoadMsaaPlan_DEFINED
+#define SKIA_RS_TYPE_DawnEmulateLoadMsaaPlan_DEFINED
+struct DawnEmulateLoadMsaaPlan {
+    uint8_t load_resolve;
+    uint32_t override_color_load_op;
+    uint32_t override_color_store_op;
+    DawnIRect msaa_area;
+    DawnIRect resolve_area;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_DawnFormatSupportEntry_DEFINED
+#define SKIA_RS_TYPE_DawnFormatSupportEntry_DEFINED
+struct DawnFormatSupportEntry {
+    uint8_t supported_usage;
+    uint8_t supported_sample_counts;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_DawnGraphicsPipelineInput_DEFINED
+#define SKIA_RS_TYPE_DawnGraphicsPipelineInput_DEFINED
+struct DawnGraphicsPipelineInput {
+    uint8_t has_fragment_sksl;
+    uint8_t dual_source_blending;
+    uint8_t blend_equation;
+    uint8_t blend_src_coeff;
+    uint8_t blend_dst_coeff;
+    uint8_t blend_writes_color;
+    uint8_t color_format;
+    uint8_t resolve_format;
+    uint8_t resolve_load_op;
+    uint8_t load_op_affects_msaa_pipelines;
+    uint8_t ds_format;
+    uint8_t depth_enabled;
+    uint8_t depth_write_enabled;
+    uint8_t depth_compare_op;
+    uint8_t stencil_enabled;
+    uint8_t stencil_front_compare;
+    uint8_t stencil_front_fail;
+    uint8_t stencil_front_depth_fail;
+    uint8_t stencil_front_pass;
+    uint8_t stencil_back_compare;
+    uint8_t stencil_back_fail;
+    uint8_t stencil_back_depth_fail;
+    uint8_t stencil_back_pass;
+    uint32_t stencil_read_mask;
+    uint32_t stencil_write_mask;
+    uint8_t vs_uses_storage;
+    uint8_t fs_uses_storage;
+    int32_t num_textures_and_samplers;
+    uint8_t first_sampler_is_immutable;
+    uint8_t use_push_constants;
+    uint64_t static_stride;
+    uint64_t append_stride;
+    uint8_t appends_vertices;
+    uint8_t primitive_type;
+    uint8_t sample_count;
+    uint8_t caps_use_async_pipeline_creation;
+    uint8_t pipeline_creation_flags;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_DawnRenderPassInput_DEFINED
+#define SKIA_RS_TYPE_DawnRenderPassInput_DEFINED
+struct DawnRenderPassInput {
+    uint8_t has_color_texture;
+    uint8_t has_resolve_texture;
+    uint8_t has_depth_stencil_texture;
+    uint8_t color_load_op;
+    uint8_t color_store_op;
+    uint8_t color_sample_count;
+    int32_t color_width;
+    int32_t color_height;
+    uint8_t resolve_load_op;
+    int32_t resolve_width;
+    int32_t resolve_height;
+    int32_t resolve_offset_x;
+    int32_t resolve_offset_y;
+    uint8_t ds_format;
+    uint8_t ds_load_op;
+    uint8_t ds_store_op;
+    uint8_t render_pass_sample_count;
+    DawnIRect render_area_bounds;
+    uint32_t discard_load_op;
+    uint32_t discard_store_op;
+    uint8_t emulate_load_store_resolve;
+    uint8_t has_resolve_texture_load_op;
+    uint32_t resolve_texture_load_op;
+    uint8_t supports_partial_load_resolve;
+    uint8_t supports_render_pass_render_area;
+    uint8_t supports_cb_timestamps;
+    uint8_t has_timestamp_query_buffer;
+    uint8_t wrote_first_pass_timestamps;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_DawnShaderCapsOutput_DEFINED
+#define SKIA_RS_TYPE_DawnShaderCapsOutput_DEFINED
+struct DawnShaderCapsOutput {
+    uint8_t infinity_support;
+    uint8_t dual_source_blending_support;
+    uint8_t fb_fetch_support;
+    uint8_t subgroup_support;
+    uint8_t subgroup_maximal_reconvergence;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_DawnStatsQueryStartPlan_DEFINED
+#define SKIA_RS_TYPE_DawnStatsQueryStartPlan_DEFINED
+struct DawnStatsQueryStartPlan {
+    uint8_t allowed;
+    size_t query_buffer_size;
+    uint8_t needs_xfer_buffer;
+    uint8_t write_cb_timestamp_begin;
+    uint8_t reset_wrote_first_pass;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_YcbcrVkDescriptor_DEFINED
+#define SKIA_RS_TYPE_YcbcrVkDescriptor_DEFINED
+struct YcbcrVkDescriptor {
+    uint32_t vk_format;
+    uint32_t vk_ycbcr_model;
+    uint32_t vk_ycbcr_range;
+    uint32_t vk_component_swizzle_red;
+    uint32_t vk_component_swizzle_green;
+    uint32_t vk_component_swizzle_blue;
+    uint32_t vk_component_swizzle_alpha;
+    uint32_t vk_x_chroma_offset;
+    uint32_t vk_y_chroma_offset;
+    uint32_t vk_chroma_filter;
+    uint32_t force_explicit_reconstruction;
+    uint64_t external_format;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_DawnTextureInfoData_DEFINED
+#define SKIA_RS_TYPE_DawnTextureInfoData_DEFINED
+struct DawnTextureInfoData {
+    uint8_t sample_count;
+    uint8_t mipmapped;
+    uint32_t format;
+    uint32_t view_format;
+    uint64_t usage;
+    uint32_t aspect;
+    uint32_t slice;
+    YcbcrVkDescriptor ycbcr;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_DawnTextureResourceKeyWords_DEFINED
+#define SKIA_RS_TYPE_DawnTextureResourceKeyWords_DEFINED
+struct DawnTextureResourceKeyWords {
+    uint16_t count;
+    uint32_t words[7];
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_DawnTextureUsageResult_DEFINED
+#define SKIA_RS_TYPE_DawnTextureUsageResult_DEFINED
+struct DawnTextureUsageResult {
+    uint8_t usage;
+    uint8_t tiling;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_ExtractedDawnGraphicsDescs_DEFINED
+#define SKIA_RS_TYPE_ExtractedDawnGraphicsDescs_DEFINED
+struct ExtractedDawnGraphicsDescs {
+    uint8_t valid;
+    uint32_t render_step_id;
+    uint32_t paint_params_id;
+    uint8_t color_format;
+    uint8_t color_load_op;
+    uint8_t color_store_op;
+    uint8_t color_sample_count;
+    uint8_t has_depth_stencil;
+    uint8_t depth_stencil_format;
+    uint8_t depth_stencil_load_op;
+    uint8_t depth_stencil_store_op;
+    uint8_t depth_stencil_sample_count;
+    uint8_t has_resolve;
+    uint8_t resolve_format;
+    uint8_t resolve_load_op;
+    uint8_t resolve_store_op;
+    uint8_t resolve_sample_count;
+    uint8_t sample_count;
+    uint16_t write_swizzle_key;
+    uint8_t dst_read_strategy;
 };
 #endif
 
@@ -186,51 +373,201 @@ struct ImmutableSamplerInfoData {
 };
 #endif
 
+#ifndef SKIA_RS_TYPE_IntrinsicLookupResult_DEFINED
+#define SKIA_RS_TYPE_IntrinsicLookupResult_DEFINED
+struct IntrinsicLookupResult {
+    uint8_t action;
+    uint64_t buffer_id;
+    uint32_t offset;
+    uint32_t size;
+    size_t new_buffer_size;
+    uint32_t stride;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsDawnAsyncPipelineCallback_DEFINED
+#define SKIA_RS_TYPE_SkiaRsDawnAsyncPipelineCallback_DEFINED
+typedef void (*SkiaRsDawnAsyncPipelineCallback)(uint32_t status, void* pipeline, const uint8_t* msg_ptr, size_t msg_len, void* userdata);
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsDawnBufToTexCopy_DEFINED
+#define SKIA_RS_TYPE_SkiaRsDawnBufToTexCopy_DEFINED
+struct SkiaRsDawnBufToTexCopy {
+    uint64_t buffer_offset;
+    uint32_t buffer_row_bytes;
+    uint32_t mip_level;
+    uint32_t x;
+    uint32_t y;
+    uint32_t width;
+    uint32_t height;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsDawnCapsInitOutput_DEFINED
+#define SKIA_RS_TYPE_SkiaRsDawnCapsInitOutput_DEFINED
+typedef DawnCapsInitOutput SkiaRsDawnCapsInitOutput;
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsDawnComputeBinding_DEFINED
+#define SKIA_RS_TYPE_SkiaRsDawnComputeBinding_DEFINED
+struct SkiaRsDawnComputeBinding {
+    uint32_t binding;
+    uint8_t kind;
+    void* handle;
+    uint64_t offset;
+    uint64_t size;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsDawnDeviceCapsInput_DEFINED
+#define SKIA_RS_TYPE_SkiaRsDawnDeviceCapsInput_DEFINED
+typedef DawnDeviceCapsInput SkiaRsDawnDeviceCapsInput;
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsDawnEmulateLoadMsaaPlan_DEFINED
+#define SKIA_RS_TYPE_SkiaRsDawnEmulateLoadMsaaPlan_DEFINED
+typedef DawnEmulateLoadMsaaPlan SkiaRsDawnEmulateLoadMsaaPlan;
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsDawnEndStatsFlags_DEFINED
+#define SKIA_RS_TYPE_SkiaRsDawnEndStatsFlags_DEFINED
+struct SkiaRsDawnEndStatsFlags {
+    uint8_t abort_no_passes;
+    uint8_t reset_query_buf;
+    uint8_t queue_async_map;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsDawnExtractedGraphicsDescs_DEFINED
+#define SKIA_RS_TYPE_SkiaRsDawnExtractedGraphicsDescs_DEFINED
+typedef ExtractedDawnGraphicsDescs SkiaRsDawnExtractedGraphicsDescs;
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsDawnFormatSupportEntry_DEFINED
+#define SKIA_RS_TYPE_SkiaRsDawnFormatSupportEntry_DEFINED
+typedef DawnFormatSupportEntry SkiaRsDawnFormatSupportEntry;
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsDawnGraphicsPipelineInput_DEFINED
+#define SKIA_RS_TYPE_SkiaRsDawnGraphicsPipelineInput_DEFINED
+typedef DawnGraphicsPipelineInput SkiaRsDawnGraphicsPipelineInput;
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsDawnGraphicsPipelineOut_DEFINED
+#define SKIA_RS_TYPE_SkiaRsDawnGraphicsPipelineOut_DEFINED
+struct SkiaRsDawnGraphicsPipelineOut {
+    void* pipeline;
+    uint64_t future_id;
+    uint32_t uniform_bgl_index;
+    void* custom_tex_bgl;
+    uint8_t used_single_tex_bgl;
+    uint8_t used_async;
+    uint8_t for_precompilation;
+    uint8_t ok;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsDawnIRect_DEFINED
+#define SKIA_RS_TYPE_SkiaRsDawnIRect_DEFINED
+typedef DawnIRect SkiaRsDawnIRect;
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsDawnImmutableSamplerInfo_DEFINED
+#define SKIA_RS_TYPE_SkiaRsDawnImmutableSamplerInfo_DEFINED
+typedef ImmutableSamplerInfoData SkiaRsDawnImmutableSamplerInfo;
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsDawnIntrinsicLookupResult_DEFINED
+#define SKIA_RS_TYPE_SkiaRsDawnIntrinsicLookupResult_DEFINED
+typedef IntrinsicLookupResult SkiaRsDawnIntrinsicLookupResult;
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsDawnLogCallback_DEFINED
+#define SKIA_RS_TYPE_SkiaRsDawnLogCallback_DEFINED
+typedef void (*SkiaRsDawnLogCallback)(void* ctx, const uint8_t* msg_ptr, size_t msg_len);
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsDawnRenderPassInput_DEFINED
+#define SKIA_RS_TYPE_SkiaRsDawnRenderPassInput_DEFINED
+typedef DawnRenderPassInput SkiaRsDawnRenderPassInput;
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsDawnShaderCapsOutput_DEFINED
+#define SKIA_RS_TYPE_SkiaRsDawnShaderCapsOutput_DEFINED
+typedef DawnShaderCapsOutput SkiaRsDawnShaderCapsOutput;
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsDawnStatsQueryStartPlan_DEFINED
+#define SKIA_RS_TYPE_SkiaRsDawnStatsQueryStartPlan_DEFINED
+typedef DawnStatsQueryStartPlan SkiaRsDawnStatsQueryStartPlan;
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsDawnTextureInfoData_DEFINED
+#define SKIA_RS_TYPE_SkiaRsDawnTextureInfoData_DEFINED
+typedef DawnTextureInfoData SkiaRsDawnTextureInfoData;
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsDawnTextureResourceKeyWords_DEFINED
+#define SKIA_RS_TYPE_SkiaRsDawnTextureResourceKeyWords_DEFINED
+typedef DawnTextureResourceKeyWords SkiaRsDawnTextureResourceKeyWords;
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsDawnTextureUsageResult_DEFINED
+#define SKIA_RS_TYPE_SkiaRsDawnTextureUsageResult_DEFINED
+typedef DawnTextureUsageResult SkiaRsDawnTextureUsageResult;
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsDawnYcbcrVkDescriptor_DEFINED
+#define SKIA_RS_TYPE_SkiaRsDawnYcbcrVkDescriptor_DEFINED
+typedef YcbcrVkDescriptor SkiaRsDawnYcbcrVkDescriptor;
+#endif
+
 uint8_t skia_rs_graphite_dawn_format_to_texture_format(uint32_t wgpu_format);
 uint32_t skia_rs_graphite_dawn_texture_format_to_dawn_format(uint8_t format);
-uint32_t skia_rs_graphite_dawn_texture_format_support(uint32_t feature_bits, uint32_t wgpu_format);
-uint8_t skia_rs_graphite_dawn_check_shader_compilation(const FfiShaderCompilationMessage* messages, size_t count, uint8_t* out_err_buf, size_t out_err_cap, size_t* out_err_len);
+uint32_t skia_rs_graphite_dawn_texture_format_support_from_device(void* device, uint32_t wgpu_format);
+void* skia_rs_graphite_dawn_compile_wgsl_shader_module(void* instance, void* device, const uint8_t* label_ptr, size_t label_len, uint8_t set_label, const uint8_t* wgsl_ptr, size_t wgsl_len, SkiaRsDawnLogCallback err_cb, void* err_ctx);
 uint8_t skia_rs_graphite_dawn_ycbcr_are_equivalent(const YcbcrVkDescriptor* a, const YcbcrVkDescriptor* b);
 uint8_t skia_rs_graphite_dawn_ycbcr_is_valid(const YcbcrVkDescriptor* desc);
 uint8_t skia_rs_graphite_dawn_ycbcr_uses_external_format(const YcbcrVkDescriptor* desc);
 void skia_rs_graphite_dawn_ycbcr_to_immutable_sampler_info(const YcbcrVkDescriptor* desc, ImmutableSamplerInfoData* out);
 void skia_rs_graphite_dawn_ycbcr_from_immutable_sampler_info(ImmutableSamplerInfoData info, YcbcrVkDescriptor* out);
 size_t skia_rs_graphite_dawn_format_immutable_sampler_info(ImmutableSamplerInfoData info, uint8_t* out_buf, size_t out_cap);
-void skia_rs_graphite_dawn_texture_info_from_props(uint32_t sample_count_raw, uint32_t mip_level_count, uint32_t format, uint64_t usage, DawnTextureInfoData* out);
+void skia_rs_graphite_dawn_texture_info_from_texture(void* texture, DawnTextureInfoData* out);
 uint8_t skia_rs_graphite_dawn_texture_info_view_format(const DawnTextureInfoData* info);
 size_t skia_rs_graphite_dawn_texture_info_to_backend_string(const DawnTextureInfoData* info, uint8_t* out_buf, size_t out_cap);
 uint8_t skia_rs_graphite_dawn_texture_info_is_compatible(const DawnTextureInfoData* lhs, const DawnTextureInfoData* rhs, uint8_t require_exact);
 uint64_t skia_rs_graphite_dawn_strip_copy_usage(uint64_t usage);
 uint8_t skia_rs_graphite_dawn_is_valid_plane_aspect(uint32_t aspect);
-void skia_rs_graphite_dawn_caps_init(const DawnDeviceCapsInput* input, DawnCapsInitOutput* out);
-void skia_rs_graphite_dawn_shader_caps_init(const DawnDeviceCapsInput* input, DawnShaderCapsOutput* out);
-void skia_rs_graphite_dawn_caps_init_format_table(uint32_t feature_bits, uint8_t msaa_rtss, DawnFormatSupportEntry* out_entries, size_t out_count);
+void skia_rs_graphite_dawn_caps_init_from_device(void* device, uint8_t has_tick, DawnCapsInitOutput* out, uint8_t* out_device_name_buf, size_t out_device_name_cap, size_t* out_device_name_len);
+void skia_rs_graphite_dawn_shader_caps_init_from_device(void* device, DawnShaderCapsOutput* out);
+void skia_rs_graphite_dawn_caps_init_format_table_from_device(void* device, uint8_t msaa_rtss, DawnFormatSupportEntry* out_entries, size_t out_count);
 void skia_rs_graphite_dawn_caps_get_texture_usage(const DawnTextureInfoData* info, uint8_t view_tf, uint8_t msaa_rtss, DawnTextureUsageResult* out);
 void skia_rs_graphite_dawn_caps_get_default_texture_info(uint8_t usage, uint8_t format, uint8_t sample_count, uint8_t mipmapped, uint8_t discardable, uint64_t supported_transient_usage, uint8_t emulate_load_store_resolve, DawnTextureInfoData* out);
 void skia_rs_graphite_dawn_caps_get_depth_attachment_dims(uint32_t dawn_format, uint32_t dawn_aspect, int32_t color_w, int32_t color_h, int32_t* out_w, int32_t* out_h);
 uint32_t skia_rs_graphite_dawn_caps_get_rp_desc_key(uint8_t color_format, uint8_t color_sample_count, uint8_t ds_format, uint8_t ds_sample_count, uint8_t resolve_format, uint8_t resolve_load_op, uint8_t load_op_affects_msaa, uint8_t additional_flag);
 void skia_rs_graphite_dawn_caps_make_graphics_pipeline_key(uint32_t render_step_id, uint32_t paint_params_id, uint8_t color_format, uint8_t color_sample_count, uint8_t ds_format, uint8_t ds_sample_count, uint8_t resolve_format, uint8_t resolve_load_op, uint8_t load_op_affects_msaa, uint16_t write_swizzle_key, uint32_t* out_words);
 void skia_rs_graphite_dawn_caps_extract_graphics_descs(const uint32_t* raw_key_data, uint8_t avoid_msaa, uint8_t avoid_depth_mode, uint8_t dst_read_strategy, ExtractedDawnGraphicsDescs* out);
-void skia_rs_graphite_dawn_caps_build_texture_key(int32_t width, int32_t height, const DawnTextureInfoData* info, TextureResourceKeyWords* out);
-void skia_rs_graphite_dawn_plan_buffer_create(size_t size, int32_t buffer_type, uint8_t access_pattern, uint8_t draw_buffer_can_be_mapped, DawnBufferCreatePlan* out);
+void skia_rs_graphite_dawn_caps_build_texture_key(int32_t width, int32_t height, const DawnTextureInfoData* info, DawnTextureResourceKeyWords* out);
+void* skia_rs_graphite_dawn_create_buffer(void* device, size_t size, int32_t buffer_type, uint8_t access_pattern, uint8_t draw_buffer_can_be_mapped, void**out_mapped_ptr);
 uint8_t skia_rs_graphite_dawn_is_buffer_map_succeeded(uint32_t status);
 size_t skia_rs_graphite_dawn_buffer_map_error_name(uint32_t status, uint8_t* out_buf, size_t out_cap);
 uint8_t skia_rs_graphite_dawn_is_buffer_unmappable(uint32_t map_state);
 uint64_t skia_rs_graphite_dawn_buffer_async_map_mode(uint64_t usage);
-void skia_rs_graphite_dawn_plan_texture_create(int32_t width, int32_t height, int32_t max_texture_size, const DawnTextureInfoData* info, uint8_t is_texturable, uint8_t is_readable, uint8_t is_renderable, uint8_t is_storage, DawnTextureCreatePlan* out);
+void* skia_rs_graphite_dawn_create_texture(void* device, int32_t width, int32_t height, int32_t max_texture_size, const DawnTextureInfoData* info, uint8_t is_texturable, uint8_t is_readable, uint8_t is_renderable, uint8_t is_storage, uint8_t* out_too_large);
 uint8_t skia_rs_graphite_dawn_has_transient_usage(uint64_t usage);
-void skia_rs_graphite_dawn_plan_texture_views(const DawnTextureInfoData* info, DawnTextureViewsPlan* out);
-void skia_rs_graphite_dawn_format_texture_view_labels(const uint8_t* label_ptr, size_t label_len, uint8_t same_view, uint8_t* out_sample_buf, size_t out_sample_cap, size_t* out_sample_len, uint8_t* out_render_buf, size_t out_render_cap, size_t* out_render_len);
+void skia_rs_graphite_dawn_create_texture_views(void* texture, const DawnTextureInfoData* info, void**out_sample_view, void**out_render_view);
+void skia_rs_graphite_dawn_set_texture_labels(void* texture, void* sample_view, void* render_view, const uint8_t* label_ptr, size_t label_len);
 void skia_rs_graphite_dawn_derive_discardable_msaa_load_info(const DawnTextureInfoData* msaa_info, DawnTextureInfoData* out);
-size_t skia_rs_graphite_dawn_plan_sampler_create(uint32_t tile_x, uint32_t tile_y, uint32_t filter, uint32_t mipmap, uint8_t is_immutable, ImmutableSamplerInfoData immutable_info, uint8_t set_backend_labels, DawnSamplerCreatePlan* out_plan, uint8_t* out_label_buf, size_t out_label_cap);
-size_t skia_rs_graphite_dawn_noop_fragment_wgsl(uint8_t* out_buf, size_t out_cap);
-void skia_rs_graphite_dawn_plan_uniform_bgls(uint8_t storage_buffer_support, DawnUniformBglPlan* out);
-void skia_rs_graphite_dawn_plan_single_tex_sampler_bgl(DawnSingleTextureSamplerBglPlan* out);
-uint32_t skia_rs_graphite_dawn_align_buffer_binding_size(uint32_t size);
-void skia_rs_graphite_dawn_plan_null_buffer(DawnNullBufferPlan* out);
-void skia_rs_graphite_dawn_plan_null_texture(DawnNullTexturePlan* out);
-void skia_rs_graphite_dawn_generate_blit_wgsl(uint8_t src_sample_count, uint8_t* out_wgsl_buf, size_t out_wgsl_cap, size_t* out_wgsl_len, uint8_t* out_entry_buf, size_t out_entry_cap, size_t* out_entry_len);
-void skia_rs_graphite_dawn_plan_blit_encode(uint8_t src_is_msaa, int32_t src_offset_x, int32_t src_offset_y, int32_t dst_left, int32_t dst_top, int32_t dst_right, int32_t dst_bottom, DawnBlitEncodePlan* out);
+void* skia_rs_graphite_dawn_create_sampler(void* device, uint32_t tile_x, uint32_t tile_y, uint32_t filter, uint32_t mipmap, uint8_t is_immutable, ImmutableSamplerInfoData immutable_info, uint8_t set_backend_labels);
+void* skia_rs_graphite_dawn_create_noop_fragment(void* device);
+void skia_rs_graphite_dawn_create_uniform_bgls(void* device, uint8_t storage_buffer_support, uint8_t set_backend_labels, void**out_bgls_4);
+void* skia_rs_graphite_dawn_create_single_tex_sampler_bgl(void* device, uint8_t set_backend_labels);
+void* skia_rs_graphite_dawn_create_null_buffer(void* device, uint8_t set_backend_labels);
+void* skia_rs_graphite_dawn_create_null_texture_view(void* device, uint8_t set_backend_labels);
+void* skia_rs_graphite_dawn_create_blit_pipeline(void* instance, void* device, uint8_t src_sample_count, uint32_t color_wgpu_format, uint32_t ds_wgpu_format, uint8_t sample_count, uint8_t allow_scoped_error_checks, SkiaRsDawnLogCallback log_cb, void* log_ctx);
+void skia_rs_graphite_dawn_encode_blit(void* device, void* render_encoder, void* pipeline, void* src_texture_view, uint8_t src_is_msaa, int32_t src_offset_x, int32_t src_offset_y, int32_t dst_left, int32_t dst_top, int32_t dst_right, int32_t dst_bottom);
+void* skia_rs_graphite_dawn_create_single_uniform_bind_group(void* device, void* layout, void* null_buffer, void* uniform_buffer, uint32_t binding_size, uint8_t storage_buffer_support, void* null_tex_view);
+void* skia_rs_graphite_dawn_create_single_tex_sampler_bind_group(void* device, void* layout, void* sampler, void* tex_view);
 IntrinsicConstantsTracker* skia_rs_graphite_dawn_intrinsic_tracker_new(void);
 void skia_rs_graphite_dawn_intrinsic_tracker_destroy(IntrinsicConstantsTracker* tracker);
 void skia_rs_graphite_dawn_intrinsic_tracker_lookup_or_prepare(IntrinsicConstantsTracker* tracker, const uint8_t* data_ptr, size_t data_len, size_t uniform_alignment, uint64_t now_ns, IntrinsicLookupResult* out);
@@ -238,23 +575,29 @@ uint64_t skia_rs_graphite_dawn_intrinsic_tracker_commit_new(IntrinsicConstantsTr
 size_t skia_rs_graphite_dawn_intrinsic_tracker_purge(IntrinsicConstantsTracker* tracker, uint64_t purge_time_ns, uint8_t has_quit_time, uint64_t quit_time_ns, uint64_t now_ns, uint64_t* out_ids, size_t out_cap);
 size_t skia_rs_graphite_dawn_intrinsic_tracker_release_pending(IntrinsicConstantsTracker* tracker, uint64_t* out_ids, size_t out_cap);
 size_t skia_rs_graphite_dawn_intrinsic_tracker_clear_all(IntrinsicConstantsTracker* tracker, uint64_t* out_ids, size_t out_cap);
-uint64_t skia_rs_graphite_dawn_build_vertex_attributes(const uint8_t* cpu_types, const uint32_t* align4_sizes, size_t count, uint32_t shader_location_offset, DawnVertexAttributePlan* out_attrs, size_t out_cap);
-void skia_rs_graphite_dawn_plan_graphics_pipeline(const DawnGraphicsPipelineInput* input, DawnGraphicsPipelinePlan* out);
+void skia_rs_graphite_dawn_create_graphics_pipeline(void* instance, void* device, const DawnGraphicsPipelineInput* input, const uint8_t* pipeline_label_ptr, size_t pipeline_label_len, const uint8_t* vs_label_ptr, size_t vs_label_len, const uint8_t* fs_label_ptr, size_t fs_label_len, uint8_t set_backend_labels, uint8_t allow_scoped_error_checks, void* vs_module, void* fs_module, void** const uniform_bgls_4, void* single_tex_sampler_bgl, const uint8_t* static_cpu_types, const uint32_t* static_align4_sizes, size_t static_count, const uint8_t* append_cpu_types, const uint32_t* append_align4_sizes, size_t append_count, void** const static_samplers, size_t static_samplers_count, SkiaRsDawnAsyncPipelineCallback async_cb, void* async_userdata, SkiaRsDawnLogCallback log_cb, void* log_ctx, SkiaRsDawnGraphicsPipelineOut* out);
 uint8_t skia_rs_graphite_dawn_check_async_pipeline_failed(uint8_t has_async_info, uint8_t finished, uint8_t has_pipeline, const uint8_t* err_ptr, size_t err_len, uint8_t* out_buf, size_t out_cap, size_t* out_len);
-size_t skia_rs_graphite_dawn_plan_compute_bgl(const uint8_t* resource_types, const uint32_t* storage_formats, size_t count, DawnComputeBglEntryPlan* out_entries, size_t out_cap);
+uint8_t skia_rs_graphite_dawn_create_compute_pipeline(void* instance, void* device, void* shader_module, const uint8_t* entry_point_ptr, size_t entry_point_len, const uint8_t* label_ptr, size_t label_len, uint8_t set_backend_labels, uint8_t allow_scoped_error_checks, const uint8_t* resource_types, const uint32_t* storage_formats, size_t resource_count, SkiaRsDawnLogCallback log_cb, void* log_ctx, void**out_pipeline, void**out_bgl);
 uint8_t skia_rs_graphite_dawn_decide_yield_and_check(uint8_t has_tick, uint8_t currently_signaled);
-void skia_rs_graphite_dawn_error_scope_pop_init(DawnErrorScopePopState* state);
-size_t skia_rs_graphite_dawn_error_scope_on_popped(DawnErrorScopePopState* state, uint32_t wgpu_error_type, uint8_t* out_scope_name_buf, size_t out_scope_name_cap);
+void skia_rs_graphite_dawn_push_error_scopes(void* device);
+uint32_t skia_rs_graphite_dawn_pop_error_scopes(void* instance, void* device, SkiaRsDawnLogCallback log_cb, void* log_ctx);
+uint64_t skia_rs_graphite_dawn_queue_submit_and_track(void* queue, void* cmd_buffer);
+uint8_t skia_rs_graphite_dawn_wait_future(void* instance, uint64_t future_id, uint64_t timeout_ns);
 void skia_rs_graphite_dawn_plan_stats_query_start(uint8_t has_stats_query, uint8_t draw_buffer_can_be_mapped, uint8_t supports_cb_timestamps, DawnStatsQueryStartPlan* out);
-void skia_rs_graphite_dawn_plan_stats_query_end(uint8_t supports_cb_timestamps, uint8_t wrote_first_pass, uint8_t has_xfer_buffer, uint8_t buffer_maps_are_async, DawnStatsQueryEndPlan* out);
+void* skia_rs_graphite_dawn_create_timestamp_query_set(void* device);
+void skia_rs_graphite_dawn_end_stats_query(void* encoder, void* query_set, void* query_buf, void* xfer_buf, uint64_t query_buf_size, uint8_t supports_cb_timestamps, uint8_t wrote_first_pass, uint8_t buffer_maps_are_async, SkiaRsDawnEndStatsFlags* out_flags);
 uint8_t skia_rs_graphite_dawn_compute_elapsed_time(uint64_t start_ts, uint64_t end_ts, uint64_t* out_elapsed);
-void skia_rs_graphite_dawn_plan_pass_timestamps(uint8_t supports_cb_timestamps, uint8_t has_timestamp_query_buffer, uint8_t wrote_first_pass, DawnPassTimestampsPlan* out);
-void skia_rs_graphite_dawn_plan_render_pass(const DawnRenderPassInput* input, DawnRenderPassPlan* out);
-void skia_rs_graphite_dawn_plan_emulate_load_msaa(uint32_t intended_color_load_op, uint8_t resolve_load_op, DawnIRect render_area_bounds, int32_t resolve_offset_x, int32_t resolve_offset_y, int32_t msaa_w, int32_t msaa_h, int32_t resolve_w, int32_t resolve_h, DawnEmulateLoadMsaaPlan* out);
+void* skia_rs_graphite_dawn_begin_render_pass(void* encoder, const DawnRenderPassInput* input, const float* clear_color_4, float clear_depth, uint32_t clear_stencil, void* color_view, void* resolve_view, void* ds_view, void* timestamp_query_set, uint8_t* out_wrote_first_pass, uint8_t* out_used_emulate, DawnEmulateLoadMsaaPlan* out_emulate_plan);
+void* skia_rs_graphite_dawn_begin_intermediate_resolve_pass(void* encoder, void* resolve_view);
+void* skia_rs_graphite_dawn_begin_compute_pass(void* encoder, void* timestamp_query_set, uint8_t supports_cb_timestamps, uint8_t has_timestamp_query_buffer, uint8_t* in_out_wrote_first_pass);
 uint32_t skia_rs_graphite_dawn_uniform_slot_to_index(uint8_t slot);
 uint8_t skia_rs_graphite_dawn_bind_pipeline_needs_dst_copy(uint8_t dst_read_strategy, int32_t num_frag_tex_samplers);
-void skia_rs_graphite_dawn_plan_sync_uniform_buffers(uint8_t use_push_constants, uint8_t use_storage_buffers, uint8_t pipeline_uses_storage, uint8_t pipeline_has_combined_uniforms, uint8_t has_bound_0, uint8_t has_bound_1, uint8_t has_bound_2, uint32_t offset_0, uint32_t offset_1, uint32_t offset_2, uint8_t has_storage_fallback_texture, DawnSyncUniformBuffersPlan* out);
-size_t skia_rs_graphite_dawn_plan_bind_textures_and_samplers(int32_t num_cmd_tex_samplers, uint8_t dst_read_strategy, const uint8_t* is_static_sampler, size_t is_static_len, uint8_t* out_use_fast_path, DawnTexSamplerBindEntry* out_entries, size_t out_cap);
+void skia_rs_graphite_dawn_sync_uniform_buffers(void* device, void* render_encoder, void* group_layout, uint8_t use_push_constants, uint8_t use_storage_buffers, uint8_t pipeline_uses_storage, uint8_t pipeline_has_combined_uniforms, void** const bound_buffers_3, const uint32_t* bound_offsets_3, const uint32_t* bound_sizes_3, void* null_buffer, void* fallback_tex_view, void* null_tex_view, void* cached_single_bg);
+void skia_rs_graphite_dawn_bind_textures_and_samplers(void* device, void* render_encoder, void* group_layout, int32_t num_cmd_tex_samplers, uint8_t dst_read_strategy, const uint8_t* is_static_sampler, void** const samplers, void** const tex_views, void* dst_copy_sampler, void* dst_copy_tex_view);
+void skia_rs_graphite_dawn_bind_compute_dispatch(void* device, void* compute_encoder, void* group_layout, const SkiaRsDawnComputeBinding* bindings, size_t count);
+void skia_rs_graphite_dawn_copy_texture_to_buffer(void* encoder, void* texture, uint32_t aspect, uint32_t src_x, uint32_t src_y, uint32_t width, uint32_t height, void* buffer, uint64_t buffer_offset, uint32_t buffer_row_bytes);
+void skia_rs_graphite_dawn_copy_buffer_to_texture(void* encoder, void* buffer, void* texture, const SkiaRsDawnBufToTexCopy* copies, size_t count);
+void skia_rs_graphite_dawn_copy_texture_to_texture(void* encoder, void* src_tex, uint32_t src_x, uint32_t src_y, void* dst_tex, uint32_t dst_x, uint32_t dst_y, uint32_t dst_mip_level, uint32_t width, uint32_t height);
 
 #ifdef __cplusplus
 }  // extern "C"

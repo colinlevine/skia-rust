@@ -884,7 +884,7 @@ pub const fn decode_graphics_pipeline_key(
 /// Encoded words for `VulkanCaps::buildKeyForTexture` (6 words without YCbCr, 8 words with YCbCr).
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
 #[repr(C)]
-pub struct TextureResourceKeyWords {
+pub struct VkTextureResourceKeyWords {
     pub count: u16,
     pub words: [u32; 8],
 }
@@ -895,7 +895,7 @@ pub const fn build_texture_resource_key(
     width: i32,
     height: i32,
     vk_info: &VulkanTextureInfoData,
-) -> TextureResourceKeyWords {
+) -> VkTextureResourceKeyWords {
     let sample_count = match SampleCount::from_u8(vk_info.sample_count) {
         Some(s) => s,
         None => SampleCount::K1,
@@ -936,7 +936,7 @@ pub const fn build_texture_resource_key(
         | (vk_info.aspect_mask << 7);
     i += 1;
 
-    TextureResourceKeyWords {
+    VkTextureResourceKeyWords {
         count: i as u16,
         words,
     }

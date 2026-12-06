@@ -16,13 +16,21 @@ extern "C" {
 #define SKIA_RS_FWD_Color4f_DEFINED
 typedef struct Color4f Color4f;
 #endif
-#ifndef SKIA_RS_FWD_DrawQuad_DEFINED
-#define SKIA_RS_FWD_DrawQuad_DEFINED
-typedef struct DrawQuad DrawQuad;
-#endif
 #ifndef SKIA_RS_FWD_FfiAAConvexResult_DEFINED
 #define SKIA_RS_FWD_FfiAAConvexResult_DEFINED
 typedef struct FfiAAConvexResult FfiAAConvexResult;
+#endif
+#ifndef SKIA_RS_FWD_FfiArc_DEFINED
+#define SKIA_RS_FWD_FfiArc_DEFINED
+typedef struct FfiArc FfiArc;
+#endif
+#ifndef SKIA_RS_FWD_FfiDrawQuad_DEFINED
+#define SKIA_RS_FWD_FfiDrawQuad_DEFINED
+typedef struct FfiDrawQuad FfiDrawQuad;
+#endif
+#ifndef SKIA_RS_FWD_FfiLineSegment_DEFINED
+#define SKIA_RS_FWD_FfiLineSegment_DEFINED
+typedef struct FfiLineSegment FfiLineSegment;
 #endif
 #ifndef SKIA_RS_FWD_FfiMiddleOutSkSL_DEFINED
 #define SKIA_RS_FWD_FfiMiddleOutSkSL_DEFINED
@@ -48,6 +56,26 @@ typedef struct FfiPointVec FfiPointVec;
 #define SKIA_RS_FWD_FfiPreparedPatches_DEFINED
 typedef struct FfiPreparedPatches FfiPreparedPatches;
 #endif
+#ifndef SKIA_RS_FWD_FfiQuad_DEFINED
+#define SKIA_RS_FWD_FfiQuad_DEFINED
+typedef struct FfiQuad FfiQuad;
+#endif
+#ifndef SKIA_RS_FWD_FfiRRect_DEFINED
+#define SKIA_RS_FWD_FfiRRect_DEFINED
+typedef struct FfiRRect FfiRRect;
+#endif
+#ifndef SKIA_RS_FWD_FfiShapeData_DEFINED
+#define SKIA_RS_FWD_FfiShapeData_DEFINED
+typedef struct FfiShapeData FfiShapeData;
+#endif
+#ifndef SKIA_RS_FWD_FfiTessellationHelper_DEFINED
+#define SKIA_RS_FWD_FfiTessellationHelper_DEFINED
+typedef struct FfiTessellationHelper FfiTessellationHelper;
+#endif
+#ifndef SKIA_RS_FWD_FfiTriangle_DEFINED
+#define SKIA_RS_FWD_FfiTriangle_DEFINED
+typedef struct FfiTriangle FfiTriangle;
+#endif
 #ifndef SKIA_RS_FWD_FfiTriangulateConfig_DEFINED
 #define SKIA_RS_FWD_FfiTriangulateConfig_DEFINED
 typedef struct FfiTriangulateConfig FfiTriangulateConfig;
@@ -56,37 +84,21 @@ typedef struct FfiTriangulateConfig FfiTriangulateConfig;
 #define SKIA_RS_FWD_FfiTriangulateResult_DEFINED
 typedef struct FfiTriangulateResult FfiTriangulateResult;
 #endif
-#ifndef SKIA_RS_FWD_Point_DEFINED
-#define SKIA_RS_FWD_Point_DEFINED
-typedef struct Point Point;
-#endif
-#ifndef SKIA_RS_FWD_Quad_DEFINED
-#define SKIA_RS_FWD_Quad_DEFINED
-typedef struct Quad Quad;
-#endif
-#ifndef SKIA_RS_FWD_RRect_DEFINED
-#define SKIA_RS_FWD_RRect_DEFINED
-typedef struct RRect RRect;
-#endif
 #ifndef SKIA_RS_FWD_Rect_DEFINED
 #define SKIA_RS_FWD_Rect_DEFINED
 typedef struct Rect Rect;
-#endif
-#ifndef SKIA_RS_FWD_ShapeData_DEFINED
-#define SKIA_RS_FWD_ShapeData_DEFINED
-typedef struct ShapeData ShapeData;
 #endif
 #ifndef SKIA_RS_FWD_SimplifyStrokeResult_DEFINED
 #define SKIA_RS_FWD_SimplifyStrokeResult_DEFINED
 typedef struct SimplifyStrokeResult SimplifyStrokeResult;
 #endif
+#ifndef SKIA_RS_FWD_SkiaRsPoint_DEFINED
+#define SKIA_RS_FWD_SkiaRsPoint_DEFINED
+typedef struct SkiaRsPoint SkiaRsPoint;
+#endif
 #ifndef SKIA_RS_FWD_StrokeShaderUniformData_DEFINED
 #define SKIA_RS_FWD_StrokeShaderUniformData_DEFINED
 typedef struct StrokeShaderUniformData StrokeShaderUniformData;
-#endif
-#ifndef SKIA_RS_FWD_TessellationHelper_DEFINED
-#define SKIA_RS_FWD_TessellationHelper_DEFINED
-typedef struct TessellationHelper TessellationHelper;
 #endif
 
 #ifndef SKIA_RS_TYPE_Color4f_DEFINED
@@ -99,13 +111,49 @@ struct Color4f {
 };
 #endif
 
+#ifndef SKIA_RS_TYPE_Rect_DEFINED
+#define SKIA_RS_TYPE_Rect_DEFINED
+struct Rect {
+    float left;
+    float top;
+    float right;
+    float bottom;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_FfiArc_DEFINED
+#define SKIA_RS_TYPE_FfiArc_DEFINED
+struct FfiArc {
+    Rect oval;
+    float start_angle;
+    float sweep_angle;
+    bool is_wedge;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsPoint_DEFINED
+#define SKIA_RS_TYPE_SkiaRsPoint_DEFINED
+struct SkiaRsPoint {
+    float x;
+    float y;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_FfiLineSegment_DEFINED
+#define SKIA_RS_TYPE_FfiLineSegment_DEFINED
+struct FfiLineSegment {
+    SkiaRsPoint p1;
+    SkiaRsPoint p2;
+};
+#endif
+
 #ifndef SKIA_RS_TYPE_FfiPathDrawItem_DEFINED
 #define SKIA_RS_TYPE_FfiPathDrawItem_DEFINED
 struct FfiPathDrawItem {
     float path_matrix9[9];
     const uint8_t* verbs;
     size_t verb_cnt;
-    const Point* points;
+    const SkiaRsPoint* points;
     size_t point_cnt;
     const float* weights;
     size_t weight_cnt;
@@ -118,7 +166,7 @@ struct FfiPathDrawItem {
 struct FfiPathStrokeItem {
     const uint8_t* verbs;
     size_t verb_cnt;
-    const Point* points;
+    const SkiaRsPoint* points;
     size_t point_cnt;
     const float* weights;
     size_t weight_cnt;
@@ -131,13 +179,34 @@ struct FfiPathStrokeItem {
 };
 #endif
 
-#ifndef SKIA_RS_TYPE_Rect_DEFINED
-#define SKIA_RS_TYPE_Rect_DEFINED
-struct Rect {
-    float left;
-    float top;
-    float right;
-    float bottom;
+#ifndef SKIA_RS_TYPE_FfiRRect_DEFINED
+#define SKIA_RS_TYPE_FfiRRect_DEFINED
+struct FfiRRect {
+    Rect rect;
+    SkiaRsPoint radii[4];
+    int32_t rtype;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_FfiShapeData_DEFINED
+#define SKIA_RS_TYPE_FfiShapeData_DEFINED
+struct FfiShapeData {
+    uint8_t shape_type;
+    uint8_t start;
+    bool cw;
+    bool inverted;
+    SkiaRsPoint point;
+    Rect rect;
+    FfiRRect rrect;
+    FfiArc arc;
+    FfiLineSegment line;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_FfiTriangle_DEFINED
+#define SKIA_RS_TYPE_FfiTriangle_DEFINED
+struct FfiTriangle {
+    SkiaRsPoint pts[3];
 };
 #endif
 
@@ -153,23 +222,6 @@ struct FfiTriangulateConfig {
     Rect path_bounds;
     float tolerance;
     Rect clip_bounds;
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_Point_DEFINED
-#define SKIA_RS_TYPE_Point_DEFINED
-struct Point {
-    int32_t x;
-    int32_t y;
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_RRect_DEFINED
-#define SKIA_RS_TYPE_RRect_DEFINED
-struct RRect {
-    Rect rect;
-    Point radii[4];
-    int32_t rtype;
 };
 #endif
 
@@ -199,71 +251,71 @@ struct StrokeShaderUniformData {
 #endif
 
 float skia_rs_ganesh_scale_tolerance_to_src(float dev_tol, const float* view_m9, const Rect* path_bounds);
-uint32_t skia_rs_ganesh_quadratic_point_count(const Point* points, float tol);
-uint32_t skia_rs_ganesh_generate_quadratic_points(Point p0, Point p1, Point p2, float tol_sqd, Point* out_points, uint32_t points_left);
-uint32_t skia_rs_ganesh_cubic_point_count(const Point* points, float tol);
-uint32_t skia_rs_ganesh_generate_cubic_points(Point p0, Point p1, Point p2, Point p3, float tol_sqd, Point* out_points, uint32_t points_left);
-void skia_rs_ganesh_quad_uv_matrix_set(const Point* q_pts, float* out_m6);
-void skia_rs_ganesh_get_conic_klm(const Point* p, float weight, float* out_klm9);
-FfiPointVec* skia_rs_ganesh_convert_cubic_to_quads(const Point* p, float tol_scale);
-FfiPointVec* skia_rs_ganesh_convert_cubic_to_quads_constrain_to_tangents(const Point* p, float tol_scale, int32_t dir);
-const Point* skia_rs_ganesh_point_vec_data(const FfiPointVec* v, size_t* out_len);
+uint32_t skia_rs_ganesh_quadratic_point_count(const SkiaRsPoint* points, float tol);
+uint32_t skia_rs_ganesh_generate_quadratic_points(SkiaRsPoint p0, SkiaRsPoint p1, SkiaRsPoint p2, float tol_sqd, SkiaRsPoint* out_points, uint32_t points_left);
+uint32_t skia_rs_ganesh_cubic_point_count(const SkiaRsPoint* points, float tol);
+uint32_t skia_rs_ganesh_generate_cubic_points(SkiaRsPoint p0, SkiaRsPoint p1, SkiaRsPoint p2, SkiaRsPoint p3, float tol_sqd, SkiaRsPoint* out_points, uint32_t points_left);
+void skia_rs_ganesh_quad_uv_matrix_set(const SkiaRsPoint* q_pts, float* out_m6);
+void skia_rs_ganesh_get_conic_klm(const SkiaRsPoint* p, float weight, float* out_klm9);
+FfiPointVec* skia_rs_ganesh_convert_cubic_to_quads(const SkiaRsPoint* p, float tol_scale);
+FfiPointVec* skia_rs_ganesh_convert_cubic_to_quads_constrain_to_tangents(const SkiaRsPoint* p, float tol_scale, int32_t dir);
+const SkiaRsPoint* skia_rs_ganesh_point_vec_data(const FfiPointVec* v, size_t* out_len);
 void skia_rs_ganesh_point_vec_free(FfiPointVec* v);
-void skia_rs_ganesh_quad_make_from_rect(const Rect* rect, const float* m9, Quad* out_quad);
-void skia_rs_ganesh_quad_make_from_sk_quad(const Point* pts, const float* m9, Quad* out_quad);
-bool skia_rs_ganesh_quad_aa_has_effect_on_rect(const Quad* q, uint32_t edge_flags);
-bool skia_rs_ganesh_quad_as_rect(const Quad* q, Rect* out_rect);
-void skia_rs_ganesh_quad_projected_bounds(const Quad* q, Rect* out_rect);
-void skia_rs_ganesh_quad_resolve_aa_type(uint32_t requested_aa_type, uint32_t requested_edge_flags, const Quad* quad, uint32_t* out_aa_type, uint32_t* out_edge_flags);
-int32_t skia_rs_ganesh_quad_clip_to_w0(DrawQuad* quad_inout, DrawQuad* extra_vertices);
-bool skia_rs_ganesh_quad_crop_to_rect(const Rect* crop_rect, bool crop_aa, DrawQuad* quad_inout, bool compute_local);
-bool skia_rs_ganesh_quad_will_use_hairline(const Quad* q, uint32_t aa_type, uint32_t edge_flags);
-void skia_rs_ganesh_tess_helper_reset(TessellationHelper* helper, const Quad* device_quad, const Quad* local_quad);
-void skia_rs_ganesh_tess_helper_inset(TessellationHelper* helper, const float* edge_distances, Quad* device_inset, Quad* local_inset, float* out_coverage4);
-void skia_rs_ganesh_tess_helper_outset(TessellationHelper* helper, const float* edge_distances, Quad* device_outset, Quad* local_outset);
-void skia_rs_ganesh_tess_helper_get_edge_equations(TessellationHelper* helper, float* out_a4, float* out_b4, float* out_c4);
-void skia_rs_ganesh_tess_helper_get_edge_lengths(const TessellationHelper* helper, float* out_len4);
-bool skia_rs_ganesh_tess_helper_is_subpixel(TessellationHelper* helper);
+void skia_rs_ganesh_quad_make_from_rect(const Rect* rect, const float* m9, FfiQuad* out_quad);
+void skia_rs_ganesh_quad_make_from_sk_quad(const SkiaRsPoint* pts, const float* m9, FfiQuad* out_quad);
+bool skia_rs_ganesh_quad_aa_has_effect_on_rect(const FfiQuad* q, uint32_t edge_flags);
+bool skia_rs_ganesh_quad_as_rect(const FfiQuad* q, Rect* out_rect);
+Rect skia_rs_ganesh_quad_projected_bounds(const FfiQuad* q);
+void skia_rs_ganesh_quad_resolve_aa_type(uint32_t requested_aa_type, uint32_t requested_edge_flags, const FfiQuad* quad, uint32_t* out_aa_type, uint32_t* out_edge_flags);
+int32_t skia_rs_ganesh_quad_clip_to_w0(FfiDrawQuad* quad_inout, FfiDrawQuad* extra_vertices);
+bool skia_rs_ganesh_quad_crop_to_rect(const Rect* crop_rect, bool crop_aa, FfiDrawQuad* quad_inout, bool compute_local);
+bool skia_rs_ganesh_quad_will_use_hairline(const FfiQuad* q, uint32_t aa_type, uint32_t edge_flags);
+void skia_rs_ganesh_tess_helper_reset(FfiTessellationHelper* helper, const FfiQuad* device_quad, const FfiQuad* local_quad);
+void skia_rs_ganesh_tess_helper_inset(FfiTessellationHelper* helper, const float* edge_distances, FfiQuad* device_inset, FfiQuad* local_inset, float* out_coverage4);
+void skia_rs_ganesh_tess_helper_outset(FfiTessellationHelper* helper, const float* edge_distances, FfiQuad* device_outset, FfiQuad* local_outset);
+void skia_rs_ganesh_tess_helper_get_edge_equations(FfiTessellationHelper* helper, float* out_a4, float* out_b4, float* out_c4);
+void skia_rs_ganesh_tess_helper_get_edge_lengths(const FfiTessellationHelper* helper, float* out_len4);
+bool skia_rs_ganesh_tess_helper_is_subpixel(FfiTessellationHelper* helper);
 uint32_t skia_rs_ganesh_shape_state_key(uint8_t shape_type, uint32_t path_fill_type, bool inverted, uint8_t start, bool cw);
-bool skia_rs_ganesh_shape_simplify_non_path(ShapeData* data, uint32_t flags);
-void skia_rs_ganesh_shape_simplify_point(ShapeData* data, Point pt, uint32_t flags);
-void skia_rs_ganesh_shape_simplify_line(ShapeData* data, Point p1, Point p2, uint32_t flags);
-void skia_rs_ganesh_shape_simplify_rect(ShapeData* data, Rect rect, bool cw, uint8_t start, uint32_t flags);
-void skia_rs_ganesh_shape_simplify_rrect(ShapeData* data, RRect rrect, bool cw, uint8_t start, uint32_t flags);
-void skia_rs_ganesh_shape_finalize_winding(ShapeData* data, uint32_t flags);
-void skia_rs_ganesh_shape_bounds(const ShapeData* data, Rect* out_rect);
-uint32_t skia_rs_ganesh_shape_segment_mask(const ShapeData* data);
-bool skia_rs_ganesh_shape_closed(const ShapeData* data);
-bool skia_rs_ganesh_shape_conservative_contains_rect(const ShapeData* data, const Rect* rect);
-bool skia_rs_ganesh_shape_conservative_contains_point(const ShapeData* data, Point pt);
+bool skia_rs_ganesh_shape_simplify_non_path(FfiShapeData* data, uint32_t flags);
+void skia_rs_ganesh_shape_simplify_point(FfiShapeData* data, SkiaRsPoint pt, uint32_t flags);
+void skia_rs_ganesh_shape_simplify_line(FfiShapeData* data, SkiaRsPoint p1, SkiaRsPoint p2, uint32_t flags);
+void skia_rs_ganesh_shape_simplify_rect(FfiShapeData* data, Rect rect, bool cw, uint8_t start, uint32_t flags);
+void skia_rs_ganesh_shape_simplify_rrect(FfiShapeData* data, FfiRRect rrect, bool cw, uint8_t start, uint32_t flags);
+void skia_rs_ganesh_shape_finalize_winding(FfiShapeData* data, uint32_t flags);
+Rect skia_rs_ganesh_shape_bounds(const FfiShapeData* data);
+uint32_t skia_rs_ganesh_shape_segment_mask(const FfiShapeData* data);
+bool skia_rs_ganesh_shape_closed(const FfiShapeData* data);
+bool skia_rs_ganesh_shape_conservative_contains_rect(const FfiShapeData* data, const Rect* rect);
+bool skia_rs_ganesh_shape_conservative_contains_point(const FfiShapeData* data, SkiaRsPoint pt);
 bool skia_rs_ganesh_styled_apply_fill_inversion(bool original_is_inverted, int32_t inversion);
 int32_t skia_rs_ganesh_styled_path_key_from_data_size(size_t verb_cnt, size_t point_cnt, size_t conic_weight_cnt);
-size_t skia_rs_ganesh_styled_write_path_key_from_data(const uint8_t* verbs, size_t verb_cnt, const Point* points, size_t point_cnt, const float* conics, size_t conic_cnt, uint32_t* out_key, size_t out_cap);
+size_t skia_rs_ganesh_styled_write_path_key_from_data(const uint8_t* verbs, size_t verb_cnt, const SkiaRsPoint* points, size_t point_cnt, const float* conics, size_t conic_cnt, uint32_t* out_key, size_t out_cap);
 uint16_t skia_rs_ganesh_styled_unstyled_key_size(uint8_t shape_type, uint64_t gen_id, size_t path_verb_cnt, size_t path_point_cnt, size_t path_conic_cnt);
-size_t skia_rs_ganesh_styled_write_non_path_unstyled_key(const ShapeData* data, uint32_t* out_key, size_t out_cap);
+size_t skia_rs_ganesh_styled_write_non_path_unstyled_key(const FfiShapeData* data, uint32_t* out_key, size_t out_cap);
 bool skia_rs_ganesh_styled_check_nested_rects_margins(const Rect* outer, const Rect* inner);
 uint32_t skia_rs_ganesh_styled_simplify_flags(bool is_simple_fill, bool has_path_effect, bool is_arc, int32_t cap);
-SimplifyStrokeResult skia_rs_ganesh_styled_simplify_stroke(ShapeData* data, bool has_path_effect, bool has_non_dash_path_effect, bool is_dashed, const float* dash_intervals, size_t dash_interval_cnt, bool is_simple_fill, int32_t stroke_style, float stroke_width, int32_t cap, int32_t join, float miter, bool closed);
-FfiAAConvexResult* skia_rs_ganesh_aa_convex_tessellate(int32_t style, float stroke_width, int32_t join, float miter_limit, const float* m9, const Rect* bounds, const uint8_t* verbs, size_t verb_cnt, const Point* pts, size_t pt_cnt, const float* weights, size_t weight_cnt);
+SimplifyStrokeResult skia_rs_ganesh_styled_simplify_stroke(FfiShapeData* data, bool has_path_effect, bool has_non_dash_path_effect, bool is_dashed, const float* dash_intervals, size_t dash_interval_cnt, bool is_simple_fill, int32_t stroke_style, float stroke_width, int32_t cap, int32_t join, float miter, bool closed);
+FfiAAConvexResult* skia_rs_ganesh_aa_convex_tessellate(int32_t style, float stroke_width, int32_t join, float miter_limit, const float* m9, const Rect* bounds, const uint8_t* verbs, size_t verb_cnt, const SkiaRsPoint* pts, size_t pt_cnt, const float* weights, size_t weight_cnt);
 bool skia_rs_ganesh_aa_convex_ok(const FfiAAConvexResult* r);
 int32_t skia_rs_ganesh_aa_convex_side(const FfiAAConvexResult* r);
-const Point* skia_rs_ganesh_aa_convex_pts(const FfiAAConvexResult* r, size_t* out_len);
+const SkiaRsPoint* skia_rs_ganesh_aa_convex_pts(const FfiAAConvexResult* r, size_t* out_len);
 const float* skia_rs_ganesh_aa_convex_coverages(const FfiAAConvexResult* r, size_t* out_len);
 const int32_t* skia_rs_ganesh_aa_convex_indices(const FfiAAConvexResult* r, size_t* out_len);
 void skia_rs_ganesh_aa_convex_free(FfiAAConvexResult* r);
-FfiTriangulateResult* skia_rs_ganesh_triangulate_path(const uint8_t* verbs, size_t verb_cnt, const Point* points, size_t point_cnt, const float* conics, size_t conic_cnt, const FfiTriangulateConfig* cfg);
+FfiTriangulateResult* skia_rs_ganesh_triangulate_path(const uint8_t* verbs, size_t verb_cnt, const SkiaRsPoint* points, size_t point_cnt, const float* conics, size_t conic_cnt, const FfiTriangulateConfig* cfg);
 bool skia_rs_ganesh_tri_success(const FfiTriangulateResult* r);
 bool skia_rs_ganesh_tri_is_linear(const FfiTriangulateResult* r);
 bool skia_rs_ganesh_tri_has_polys(const FfiTriangulateResult* r);
 int64_t skia_rs_ganesh_tri_count_points(const FfiTriangulateResult* r);
 const float* skia_rs_ganesh_tri_vertex_floats(const FfiTriangulateResult* r, size_t* out_len);
-const Point* skia_rs_ganesh_tri_stage4_breadcrumbs(const FfiTriangulateResult* r, size_t* out_tri_cnt);
-const Point* skia_rs_ganesh_tri_stage6_breadcrumbs(const FfiTriangulateResult* r, size_t* out_tri_cnt);
+const SkiaRsPoint* skia_rs_ganesh_tri_stage4_breadcrumbs(const FfiTriangulateResult* r, size_t* out_tri_cnt);
+const SkiaRsPoint* skia_rs_ganesh_tri_stage6_breadcrumbs(const FfiTriangulateResult* r, size_t* out_tri_cnt);
 void skia_rs_ganesh_tri_free(FfiTriangulateResult* r);
-bool skia_rs_ganesh_tri_sweep_lt(bool horizontal, Point a, Point b);
-bool skia_rs_ganesh_tri_line_intersect(double a1, double b1, double c1, double a2, double b2, double c2, Point* out_pt);
-bool skia_rs_ganesh_tri_edge_intersect(double a1, double b1, double c1, Point top1, Point bot1, uint8_t type1, uint8_t top1_alpha, uint8_t bot1_alpha, double a2, double b2, double c2, Point top2, Point bot2, uint8_t type2, uint8_t top2_alpha, uint8_t bot2_alpha, Point* out_pt, uint8_t* out_alpha);
-FfiPreparedPatches* skia_rs_ganesh_prepare_curve_patches(uint32_t attribs, const float* shader_matrix9, Point (*extra_triangles)[3], size_t extra_tri_cnt, const FfiPathDrawItem* items, size_t item_cnt, int32_t total_combined_verb_cnt);
+bool skia_rs_ganesh_tri_sweep_lt(bool horizontal, SkiaRsPoint a, SkiaRsPoint b);
+bool skia_rs_ganesh_tri_line_intersect(double a1, double b1, double c1, double a2, double b2, double c2, SkiaRsPoint* out_pt);
+bool skia_rs_ganesh_tri_edge_intersect(double a1, double b1, double c1, SkiaRsPoint top1, SkiaRsPoint bot1, uint8_t type1, uint8_t top1_alpha, uint8_t bot1_alpha, double a2, double b2, double c2, SkiaRsPoint top2, SkiaRsPoint bot2, uint8_t type2, uint8_t top2_alpha, uint8_t bot2_alpha, SkiaRsPoint* out_pt, uint8_t* out_alpha);
+FfiPreparedPatches* skia_rs_ganesh_prepare_curve_patches(uint32_t attribs, const float* shader_matrix9, const FfiTriangle* extra_triangles, size_t extra_tri_cnt, const FfiPathDrawItem* items, size_t item_cnt, int32_t total_combined_verb_cnt);
 FfiPreparedPatches* skia_rs_ganesh_prepare_wedge_patches(uint32_t attribs, const float* shader_matrix9, const FfiPathDrawItem* items, size_t item_cnt, int32_t total_combined_verb_cnt);
 FfiPreparedPatches* skia_rs_ganesh_prepare_stroke_patches(uint32_t attribs, const float* shader_matrix9, const FfiPathStrokeItem* items, size_t item_cnt, int32_t total_combined_verb_cnt, bool vertex_id_support);
 const uint8_t* skia_rs_ganesh_patches_data(const FfiPreparedPatches* p, size_t* out_byte_len);

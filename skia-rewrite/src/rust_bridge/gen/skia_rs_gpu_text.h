@@ -20,41 +20,41 @@ typedef struct BlockLayout BlockLayout;
 #define SKIA_RS_FWD_BoundsAndDeviceMatrixResult_DEFINED
 typedef struct BoundsAndDeviceMatrixResult BoundsAndDeviceMatrixResult;
 #endif
-#ifndef SKIA_RS_FWD_CanUseDirectResult_DEFINED
-#define SKIA_RS_FWD_CanUseDirectResult_DEFINED
-typedef struct CanUseDirectResult CanUseDirectResult;
-#endif
 #ifndef SKIA_RS_FWD_DeviceRectTransformResult_DEFINED
 #define SKIA_RS_FWD_DeviceRectTransformResult_DEFINED
 typedef struct DeviceRectTransformResult DeviceRectTransformResult;
 #endif
-#ifndef SKIA_RS_FWD_DirectMaskPreStep_DEFINED
-#define SKIA_RS_FWD_DirectMaskPreStep_DEFINED
-typedef struct DirectMaskPreStep DirectMaskPreStep;
+#ifndef SKIA_RS_FWD_FfiCanUseDirectResult_DEFINED
+#define SKIA_RS_FWD_FfiCanUseDirectResult_DEFINED
+typedef struct FfiCanUseDirectResult FfiCanUseDirectResult;
 #endif
-#ifndef SKIA_RS_FWD_GlyphPrepPostStep_DEFINED
-#define SKIA_RS_FWD_GlyphPrepPostStep_DEFINED
-typedef struct GlyphPrepPostStep GlyphPrepPostStep;
+#ifndef SKIA_RS_FWD_FfiDirectMaskPreStep_DEFINED
+#define SKIA_RS_FWD_FfiDirectMaskPreStep_DEFINED
+typedef struct FfiDirectMaskPreStep FfiDirectMaskPreStep;
 #endif
-#ifndef SKIA_RS_FWD_GlyphRect_DEFINED
-#define SKIA_RS_FWD_GlyphRect_DEFINED
-typedef struct GlyphRect GlyphRect;
+#ifndef SKIA_RS_FWD_FfiGlyphPrepPostStep_DEFINED
+#define SKIA_RS_FWD_FfiGlyphPrepPostStep_DEFINED
+typedef struct FfiGlyphPrepPostStep FfiGlyphPrepPostStep;
+#endif
+#ifndef SKIA_RS_FWD_FfiGlyphRect_DEFINED
+#define SKIA_RS_FWD_FfiGlyphRect_DEFINED
+typedef struct FfiGlyphRect FfiGlyphRect;
+#endif
+#ifndef SKIA_RS_FWD_FfiMaskFormatRun_DEFINED
+#define SKIA_RS_FWD_FfiMaskFormatRun_DEFINED
+typedef struct FfiMaskFormatRun FfiMaskFormatRun;
+#endif
+#ifndef SKIA_RS_FWD_FfiTextBlobKey_DEFINED
+#define SKIA_RS_FWD_FfiTextBlobKey_DEFINED
+typedef struct FfiTextBlobKey FfiTextBlobKey;
 #endif
 #ifndef SKIA_RS_FWD_IPoint_DEFINED
 #define SKIA_RS_FWD_IPoint_DEFINED
 typedef struct IPoint IPoint;
 #endif
-#ifndef SKIA_RS_FWD_MaskFormatRun_DEFINED
-#define SKIA_RS_FWD_MaskFormatRun_DEFINED
-typedef struct MaskFormatRun MaskFormatRun;
-#endif
 #ifndef SKIA_RS_FWD_Matrix_DEFINED
 #define SKIA_RS_FWD_Matrix_DEFINED
 typedef struct Matrix Matrix;
-#endif
-#ifndef SKIA_RS_FWD_Point_DEFINED
-#define SKIA_RS_FWD_Point_DEFINED
-typedef struct Point Point;
 #endif
 #ifndef SKIA_RS_FWD_ReadFailureData_DEFINED
 #define SKIA_RS_FWD_ReadFailureData_DEFINED
@@ -71,6 +71,14 @@ typedef struct SdfFontSpec SdfFontSpec;
 #ifndef SKIA_RS_FWD_SdftCreationMatrixResult_DEFINED
 #define SKIA_RS_FWD_SdftCreationMatrixResult_DEFINED
 typedef struct SdftCreationMatrixResult SdftCreationMatrixResult;
+#endif
+#ifndef SKIA_RS_FWD_SdftMatrixRange_DEFINED
+#define SKIA_RS_FWD_SdftMatrixRange_DEFINED
+typedef struct SdftMatrixRange SdftMatrixRange;
+#endif
+#ifndef SKIA_RS_FWD_SkiaRsPoint_DEFINED
+#define SKIA_RS_FWD_SkiaRsPoint_DEFINED
+typedef struct SkiaRsPoint SkiaRsPoint;
 #endif
 #ifndef SKIA_RS_FWD_SlugMakeValidation_DEFINED
 #define SKIA_RS_FWD_SlugMakeValidation_DEFINED
@@ -92,13 +100,120 @@ typedef struct StrikeServerTracker StrikeServerTracker;
 #define SKIA_RS_FWD_SubRunControlParams_DEFINED
 typedef struct SubRunControlParams SubRunControlParams;
 #endif
-#ifndef SKIA_RS_FWD_TextBlobKey_DEFINED
-#define SKIA_RS_FWD_TextBlobKey_DEFINED
-typedef struct TextBlobKey TextBlobKey;
-#endif
 #ifndef SKIA_RS_FWD_TypefaceIdTranslationMap_DEFINED
 #define SKIA_RS_FWD_TypefaceIdTranslationMap_DEFINED
 typedef struct TypefaceIdTranslationMap TypefaceIdTranslationMap;
+#endif
+
+#ifndef SKIA_RS_TYPE_BlockLayout_DEFINED
+#define SKIA_RS_TYPE_BlockLayout_DEFINED
+struct BlockLayout {
+    size_t end_byte_addr;
+    int32_t capacity;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_Matrix_DEFINED
+#define SKIA_RS_TYPE_Matrix_DEFINED
+struct Matrix {
+    float mat[9];
+    int32_t type_mask;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_Rect_DEFINED
+#define SKIA_RS_TYPE_Rect_DEFINED
+struct Rect {
+    float left;
+    float top;
+    float right;
+    float bottom;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_BoundsAndDeviceMatrixResult_DEFINED
+#define SKIA_RS_TYPE_BoundsAndDeviceMatrixResult_DEFINED
+struct BoundsAndDeviceMatrixResult {
+    Rect bounds;
+    Matrix device_matrix;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_DeviceRectTransformResult_DEFINED
+#define SKIA_RS_TYPE_DeviceRectTransformResult_DEFINED
+struct DeviceRectTransformResult {
+    bool is_direct;
+    Rect device_rect;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsPoint_DEFINED
+#define SKIA_RS_TYPE_SkiaRsPoint_DEFINED
+struct SkiaRsPoint {
+    float x;
+    float y;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_FfiCanUseDirectResult_DEFINED
+#define SKIA_RS_TYPE_FfiCanUseDirectResult_DEFINED
+struct FfiCanUseDirectResult {
+    bool can_use_direct;
+    SkiaRsPoint offset;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_FfiDirectMaskPreStep_DEFINED
+#define SKIA_RS_TYPE_FfiDirectMaskPreStep_DEFINED
+struct FfiDirectMaskPreStep {
+    uint8_t status;
+    uint32_t packed_glyph_id;
+    SkiaRsPoint mapped_pos;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_FfiGlyphRect_DEFINED
+#define SKIA_RS_TYPE_FfiGlyphRect_DEFINED
+struct FfiGlyphRect {
+    float data[4];
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_FfiGlyphPrepPostStep_DEFINED
+#define SKIA_RS_TYPE_FfiGlyphPrepPostStep_DEFINED
+struct FfiGlyphPrepPostStep {
+    uint8_t outcome;
+    SkiaRsPoint left_top;
+    FfiGlyphRect updated_bounding_rect;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_FfiMaskFormatRun_DEFINED
+#define SKIA_RS_TYPE_FfiMaskFormatRun_DEFINED
+struct FfiMaskFormatRun {
+    size_t start;
+    size_t count;
+    int32_t format;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_FfiTextBlobKey_DEFINED
+#define SKIA_RS_TYPE_FfiTextBlobKey_DEFINED
+struct FfiTextBlobKey {
+    uint32_t unique_id;
+    uint32_t canonical_color;
+    float frame_width;
+    float miter_limit;
+    uint32_t pixel_geometry;
+    float blur_sigma;
+    int32_t blur_style;
+    uint32_t scaler_context_flags;
+    Matrix position_matrix;
+    bool has_some_direct_subruns;
+    bool has_blur;
+    uint8_t style;
+    uint8_t join;
+};
 #endif
 
 #ifndef SKIA_RS_TYPE_IPoint_DEFINED
@@ -109,73 +224,130 @@ struct IPoint {
 };
 #endif
 
-#ifndef SKIA_RS_TYPE_Point_DEFINED
-#define SKIA_RS_TYPE_Point_DEFINED
-struct Point {
-    int32_t x;
-    int32_t y;
+#ifndef SKIA_RS_TYPE_ReadFailureData_DEFINED
+#define SKIA_RS_TYPE_ReadFailureData_DEFINED
+struct ReadFailureData {
+    size_t memory_size;
+    size_t bytes_read;
+    uint64_t typeface_size;
+    uint64_t strike_count;
+    uint64_t glyph_images_count;
+    uint64_t glyph_paths_count;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_SdftMatrixRange_DEFINED
+#define SKIA_RS_TYPE_SdftMatrixRange_DEFINED
+struct SdftMatrixRange {
+    float min;
+    float max;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_SdfFontSpec_DEFINED
+#define SKIA_RS_TYPE_SdfFontSpec_DEFINED
+struct SdfFontSpec {
+    float df_mask_size;
+    float strike_to_source_scale;
+    SdftMatrixRange matrix_range;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_SdftCreationMatrixResult_DEFINED
+#define SKIA_RS_TYPE_SdftCreationMatrixResult_DEFINED
+struct SdftCreationMatrixResult {
+    bool valid;
+    Matrix creation_matrix;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_SlugMakeValidation_DEFINED
+#define SKIA_RS_TYPE_SlugMakeValidation_DEFINED
+struct SlugMakeValidation {
+    bool valid;
+    Matrix position_matrix;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_StrikePurgePlan_DEFINED
+#define SKIA_RS_TYPE_StrikePurgePlan_DEFINED
+struct StrikePurgePlan {
+    size_t bytes_needed;
+    int32_t count_needed;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_SubRunControlParams_DEFINED
+#define SKIA_RS_TYPE_SubRunControlParams_DEFINED
+struct SubRunControlParams {
+    float min_distance_field_font_size;
+    float max_distance_field_font_size;
+    bool able_to_use_sdft;
+    bool able_to_use_perspective_sdft;
+    bool force_path_aa;
+    bool use_bilerp;
 };
 #endif
 
 void skia_rs_gpu_text_build_distance_adjust_table(const uint8_t* lut_data, size_t lut_len, size_t width, size_t height, float* out_table);
 size_t skia_rs_gpu_text_sdf_validate_dst_size(uint8_t src_format, int32_t width, int32_t height);
-void skia_rs_gpu_text_sdf_compute_fast_bounds(const Rect* src, Rect* dst);
+Rect skia_rs_gpu_text_sdf_compute_fast_bounds(Rect src);
 bool skia_rs_gpu_text_sdf_generate_mask(uint8_t src_format, uint8_t* dst, size_t dst_len, const uint8_t* src, size_t src_len, int32_t width, int32_t height, size_t row_bytes);
 bool skia_rs_gpu_text_bag_can_use_initial_block(size_t block_start_addr, size_t block_size, size_t sizeof_block, size_t max_alignment);
-void skia_rs_gpu_text_bag_compute_block_layout(size_t block_start_addr, int32_t block_size, size_t sizeof_block, size_t max_alignment, BlockLayout* out);
+BlockLayout skia_rs_gpu_text_bag_compute_block_layout(size_t block_start_addr, int32_t block_size, size_t sizeof_block, size_t max_alignment);
 bool skia_rs_gpu_text_bag_validate_aligned_bytes(int32_t size, int32_t alignment, int32_t max_alignment);
 int32_t skia_rs_gpu_text_bag_next_heap_block_size(int32_t requested_size, int32_t next_fib_size, int32_t alloc_alignment, int32_t sizeof_block, int32_t max_alignment);
 int32_t skia_rs_gpu_text_bag_align_capacity(int32_t capacity, int32_t alignment);
 float skia_rs_gpu_text_min_sdft_range(bool use_sdft_for_small_text, float min_val);
-bool skia_rs_gpu_text_control_is_sdft(const SubRunControlParams* params, float approximate_device_text_size, uint8_t paint_style, float stroke_width, bool has_mask_filter, bool matrix_has_perspective);
-bool skia_rs_gpu_text_control_is_direct(const SubRunControlParams* params, float approximate_device_text_size, uint8_t paint_style, float stroke_width, bool has_mask_filter, bool matrix_has_perspective, bool sdf_text_disabled);
-void skia_rs_gpu_text_control_get_sdf_font_spec(const SubRunControlParams* params, float text_size, float approximate_transformed_text_size, bool is_mac, SdfFontSpec* out);
+bool skia_rs_gpu_text_control_is_sdft(SubRunControlParams params, float approximate_device_text_size, uint8_t paint_style, float stroke_width, bool has_mask_filter, bool matrix_has_perspective);
+bool skia_rs_gpu_text_control_is_direct(SubRunControlParams params, float approximate_device_text_size, uint8_t paint_style, float stroke_width, bool has_mask_filter, bool matrix_has_perspective, bool sdf_text_disabled);
+SdfFontSpec skia_rs_gpu_text_control_get_sdf_font_spec(SubRunControlParams params, float text_size, float approximate_transformed_text_size, bool is_mac);
 bool skia_rs_gpu_text_sdft_range_matrix_in_range(float min_val, float max_val, const Matrix* matrix);
 bool skia_rs_gpu_text_sdft_range_is_valid(float min_val, float max_val);
 bool skia_rs_gpu_text_vf_valid_direct_position(float x, float y);
 bool skia_rs_gpu_text_vf_is_lcd(int32_t mask_format);
-void skia_rs_gpu_text_vf_can_use_direct(const Matrix* creation_matrix, const Matrix* position_matrix, CanUseDirectResult* out);
-void skia_rs_gpu_text_vf_view_difference(const Matrix* creation_matrix, const Matrix* position_matrix, Matrix* out);
-void skia_rs_gpu_text_vf_device_rect_and_check_transform(bool can_draw_direct, const Matrix* creation_matrix, const Rect* creation_bounds, const Matrix* position_matrix, DeviceRectTransformResult* out);
-void skia_rs_gpu_text_vf_bounds_and_device_matrix(bool can_draw_direct, const Matrix* creation_matrix, const Rect* creation_bounds, const Matrix* local_to_device, Point draw_origin, bool support_bilerp_atlas, BoundsAndDeviceMatrixResult* out);
+FfiCanUseDirectResult skia_rs_gpu_text_vf_can_use_direct(const Matrix* creation_matrix, const Matrix* position_matrix);
+Matrix skia_rs_gpu_text_vf_view_difference(const Matrix* creation_matrix, const Matrix* position_matrix);
+DeviceRectTransformResult skia_rs_gpu_text_vf_device_rect_and_check_transform(bool can_draw_direct, const Matrix* creation_matrix, Rect creation_bounds, const Matrix* position_matrix);
+BoundsAndDeviceMatrixResult skia_rs_gpu_text_vf_bounds_and_device_matrix(bool can_draw_direct, const Matrix* creation_matrix, Rect creation_bounds, const Matrix* local_to_device, SkiaRsPoint draw_origin, bool support_bilerp_atlas);
 bool skia_rs_gpu_text_glyph_vector_validate_deserial(int32_t glyph_count, size_t glyph_bytes_size, size_t buffer_available);
-void skia_rs_gpu_text_strike_cache_purge_plan(size_t total_memory_used, size_t cache_size_limit, size_t min_bytes_needed, int32_t cache_count, int32_t cache_count_limit, StrikePurgePlan* out);
+StrikePurgePlan skia_rs_gpu_text_strike_cache_purge_plan(size_t total_memory_used, size_t cache_size_limit, size_t min_bytes_needed, int32_t cache_count, int32_t cache_count_limit);
 bool skia_rs_gpu_text_valid_glyph_position(float x, float y);
 bool skia_rs_gpu_text_valid_creation_matrix(const Matrix* m);
 bool skia_rs_gpu_text_valid_direct_creation_matrix(const Matrix* m);
 int32_t skia_rs_gpu_text_sanitize_alloc_size_hint(int32_t hint);
 size_t skia_rs_gpu_text_estimate_alloc_size(size_t total_glyph_count, size_t run_count, size_t align_of_direct_subrun, size_t align_of_point, size_t sizeof_direct_subrun, size_t sizeof_subrun_container, size_t sizeof_glyph_vector, size_t max_align, size_t glyph_bytes_size);
 bool skia_rs_gpu_text_validate_points_count(uint32_t glyph_count);
-bool skia_rs_gpu_text_validate_glyph_positions(const Point* pts, size_t count);
-bool skia_rs_gpu_text_validate_direct_positions(const Point* pts, size_t count);
+bool skia_rs_gpu_text_validate_glyph_positions(const SkiaRsPoint* pts, size_t count);
+bool skia_rs_gpu_text_validate_direct_positions(const SkiaRsPoint* pts, size_t count);
 bool skia_rs_gpu_text_validate_vf_header(int32_t mask_format_raw, bool can_draw_direct, uint8_t action_type, const Matrix* creation_matrix);
-bool skia_rs_gpu_text_reconstruct_safe_bounds(const Point* left_tops, const GlyphRect* digest_bounds, size_t count, int32_t inset, Rect* out_rect);
-size_t skia_rs_gpu_text_partition_multi_mask_format(const uint8_t* formats, size_t count, MaskFormatRun* out_runs, size_t out_cap);
+bool skia_rs_gpu_text_reconstruct_safe_bounds(const SkiaRsPoint* left_tops, const FfiGlyphRect* digest_bounds, size_t count, int32_t inset, Rect* out_rect);
+size_t skia_rs_gpu_text_partition_multi_mask_format(const uint8_t* formats, size_t count, FfiMaskFormatRun* out_runs, size_t out_cap);
 int32_t skia_rs_gpu_text_validate_subrun_stream_tag(int32_t raw_tag, bool sdf_text_disabled);
 bool skia_rs_gpu_text_has_some_aa(uint8_t edging);
 bool skia_rs_gpu_text_can_enter_atlas_mask_path(uint8_t paint_style, float stroke_width, float approximate_device_text_size, float max_mask_size);
-void skia_rs_gpu_text_compute_sdft_creation_matrix(float strike_to_source_scale, bool matrix_range_is_valid, SdftCreationMatrixResult* out);
-void skia_rs_gpu_text_condition_perspective_matrix(const Matrix* position_matrix, Point source_bounds_center, Matrix* out);
+SdftCreationMatrixResult skia_rs_gpu_text_compute_sdft_creation_matrix(float strike_to_source_scale, bool matrix_range_is_valid);
+Matrix skia_rs_gpu_text_condition_perspective_matrix(const Matrix* position_matrix, SkiaRsPoint source_bounds_center);
 bool skia_rs_gpu_text_reduce_creation_matrix_for_atlas(Matrix* creation_matrix, float max_dimension);
 bool skia_rs_gpu_text_path_submit_needs_exact_ctm(bool has_shader, bool has_path_effect, bool is_fill_or_hairline, bool has_non_blur_mask_filter);
-void skia_rs_gpu_text_compute_strike_to_source_matrix(float strike_to_source_scale, Point draw_origin, Matrix* out);
+Matrix skia_rs_gpu_text_compute_strike_to_source_matrix(float strike_to_source_scale, SkiaRsPoint draw_origin);
 float skia_rs_gpu_text_scale_dash_intervals(const float* src_intervals, size_t count, float phase, float strike_to_source_scale, float* dst_intervals);
-void skia_rs_gpu_text_direct_mask_rounding_matrix(const Matrix* position_matrix, Point half_sample_freq, Matrix* out);
-void skia_rs_gpu_text_prepare_direct_mask_pre_step(uint16_t glyph_id, Point pos, const Matrix* position_matrix_with_rounding, IPoint ignore_position_field_mask, DirectMaskPreStep* out);
-void skia_rs_gpu_text_prepare_direct_mask_post_step(uint8_t action, const GlyphRect* digest_bounds, Point mapped_pos, const GlyphRect* bounding_rect, GlyphPrepPostStep* out);
-void skia_rs_gpu_text_prepare_transformed_post_step(uint8_t action, const GlyphRect* digest_bounds, int32_t inset, const Matrix* creation_matrix, Point pos, const GlyphRect* bounding_rect, GlyphPrepPostStep* out);
-bool skia_rs_gpu_text_slug_valid_bounds_and_origin(const Rect* source_bounds, Point origin);
-void skia_rs_gpu_text_slug_validate_make(const Matrix* view_matrix, const Rect* source_bounds, Point origin, SlugMakeValidation* out);
-bool skia_rs_gpu_text_slug_can_draw(const Matrix* initial_position_matrix, const Matrix* draw_matrix, Point origin, bool has_direct_mask_subruns, bool support_bilerp_atlas);
+Matrix skia_rs_gpu_text_direct_mask_rounding_matrix(const Matrix* position_matrix, SkiaRsPoint half_sample_freq);
+FfiDirectMaskPreStep skia_rs_gpu_text_prepare_direct_mask_pre_step(uint16_t glyph_id, SkiaRsPoint pos, const Matrix* position_matrix_with_rounding, IPoint ignore_position_field_mask);
+FfiGlyphPrepPostStep skia_rs_gpu_text_prepare_direct_mask_post_step(uint8_t action, FfiGlyphRect digest_bounds, SkiaRsPoint mapped_pos, FfiGlyphRect bounding_rect);
+FfiGlyphPrepPostStep skia_rs_gpu_text_prepare_transformed_post_step(uint8_t action, FfiGlyphRect digest_bounds, int32_t inset, const Matrix* creation_matrix, SkiaRsPoint pos, FfiGlyphRect bounding_rect);
+bool skia_rs_gpu_text_slug_valid_bounds_and_origin(Rect source_bounds, SkiaRsPoint origin);
+SlugMakeValidation skia_rs_gpu_text_slug_validate_make(const Matrix* view_matrix, Rect source_bounds, SkiaRsPoint origin);
+bool skia_rs_gpu_text_slug_can_draw(const Matrix* initial_position_matrix, const Matrix* draw_matrix, SkiaRsPoint origin, bool has_direct_mask_subruns, bool support_bilerp_atlas);
 uint32_t skia_rs_gpu_text_blob_compute_canonical_color(uint32_t luminance_color, bool lcd);
 bool skia_rs_gpu_text_blob_can_cache(bool glyph_run_list_can_cache, bool has_path_effect, bool has_mask_filter, bool mask_filter_is_blur);
-void skia_rs_gpu_text_blob_make_key_position_matrix(const Matrix* draw_matrix, bool has_some_direct_subruns, Matrix* out);
-bool skia_rs_gpu_text_blob_keys_equal(const TextBlobKey* a, const TextBlobKey* b);
+Matrix skia_rs_gpu_text_blob_make_key_position_matrix(const Matrix* draw_matrix, bool has_some_direct_subruns);
+bool skia_rs_gpu_text_blob_keys_equal(const FfiTextBlobKey* a, const FfiTextBlobKey* b);
 bool skia_rs_gpu_text_blob_can_reuse_preamble(bool subruns_empty, const Matrix* initial_position, const Matrix* position_matrix, uint32_t key_canonical_color, uint32_t initial_luminance, uint32_t paint_luminance);
 bool skia_rs_gpu_text_coordinator_should_post_purge(uint32_t msg_context_id, uint32_t bus_unique_id);
-void skia_rs_gpu_text_coordinator_position_matrix(const Matrix* view_matrix, Point origin, Matrix* out);
+Matrix skia_rs_gpu_text_coordinator_position_matrix(const Matrix* view_matrix, SkiaRsPoint origin);
 bool skia_rs_gpu_text_coordinator_should_evict_lru(size_t current_size, size_t size_budget, size_t lru_blob_token, size_t protected_blob_token);
-void skia_rs_gpu_text_remote_analysis_control(uint8_t platform, bool dft_support, bool use_device_independent_fonts, bool dft_persp_support, SubRunControlParams* out);
+SubRunControlParams skia_rs_gpu_text_remote_analysis_control(uint8_t platform, bool dft_support, bool use_device_independent_fonts, bool dft_persp_support);
 StrikeServerTracker* skia_rs_gpu_text_remote_server_tracker_new(void);
 void skia_rs_gpu_text_remote_server_tracker_free(StrikeServerTracker* ptr);
 void skia_rs_gpu_text_remote_server_set_max_entries(StrikeServerTracker* ptr, size_t count);
@@ -193,7 +365,7 @@ void skia_rs_gpu_text_remote_read_state_set_strike(StrikeDataReadState* ptr, int
 bool skia_rs_gpu_text_remote_read_state_validate_u32(StrikeDataReadState* ptr, uint32_t value, bool buf_valid, uint8_t err_code);
 bool skia_rs_gpu_text_remote_read_state_validate_bool(StrikeDataReadState* ptr, bool value, bool buf_valid);
 bool skia_rs_gpu_text_remote_read_state_validate_new_strike_metrics(StrikeDataReadState* ptr, bool font_metrics_initialized);
-void skia_rs_gpu_text_remote_read_state_build_failure(StrikeDataReadState* ptr, size_t bytes_read, ReadFailureData* out);
+ReadFailureData skia_rs_gpu_text_remote_read_state_build_failure(StrikeDataReadState* ptr, size_t bytes_read);
 TypefaceIdTranslationMap* skia_rs_gpu_text_remote_tf_map_new(void);
 void skia_rs_gpu_text_remote_tf_map_free(TypefaceIdTranslationMap* ptr);
 void skia_rs_gpu_text_remote_tf_map_insert(TypefaceIdTranslationMap* ptr, uint32_t server_id, uint32_t client_id);

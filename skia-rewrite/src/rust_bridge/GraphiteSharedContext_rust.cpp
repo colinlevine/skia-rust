@@ -5,13 +5,7 @@
  * found in the LICENSE file.
  */
 
-// Phase 4B Module P4.19 C++/Rust FFI bridge (GlobalCache, ResourceProvider,
-// ThreadSafeResourceProvider, SharedContext):
-// Replaces 4 C++ files under `src/gpu/graphite/`:
-//   GlobalCache.cpp
-//   ResourceProvider.cpp
-//   ThreadSafeResourceProvider.cpp
-//   SharedContext.cpp
+// Thin C++ bridge for `skia-rs-graphite-core` (GlobalCache, ResourceProvider, ThreadSafeResourceProvider, SharedContext).
 
 #include "include/core/SkSamplingOptions.h"
 #include "include/core/SkTileMode.h"
@@ -46,8 +40,8 @@
 #include "src/gpu/graphite/TextureUtils.h"
 #include "src/gpu/graphite/ThreadSafeResourceProvider.h"
 #include "src/gpu/graphite/buffer/Buffer.h"
+#include "src/rust_bridge/gen/skia_rs_graphite_core.h"
 #include "src/sksl/SkSLCompiler.h"
-
 #if defined(SK_ENABLE_SPARSE_STRIPS)
 #include "src/gpu/graphite/sparse_strips/MSAA_LUT.h"
 #endif
@@ -55,34 +49,13 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
-#include <vector>
 
-// ============================================================================
-// ABI static_asserts & Rust FFI Declarations
-// ============================================================================
-
-static_assert(static_cast<uint8_t>(skgpu::graphite::Layout::kInvalid) == 0);
-static_assert(static_cast<uint8_t>(skgpu::graphite::Layout::kStd140) == 1);
-static_assert(static_cast<uint8_t>(skgpu::graphite::Layout::kStd140_F16) == 2);
-static_assert(static_cast<uint8_t>(skgpu::graphite::Layout::kStd430) == 3);
-static_assert(static_cast<uint8_t>(skgpu::graphite::Layout::kStd430_F16) == 4);
-static_assert(static_cast<uint8_t>(skgpu::graphite::Layout::kMetal) == 5);
+static_assert(static_cast<uint8_t>(skgpu::graphite::Layout::kInvalid) == 0 &&
+              static_cast<uint8_t>(skgpu::graphite::Layout::kMetal) == 5);
 
 namespace {
 
-struct RsPipelineStats {
-    int32_t graphics_cache_hits;
-    int32_t graphics_cache_misses;
-    int32_t graphics_cache_additions;
-    int32_t graphics_races;
-    int32_t graphics_purges;
-    uint32_t normal_preempted_by_precompile;
-    uint32_t unpreempted_precompile_pipelines;
-    uint32_t purged_unused_precompiled_pipelines;
-    uint32_t pipeline_uses_in_epoch;
-};
-
-static inline skgpu::graphite::GlobalCache::PipelineStats from_rs_stats(const RsPipelineStats& s) {
+static inline skgpu::graphite::GlobalCache::PipelineStats from_rs_stats(const PipelineStats& s) {
     skgpu::graphite::GlobalCache::PipelineStats out{};
 #if defined(GPU_TEST_UTILS)
     out.fGraphicsCacheHits = s.graphics_cache_hits;
@@ -100,72 +73,20 @@ static inline skgpu::graphite::GlobalCache::PipelineStats from_rs_stats(const Rs
 
 #if defined(GPU_TEST_UTILS)
 constexpr int kGlobalGraphicsPipelineCacheSizeLimit = 1 << 13;
-constexpr int kGlobalComputePipelineCacheSizeLimit = 256;
 #else
 constexpr int kGlobalGraphicsPipelineCacheSizeLimit = 512;
-constexpr int kGlobalComputePipelineCacheSizeLimit = 256;
 #endif
-
+constexpr int kGlobalComputePipelineCacheSizeLimit = 256;
 #if SK_HISTOGRAMS_ENABLED
 [[maybe_unused]] static constexpr int kPipelineCreationRaceCount = 4;
 #endif
 
 }  // anonymous namespace
 
-extern "C" {
-
-// GlobalCache FFI
-void skia_rs_graphite_core_global_cache_create(size_t gc_id);
-void skia_rs_graphite_core_global_cache_destroy(size_t gc_id);
-RsPipelineStats skia_rs_graphite_core_global_cache_stats(size_t gc_id);
-uint16_t skia_rs_graphite_core_global_cache_epoch(size_t gc_id);
-void skia_rs_graphite_core_global_cache_force_next_epoch_overflow(size_t gc_id);
-void skia_rs_graphite_core_global_cache_on_hit(size_t gc_id,
-                                               bool for_precompile,
-                                               bool from_precompile,
-                                               bool was_used,
-                                               uint16_t pipeline_epoch,
-                                               bool* out_update_epoch,
-                                               uint16_t* out_new_epoch,
-                                               bool* out_mark_used);
-void skia_rs_graphite_core_global_cache_on_miss(size_t gc_id,
-                                                bool want_comp_id,
-                                                uint32_t* out_comp_id);
-void skia_rs_graphite_core_global_cache_on_added(size_t gc_id,
-                                                 bool from_precompile,
-                                                 uint16_t* out_mark_epoch,
-                                                 bool* out_mark_used);
-int32_t skia_rs_graphite_core_global_cache_on_race(size_t gc_id,
-                                                   bool winner_from_precompile,
-                                                   bool loser_from_precompile);
-void skia_rs_graphite_core_global_cache_on_log_purge(size_t gc_id,
-                                                     bool from_precompile,
-                                                     bool was_used);
-void skia_rs_graphite_core_global_cache_on_purged(size_t gc_id);
-void skia_rs_graphite_core_global_cache_report_cache_stats(size_t gc_id,
-                                                           uint32_t* out_uses,
-                                                           bool* out_wrapped);
-size_t skia_rs_graphite_core_global_cache_dynamic_samplers(bool supports_clamp_to_border,
-                                                           uint32_t* out_descs,
-                                                           size_t cap);
-
-// SharedContext & ResourceProvider FFI
-uint8_t skia_rs_graphite_core_shared_ctx_binding_layout(bool storage_support,
-                                                        uint8_t storage_layout,
-                                                        uint8_t uniform_layout);
-bool skia_rs_graphite_core_shared_ctx_is_protected(bool protected_support);
-bool skia_rs_graphite_core_provider_dimensions_valid(int32_t max_tex_size, int32_t w, int32_t h);
-uint16_t skia_rs_graphite_core_provider_build_buffer_key_words(size_t size,
-                                                               uint32_t buf_type,
-                                                               uint32_t access_pattern,
-                                                               uint32_t* out_words);
-
-}  // extern "C"
-
 namespace skgpu::graphite {
 
 // ============================================================================
-// 1. GlobalCache (`src/gpu/graphite/GlobalCache.cpp`)
+// 1. GlobalCache
 // ============================================================================
 
 GlobalCache::GlobalCache()
@@ -181,32 +102,23 @@ GlobalCache::GlobalCache()
 
 GlobalCache::~GlobalCache() {
     SkDEBUGCODE(SkAutoSpinlock lock{fSpinLock});
-    SkASSERT(fGraphicsPipelineCache.count() == 0);
-    SkASSERT(fComputePipelineCache.count() == 0);
-    SkASSERT(fStaticResource.empty());
-    SkASSERT(fDynamicSamplers[0] == nullptr);
+    SkASSERT(fGraphicsPipelineCache.count() == 0 && fComputePipelineCache.count() == 0 &&
+             fStaticResource.empty() && fDynamicSamplers[0] == nullptr);
     skia_rs_graphite_core_global_cache_destroy(reinterpret_cast<size_t>(this));
 }
 
-void GlobalCache::setPipelineCallback(PipelineCallbackContext context,
-                                      PipelineCallback callback,
-                                      DeprecatedPipelineCallback deprecatedCallback) {
+void GlobalCache::setPipelineCallback(PipelineCallbackContext ctx, PipelineCallback cb, DeprecatedPipelineCallback depCb) {
     SkASSERT(!fPipelineCallbackContext && !fPipelineCallback && !fDeprecatedPipelineCallback);
-    fPipelineCallbackContext = context;
-    fPipelineCallback = callback;
-    fDeprecatedPipelineCallback = deprecatedCallback;
+    fPipelineCallbackContext = ctx;
+    fPipelineCallback = cb;
+    fDeprecatedPipelineCallback = depCb;
 }
 
 void GlobalCache::invokePipelineCallback(ContextOptions::PipelineCacheOp op,
-                                         const GraphicsPipeline* pipeline,
-                                         sk_sp<SkData> serializedKey) {
+                                         const GraphicsPipeline* p, sk_sp<SkData> serializedKey) {
     if (fPipelineCallback) {
-        (*fPipelineCallback)(fPipelineCallbackContext,
-                             op,
-                             pipeline->getLabel().c_str(),
-                             pipeline->getPipelineInfo().fUniqueKeyHash,
-                             pipeline->fromPrecompile(),
-                             std::move(serializedKey));
+        (*fPipelineCallback)(fPipelineCallbackContext, op, p->getLabel().c_str(),
+                             p->getPipelineInfo().fUniqueKeyHash, p->fromPrecompile(), std::move(serializedKey));
     } else if (fDeprecatedPipelineCallback && serializedKey) {
         (*fDeprecatedPipelineCallback)(fPipelineCallbackContext, std::move(serializedKey));
     }
@@ -214,108 +126,63 @@ void GlobalCache::invokePipelineCallback(ContextOptions::PipelineCacheOp op,
 
 void GlobalCache::deleteResources() {
     SkAutoSpinlock lock{fSpinLock};
-
-    for (int i = 0; i < kNumDynamicSamplers; ++i) {
-        fDynamicSamplers[i] = nullptr;
-    }
+    fDynamicSamplers.fill(nullptr);
 #if defined(GPU_TEST_UTILS)
     fStaticVertexBuffer = nullptr;
 #endif
-
     fGraphicsPipelineCache.reset();
     fComputePipelineCache.reset();
     fStaticResource.clear();
 }
 
-bool GlobalCache::initializeDynamicSamplers(ResourceProvider* resourceProvider, const Caps* caps) {
+bool GlobalCache::initializeDynamicSamplers(ResourceProvider* rp, const Caps* caps) {
     SkAutoSpinlock lock{fSpinLock};
     SkASSERT(fDynamicSamplers[0] == nullptr);
-
-    const bool supportsClampToBorder = caps->clampToBorderSupport();
     uint32_t descs[kNumDynamicSamplers];
     size_t count = skia_rs_graphite_core_global_cache_dynamic_samplers(
-            supportsClampToBorder, descs, kNumDynamicSamplers);
-
+            caps->clampToBorderSupport(), descs, kNumDynamicSamplers);
     for (size_t i = 0; i < count; ++i) {
-        SamplerDesc dynamicDesc{descs[i], 0, 0};
-        SkASSERT(!dynamicDesc.isImmutable() && dynamicDesc.asSpan().size() == 1);
-        sk_sp<Sampler> sampler = resourceProvider->findOrCreateCompatibleSampler(dynamicDesc);
-        if (!sampler) {
-            return false;
-        }
-        fStaticResource.emplace_back(sampler);
-        fDynamicSamplers[dynamicDesc.desc()] = sampler.get();
+        SamplerDesc d{descs[i], 0, 0};
+        SkASSERT(!d.isImmutable() && d.asSpan().size() == 1);
+        sk_sp<Sampler> s = rp->findOrCreateCompatibleSampler(d);
+        if (!s) { return false; }
+        fStaticResource.emplace_back(s);
+        fDynamicSamplers[d.desc()] = s.get();
     }
-
     return true;
 }
 
-void GlobalCache::LogPurge(void* context, const UniqueKey& key, sk_sp<GraphicsPipeline>* p) {
-    GlobalCache* gc = static_cast<GlobalCache*>(context);
+void GlobalCache::LogPurge(void* ctx, const UniqueKey& key, sk_sp<GraphicsPipeline>* p) {
     skia_rs_graphite_core_global_cache_on_log_purge(
-            reinterpret_cast<size_t>(gc), (*p)->fromPrecompile(), (*p)->wasUsed());
-
+            reinterpret_cast<size_t>(ctx), (*p)->fromPrecompile(), (*p)->wasUsed());
 #if defined(SK_PIPELINE_LIFETIME_LOGGING)
     static const char* kNames[2][2] = {{"BadPurgedN", "BadPurgedP"}, {"PurgedN", "PurgedP"}};
-    TRACE_EVENT_INSTANT2(
-            "skia.gpu",
-            TRACE_STR_STATIC(SK_UNSAFE_TODO(kNames[(*p)->wasUsed()][(*p)->fromPrecompile()])),
-            TRACE_EVENT_SCOPE_THREAD,
-            "key",
-            key.hash(),
-            "compilationID",
-            (*p)->getPipelineInfo().fCompilationID);
+    TRACE_EVENT_INSTANT2("skia.gpu", TRACE_STR_STATIC(SK_UNSAFE_TODO(kNames[(*p)->wasUsed()][(*p)->fromPrecompile()])),
+                         TRACE_EVENT_SCOPE_THREAD, "key", key.hash(), "compilationID", (*p)->getPipelineInfo().fCompilationID);
 #endif
 }
 
 sk_sp<GraphicsPipeline> GlobalCache::findGraphicsPipeline(
-        const UniqueKey& key,
-        SkEnumBitMask<PipelineCreationFlags> pipelineCreationFlags,
-        uint32_t* compilationID) {
-    bool forPrecompile =
-            SkToBool(pipelineCreationFlags & PipelineCreationFlags::kForPrecompilation);
-
+        const UniqueKey& key, SkEnumBitMask<PipelineCreationFlags> flags, uint32_t* compilationID) {
+    bool forPrecompile = SkToBool(flags & PipelineCreationFlags::kForPrecompilation);
     sk_sp<GraphicsPipeline> result;
     {
         SkAutoSpinlock lock{fSpinLock};
-
-        sk_sp<GraphicsPipeline>* entry = fGraphicsPipelineCache.find(key);
-        if (entry) {
+        if (sk_sp<GraphicsPipeline>* entry = fGraphicsPipelineCache.find(key)) {
             result = *entry;
-
             if (result->didAsyncCompilationFail()) SK_UNLIKELY {
                 this->removeGraphicsPipeline(result.get());
                 return nullptr;
             }
-
-            bool updateEpoch = false;
-            uint16_t newEpoch = 0;
-            bool markUsed = false;
-            skia_rs_graphite_core_global_cache_on_hit(reinterpret_cast<size_t>(this),
-                                                      forPrecompile,
-                                                      result->fromPrecompile(),
-                                                      result->wasUsed(),
-                                                      result->epoch(),
-                                                      &updateEpoch,
-                                                      &newEpoch,
-                                                      &markUsed);
-            if (updateEpoch) {
-                result->markEpoch(newEpoch);
-            }
-            if (markUsed) {
-                result->updateAccessTime();
-                result->markUsed();
-            }
-
+            FfiGlobalCacheHit hit = skia_rs_graphite_core_global_cache_on_hit(
+                    reinterpret_cast<size_t>(this), forPrecompile,
+                    result->fromPrecompile(), result->wasUsed(), result->epoch());
+            if (hit.update_epoch) { result->markEpoch(hit.new_epoch); }
+            if (hit.mark_used) { result->updateAccessTime(); result->markUsed(); }
 #if defined(SK_PIPELINE_LIFETIME_LOGGING)
             static const char* kNames[2] = {"CacheHitForN", "CacheHitForP"};
-            TRACE_EVENT_INSTANT2("skia.gpu",
-                                 TRACE_STR_STATIC(SK_UNSAFE_TODO(kNames[forPrecompile])),
-                                 TRACE_EVENT_SCOPE_THREAD,
-                                 "key",
-                                 key.hash(),
-                                 "compilationID",
-                                 result->getPipelineInfo().fCompilationID);
+            TRACE_EVENT_INSTANT2("skia.gpu", TRACE_STR_STATIC(SK_UNSAFE_TODO(kNames[forPrecompile])),
+                                 TRACE_EVENT_SCOPE_THREAD, "key", key.hash(), "compilationID", result->getPipelineInfo().fCompilationID);
 #endif
         } else {
             skia_rs_graphite_core_global_cache_on_miss(
@@ -323,107 +190,60 @@ sk_sp<GraphicsPipeline> GlobalCache::findGraphicsPipeline(
 #if defined(SK_PIPELINE_LIFETIME_LOGGING)
             if (compilationID) {
                 static const char* kNames[2] = {"CacheMissForN", "CacheMissForP"};
-                TRACE_EVENT_INSTANT2("skia.gpu",
-                                     TRACE_STR_STATIC(SK_UNSAFE_TODO(kNames[forPrecompile])),
-                                     TRACE_EVENT_SCOPE_THREAD,
-                                     "key",
-                                     key.hash(),
-                                     "compilationID",
-                                     *compilationID);
+                TRACE_EVENT_INSTANT2("skia.gpu", TRACE_STR_STATIC(SK_UNSAFE_TODO(kNames[forPrecompile])),
+                                     TRACE_EVENT_SCOPE_THREAD, "key", key.hash(), "compilationID", *compilationID);
             }
 #endif
         }
     }
-
-    if (result) {
-        this->invokePipelineCallback(ContextOptions::PipelineCacheOp::kPipelineFound, result.get());
-    }
-
+    if (result) { this->invokePipelineCallback(ContextOptions::PipelineCacheOp::kPipelineFound, result.get()); }
     return result;
 }
 
 std::pair<sk_sp<GraphicsPipeline>, bool> GlobalCache::addGraphicsPipeline(
         const UniqueKey& key, sk_sp<GraphicsPipeline> pipeline) {
     SkAutoSpinlock lock{fSpinLock};
-
-    sk_sp<GraphicsPipeline>* entry = fGraphicsPipelineCache.find(key);
-    if (!entry) {
-        entry = fGraphicsPipelineCache.insert(key, std::move(pipeline));
-
-        SkASSERT((*entry)->epoch() == 0);
-        uint16_t markEpoch = 0;
-        bool markUsed = false;
-        skia_rs_graphite_core_global_cache_on_added(
-                reinterpret_cast<size_t>(this), (*entry)->fromPrecompile(), &markEpoch, &markUsed);
-
-        (*entry)->markEpoch(markEpoch);
-        if (markUsed) {
-            (*entry)->updateAccessTime();
-            (*entry)->markUsed();
-        }
-
-#if defined(SK_PIPELINE_LIFETIME_LOGGING)
-        static const char* kNames[2] = {"AddedN", "AddedP"};
-        TRACE_EVENT_INSTANT2("skia.gpu",
-                             TRACE_STR_STATIC(SK_UNSAFE_TODO(kNames[(*entry)->fromPrecompile()])),
-                             TRACE_EVENT_SCOPE_THREAD,
-                             "key",
-                             key.hash(),
-                             "compilationID",
-                             (*entry)->getPipelineInfo().fCompilationID);
-#endif
-
-        return {*entry, true};
-    } else {
+    if (sk_sp<GraphicsPipeline>* entry = fGraphicsPipelineCache.find(key)) {
         [[maybe_unused]] int race = skia_rs_graphite_core_global_cache_on_race(
-                reinterpret_cast<size_t>(this),
-                (*entry)->fromPrecompile(),
-                pipeline->fromPrecompile());
-
+                reinterpret_cast<size_t>(this), (*entry)->fromPrecompile(), pipeline->fromPrecompile());
 #if defined(SK_PIPELINE_LIFETIME_LOGGING)
-        static const char* kNames[4] = {
-                "NWonRaceOverN", "NWonRaceOverP", "PWonRaceOverN", "PWonRaceOverP"};
-        TRACE_EVENT_INSTANT2("skia.gpu",
-                             TRACE_STR_STATIC(SK_UNSAFE_TODO(kNames[race])),
-                             TRACE_EVENT_SCOPE_THREAD,
-                             "key",
-                             key.hash(),
-                             "compilationID",
-                             pipeline->getPipelineInfo().fCompilationID);
+        static const char* kNames[4] = {"NWonRaceOverN", "NWonRaceOverP", "PWonRaceOverN", "PWonRaceOverP"};
+        TRACE_EVENT_INSTANT2("skia.gpu", TRACE_STR_STATIC(SK_UNSAFE_TODO(kNames[race])),
+                             TRACE_EVENT_SCOPE_THREAD, "key", key.hash(), "compilationID", pipeline->getPipelineInfo().fCompilationID);
 #endif
-
         SK_HISTOGRAM_ENUMERATION("Graphite.PipelineCreationRace", race, kPipelineCreationRaceCount);
         return {*entry, false};
     }
+    sk_sp<GraphicsPipeline>* entry = fGraphicsPipelineCache.insert(key, std::move(pipeline));
+    SkASSERT((*entry)->epoch() == 0);
+    FfiGlobalCacheAdded added = skia_rs_graphite_core_global_cache_on_added(
+            reinterpret_cast<size_t>(this), (*entry)->fromPrecompile());
+    (*entry)->markEpoch(added.mark_epoch);
+    if (added.mark_used) { (*entry)->updateAccessTime(); (*entry)->markUsed(); }
+#if defined(SK_PIPELINE_LIFETIME_LOGGING)
+    static const char* kNames[2] = {"AddedN", "AddedP"};
+    TRACE_EVENT_INSTANT2("skia.gpu", TRACE_STR_STATIC(SK_UNSAFE_TODO(kNames[(*entry)->fromPrecompile()])),
+                         TRACE_EVENT_SCOPE_THREAD, "key", key.hash(), "compilationID", (*entry)->getPipelineInfo().fCompilationID);
+#endif
+    return {*entry, true};
 }
 
 void GlobalCache::removeGraphicsPipeline(const GraphicsPipeline* pipeline) {
     skia_private::STArray<1, skgpu::UniqueKey> toRemove;
-    fGraphicsPipelineCache.foreach(
-            [&toRemove, pipeline](const UniqueKey* key, const sk_sp<GraphicsPipeline>* inCache) {
-                if ((*inCache).get() == pipeline) {
-                    toRemove.push_back(*key);
-                }
-            });
-
+    fGraphicsPipelineCache.foreach([&](const UniqueKey* k, const sk_sp<GraphicsPipeline>* p) {
+        if (p->get() == pipeline) { toRemove.push_back(*k); }
+    });
     SkASSERT(toRemove.size() <= 1);
-    for (const skgpu::UniqueKey& k : toRemove) {
-        fGraphicsPipelineCache.remove(k);
-    }
+    for (const UniqueKey& k : toRemove) { fGraphicsPipelineCache.remove(k); }
 }
 
 void GlobalCache::purgePipelinesNotUsedSince(StdSteadyClock::time_point purgeTime) {
     SkAutoSpinlock lock{fSpinLock};
-
     skia_private::TArray<skgpu::UniqueKey> toRemove;
-    fGraphicsPipelineCache.foreach(
-            [&toRemove, purgeTime](const UniqueKey* key, const sk_sp<GraphicsPipeline>* pipeline) {
-                if ((*pipeline)->lastAccessTime() < purgeTime) {
-                    toRemove.push_back(*key);
-                }
-            });
-
-    for (const skgpu::UniqueKey& k : toRemove) {
+    fGraphicsPipelineCache.foreach([&](const UniqueKey* k, const sk_sp<GraphicsPipeline>* p) {
+        if ((*p)->lastAccessTime() < purgeTime) { toRemove.push_back(*k); }
+    });
+    for (const UniqueKey& k : toRemove) {
         skia_rs_graphite_core_global_cache_on_purged(reinterpret_cast<size_t>(this));
         fGraphicsPipelineCache.remove(k);
     }
@@ -431,531 +251,302 @@ void GlobalCache::purgePipelinesNotUsedSince(StdSteadyClock::time_point purgeTim
 
 void GlobalCache::reportPrecompileStats() {
     SkAutoSpinlock lock{fSpinLock};
-
-    uint32_t numUnusedInCache = 0;
-    fGraphicsPipelineCache.foreach(
-            [&numUnusedInCache](const UniqueKey*, const sk_sp<GraphicsPipeline>* pipeline) {
-                if (!(*pipeline)->wasUsed()) {
-                    SkASSERT((*pipeline)->fromPrecompile());
-                    ++numUnusedInCache;
-                }
-            });
-
-    [[maybe_unused]] RsPipelineStats s =
-            skia_rs_graphite_core_global_cache_stats(reinterpret_cast<size_t>(this));
-    SK_HISTOGRAM_CUSTOM_EXACT_LINEAR("Graphite.Precompile.NormalPreemptedByPrecompile",
-                                     s.normal_preempted_by_precompile,
-                                     1,
-                                     51,
-                                     52);
-    SK_HISTOGRAM_CUSTOM_EXACT_LINEAR("Graphite.Precompile.UnpreemptedPrecompilePipelines",
-                                     s.unpreempted_precompile_pipelines,
-                                     100,
-                                     150,
-                                     52);
-    SK_HISTOGRAM_CUSTOM_EXACT_LINEAR("Graphite.Precompile.UnusedPrecompiledPipelines",
-                                     s.purged_unused_precompiled_pipelines + numUnusedInCache,
-                                     50,
-                                     100,
-                                     52);
+    uint32_t unusedInCache = 0;
+    fGraphicsPipelineCache.foreach([&](const UniqueKey*, const sk_sp<GraphicsPipeline>* p) {
+        if (!(*p)->wasUsed()) { SkASSERT((*p)->fromPrecompile()); ++unusedInCache; }
+    });
+    [[maybe_unused]] ::PipelineStats s = skia_rs_graphite_core_global_cache_stats(reinterpret_cast<size_t>(this));
+    SK_HISTOGRAM_CUSTOM_EXACT_LINEAR("Graphite.Precompile.NormalPreemptedByPrecompile", s.normal_preempted_by_precompile, 1, 51, 52);
+    SK_HISTOGRAM_CUSTOM_EXACT_LINEAR("Graphite.Precompile.UnpreemptedPrecompilePipelines", s.unpreempted_precompile_pipelines, 100, 150, 52);
+    SK_HISTOGRAM_CUSTOM_EXACT_LINEAR("Graphite.Precompile.UnusedPrecompiledPipelines", s.purged_unused_precompiled_pipelines + unusedInCache, 50, 100, 52);
 }
 
 void GlobalCache::reportCacheStats() {
     SkAutoSpinlock lock{fSpinLock};
-
-    uint32_t usesInEpoch = 0;
-    bool wrapped = false;
-    skia_rs_graphite_core_global_cache_report_cache_stats(
-            reinterpret_cast<size_t>(this), &usesInEpoch, &wrapped);
-
-    SK_HISTOGRAM_CUSTOM_EXACT_LINEAR(
-            "Graphite.PipelineCache.PipelineUsesInEpoch", usesInEpoch, 1, 1001, 102);
-
-    if (wrapped) {
-        fGraphicsPipelineCache.foreach([](const UniqueKey*, const sk_sp<GraphicsPipeline>* p) {
-            (*p)->markEpoch(0);
-        });
+    FfiCacheStatsReport rep = skia_rs_graphite_core_global_cache_report_cache_stats(reinterpret_cast<size_t>(this));
+    SK_HISTOGRAM_CUSTOM_EXACT_LINEAR("Graphite.PipelineCache.PipelineUsesInEpoch", rep.uses, 1, 1001, 102);
+    if (rep.wrapped) {
+        fGraphicsPipelineCache.foreach([](const UniqueKey*, const sk_sp<GraphicsPipeline>* p) { (*p)->markEpoch(0); });
     }
     fEpochCounter = skia_rs_graphite_core_global_cache_epoch(reinterpret_cast<size_t>(this));
 }
 
 #if defined(GPU_TEST_UTILS)
-int GlobalCache::numGraphicsPipelines() const {
-    SkAutoSpinlock lock{fSpinLock};
-    return fGraphicsPipelineCache.count();
+int GlobalCache::numGraphicsPipelines() const { SkAutoSpinlock l{fSpinLock}; return fGraphicsPipelineCache.count(); }
+void GlobalCache::resetGraphicsPipelines() { SkAutoSpinlock l{fSpinLock}; fGraphicsPipelineCache.reset(); }
+void GlobalCache::forEachGraphicsPipeline(const std::function<void(const UniqueKey&, const GraphicsPipeline*)>& fn) {
+    SkAutoSpinlock l{fSpinLock};
+    fGraphicsPipelineCache.foreach([&](const UniqueKey* k, const sk_sp<GraphicsPipeline>* v) { fn(*k, v->get()); });
 }
-
-void GlobalCache::resetGraphicsPipelines() {
-    SkAutoSpinlock lock{fSpinLock};
-    fGraphicsPipelineCache.reset();
-}
-
-void GlobalCache::forEachGraphicsPipeline(
-        const std::function<void(const UniqueKey&, const GraphicsPipeline*)>& fn) {
-    SkAutoSpinlock lock{fSpinLock};
-    fGraphicsPipelineCache.foreach(
-            [&](const UniqueKey* k, const sk_sp<GraphicsPipeline>* v) { fn(*k, v->get()); });
-}
-
 uint16_t GlobalCache::getEpoch() const {
-    SkAutoSpinlock lock{fSpinLock};
+    SkAutoSpinlock l{fSpinLock};
     return skia_rs_graphite_core_global_cache_epoch(reinterpret_cast<size_t>(this));
 }
-
 void GlobalCache::forceNextEpochOverflow() {
-    SkAutoSpinlock lock{fSpinLock};
+    SkAutoSpinlock l{fSpinLock};
     skia_rs_graphite_core_global_cache_force_next_epoch_overflow(reinterpret_cast<size_t>(this));
     fEpochCounter = std::numeric_limits<uint16_t>::max();
 }
-
-void GlobalCache::testingOnly_SetStaticVertexInfo(
-        skia_private::TArray<StaticVertexCopyRanges> vertBufferInfo, const Buffer* vertBuffer) {
-    SkAutoSpinlock lock{fSpinLock};
-    fStaticVertexInfo = vertBufferInfo;
-    fStaticVertexBuffer = vertBuffer;
+void GlobalCache::testingOnly_SetStaticVertexInfo(skia_private::TArray<StaticVertexCopyRanges> info, const Buffer* buf) {
+    SkAutoSpinlock l{fSpinLock}; fStaticVertexInfo = info; fStaticVertexBuffer = buf;
 }
-
 SkSpan<const GlobalCache::StaticVertexCopyRanges> GlobalCache::getStaticVertexCopyRanges() const {
-    SkAutoSpinlock lock{fSpinLock};
-    return SkSpan<const GlobalCache::StaticVertexCopyRanges>(fStaticVertexInfo);
+    SkAutoSpinlock l{fSpinLock}; return fStaticVertexInfo;
 }
-
-sk_sp<Buffer> GlobalCache::getStaticVertexBuffer() {
-    SkAutoSpinlock lock{fSpinLock};
-    return sk_ref_sp(fStaticVertexBuffer);
-}
+sk_sp<Buffer> GlobalCache::getStaticVertexBuffer() { SkAutoSpinlock l{fSpinLock}; return sk_ref_sp(fStaticVertexBuffer); }
 #endif
 
 #if defined(SK_DEBUG)
 bool GlobalCache::isResourceTracked(const Resource* resource) const {
     SkAutoSpinlock lock{fSpinLock};
-    for (const sk_sp<Resource>& staticResource : fStaticResource) {
-        if (resource == staticResource.get()) {
-            return true;
-        }
-    }
+    for (const auto& r : fStaticResource) { if (resource == r.get()) { return true; } }
     return false;
 }
 #endif
 
 GlobalCache::PipelineStats GlobalCache::getStats() const {
-    SkAutoSpinlock lock{fSpinLock};
-    return from_rs_stats(
-            skia_rs_graphite_core_global_cache_stats(reinterpret_cast<size_t>(this)));
+    SkAutoSpinlock l{fSpinLock};
+    return from_rs_stats(skia_rs_graphite_core_global_cache_stats(reinterpret_cast<size_t>(this)));
 }
-
 sk_sp<ComputePipeline> GlobalCache::findComputePipeline(const UniqueKey& key) {
-    SkAutoSpinlock lock{fSpinLock};
-    sk_sp<ComputePipeline>* entry = fComputePipelineCache.find(key);
-    return entry ? *entry : nullptr;
+    SkAutoSpinlock l{fSpinLock};
+    auto* e = fComputePipelineCache.find(key);
+    return e ? *e : nullptr;
 }
-
-sk_sp<ComputePipeline> GlobalCache::addComputePipeline(const UniqueKey& key,
-                                                       sk_sp<ComputePipeline> pipeline) {
-    SkAutoSpinlock lock{fSpinLock};
-    sk_sp<ComputePipeline>* entry = fComputePipelineCache.find(key);
-    if (!entry) {
-        entry = fComputePipelineCache.insert(key, std::move(pipeline));
-    }
-    return *entry;
+sk_sp<ComputePipeline> GlobalCache::addComputePipeline(const UniqueKey& key, sk_sp<ComputePipeline> p) {
+    SkAutoSpinlock l{fSpinLock};
+    auto* e = fComputePipelineCache.find(key);
+    if (!e) { e = fComputePipelineCache.insert(key, std::move(p)); }
+    return *e;
 }
-
-void GlobalCache::addStaticResource(sk_sp<Resource> resource) {
-    SkAutoSpinlock lock{fSpinLock};
-    fStaticResource.push_back(std::move(resource));
-}
+void GlobalCache::addStaticResource(sk_sp<Resource> r) { SkAutoSpinlock l{fSpinLock}; fStaticResource.push_back(std::move(r)); }
 
 // ============================================================================
-// 2. ResourceProvider (`src/gpu/graphite/ResourceProvider.cpp`)
+// 2. ResourceProvider & ThreadSafeResourceProvider
 // ============================================================================
 
-ResourceProvider::ResourceProvider(SharedContext* sharedContext,
-                                   SingleOwner* singleOwner,
-                                   uint32_t recorderID,
-                                   size_t resourceBudget)
-        : fSharedContext(sharedContext)
-        , fResourceCache(ResourceCache::Make(singleOwner, recorderID, resourceBudget)) {}
-
+ResourceProvider::ResourceProvider(SharedContext* sc, SingleOwner* so, uint32_t recorderID, size_t budget)
+        : fSharedContext(sc), fResourceCache(ResourceCache::Make(so, recorderID, budget)) {}
 ResourceProvider::~ResourceProvider() { fResourceCache->shutdown(); }
 
-sk_sp<ComputePipeline> ResourceProvider::findOrCreateComputePipeline(
-        const ComputePipelineDesc& pipelineDesc) {
-    auto globalCache = fSharedContext->globalCache();
-    UniqueKey pipelineKey = fSharedContext->caps()->makeComputePipelineKey(pipelineDesc);
-    sk_sp<ComputePipeline> pipeline = globalCache->findComputePipeline(pipelineKey);
-    if (!pipeline) {
-        pipeline = this->createComputePipeline(pipelineDesc);
-        if (pipeline) {
-            pipeline = globalCache->addComputePipeline(pipelineKey, std::move(pipeline));
-        }
-    }
-    return pipeline;
+sk_sp<ComputePipeline> ResourceProvider::findOrCreateComputePipeline(const ComputePipelineDesc& desc) {
+    auto gc = fSharedContext->globalCache();
+    UniqueKey key = fSharedContext->caps()->makeComputePipelineKey(desc);
+    if (auto p = gc->findComputePipeline(key)) { return p; }
+    auto p = this->createComputePipeline(desc);
+    return p ? gc->addComputePipeline(key, std::move(p)) : nullptr;
 }
 
-sk_sp<Texture> ResourceProvider::findOrCreateShareableTexture(SkISize dimensions,
-                                                              const TextureInfo& info,
-                                                              std::string_view label) {
-    return this->findOrCreateTexture(dimensions, info, label, Budgeted::kYes, Shareable::kYes);
+sk_sp<Texture> ResourceProvider::findOrCreateShareableTexture(SkISize d, const TextureInfo& i, std::string_view l) {
+    return this->findOrCreateTexture(d, i, l, Budgeted::kYes, Shareable::kYes);
+}
+sk_sp<Texture> ResourceProvider::findOrCreateNonShareableTexture(SkISize d, const TextureInfo& i, std::string_view l, Budgeted b) {
+    return this->findOrCreateTexture(d, i, l, b, Shareable::kNo);
+}
+sk_sp<Texture> ResourceProvider::findOrCreateScratchTexture(SkISize d, const TextureInfo& i, std::string_view l,
+                                                            const ResourceCache::ScratchResourceSet& u) {
+    return this->findOrCreateTexture(d, i, l, Budgeted::kYes, Shareable::kScratch, &u);
 }
 
-sk_sp<Texture> ResourceProvider::findOrCreateNonShareableTexture(SkISize dimensions,
-                                                                 const TextureInfo& info,
-                                                                 std::string_view label,
-                                                                 Budgeted budgeted) {
-    return this->findOrCreateTexture(dimensions, info, label, budgeted, Shareable::kNo);
-}
-
-sk_sp<Texture> ResourceProvider::findOrCreateScratchTexture(
-        SkISize dimensions,
-        const TextureInfo& info,
-        std::string_view label,
-        const ResourceCache::ScratchResourceSet& unavailable) {
-    return this->findOrCreateTexture(
-            dimensions, info, label, Budgeted::kYes, Shareable::kScratch, &unavailable);
-}
-
-sk_sp<Texture> ResourceProvider::findOrCreateTexture(
-        SkISize dimensions,
-        const TextureInfo& info,
-        std::string_view label,
-        Budgeted budgeted,
-        Shareable shareable,
-        const ResourceCache::ScratchResourceSet* unavailable) {
-    SkASSERT(shareable == Shareable::kNo || budgeted == Budgeted::kYes);
-    SkASSERT(shareable != Shareable::kScratch || SkToBool(unavailable));
-
+sk_sp<Texture> ResourceProvider::findOrCreateTexture(SkISize dims, const TextureInfo& info, std::string_view label,
+                                                     Budgeted budgeted, Shareable shareable,
+                                                     const ResourceCache::ScratchResourceSet* unavailable) {
+    SkASSERT((shareable == Shareable::kNo || budgeted == Budgeted::kYes) &&
+             (shareable != Shareable::kScratch || SkToBool(unavailable)));
     static const ResourceType kType = GraphiteResourceKey::GenerateResourceType();
-
-    if (!info.isValid()) {
-        return nullptr;
-    }
-
+    if (!info.isValid()) { return nullptr; }
     GraphiteResourceKey key;
-    fSharedContext->caps()->buildKeyForTexture(dimensions, info, kType, &key);
-
-    if (Resource* resource =
-                fResourceCache->findAndRefResource(key, budgeted, shareable, label, unavailable)) {
-        return sk_sp<Texture>(static_cast<Texture*>(resource));
+    fSharedContext->caps()->buildKeyForTexture(dims, info, kType, &key);
+    if (Resource* r = fResourceCache->findAndRefResource(key, budgeted, shareable, label, unavailable)) {
+        return sk_sp<Texture>(static_cast<Texture*>(r));
     }
-
-    if (auto tex = this->createTexture(dimensions, info, label)) {
+    if (auto tex = this->createTexture(dims, info, label)) {
         fResourceCache->insertResource(tex.get(), key, budgeted, shareable);
         return tex;
     }
-
     return nullptr;
 }
 
-sk_sp<Texture> ResourceProvider::createWrappedTexture(const BackendTexture& backendTexture,
-                                                      std::string_view label) {
-    sk_sp<Texture> texture = this->onCreateWrappedTexture(backendTexture, label);
-    SkASSERT(!texture || texture->ownership() == Ownership::kWrapped);
-    return texture;
+sk_sp<Texture> ResourceProvider::createWrappedTexture(const BackendTexture& bt, std::string_view label) {
+    sk_sp<Texture> tex = this->onCreateWrappedTexture(bt, label);
+    SkASSERT(!tex || tex->ownership() == Ownership::kWrapped);
+    return tex;
 }
 
-sk_sp<Sampler> ResourceProvider::findOrCreateCompatibleSampler(const SamplerDesc& samplerDesc) {
-    static constexpr Budgeted kBudgeted = Budgeted::kYes;
-    static constexpr Shareable kShareable = Shareable::kYes;
+sk_sp<Sampler> ResourceProvider::findOrCreateCompatibleSampler(const SamplerDesc& desc) {
     static const ResourceType kType = GraphiteResourceKey::GenerateResourceType();
-
     GraphiteResourceKey key;
     {
-        const SkSpan<const uint32_t>& samplerData = samplerDesc.asSpan();
-        GraphiteResourceKey::Builder builder(&key, kType, SkTo<uint16_t>(samplerData.size()));
-        for (size_t i = 0; i < samplerData.size(); i++) {
-            builder[i] = samplerData[i];
-        }
+        auto span = desc.asSpan();
+        GraphiteResourceKey::Builder b(&key, kType, SkTo<uint16_t>(span.size()));
+        for (size_t i = 0; i < span.size(); ++i) { b[i] = span[i]; }
     }
-
-    if (Resource* resource = fResourceCache->findAndRefResource(key, kBudgeted, kShareable)) {
-        return sk_sp<Sampler>(static_cast<Sampler*>(resource));
+    if (Resource* r = fResourceCache->findAndRefResource(key, Budgeted::kYes, Shareable::kYes)) {
+        return sk_sp<Sampler>(static_cast<Sampler*>(r));
     }
-
-    sk_sp<Sampler> sampler = this->createSampler(samplerDesc);
-    if (!sampler) {
-        return nullptr;
-    }
-
-    fResourceCache->insertResource(sampler.get(), key, kBudgeted, kShareable);
-    return sampler;
+    sk_sp<Sampler> s = this->createSampler(desc);
+    if (s) { fResourceCache->insertResource(s.get(), key, Budgeted::kYes, Shareable::kYes); }
+    return s;
 }
 
-sk_sp<Buffer> ResourceProvider::findOrCreateNonShareableBuffer(size_t size,
-                                                               BufferType type,
-                                                               AccessPattern accessPattern,
-                                                               std::string_view label) {
-    return this->findOrCreateBuffer(size, type, accessPattern, label, Shareable::kNo);
+sk_sp<Buffer> ResourceProvider::findOrCreateNonShareableBuffer(size_t sz, BufferType t, AccessPattern a, std::string_view l) {
+    return this->findOrCreateBuffer(sz, t, a, l, Shareable::kNo);
+}
+sk_sp<Buffer> ResourceProvider::findOrCreateScratchBuffer(size_t sz, BufferType t, AccessPattern a, std::string_view l,
+                                                          const ResourceCache::ScratchResourceSet& u) {
+    SkASSERT(a != AccessPattern::kHostVisible);
+    return this->findOrCreateBuffer(sz, t, a, l, Shareable::kScratch, &u);
 }
 
-sk_sp<Buffer> ResourceProvider::findOrCreateScratchBuffer(
-        size_t size,
-        BufferType type,
-        AccessPattern access,
-        std::string_view label,
-        const ResourceCache::ScratchResourceSet& unavailable) {
-    SkASSERT(access != AccessPattern::kHostVisible);
-    return this->findOrCreateBuffer(size, type, access, label, Shareable::kScratch, &unavailable);
-}
-
-sk_sp<Buffer> ResourceProvider::findOrCreateBuffer(
-        size_t size,
-        BufferType type,
-        AccessPattern accessPattern,
-        std::string_view label,
-        Shareable shareable,
-        const ResourceCache::ScratchResourceSet* unavailable) {
-    static constexpr Budgeted kBudgeted = Budgeted::kYes;
+sk_sp<Buffer> ResourceProvider::findOrCreateBuffer(size_t size, BufferType type, AccessPattern access,
+                                                   std::string_view label, Shareable shareable,
+                                                   const ResourceCache::ScratchResourceSet* unavailable) {
     static const ResourceType kType = GraphiteResourceKey::GenerateResourceType();
-
     GraphiteResourceKey key;
     {
         uint32_t words[3]{};
         uint16_t cnt = skia_rs_graphite_core_provider_build_buffer_key_words(
-                size, static_cast<uint32_t>(type), static_cast<uint32_t>(accessPattern), words);
-        GraphiteResourceKey::Builder builder(&key, kType, cnt);
-        for (uint16_t i = 0; i < cnt; ++i) {
-            builder[i] = words[i];
-        }
+                size, static_cast<uint32_t>(type), static_cast<uint32_t>(access), words);
+        GraphiteResourceKey::Builder b(&key, kType, cnt);
+        for (uint16_t i = 0; i < cnt; ++i) { b[i] = words[i]; }
     }
-
-    if (Resource* resource = fResourceCache->findAndRefResource(
-                key, kBudgeted, shareable, label, unavailable)) {
-        return sk_sp<Buffer>(static_cast<Buffer*>(resource));
+    if (Resource* r = fResourceCache->findAndRefResource(key, Budgeted::kYes, shareable, label, unavailable)) {
+        return sk_sp<Buffer>(static_cast<Buffer*>(r));
     }
-
-    if (auto buffer = this->createBuffer(size, type, accessPattern, label)) {
-        fResourceCache->insertResource(buffer.get(), key, kBudgeted, shareable);
-        return buffer;
+    if (auto buf = this->createBuffer(size, type, access, label)) {
+        fResourceCache->insertResource(buf.get(), key, Budgeted::kYes, shareable);
+        return buf;
     }
-
     return nullptr;
 }
 
-BackendTexture ResourceProvider::createBackendTexture(SkISize dimensions, const TextureInfo& info) {
+BackendTexture ResourceProvider::createBackendTexture(SkISize dims, const TextureInfo& info) {
     const int maxTexSize = fSharedContext->caps()->maxTextureSize();
-    if (!skia_rs_graphite_core_provider_dimensions_valid(
-                maxTexSize, dimensions.width(), dimensions.height())) {
+    if (!skia_rs_graphite_core_provider_dimensions_valid(maxTexSize, dims.width(), dims.height())) {
         SKIA_LOG_W("Call to createBackendTexture has requested dimensions (%d, %d) larger than the"
                    " supported gpu max texture size: %d. Or the dimensions are empty.",
-                   dimensions.fWidth, dimensions.fHeight, maxTexSize);
+                   dims.fWidth, dims.fHeight, maxTexSize);
         return {};
     }
-    auto tex = this->onCreateBackendTexture(dimensions, info);
-    if (tex.isValid()) {
-        GlobalResourceStats::RecordCreateBackendTexture(
-                info.isProtected(), ComputeSize(dimensions, info));
-    }
+    auto tex = this->onCreateBackendTexture(dims, info);
+    if (tex.isValid()) { GlobalResourceStats::RecordCreateBackendTexture(info.isProtected(), ComputeSize(dims, info)); }
     return tex;
 }
 
 #ifdef SK_BUILD_FOR_ANDROID
-BackendTexture ResourceProvider::createBackendTexture(AHardwareBuffer* hardwareBuffer,
-                                                      bool isRenderable,
-                                                      bool isProtectedContent,
-                                                      SkISize dimensions,
-                                                      bool fromAndroidWindow) const {
+BackendTexture ResourceProvider::createBackendTexture(AHardwareBuffer* hb, bool isRenderable,
+                                                      bool isProtected, SkISize dims, bool fromWindow) const {
     const int maxTexSize = fSharedContext->caps()->maxTextureSize();
-    if (!skia_rs_graphite_core_provider_dimensions_valid(
-                maxTexSize, dimensions.width(), dimensions.height())) {
+    if (!skia_rs_graphite_core_provider_dimensions_valid(maxTexSize, dims.width(), dims.height())) {
         SKIA_LOG_W("Call to createBackendTexture has requested dimensions (%d, %d) larger than the"
                    " supported gpu max texture size: %d. Or the dimensions are empty.",
-                   dimensions.fWidth, dimensions.fHeight, maxTexSize);
+                   dims.fWidth, dims.fHeight, maxTexSize);
         return {};
     }
-    auto tex = this->onCreateBackendTexture(
-            hardwareBuffer, isRenderable, isProtectedContent, dimensions, fromAndroidWindow);
+    auto tex = this->onCreateBackendTexture(hb, isRenderable, isProtected, dims, fromWindow);
     if (tex.isValid()) {
-        const TextureInfo& info = tex.info();
-        GlobalResourceStats::RecordCreateBackendTexture(
-                info.isProtected(), ComputeSize(dimensions, info));
+        GlobalResourceStats::RecordCreateBackendTexture(tex.info().isProtected(), ComputeSize(dims, tex.info()));
     }
     return tex;
 }
-
-BackendTexture ResourceProvider::onCreateBackendTexture(AHardwareBuffer*,
-                                                        bool,
-                                                        bool,
-                                                        SkISize,
-                                                        bool) const {
-    return {};
-}
+BackendTexture ResourceProvider::onCreateBackendTexture(AHardwareBuffer*, bool, bool, SkISize, bool) const { return {}; }
 #endif
 
-void ResourceProvider::deleteBackendTexture(const BackendTexture& texture) {
-    if (texture.isValid()) {
-        GlobalResourceStats::RecordDeleteBackendTexture(
-                texture.info().isProtected(), ComputeSize(texture.dimensions(), texture.info()));
+void ResourceProvider::deleteBackendTexture(const BackendTexture& tex) {
+    if (tex.isValid()) {
+        GlobalResourceStats::RecordDeleteBackendTexture(tex.info().isProtected(), ComputeSize(tex.dimensions(), tex.info()));
     }
-    this->onDeleteBackendTexture(texture);
+    this->onDeleteBackendTexture(tex);
 }
 
-void ResourceProvider::freeGpuResources() {
-    this->onFreeGpuResources();
-    fResourceCache->purgeResources();
-}
+void ResourceProvider::freeGpuResources() { this->onFreeGpuResources(); fResourceCache->purgeResources(); }
 
-void ResourceProvider::purgeResourcesNotUsedSince(
-        StdSteadyClock::time_point purgeTime,
-        std::optional<std::chrono::microseconds> microsMaxPurgingDur) {
-    std::optional<StdSteadyClock::time_point> quitPurgingTime;
-    if (microsMaxPurgingDur.has_value()) {
-        quitPurgingTime = {StdSteadyClock::now() + microsMaxPurgingDur.value()};
-    }
-
-    this->onPurgeResourcesNotUsedSince(purgeTime, quitPurgingTime);
-    fResourceCache->purgeResourcesNotUsedSince(purgeTime, quitPurgingTime);
+void ResourceProvider::purgeResourcesNotUsedSince(StdSteadyClock::time_point purgeTime,
+                                                  std::optional<std::chrono::microseconds> maxDur) {
+    std::optional<StdSteadyClock::time_point> quitTime;
+    if (maxDur.has_value()) { quitTime = StdSteadyClock::now() + *maxDur; }
+    this->onPurgeResourcesNotUsedSince(purgeTime, quitTime);
+    fResourceCache->purgeResourcesNotUsedSince(purgeTime, quitTime);
 }
 
 const Caps* ResourceProvider::caps() const { return fSharedContext->caps(); }
 
-// ============================================================================
-// 3. ThreadSafeResourceProvider (`src/gpu/graphite/ThreadSafeResourceProvider.cpp`)
-// ============================================================================
-
-ThreadSafeResourceProvider::ThreadSafeResourceProvider(
-        std::unique_ptr<ResourceProvider> resourceProvider)
-        : fWrappedProvider(std::move(resourceProvider)) {}
-
+ThreadSafeResourceProvider::ThreadSafeResourceProvider(std::unique_ptr<ResourceProvider> rp)
+        : fWrappedProvider(std::move(rp)) {}
 sk_sp<Sampler> ThreadSafeResourceProvider::findOrCreateCompatibleSampler(const SamplerDesc& desc) {
-    SkAutoSpinlock lock{fSpinLock};
-    sk_sp<Sampler> sampler = fWrappedProvider->findOrCreateCompatibleSampler(desc);
-    SkAssertResult(sampler->gpuMemorySize() == 0);
-    return sampler;
+    SkAutoSpinlock l{fSpinLock};
+    sk_sp<Sampler> s = fWrappedProvider->findOrCreateCompatibleSampler(desc);
+    SkAssertResult(s->gpuMemorySize() == 0);
+    return s;
 }
-
 #if defined(SK_DEBUG)
-size_t ThreadSafeResourceProvider::getResourceCacheLimit() const {
-    SkAutoSpinlock lock{fSpinLock};
-    return fWrappedProvider->getResourceCacheLimit();
-}
-
-size_t ThreadSafeResourceProvider::getResourceCacheCurrentBudgetedBytes() const {
-    SkAutoSpinlock lock{fSpinLock};
-    return fWrappedProvider->getResourceCacheCurrentBudgetedBytes();
-}
-
-size_t ThreadSafeResourceProvider::getResourceCacheCurrentPurgeableBytes() const {
-    SkAutoSpinlock lock{fSpinLock};
-    return fWrappedProvider->getResourceCacheCurrentPurgeableBytes();
-}
+size_t ThreadSafeResourceProvider::getResourceCacheLimit() const { SkAutoSpinlock l{fSpinLock}; return fWrappedProvider->getResourceCacheLimit(); }
+size_t ThreadSafeResourceProvider::getResourceCacheCurrentBudgetedBytes() const { SkAutoSpinlock l{fSpinLock}; return fWrappedProvider->getResourceCacheCurrentBudgetedBytes(); }
+size_t ThreadSafeResourceProvider::getResourceCacheCurrentPurgeableBytes() const { SkAutoSpinlock l{fSpinLock}; return fWrappedProvider->getResourceCacheCurrentPurgeableBytes(); }
 #endif
-
-void ThreadSafeResourceProvider::dumpMemoryStatistics(SkTraceMemoryDump* traceMemoryDump) const {
-    SkAutoSpinlock lock{fSpinLock};
-    fWrappedProvider->dumpMemoryStatistics(traceMemoryDump);
-}
-
-void ThreadSafeResourceProvider::freeGpuResources() {
-    SkAutoSpinlock lock{fSpinLock};
-    fWrappedProvider->freeGpuResources();
-}
-
-void ThreadSafeResourceProvider::purgeResourcesNotUsedSince(StdSteadyClock::time_point purgeTime) {
-    SkAutoSpinlock lock{fSpinLock};
-    fWrappedProvider->purgeResourcesNotUsedSince(purgeTime, /*microsMaxPurgingDur=*/std::nullopt);
-}
-
-void ThreadSafeResourceProvider::forceProcessReturnedResources() {
-    SkAutoSpinlock lock{fSpinLock};
-    fWrappedProvider->forceProcessReturnedResources();
-}
+void ThreadSafeResourceProvider::dumpMemoryStatistics(SkTraceMemoryDump* d) const { SkAutoSpinlock l{fSpinLock}; fWrappedProvider->dumpMemoryStatistics(d); }
+void ThreadSafeResourceProvider::freeGpuResources() { SkAutoSpinlock l{fSpinLock}; fWrappedProvider->freeGpuResources(); }
+void ThreadSafeResourceProvider::purgeResourcesNotUsedSince(StdSteadyClock::time_point t) { SkAutoSpinlock l{fSpinLock}; fWrappedProvider->purgeResourcesNotUsedSince(t, std::nullopt); }
+void ThreadSafeResourceProvider::forceProcessReturnedResources() { SkAutoSpinlock l{fSpinLock}; fWrappedProvider->forceProcessReturnedResources(); }
 
 // ============================================================================
-// 4. SharedContext (`src/gpu/graphite/SharedContext.cpp`)
+// 3. SharedContext
 // ============================================================================
 
 namespace {
-
 static Layout get_binding_layout(const Caps* caps) {
-    ResourceBindingRequirements reqs = caps->resourceBindingRequirements();
+    ResourceBindingRequirements r = caps->resourceBindingRequirements();
     return static_cast<Layout>(skia_rs_graphite_core_shared_ctx_binding_layout(
-            caps->storageBufferSupport(),
-            static_cast<uint8_t>(reqs.fStorageBufferLayout),
-            static_cast<uint8_t>(reqs.fUniformBufferLayout)));
+            caps->storageBufferSupport(), static_cast<uint8_t>(r.fStorageBufferLayout),
+            static_cast<uint8_t>(r.fUniformBufferLayout)));
 }
-
-[[maybe_unused]] static std::string to_str(const SharedContext* ctx,
-                                           const GraphicsPipelineDesc& gpDesc,
-                                           const RenderPassDesc& rpDesc) {
-    const ShaderCodeDictionary* dict = ctx->shaderCodeDictionary();
-    const RenderStep* step = ctx->rendererProvider()->lookup(gpDesc.renderStepID());
-    return GetPipelineLabel(ctx->caps(), dict, rpDesc, step, gpDesc.paintParamsID());
+[[maybe_unused]] static std::string to_str(const SharedContext* ctx, const GraphicsPipelineDesc& gp, const RenderPassDesc& rp) {
+    return GetPipelineLabel(ctx->caps(), ctx->shaderCodeDictionary(), rp,
+                            ctx->rendererProvider()->lookup(gp.renderStepID()), gp.paintParamsID());
 }
-
 }  // anonymous namespace
 
-SharedContext::SharedContext(std::unique_ptr<const Caps> caps,
-                             BackendApi backend,
-                             ExecutorType* executor,
+SharedContext::SharedContext(std::unique_ptr<const Caps> caps, BackendApi backend, ExecutorType* executor,
                              SkSpan<sk_sp<SkRuntimeEffect>> userDefinedKnownRuntimeEffects)
-        : fCaps(std::move(caps))
-        , fBackend(backend)
-        , fGlobalCache()
+        : fCaps(std::move(caps)), fBackend(backend), fGlobalCache()
         , fShaderDictionary(get_binding_layout(fCaps.get()), userDefinedKnownRuntimeEffects)
         , fPipelineManager(executor) {}
-
-SharedContext::~SharedContext() {}
+SharedContext::~SharedContext() = default;
 
 Protected SharedContext::isProtected() const {
     return Protected(skia_rs_graphite_core_shared_ctx_is_protected(fCaps->protectedSupport()));
 }
-
-void SharedContext::setRendererProvider(std::unique_ptr<RendererProvider> rendererProvider) {
-    SkASSERT(rendererProvider && !fRendererProvider);
-    fRendererProvider = std::move(rendererProvider);
+void SharedContext::setRendererProvider(std::unique_ptr<RendererProvider> rp) {
+    SkASSERT(rp && !fRendererProvider); fRendererProvider = std::move(rp);
 }
-
-void SharedContext::setCaptureManager(sk_sp<SkCaptureManager> captureManager) {
-    SkASSERT(captureManager && !fCaptureManager);
-    fCaptureManager = captureManager;
+void SharedContext::setCaptureManager(sk_sp<SkCaptureManager> cm) {
+    SkASSERT(cm && !fCaptureManager); fCaptureManager = cm;
 }
 
 sk_sp<GraphicsPipeline> SharedContext::findOrCreateGraphicsPipeline(
-        const RuntimeEffectDictionary* runtimeDict,
-        const UniqueKey& pipelineKey,
-        const GraphicsPipelineDesc& pipelineDesc,
-        const RenderPassDesc& renderPassDesc,
-        SkEnumBitMask<PipelineCreationFlags> pipelineCreationFlags) {
-    auto globalCache = this->globalCache();
-
+        const RuntimeEffectDictionary* runtimeDict, const UniqueKey& key,
+        const GraphicsPipelineDesc& desc, const RenderPassDesc& rpDesc,
+        SkEnumBitMask<PipelineCreationFlags> flags) {
+    auto gc = this->globalCache();
     uint32_t compilationID = 0;
-    sk_sp<GraphicsPipeline> pipeline =
-            globalCache->findGraphicsPipeline(pipelineKey, pipelineCreationFlags, &compilationID);
+    sk_sp<GraphicsPipeline> pipeline = gc->findGraphicsPipeline(key, flags, &compilationID);
     if (!pipeline) {
         TRACE_EVENT1_ALWAYS("skia.shaders", "createGraphicsPipeline", "desc",
-                            TRACE_STR_COPY(to_str(this, pipelineDesc, renderPassDesc).c_str()));
-
+                            TRACE_STR_COPY(to_str(this, desc, rpDesc).c_str()));
 #if defined(SK_PIPELINE_LIFETIME_LOGGING)
-        bool forPrecompile =
-                SkToBool(pipelineCreationFlags & PipelineCreationFlags::kForPrecompilation);
+        bool forPrecompile = SkToBool(flags & PipelineCreationFlags::kForPrecompilation);
         static const char* kNames[2] = {"BeginBuildN", "BeginBuildP"};
-        TRACE_EVENT_INSTANT2("skia.gpu",
-                             TRACE_STR_STATIC(SK_UNSAFE_TODO(kNames[forPrecompile])),
-                             TRACE_EVENT_SCOPE_THREAD,
-                             "key",
-                             pipelineKey.hash(),
-                             "compilationID",
-                             compilationID);
+        TRACE_EVENT_INSTANT2("skia.gpu", TRACE_STR_STATIC(SK_UNSAFE_TODO(kNames[forPrecompile])),
+                             TRACE_EVENT_SCOPE_THREAD, "key", key.hash(), "compilationID", compilationID);
 #endif
-
-        pipeline = this->createGraphicsPipeline(runtimeDict,
-                                                pipelineKey,
-                                                pipelineDesc,
-                                                renderPassDesc,
-                                                pipelineCreationFlags,
-                                                compilationID);
+        pipeline = this->createGraphicsPipeline(runtimeDict, key, desc, rpDesc, flags, compilationID);
         if (pipeline) {
-            bool addedToCache;
-            std::tie(pipeline, addedToCache) =
-                    globalCache->addGraphicsPipeline(pipelineKey, pipeline);
-
-            if (addedToCache && globalCache->hasPipelineCallback()) {
-                sk_sp<SkData> data = PipelineDescToData(
-                        this->caps(), this->shaderCodeDictionary(), pipelineDesc, renderPassDesc);
-                globalCache->invokePipelineCallback(
-                        ContextOptions::PipelineCacheOp::kAddingPipeline,
-                        pipeline.get(),
-                        std::move(data));
+            bool added;
+            std::tie(pipeline, added) = gc->addGraphicsPipeline(key, pipeline);
+            if (added && gc->hasPipelineCallback()) {
+                gc->invokePipelineCallback(
+                        ContextOptions::PipelineCacheOp::kAddingPipeline, pipeline.get(),
+                        PipelineDescToData(this->caps(), this->shaderCodeDictionary(), desc, rpDesc));
             }
         }
     }
@@ -963,26 +554,13 @@ sk_sp<GraphicsPipeline> SharedContext::findOrCreateGraphicsPipeline(
 }
 
 #if defined(SK_DEBUG)
-size_t SharedContext::getResourceCacheLimit() const {
-    return fThreadSafeResourceProvider->getResourceCacheLimit();
-}
-size_t SharedContext::getResourceCacheCurrentBudgetedBytes() const {
-    return fThreadSafeResourceProvider->getResourceCacheCurrentBudgetedBytes();
-}
-size_t SharedContext::getResourceCacheCurrentPurgeableBytes() const {
-    return fThreadSafeResourceProvider->getResourceCacheCurrentPurgeableBytes();
-}
+size_t SharedContext::getResourceCacheLimit() const { return fThreadSafeResourceProvider->getResourceCacheLimit(); }
+size_t SharedContext::getResourceCacheCurrentBudgetedBytes() const { return fThreadSafeResourceProvider->getResourceCacheCurrentBudgetedBytes(); }
+size_t SharedContext::getResourceCacheCurrentPurgeableBytes() const { return fThreadSafeResourceProvider->getResourceCacheCurrentPurgeableBytes(); }
 #endif
-
-void SharedContext::dumpMemoryStatistics(SkTraceMemoryDump* traceMemoryDump) const {
-    fThreadSafeResourceProvider->dumpMemoryStatistics(traceMemoryDump);
-}
+void SharedContext::dumpMemoryStatistics(SkTraceMemoryDump* d) const { fThreadSafeResourceProvider->dumpMemoryStatistics(d); }
 void SharedContext::freeGpuResources() { fThreadSafeResourceProvider->freeGpuResources(); }
-void SharedContext::purgeResourcesNotUsedSince(StdSteadyClock::time_point purgeTime) {
-    fThreadSafeResourceProvider->purgeResourcesNotUsedSince(purgeTime);
-}
-void SharedContext::forceProcessReturnedResources() {
-    fThreadSafeResourceProvider->forceProcessReturnedResources();
-}
+void SharedContext::purgeResourcesNotUsedSince(StdSteadyClock::time_point t) { fThreadSafeResourceProvider->purgeResourcesNotUsedSince(t); }
+void SharedContext::forceProcessReturnedResources() { fThreadSafeResourceProvider->forceProcessReturnedResources(); }
 
 }  // namespace skgpu::graphite

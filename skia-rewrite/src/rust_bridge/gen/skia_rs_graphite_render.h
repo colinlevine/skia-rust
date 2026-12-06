@@ -64,6 +64,14 @@ typedef struct FfiCoverageMaskInstance FfiCoverageMaskInstance;
 #define SKIA_RS_FWD_FfiCoverageMaskUniforms_DEFINED
 typedef struct FfiCoverageMaskUniforms FfiCoverageMaskUniforms;
 #endif
+#ifndef SKIA_RS_FWD_FfiFloat2_DEFINED
+#define SKIA_RS_FWD_FfiFloat2_DEFINED
+typedef struct FfiFloat2 FfiFloat2;
+#endif
+#ifndef SKIA_RS_FWD_FfiFloat4_DEFINED
+#define SKIA_RS_FWD_FfiFloat4_DEFINED
+typedef struct FfiFloat4 FfiFloat4;
+#endif
 #ifndef SKIA_RS_FWD_FfiMeshAttrSlice_DEFINED
 #define SKIA_RS_FWD_FfiMeshAttrSlice_DEFINED
 typedef struct FfiMeshAttrSlice FfiMeshAttrSlice;
@@ -87,6 +95,10 @@ typedef struct FfiScissorQuery FfiScissorQuery;
 #ifndef SKIA_RS_FWD_FfiTessellateStrokesUniforms_DEFINED
 #define SKIA_RS_FWD_FfiTessellateStrokesUniforms_DEFINED
 typedef struct FfiTessellateStrokesUniforms FfiTessellateStrokesUniforms;
+#endif
+#ifndef SKIA_RS_FWD_FfiU32x4_DEFINED
+#define SKIA_RS_FWD_FfiU32x4_DEFINED
+typedef struct FfiU32x4 FfiU32x4;
 #endif
 #ifndef SKIA_RS_FWD_FfiUniformDesc_DEFINED
 #define SKIA_RS_FWD_FfiUniformDesc_DEFINED
@@ -266,6 +278,20 @@ typedef void (*FfiEmitPatchesSink)(const uint8_t* bytes, size_t byte_len, uint32
 typedef void (*FfiEmitVertsSink)(const uint8_t* bytes, size_t byte_len, size_t vertex_count, void* ctx);
 #endif
 
+#ifndef SKIA_RS_TYPE_FfiFloat2_DEFINED
+#define SKIA_RS_TYPE_FfiFloat2_DEFINED
+struct FfiFloat2 {
+    float v[2];
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_FfiFloat4_DEFINED
+#define SKIA_RS_TYPE_FfiFloat4_DEFINED
+struct FfiFloat4 {
+    float v[4];
+};
+#endif
+
 #ifndef SKIA_RS_TYPE_FfiMeshAttrSlice_DEFINED
 #define SKIA_RS_TYPE_FfiMeshAttrSlice_DEFINED
 struct FfiMeshAttrSlice {
@@ -335,6 +361,13 @@ struct FfiTessellateStrokesUniforms {
 };
 #endif
 
+#ifndef SKIA_RS_TYPE_FfiU32x4_DEFINED
+#define SKIA_RS_TYPE_FfiU32x4_DEFINED
+struct FfiU32x4 {
+    uint32_t v[4];
+};
+#endif
+
 #ifndef SKIA_RS_TYPE_FfiUniformDesc_DEFINED
 #define SKIA_RS_TYPE_FfiUniformDesc_DEFINED
 struct FfiUniformDesc {
@@ -343,7 +376,7 @@ struct FfiUniformDesc {
 };
 #endif
 
-void skia_rs_graphite_render_step_layout_metrics(uint8_t layout, uint32_t flags, const FfiUniformDesc* uniforms, size_t uniform_count, const uint8_t* static_attr_types, size_t static_attr_count, const uint8_t* append_attr_types, size_t append_attr_count, const FfiUniformDesc* storage_uniforms, size_t storage_uniform_count, FfiRenderStepLayoutMetrics* out);
+FfiRenderStepLayoutMetrics skia_rs_graphite_render_step_layout_metrics(uint8_t layout, uint32_t flags, const FfiUniformDesc* uniforms, size_t uniform_count, const uint8_t* static_attr_types, size_t static_attr_count, const uint8_t* append_attr_types, size_t append_attr_count, const FfiUniformDesc* storage_uniforms, size_t storage_uniform_count);
 bool skia_rs_graphite_render_step_get_scissor(const FfiScissorQuery* q, int32_t (*out_rect)[4]);
 uint32_t skia_rs_graphite_render_step_get_coverage(uint32_t flags);
 const char* skia_rs_graphite_render_step_name(uint32_t id);
@@ -389,26 +422,26 @@ void skia_rs_graphite_render_analytic_blur_vertices(float left, float top, float
 bool skia_rs_graphite_render_analytic_blur_use_linear_filter(int32_t shape_type);
 void skia_rs_graphite_render_analytic_rrect_blur_static_vertices(FfiAnalyticRRectBlurVertex* out104);
 void skia_rs_graphite_render_analytic_rrect_blur_static_indices(uint16_t* out162);
-void skia_rs_graphite_render_analytic_rrect_blur_instance(const float* rect_ltrb, const float* radii8, float draw_pad_x, float draw_pad_y, bool is_circle_blur, const float* m16, float depth, uint32_t ssbo_index, FfiAnalyticRRectBlurInstance* out);
-void skia_rs_graphite_render_analytic_rrect_blur_uniforms(const float* rect_ltrb, const float* radii8, float local_sigma_x, float local_sigma_y, bool is_circle_blur, float circle_param_x, float circle_param_y, FfiAnalyticRRectBlurUniforms* out);
+FfiAnalyticRRectBlurInstance skia_rs_graphite_render_analytic_rrect_blur_instance(const float* rect_ltrb, const float* radii8, float draw_pad_x, float draw_pad_y, bool is_circle_blur, const float* m16, float depth, uint32_t ssbo_index);
+FfiAnalyticRRectBlurUniforms skia_rs_graphite_render_analytic_rrect_blur_uniforms(const float* rect_ltrb, const float* radii8, float local_sigma_x, float local_sigma_y, bool is_circle_blur, float circle_param_x, float circle_param_y);
 void skia_rs_graphite_render_analytic_rrect_static_vertices(FfiAnalyticRRectVertex* out36);
 void skia_rs_graphite_render_analytic_rrect_static_indices(uint16_t* out73);
-void skia_rs_graphite_render_analytic_rrect_instance(const FfiAnalyticRRectInput* inp, FfiAnalyticRRectInstance* out);
+FfiAnalyticRRectInstance skia_rs_graphite_render_analytic_rrect_instance(const FfiAnalyticRRectInput* inp);
 void skia_rs_graphite_render_per_edge_aa_quad_static_vertices(FfiPerEdgeAAQuadVertex* out16);
 void skia_rs_graphite_render_per_edge_aa_quad_static_indices(uint16_t* out29);
-void skia_rs_graphite_render_per_edge_aa_quad_instance(bool quad_is_rect, uint8_t edge_flags_mask, const float* quad_xs, const float* quad_ys, const float* m16, float depth, uint32_t ssbo_index, FfiPerEdgeAAQuadInstance* out);
+FfiPerEdgeAAQuadInstance skia_rs_graphite_render_per_edge_aa_quad_instance(bool quad_is_rect, uint8_t edge_flags_mask, const float* quad_xs, const float* quad_ys, const float* m16, float depth, uint32_t ssbo_index);
 void skia_rs_graphite_render_circular_arc_static_vertices(float* out18x3);
-void skia_rs_graphite_render_circular_arc_instance(const FfiCircularArcInput* inp, FfiCircularArcInstance* out);
-void skia_rs_graphite_render_cover_bounds_instance(bool is_inverted_shape, const int32_t* scissor_ltrb, const float* styled_bounds_ltrb, const float* m16, float depth, uint32_t ssbo_index, FfiCoverBoundsInstance* out);
-void skia_rs_graphite_render_coverage_mask_instance(const float* mask_to_device_m16, const float* mask_bounds_ltrb, const float* draw_bounds_ltrb, bool inverted, int32_t tex_origin_x, int32_t tex_origin_y, int32_t proxy_w, int32_t proxy_h, const float* local_to_device_m16, float depth, uint32_t ssbo_index, FfiCoverageMaskInstance* out);
-void skia_rs_graphite_render_coverage_mask_uniforms(const float* mask_to_device_m16, int32_t proxy_w, int32_t proxy_h, FfiCoverageMaskUniforms* out);
+FfiCircularArcInstance skia_rs_graphite_render_circular_arc_instance(const FfiCircularArcInput* inp);
+FfiCoverBoundsInstance skia_rs_graphite_render_cover_bounds_instance(bool is_inverted_shape, const int32_t* scissor_ltrb, const float* styled_bounds_ltrb, const float* m16, float depth, uint32_t ssbo_index);
+FfiCoverageMaskInstance skia_rs_graphite_render_coverage_mask_instance(const float* mask_to_device_m16, const float* mask_bounds_ltrb, const float* draw_bounds_ltrb, bool inverted, int32_t tex_origin_x, int32_t tex_origin_y, int32_t proxy_w, int32_t proxy_h, const float* local_to_device_m16, float depth, uint32_t ssbo_index);
+FfiCoverageMaskUniforms skia_rs_graphite_render_coverage_mask_uniforms(const float* mask_to_device_m16, int32_t proxy_w, int32_t proxy_h);
 uint32_t skia_rs_graphite_render_bitmap_text_variant_id(int32_t mask_format);
 uint32_t skia_rs_graphite_render_bitmap_text_flags(int32_t mask_format);
-void skia_rs_graphite_render_text_atlas_dims_inv(int32_t width, int32_t height, float* out2);
-void skia_rs_graphite_render_text_atlas_proxy_slots(uint32_t num_proxies, uint32_t* out4);
-void skia_rs_graphite_render_sdf_text_gamma_params(float gamma_adjustment, bool use_gamma_correct, float* out2);
-void skia_rs_graphite_render_sdf_text_lcd_pixel_delta(uint32_t pixel_geom, int32_t atlas_width, int32_t atlas_height, float max_lcd_offset, bool sdf_text_enabled, float* out2);
-void skia_rs_graphite_render_sdf_text_lcd_gamma_params(float red_adj, float green_adj, float blue_adj, bool use_gamma_correct, float* out4);
+FfiFloat2 skia_rs_graphite_render_text_atlas_dims_inv(int32_t width, int32_t height);
+FfiU32x4 skia_rs_graphite_render_text_atlas_proxy_slots(uint32_t num_proxies);
+FfiFloat2 skia_rs_graphite_render_sdf_text_gamma_params(float gamma_adjustment, bool use_gamma_correct);
+FfiFloat2 skia_rs_graphite_render_sdf_text_lcd_pixel_delta(uint32_t pixel_geom, int32_t atlas_width, int32_t atlas_height, float max_lcd_offset, bool sdf_text_enabled);
+FfiFloat4 skia_rs_graphite_render_sdf_text_lcd_gamma_params(float red_adj, float green_adj, float blue_adj, bool use_gamma_correct);
 uint32_t skia_rs_graphite_render_vertices_variant_id(bool has_color, bool has_tex_coords);
 size_t skia_rs_graphite_render_vertices_attr_table_index(bool has_color, bool has_tex_coords);
 void skia_rs_graphite_render_vertices_emit(uint32_t mode, bool has_color, bool has_tex_coords, const float* positions_xy, size_t vertex_count, const uint16_t* indices, size_t index_count, const uint32_t* colors, const float* tex_coords_xy, uint32_t ssbo_index, FfiEmitVertsSink sink, void* ctx);
@@ -418,7 +451,7 @@ void skia_rs_graphite_render_middle_out_fan_emit(const uint8_t* verbs, size_t ve
 void skia_rs_graphite_render_tess_curves_emit(const uint8_t* verbs, size_t verb_count, const float* pts_xy, size_t pt_count, const float* weights, size_t weight_count, const float* m16, float max_scale, float depth, uint32_t ssbo_index, bool infinity_support, FfiEmitPatchesSink sink, void* ctx);
 void skia_rs_graphite_render_tess_wedges_emit(const uint8_t* verbs, size_t verb_count, const float* pts_xy, size_t pt_count, const float* weights, size_t weight_count, const float* m16, float max_scale, float depth, uint32_t ssbo_index, bool infinity_support, FfiEmitPatchesSink sink, void* ctx);
 void skia_rs_graphite_render_tess_strokes_emit(const uint8_t* verbs, size_t verb_count, const float* pts_xy, size_t pt_count, const float* weights, size_t weight_count, const float* m16, float max_scale, float stroke_half_width, float stroke_join_limit, uint8_t stroke_cap, float depth, uint32_t ssbo_index, bool infinity_support, FfiEmitPatchesSink sink, void* ctx);
-void skia_rs_graphite_render_tess_strokes_uniforms(const float* m16, float max_scale, FfiTessellateStrokesUniforms* out);
+FfiTessellateStrokesUniforms skia_rs_graphite_render_tess_strokes_uniforms(const float* m16, float max_scale);
 
 #ifdef __cplusplus
 }  // extern "C"

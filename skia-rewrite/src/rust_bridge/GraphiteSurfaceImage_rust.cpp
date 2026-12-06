@@ -6,14 +6,8 @@
  */
 
 // Thin C++ bridge shim for Phase 4B Module P4.24 (`skia-rs-graphite-device`),
-// covering:
-//   - src/gpu/graphite/Surface_Graphite.cpp
-//   - src/gpu/graphite/Image_Base_Graphite.cpp
-//   - src/gpu/graphite/Image_Graphite.cpp
-//   - src/gpu/graphite/Image_YUVA_Graphite.cpp
-//   - src/gpu/graphite/ImageFactories.cpp
-//   - src/gpu/graphite/SpecialImage_Graphite.cpp
-//   - src/gpu/graphite/TextureUtils.cpp
+// covering: Surface_Graphite, Image_Base_Graphite, Image_Graphite, Image_YUVA_Graphite,
+//           ImageFactories, SpecialImage_Graphite, TextureUtils.
 
 #include "src/gpu/graphite/Image_Base_Graphite.h"
 #include "src/gpu/graphite/Image_Graphite.h"
@@ -86,6 +80,7 @@
 #include "src/image/SkImage_Lazy.h"
 #include "src/image/SkImage_Picture.h"
 #include "src/image/SkImage_Raster.h"
+#include "src/rust_bridge/gen/skia_rs_graphite_device.h"
 #include "src/shaders/SkImageShader.h"
 
 #if defined(GPU_TEST_UTILS)
@@ -99,145 +94,25 @@
 
 namespace {
 
-struct RsISize {
-    int32_t width;
-    int32_t height;
-};
-
-struct RsIRect {
-    int32_t left;
-    int32_t top;
-    int32_t right;
-    int32_t bottom;
-};
-
-struct RsResolvedWrapTextureFormat {
-    int32_t color_type;
-    int32_t alpha_type;
-    uint16_t swizzle_key;
-};
-
-struct RsSwizzleResult {
-    bool valid;
-    uint16_t swizzle_key;
-};
-
-struct RsMipmapStep {
-    int32_t mip_level;
-    RsISize src_size;
-    RsISize dst_size;
-};
-
-struct RsYuvaScaleResult {
-    uint8_t status;
-    RsISize new_dims;
-};
-
-struct RsGraphiteBackedSampling {
-    bool mipmapped;
-    uint8_t sampling_override;
-};
-
-extern "C" {
-bool skia_rs_graphite_device_validate_backend_texture(bool tex_valid,
-                                                      int32_t width,
-                                                      int32_t height,
-                                                      bool color_info_valid,
-                                                      bool caps_allows_usage,
-                                                      int32_t color_type,
-                                                      uint8_t view_format);
-int32_t skia_rs_graphite_device_wrap_surface_default_color_type(uint8_t view_format);
-RsResolvedWrapTextureFormat skia_rs_graphite_device_resolve_wrap_texture_format(
-        uint8_t format,
-        int32_t requested_at);
-RsSwizzleResult skia_rs_graphite_device_validate_wrap_device_override(int32_t override_ct,
-                                                                      int32_t override_at,
-                                                                      int32_t device_at,
-                                                                      uint8_t format);
-int32_t skia_rs_graphite_device_renderable_colortype(int32_t src_ct, int32_t dst_ct);
-int32_t skia_rs_graphite_device_renderable_alphatype(int32_t src_at, int32_t dst_at);
-int32_t skia_rs_graphite_device_final_alphatype(int32_t src_at, int32_t rendered_at);
-bool skia_rs_graphite_device_valid_client_provided_image(bool has_client_image,
-                                                         bool is_graphite_backed,
-                                                         bool dims_match,
-                                                         bool alpha_type_matches,
-                                                         uint32_t orig_channels,
-                                                         uint32_t client_channels,
-                                                         bool is_top_left);
-size_t skia_rs_graphite_device_compute_texture_size(RsISize dimensions,
-                                                    uint8_t format,
-                                                    uint8_t sample_count,
-                                                    bool mipmapped);
-int32_t skia_rs_graphite_device_compute_shader_coverage_mask_target_format(bool alpha8_is_storage);
-RsISize skia_rs_graphite_device_compute_next_rescale_step(float cur_width,
-                                                          float cur_height,
-                                                          RsISize final_size,
-                                                          int32_t mode);
-size_t skia_rs_graphite_device_compute_mipmap_level_sizes(RsISize base_size,
-                                                          RsMipmapStep* out_steps,
-                                                          size_t out_cap);
-RsYuvaScaleResult skia_rs_graphite_device_compute_yuva_scale_dimensions(
-        int32_t width,
-        int32_t height,
-        int32_t max_texture_size,
-        bool limit_to_max_texture_size);
-uint16_t skia_rs_graphite_device_yuva_channel_swizzle(uint16_t plane_swizzle_key,
-                                                      uint8_t plane_format,
-                                                      size_t channel);
-size_t skia_rs_graphite_device_chained_label(const uint8_t* base_ptr,
-                                             size_t base_len,
-                                             const char* for_empty,
-                                             const char* for_concat,
-                                             uint8_t* out_buf,
-                                             size_t out_cap);
-RsGraphiteBackedSampling skia_rs_graphite_device_resolve_graphite_backed_sampling(
-        int64_t area,
-        bool requested_mipmapped,
-        bool is_graphite_backed,
-        bool is_texturable,
-        bool result_has_mipmaps,
-        bool is_aniso);
-bool skia_rs_graphite_device_can_return_self_for_subset(RsIRect image_bounds,
-                                                        RsIRect subset,
-                                                        bool require_mipmapped,
-                                                        bool has_mipmaps,
-                                                        bool is_dynamic);
-}
-
-inline RsISize to_rs_isize(SkISize s) { return {s.width(), s.height()}; }
-inline RsIRect to_rs_irect(SkIRect r) { return {r.fLeft, r.fTop, r.fRight, r.fBottom}; }
+inline FfiISize to_rs_isize(SkISize s) { return {s.width(), s.height()}; }
+inline FfiIRect to_rs_irect(SkIRect r) { return {r.fLeft, r.fTop, r.fRight, r.fBottom}; }
 
 inline skgpu::Swizzle swizzle_from_key(uint16_t key) {
     static constexpr char kChars[6] = {'r', 'g', 'b', 'a', '0', '1'};
-    const char c[4] = {
-            kChars[(key >> 0) & 0xfU],
-            kChars[(key >> 4) & 0xfU],
-            kChars[(key >> 8) & 0xfU],
-            kChars[(key >> 12) & 0xfU],
-    };
+    const char c[4] = {kChars[key & 0xfU], kChars[(key >> 4) & 0xfU],
+                       kChars[(key >> 8) & 0xfU], kChars[(key >> 12) & 0xfU]};
     return skgpu::Swizzle(c);
 }
 
 std::string rust_chained_label(std::string_view base, const char* forEmpty, const char* forConcat) {
     char buf[256];
+    auto* ptr = reinterpret_cast<const uint8_t*>(base.data());
     size_t len = skia_rs_graphite_device_chained_label(
-            reinterpret_cast<const uint8_t*>(base.data()),
-            base.size(),
-            forEmpty,
-            forConcat,
-            reinterpret_cast<uint8_t*>(buf),
-            sizeof(buf));
-    if (len <= sizeof(buf)) {
-        return std::string(buf, len);
-    }
+            ptr, base.size(), forEmpty, forConcat, reinterpret_cast<uint8_t*>(buf), sizeof(buf));
+    if (len <= sizeof(buf)) return std::string(buf, len);
     std::string out(len, '\0');
     skia_rs_graphite_device_chained_label(
-            reinterpret_cast<const uint8_t*>(base.data()),
-            base.size(),
-            forEmpty,
-            forConcat,
-            reinterpret_cast<uint8_t*>(out.data()),
-            out.size());
+            ptr, base.size(), forEmpty, forConcat, reinterpret_cast<uint8_t*>(out.data()), out.size());
     return out;
 }
 
@@ -259,28 +134,13 @@ Surface::Surface(sk_sp<Device> device)
         , fDevice(std::move(device))
         , fImageView(Image::WrapDevice(fDevice)) {}
 
-Surface::~Surface() {
-    fDevice->setImmutable();
-}
-
-SkImageInfo Surface::imageInfo() const {
-    return fDevice->imageInfo();
-}
-
+Surface::~Surface() { fDevice->setImmutable(); }
+SkImageInfo Surface::imageInfo() const { return fDevice->imageInfo(); }
 Recorder* Surface::onGetRecorder() const { return fDevice->recorder(); }
-
 SkRecorder* Surface::onGetBaseRecorder() const { return fDevice->recorder(); }
-
-const TextureProxyView& Surface::target() const {
-    return fDevice->target();
-}
-
+const TextureProxyView& Surface::target() const { return fDevice->target(); }
 SkCanvas* Surface::onNewCanvas() { return new SkCanvas(fDevice); }
-
-sk_sp<SkSurface> Surface::onNewSurface(const SkImageInfo& ii) {
-    return fDevice->makeSurface(ii, this->props());
-}
-
+sk_sp<SkSurface> Surface::onNewSurface(const SkImageInfo& ii) { return fDevice->makeSurface(ii, this->props()); }
 sk_sp<SkImage> Surface::onNewImageSnapshot(const SkIRect* subset) {
     return this->makeImageCopy(subset, fDevice->target().mipmapped());
 }
@@ -293,108 +153,53 @@ sk_sp<Image> Surface::asImage() const {
     return fImageView;
 }
 
-sk_sp<Image> Surface::asImage(SkColorType otherCT, SkAlphaType otherAT) const {
-    if (otherCT == fImageView->colorType() && otherAT == fImageView->alphaType()) {
-        return fImageView;
-    }
-    return Image::WrapDevice(fDevice,
-                             SkColorInfo{otherCT, otherAT, fDevice->imageInfo().refColorSpace()});
+sk_sp<Image> Surface::asImage(SkColorType ct, SkAlphaType at) const {
+    if (ct == fImageView->colorType() && at == fImageView->alphaType()) return fImageView;
+    return Image::WrapDevice(fDevice, SkColorInfo{ct, at, fDevice->imageInfo().refColorSpace()});
 }
 
-sk_sp<SkImage> Surface::onMakeTemporaryImage() {
-    if (this->hasCachedImage()) {
-        SKIA_LOG_W("Intermingling makeImageSnapshot and makeTemporaryImage calls may produce "
-                   "unexpected results. Please use either the old _or_ new API.");
-    }
-    return this->asImage();
-}
+sk_sp<SkImage> Surface::onMakeTemporaryImage() { return this->asImage(); }
 
 sk_sp<Image> Surface::makeImageCopy(const SkIRect* subset, Mipmapped mipmapped) const {
     if (this->hasCachedImage()) {
         SKIA_LOG_W("Intermingling makeImageSnapshot and asImage calls may produce "
                    "unexpected results. Please use either the old _or_ new API.");
     }
-
     SkIRect srcRect = subset ? *subset : SkIRect::MakeSize(this->imageInfo().dimensions());
     return fDevice->makeImageCopy(srcRect, Budgeted::kNo, mipmapped, SkBackingFit::kExact);
 }
 
-void Surface::onWritePixels(const SkPixmap& pixmap, int x, int y) {
-    fDevice->writePixels(pixmap, x, y);
-}
-
+void Surface::onWritePixels(const SkPixmap& pixmap, int x, int y) { fDevice->writePixels(pixmap, x, y); }
 bool Surface::onCopyOnWrite(ContentChangeMode) { return true; }
 
-void Surface::onAsyncRescaleAndReadPixels(const SkImageInfo& info,
-                                          SkIRect srcRect,
-                                          RescaleGamma rescaleGamma,
-                                          RescaleMode rescaleMode,
-                                          ReadPixelsCallback callback,
-                                          ReadPixelsContext context) {
-    callback(context, nullptr);
-}
-
-void Surface::onAsyncRescaleAndReadPixelsYUV420(SkYUVColorSpace yuvColorSpace,
-                                                bool readAlpha,
-                                                sk_sp<SkColorSpace> dstColorSpace,
-                                                SkIRect srcRect,
-                                                SkISize dstSize,
-                                                RescaleGamma rescaleGamma,
-                                                RescaleMode rescaleMode,
-                                                ReadPixelsCallback callback,
-                                                ReadPixelsContext context) {
-    callback(context, nullptr);
-}
+void Surface::onAsyncRescaleAndReadPixels(const SkImageInfo&, SkIRect, RescaleGamma, RescaleMode,
+                                          ReadPixelsCallback cb, ReadPixelsContext ctx) { cb(ctx, nullptr); }
+void Surface::onAsyncRescaleAndReadPixelsYUV420(SkYUVColorSpace, bool, sk_sp<SkColorSpace>,
+                                                SkIRect, SkISize, RescaleGamma, RescaleMode,
+                                                ReadPixelsCallback cb, ReadPixelsContext ctx) { cb(ctx, nullptr); }
 
 sk_sp<const SkCapabilities> Surface::onCapabilities() {
     return fDevice->recorder()->priv().caps()->capabilities();
 }
+void Surface::flushToDrawContext(DrawContext* dc) { this->fDevice->flushPendingWork(dc); }
 
-void Surface::flushToDrawContext(DrawContext* drawContext) {
-    this->fDevice->flushPendingWork(drawContext);
-}
-
-sk_sp<Surface> Surface::Make(Recorder* recorder,
-                             const SkImageInfo& info,
-                             std::string_view label,
-                             Budgeted budgeted,
-                             Mipmapped mipmapped,
-                             SkBackingFit backingFit,
-                             const SkSurfaceProps* props,
-                             LoadOp initialLoadOp,
-                             bool registerWithRecorder,
-                             bool allowUnpremul) {
-    sk_sp<Device> device = Device::Make(recorder,
-                                        info,
-                                        budgeted,
-                                        mipmapped,
-                                        backingFit,
-                                        SkSurfacePropsCopyOrDefault(props),
-                                        initialLoadOp,
-                                        label,
-                                        registerWithRecorder,
-                                        allowUnpremul);
-    if (!device) {
-        return nullptr;
-    }
+sk_sp<Surface> Surface::Make(Recorder* recorder, const SkImageInfo& info, std::string_view label,
+                             Budgeted budgeted, Mipmapped mipmapped, SkBackingFit backingFit,
+                             const SkSurfaceProps* props, LoadOp initialLoadOp,
+                             bool registerWithRecorder, bool allowUnpremul) {
+    sk_sp<Device> device = Device::Make(
+            recorder, info, budgeted, mipmapped, backingFit, SkSurfacePropsCopyOrDefault(props),
+            initialLoadOp, label, registerWithRecorder, allowUnpremul);
+    if (!device) return nullptr;
     SkASSERT(budgeted == Budgeted::kYes || device->target().proxy()->isInstantiated());
     return sk_make_sp<Surface>(std::move(device));
 }
 
-void Flush(sk_sp<SkSurface> surface) {
-    return Flush(surface.get());
-}
-
+void Flush(sk_sp<SkSurface> surface) { Flush(surface.get()); }
 void Flush(SkSurface* surface) {
-    if (!surface) {
-        return;
-    }
-    auto sb = asSB(surface);
-    if (!sb->isGraphiteBacked()) {
-        return;
-    }
-    auto gs = static_cast<Surface*>(surface);
-    gs->fDevice->flushPendingWork(/*drawContext=*/nullptr);
+    if (!surface || !asSB(surface)->isGraphiteBacked()) return;
+    auto* gs = static_cast<Surface*>(surface);
+    gs->fDevice->flushPendingWork(nullptr);
     gs->fDevice->resetStorageCache();
 }
 
@@ -403,17 +208,13 @@ void Flush(SkSurface* surface) {
 // ============================================================================
 
 Image_Base::Image_Base(const SkImageInfo& info, uint32_t uniqueID, sk_sp<SkPixelStorage> storage)
-    : SkImage_Base(info, uniqueID, std::move(storage)) {}
-
+        : SkImage_Base(info, uniqueID, std::move(storage)) {}
 Image_Base::~Image_Base() = default;
 
 void Image_Base::linkDevices(const Image_Base* other) {
     SkASSERT(other);
-
     SkAutoSpinlock lock{other->fDeviceLinkLock};
-    for (const auto& device : other->fLinkedDevices) {
-        this->linkDevice(device);
-    }
+    for (const auto& d : other->fLinkedDevices) this->linkDevice(d);
 }
 
 void Image_Base::linkDevice(sk_sp<Device> device) {
@@ -421,354 +222,212 @@ void Image_Base::linkDevice(sk_sp<Device> device) {
     fLinkedDevices.push_back(std::move(device));
 }
 
-void Image_Base::notifyInUse(Recorder* recorder,
-                             DrawContext* drawContext,
-                             bool unlinkDevices) const {
-    SkASSERT(recorder);
-    SkASSERT(!drawContext || !unlinkDevices);
-
+void Image_Base::notifyInUse(Recorder* recorder, DrawContext* dc, bool unlinkDevices) const {
+    SkASSERT(recorder && (!dc || !unlinkDevices));
     SkAutoSpinlock lock{fDeviceLinkLock};
-
-    if (!fLinkedDevices.empty()) {
-        int emptyCount = 0;
-        for (sk_sp<Device>& device : fLinkedDevices) {
-            if (!device || device->notifyInUse(recorder, drawContext) || unlinkDevices) {
-                SkASSERT(!device || !unlinkDevices || !device->recorder());
-                device.reset();
-                emptyCount++;
-            }
-        }
-
-        if (emptyCount == fLinkedDevices.size()) {
-            fLinkedDevices.clear();
+    if (fLinkedDevices.empty()) return;
+    int emptyCount = 0;
+    for (sk_sp<Device>& d : fLinkedDevices) {
+        if (!d || d->notifyInUse(recorder, dc) || unlinkDevices) {
+            SkASSERT(!d || !unlinkDevices || !d->recorder());
+            d.reset();
+            emptyCount++;
         }
     }
+    if (emptyCount == fLinkedDevices.size()) fLinkedDevices.clear();
 }
 
 bool Image_Base::isDynamic() const {
     SkAutoSpinlock lock{fDeviceLinkLock};
     int emptyCount = 0;
     if (!fLinkedDevices.empty()) {
-        for (sk_sp<Device>& device : fLinkedDevices) {
-            if (!device || !device->recorder() || device->unique()) {
-                device.reset();
-                emptyCount++;
-            }
+        for (sk_sp<Device>& d : fLinkedDevices) {
+            if (!d || !d->recorder() || d->unique()) { d.reset(); emptyCount++; }
         }
         if (emptyCount == fLinkedDevices.size()) {
             fLinkedDevices.clear();
             emptyCount = 0;
         }
     }
-
     return emptyCount > 0;
 }
 
 namespace {
-
-std::string get_chained_label(const Image_Base* baseImage,
-                              const char* forEmpty,
-                              const char* forConcat) {
-    SkASSERT(baseImage && !baseImage->textureProxyViews().empty());
-    TextureProxy* proxy = baseImage->textureProxyViews()[0].proxy();
-    SkASSERT(proxy);
-    return rust_chained_label(proxy->label(), forEmpty, forConcat);
+std::string get_chained_label(const Image_Base* img, const char* forEmpty, const char* forConcat) {
+    SkASSERT(img && !img->textureProxyViews().empty() && img->textureProxyViews()[0].proxy());
+    return rust_chained_label(img->textureProxyViews()[0].proxy()->label(), forEmpty, forConcat);
 }
-
-}  // anonymous namespace
+}  // namespace
 
 sk_sp<Image_Base> Image_Base::makeNonBudgeted(Recorder* recorder) {
-    bool needsInstantiation = false;
-    for (TextureProxyView& view : this->textureProxyViews()) {
-        if (view.proxy()->isInstantiated()) {
-            const Texture* texture = view.proxy()->texture();
-            if (texture->budgeted() != Budgeted::kNo || texture->shareable() != Shareable::kNo) {
-                return this->copyImage(recorder,
-                                       this->bounds(),
-                                       Budgeted::kNo,
+    bool needsInst = false;
+    for (TextureProxyView& v : this->textureProxyViews()) {
+        if (v.proxy()->isInstantiated()) {
+            const Texture* t = v.proxy()->texture();
+            if (t->budgeted() != Budgeted::kNo || t->shareable() != Shareable::kNo) {
+                return this->copyImage(recorder, this->bounds(), Budgeted::kNo,
                                        this->hasMipmaps() ? Mipmapped::kYes : Mipmapped::kNo,
                                        SkBackingFit::kExact,
                                        get_chained_label(this, "NonBudgeted", "_NonBudgeted"));
             }
         } else {
-            needsInstantiation = true;
+            needsInst = true;
         }
     }
-
-    if (needsInstantiation) {
-        for (TextureProxyView& view : this->textureProxyViews()) {
-            if (!view.proxy()->isInstantiated()) {
-                view.proxy()->setBudgeted(Budgeted::kNo);
-                if (!view.proxy()->instantiate(recorder->priv().resourceProvider())) {
-                    return nullptr;
-                }
-            } else {
-                SkASSERT(view.proxy()->texture()->budgeted() == Budgeted::kNo &&
-                         view.proxy()->texture()->shareable() == Shareable::kNo);
+    if (needsInst) {
+        for (TextureProxyView& v : this->textureProxyViews()) {
+            if (!v.proxy()->isInstantiated()) {
+                v.proxy()->setBudgeted(Budgeted::kNo);
+                if (!v.proxy()->instantiate(recorder->priv().resourceProvider())) return nullptr;
             }
         }
-
         this->unlinkDevices(recorder);
     }
-
     SkASSERT(!this->isDynamic());
     return sk_ref_sp(this);
 }
 
-sk_sp<Image> Image_Base::copyImage(Recorder* recorder,
-                                   const SkIRect& subset,
-                                   Budgeted budgeted,
-                                   Mipmapped mipmapped,
-                                   SkBackingFit backingFit,
-                                   std::string_view label) const {
-    return CopyAsDraw(recorder,
-                      /*drawContext=*/nullptr, this, subset, this->imageInfo().colorInfo(),
-                      budgeted, mipmapped, backingFit, label);
+sk_sp<Image> Image_Base::copyImage(Recorder* recorder, const SkIRect& subset, Budgeted budgeted,
+                                   Mipmapped mipmapped, SkBackingFit fit, std::string_view label) const {
+    return CopyAsDraw(recorder, nullptr, this, subset, this->imageInfo().colorInfo(),
+                      budgeted, mipmapped, fit, label);
 }
 
-sk_sp<SkImage> Image_Base::onMakeSubset(SkRecorder* recorder,
-                                        const SkIRect& subset,
-                                        RequiredProperties requiredProps) const {
-    auto gRecorder = AsGraphiteRecorder(recorder);
-    if (!gRecorder) {
-        return nullptr;
-    }
+sk_sp<SkImage> Image_Base::onMakeSubset(SkRecorder* recorder, const SkIRect& subset,
+                                        RequiredProperties props) const {
+    auto* r = AsGraphiteRecorder(recorder);
+    if (!r) return nullptr;
     if (skia_rs_graphite_device_can_return_self_for_subset(
-                to_rs_irect(this->bounds()),
-                to_rs_irect(subset),
-                requiredProps.fMipmapped,
-                this->hasMipmaps(),
-                this->isDynamic())) {
+                to_rs_irect(this->bounds()), to_rs_irect(subset),
+                props.fMipmapped, this->hasMipmaps(), this->isDynamic())) {
         return sk_ref_sp(this);
     }
-
-    return this->copyImage(gRecorder,
-                           subset,
-                           Budgeted::kNo,
-                           requiredProps.fMipmapped ? Mipmapped::kYes : Mipmapped::kNo,
+    return this->copyImage(r, subset, Budgeted::kNo,
+                           props.fMipmapped ? Mipmapped::kYes : Mipmapped::kNo,
                            SkBackingFit::kExact,
                            get_chained_label(this, "ImageSubsetTexture", "_Subset"));
 }
 
 sk_sp<SkSurface> Image_Base::onMakeSurface(SkRecorder* recorder, const SkImageInfo& info) const {
-    auto gRecorder = AsGraphiteRecorder(recorder);
-    if (!gRecorder) {
-        return nullptr;
-    }
-    return SkSurfaces::RenderTarget(gRecorder, info);
+    auto* r = AsGraphiteRecorder(recorder);
+    return r ? SkSurfaces::RenderTarget(r, info) : nullptr;
 }
 
-sk_sp<SkImage> Image_Base::makeColorTypeAndColorSpace(SkRecorder* recorder,
-                                                      SkColorType targetCT,
+sk_sp<SkImage> Image_Base::makeColorTypeAndColorSpace(SkRecorder* recorder, SkColorType targetCT,
                                                       sk_sp<SkColorSpace> targetCS,
-                                                      RequiredProperties requiredProps) const {
-    auto gRecorder = AsGraphiteRecorder(recorder);
-    if (!gRecorder) {
-        return nullptr;
-    }
-
-    SkColorInfo dstColorInfo{targetCT, this->alphaType(), std::move(targetCS)};
-    if (this->imageInfo().colorInfo() == dstColorInfo && !this->isDynamic()) {
-        return sk_ref_sp(this);
-    }
-
-    return CopyAsDraw(gRecorder,
-                      /*drawContext=*/nullptr,
-                      this,
-                      this->bounds(),
-                      dstColorInfo,
-                      Budgeted::kNo,
-                      requiredProps.fMipmapped ? Mipmapped::kYes : Mipmapped::kNo,
-                      SkBackingFit::kExact,
+                                                      RequiredProperties props) const {
+    auto* r = AsGraphiteRecorder(recorder);
+    if (!r) return nullptr;
+    SkColorInfo dstCI{targetCT, this->alphaType(), std::move(targetCS)};
+    if (this->imageInfo().colorInfo() == dstCI && !this->isDynamic()) return sk_ref_sp(this);
+    return CopyAsDraw(r, nullptr, this, this->bounds(), dstCI, Budgeted::kNo,
+                      props.fMipmapped ? Mipmapped::kYes : Mipmapped::kNo, SkBackingFit::kExact,
                       get_chained_label(this, "ImageMakeCTandCSTexture", "_CTandCSConversion"));
 }
 
-void Image_Base::onAsyncRescaleAndReadPixels(const SkImageInfo& info,
-                                             SkIRect srcRect,
-                                             RescaleGamma rescaleGamma,
-                                             RescaleMode rescaleMode,
-                                             ReadPixelsCallback callback,
-                                             ReadPixelsContext context) const {
+void Image_Base::onAsyncRescaleAndReadPixels(const SkImageInfo&, SkIRect, RescaleGamma, RescaleMode,
+                                             ReadPixelsCallback cb, ReadPixelsContext ctx) const {
     SKIA_LOG_W("Cannot use Ganesh async API with Graphite-backed image, use API on Context");
-    callback(context, nullptr);
+    cb(ctx, nullptr);
 }
-
-void Image_Base::onAsyncRescaleAndReadPixelsYUV420(SkYUVColorSpace yuvColorSpace,
-                                                   bool readAlpha,
-                                                   sk_sp<SkColorSpace> dstColorSpace,
-                                                   const SkIRect srcRect,
-                                                   const SkISize dstSize,
-                                                   RescaleGamma rescaleGamma,
-                                                   RescaleMode rescaleMode,
-                                                   ReadPixelsCallback callback,
-                                                   ReadPixelsContext context) const {
+void Image_Base::onAsyncRescaleAndReadPixelsYUV420(SkYUVColorSpace, bool, sk_sp<SkColorSpace>,
+                                                   const SkIRect, const SkISize, RescaleGamma,
+                                                   RescaleMode, ReadPixelsCallback cb,
+                                                   ReadPixelsContext ctx) const {
     SKIA_LOG_W("Cannot use Ganesh async API with Graphite-backed image, use API on Context");
-    callback(context, nullptr);
+    cb(ctx, nullptr);
 }
 
 // ============================================================================
 // Image_Graphite.cpp
 // ============================================================================
 
-Image::Image(TextureProxyView view,
-             const SkColorInfo& info)
-    : Image_Base(SkImageInfo::Make(view.proxy()->dimensions(), info),
-                                   kNeedNewImageUniqueID,
-                                   view.refProxy())
-    , fTextureProxyView(std::move(view)) {}
-
+Image::Image(TextureProxyView view, const SkColorInfo& info)
+        : Image_Base(SkImageInfo::Make(view.proxy()->dimensions(), info),
+                     kNeedNewImageUniqueID, view.refProxy())
+        , fTextureProxyView(std::move(view)) {}
 Image::~Image() = default;
 
 sk_sp<Image> Image::WrapDevice(sk_sp<Device> device, std::optional<SkColorInfo> overrideInfo) {
     TextureProxyView view = device->target();
-    if (!view || !device->isTexturable()) {
-        return nullptr;
-    }
-
-    TextureFormat format = view.proxy()->format();
+    if (!view || !device->isTexturable()) return nullptr;
     if (overrideInfo.has_value()) {
-        RsSwizzleResult res = skia_rs_graphite_device_validate_wrap_device_override(
+        FfiSwizzleResult res = skia_rs_graphite_device_validate_wrap_device_override(
                 static_cast<int32_t>(overrideInfo->colorType()),
                 static_cast<int32_t>(overrideInfo->alphaType()),
                 static_cast<int32_t>(device->imageInfo().alphaType()),
-                static_cast<uint8_t>(format));
-        if (!res.valid) {
-            return nullptr;
-        }
-        Swizzle readSwizzle = swizzle_from_key(res.swizzle_key);
-        view = view.replaceSwizzle(readSwizzle);
+                static_cast<uint8_t>(view.proxy()->format()));
+        if (!res.valid) return nullptr;
+        view = view.replaceSwizzle(swizzle_from_key(res.swizzle_key));
     } else {
         overrideInfo = device->imageInfo().colorInfo();
     }
-
-    sk_sp<Image> image = sk_make_sp<Image>(std::move(view), *overrideInfo);
-    image->linkDevice(std::move(device));
-    return image;
+    sk_sp<Image> img = sk_make_sp<Image>(std::move(view), *overrideInfo);
+    img->linkDevice(std::move(device));
+    return img;
 }
 
-sk_sp<Image> Image::Copy(Recorder* recorder,
-                         DrawContext* drawContext,
-                         const TextureProxyView& srcView,
-                         const SkColorInfo& srcColorInfo,
-                         const SkIRect& subset,
-                         Budgeted budgeted,
-                         Mipmapped mipmapped,
-                         SkBackingFit backingFit,
-                         std::string_view label) {
-    SkASSERT(!drawContext || budgeted == Budgeted::kYes);
-    SkASSERT(!(mipmapped == Mipmapped::kYes && backingFit == SkBackingFit::kApprox));
-    if (!srcView) {
-        return nullptr;
+sk_sp<Image> Image::Copy(Recorder* recorder, DrawContext* dc, const TextureProxyView& srcView,
+                         const SkColorInfo& srcCI, const SkIRect& subset, Budgeted budgeted,
+                         Mipmapped mipmapped, SkBackingFit fit, std::string_view label) {
+    SkASSERT(!dc || budgeted == Budgeted::kYes);
+    SkASSERT(!(mipmapped == Mipmapped::kYes && fit == SkBackingFit::kApprox));
+    if (!srcView) return nullptr;
+    const Caps* caps = recorder->priv().caps();
+    if (!caps->isCopyableSrc(srcView.proxy()->textureInfo())) {
+        if (!caps->isTexturable(srcView.proxy()->textureInfo())) return nullptr;
+        sk_sp<Image> srcImg(new Image(srcView, srcCI));
+        return CopyAsDraw(recorder, dc, srcImg.get(), subset, srcCI, budgeted, mipmapped, fit, label);
     }
 
-    SkASSERT(srcView.proxy()->isFullyLazy() ||
-             SkIRect::MakeSize(srcView.proxy()->dimensions()).contains(subset));
-
-    if (!recorder->priv().caps()->isCopyableSrc(srcView.proxy()->textureInfo())) {
-        if (!recorder->priv().caps()->isTexturable(srcView.proxy()->textureInfo())) {
-            return nullptr;
-        }
-        sk_sp<Image> srcImage(new Image(srcView, srcColorInfo));
-        return CopyAsDraw(recorder, drawContext, srcImage.get(), subset, srcColorInfo,
-                          budgeted, mipmapped, backingFit, label);
-    }
-
-    skgpu::graphite::TextureInfo textureInfo =
-            recorder->priv().caps()->getTextureInfoForSampledCopy(srcView.proxy()->textureInfo(),
-                                                                  mipmapped);
-
+    TextureInfo ti = caps->getTextureInfoForSampledCopy(srcView.proxy()->textureInfo(), mipmapped);
     sk_sp<TextureProxy> dst = TextureProxy::Make(
-            recorder->priv().caps(),
-            recorder->priv().resourceProvider(),
-            backingFit == SkBackingFit::kApprox ? GetApproxSize(subset.size()) : subset.size(),
-            textureInfo,
-            budgeted,
-            label);
-    if (!dst) {
-        return nullptr;
-    }
-    if (srcView.proxy()) {
-        dst->setProvenance(SkPixelStorage::Provenance::Copy(
-                srcView.proxy()->getPixelStorageId(), srcView.proxy()->getContentId()));
-    }
-
+            caps, recorder->priv().resourceProvider(),
+            fit == SkBackingFit::kApprox ? GetApproxSize(subset.size()) : subset.size(),
+            ti, budgeted, label);
+    if (!dst) return nullptr;
+    dst->setProvenance(SkPixelStorage::Provenance::Copy(
+            srcView.proxy()->getPixelStorageId(), srcView.proxy()->getContentId()));
     auto copyTask = CopyTextureToTextureTask::Make(srcView.refProxy(), subset, dst, {0, 0});
-    if (!copyTask) {
+    if (!copyTask) return nullptr;
+    if (dc) dc->recordDependency(std::move(copyTask));
+    else    recorder->priv().add(std::move(copyTask));
+
+    if (mipmapped == Mipmapped::kYes && !GenerateMipmaps(recorder, dc, dst)) {
+        SKIA_LOG_W("Image::Copy failed to generate mipmaps");
         return nullptr;
     }
-
-    if (drawContext) {
-        drawContext->recordDependency(std::move(copyTask));
-    } else {
-        recorder->priv().add(std::move(copyTask));
-    }
-
-    if (mipmapped == Mipmapped::kYes) {
-        if (!GenerateMipmaps(recorder, drawContext, dst)) {
-            SKIA_LOG_W("Image::Copy failed to generate mipmaps");
-            return nullptr;
-        }
-    }
-
-    return sk_sp<Image>(new Image({std::move(dst), srcView.swizzle()}, srcColorInfo));
+    return sk_sp<Image>(new Image({std::move(dst), srcView.swizzle()}, srcCI));
 }
 
 size_t Image::textureSize() const {
-    if (!fTextureProxyView.proxy()) {
-        return 0;
-    }
-
-    if (!fTextureProxyView.proxy()->texture()) {
-        return fTextureProxyView.proxy()->uninstantiatedGpuMemorySize();
-    }
-
-    return fTextureProxyView.proxy()->texture()->gpuMemorySize();
+    const TextureProxy* p = fTextureProxyView.proxy();
+    if (!p) return 0;
+    return p->texture() ? p->texture()->gpuMemorySize() : p->uninstantiatedGpuMemorySize();
 }
 
-sk_sp<Image> Image::copyImage(Recorder* recorder,
-                              const SkIRect& subset,
-                              Budgeted budgeted,
-                              Mipmapped mipmapped,
-                              SkBackingFit backingFit,
-                              std::string_view label) const {
-    this->notifyInUse(recorder, /*drawContext=*/nullptr);
-    return Image::Copy(recorder, /*drawContext=*/nullptr,
-                       fTextureProxyView, this->imageInfo().colorInfo(),
-                       subset, budgeted, mipmapped, backingFit, label);
+sk_sp<Image> Image::copyImage(Recorder* recorder, const SkIRect& subset, Budgeted budgeted,
+                              Mipmapped mipmapped, SkBackingFit fit, std::string_view label) const {
+    this->notifyInUse(recorder, nullptr);
+    return Image::Copy(recorder, nullptr, fTextureProxyView, this->imageInfo().colorInfo(),
+                       subset, budgeted, mipmapped, fit, label);
 }
 
 sk_sp<SkImage> Image::onReinterpretColorSpace(sk_sp<SkColorSpace> newCS) const {
-    sk_sp<Image> view = sk_make_sp<Image>(fTextureProxyView,
-                                          this->imageInfo().colorInfo()
-                                                           .makeColorSpace(std::move(newCS)));
+    sk_sp<Image> view = sk_make_sp<Image>(
+            fTextureProxyView, this->imageInfo().colorInfo().makeColorSpace(std::move(newCS)));
     view->linkDevices(this);
     return view;
 }
 
 #if defined(GPU_TEST_UTILS)
-bool Image::readPixelsGraphite(SkRecorder* recorder,
-                               const SkPixmap& dst,
-                               int srcX,
-                               int srcY) const {
-    auto gRecorder = AsGraphiteRecorder(recorder);
-    if (!gRecorder) {
-        return false;
-    }
-    if (Context* context = gRecorder->priv().context()) {
-        std::unique_ptr<Recording> recording = gRecorder->snap();
-        if (!recording) {
-            return false;
-        }
-        InsertRecordingInfo info;
-        info.fRecording = recording.get();
-        if (!context->insertRecording(info)) {
-            return false;
-        }
-        return context->priv().readPixels(dst,
-                                          fTextureProxyView,
-                                          this->imageInfo(),
-                                          srcX,
-                                          srcY);
+bool Image::readPixelsGraphite(SkRecorder* recorder, const SkPixmap& dst, int srcX, int srcY) const {
+    auto* r = AsGraphiteRecorder(recorder);
+    if (!r) return false;
+    if (Context* ctx = r->priv().context()) {
+        std::unique_ptr<Recording> rec = r->snap();
+        if (!rec || !ctx->insertRecording({rec.get()})) return false;
+        return ctx->priv().readPixels(dst, fTextureProxyView, this->imageInfo(), srcX, srcY);
     }
     return false;
 }
@@ -779,191 +438,119 @@ bool Image::readPixelsGraphite(SkRecorder* recorder,
 // ============================================================================
 
 namespace {
-
 constexpr auto kAssumedColorType = kRGBA_8888_SkColorType;
-
-static constexpr int kY = static_cast<int>(SkYUVAInfo::kY);
-static constexpr int kU = static_cast<int>(SkYUVAInfo::kU);
-static constexpr int kV = static_cast<int>(SkYUVAInfo::kV);
-static constexpr int kA = static_cast<int>(SkYUVAInfo::kA);
-
-static SkAlphaType yuva_alpha_type(const SkYUVAInfo& yuvaInfo) {
-    return yuvaInfo.hasAlpha() ? kPremul_SkAlphaType : kOpaque_SkAlphaType;
+constexpr int kY = SkYUVAInfo::kY, kU = SkYUVAInfo::kU, kV = SkYUVAInfo::kV, kA = SkYUVAInfo::kA;
+inline SkAlphaType yuva_alpha_type(const SkYUVAInfo& y) {
+    return y.hasAlpha() ? kPremul_SkAlphaType : kOpaque_SkAlphaType;
 }
+}  // namespace
 
-}  // anonymous namespace
-
-Image_YUVA::Image_YUVA(const YUVAProxies& proxies,
-                       const SkYUVAInfo& yuvaInfo,
-                       sk_sp<SkColorSpace> imageColorSpace)
-        : Image_Base(SkImageInfo::Make(yuvaInfo.dimensions(),
-                                       kAssumedColorType,
-                                       yuva_alpha_type(yuvaInfo),
-                                       std::move(imageColorSpace)),
-                     kNeedNewImageUniqueID,
-                     /*backingStorage=*/nullptr)
+Image_YUVA::Image_YUVA(const YUVAProxies& proxies, const SkYUVAInfo& yuvaInfo,
+                       sk_sp<SkColorSpace> cs)
+        : Image_Base(SkImageInfo::Make(yuvaInfo.dimensions(), kAssumedColorType,
+                                       yuva_alpha_type(yuvaInfo), std::move(cs)),
+                     kNeedNewImageUniqueID, nullptr)
         , fProxies(std::move(proxies))
         , fYUVAInfo(yuvaInfo)
         , fUVSubsampleFactors(SkYUVAInfo::SubsamplingFactors(yuvaInfo.subsampling())) {
-    for (auto& proxy : fProxies) {
-        if (proxy) {
-            fPixelStorages.push_back(proxy.refProxy());
-        }
-    }
     SkASSERT(fYUVAInfo.isValid());
     for (int i = 0; i < SkYUVAInfo::kYUVAChannelCount; ++i) {
-        if (!fProxies[i]) {
-            SkASSERT(i == kA);
-            continue;
-        }
-        if (fProxies[i].proxy()->mipmapped() == Mipmapped::kNo) {
-            fMipmapped = Mipmapped::kNo;
-        }
-        if (fProxies[i].proxy()->isProtected() == Protected::kYes) {
-            fProtected = Protected::kYes;
-        }
+        if (!fProxies[i]) { SkASSERT(i == kA); continue; }
+        fPixelStorages.push_back(fProxies[i].refProxy());
+        if (fProxies[i].proxy()->mipmapped() == Mipmapped::kNo) fMipmapped = Mipmapped::kNo;
+        if (fProxies[i].proxy()->isProtected() == Protected::kYes) fProtected = Protected::kYes;
     }
 }
-
 Image_YUVA::~Image_YUVA() = default;
 
-sk_sp<Image_YUVA> Image_YUVA::Make(const Caps* caps,
-                                   const SkYUVAInfo& yuvaInfo,
-                                   SkSpan<TextureProxyView> planes,
-                                   sk_sp<SkColorSpace> imageColorSpace) {
-    if (!yuvaInfo.isValid()) {
+sk_sp<Image_YUVA> Image_YUVA::Make(const Caps* caps, const SkYUVAInfo& yuvaInfo,
+                                   SkSpan<TextureProxyView> planes, sk_sp<SkColorSpace> cs) {
+    if (!yuvaInfo.isValid() ||
+        !SkImageInfoIsValid(SkImageInfo::Make(yuvaInfo.dimensions(), kAssumedColorType,
+                                              yuva_alpha_type(yuvaInfo), cs))) {
         return nullptr;
     }
-    SkImageInfo info = SkImageInfo::Make(
-            yuvaInfo.dimensions(), kAssumedColorType, yuva_alpha_type(yuvaInfo), imageColorSpace);
-    if (!SkImageInfoIsValid(info)) {
-        return nullptr;
-    }
-
-    const int numPlanes = yuvaInfo.numPlanes();
-    SkISize planeDimensions[SkYUVAInfo::kMaxPlanes];
-    if (numPlanes != yuvaInfo.planeDimensions(planeDimensions)) {
-        return nullptr;
-    }
-    uint32_t pixmapChannelmasks[SkYUVAInfo::kMaxPlanes];
-    for (int i = 0; i < numPlanes; ++i) {
-        if (!planes[i] || !caps->isTexturable(planes[i].proxy()->textureInfo())) {
+    const int nPlanes = yuvaInfo.numPlanes();
+    SkISize planeDims[SkYUVAInfo::kMaxPlanes];
+    if (nPlanes != yuvaInfo.planeDimensions(planeDims)) return nullptr;
+    uint32_t masks[SkYUVAInfo::kMaxPlanes];
+    for (int i = 0; i < nPlanes; ++i) {
+        if (!planes[i] || !caps->isTexturable(planes[i].proxy()->textureInfo()) ||
+            planes[i].dimensions() != SK_UNSAFE_TODO(planeDims[i])) {
             return nullptr;
         }
-        if (planes[i].dimensions() != SK_UNSAFE_TODO(planeDimensions[i])) {
-            return nullptr;
-        }
-        SK_UNSAFE_TODO(pixmapChannelmasks[i]) =
-                TextureInfoPriv::ChannelMask(planes[i].proxy()->textureInfo());
+        SK_UNSAFE_TODO(masks[i]) = TextureInfoPriv::ChannelMask(planes[i].proxy()->textureInfo());
     }
-
-    SkYUVAInfo::YUVALocations locations = yuvaInfo.toYUVALocations(pixmapChannelmasks);
-    int expectedPlanes;
-    if (!SkYUVAInfo::YUVALocation::AreValidLocations(locations, &expectedPlanes) ||
-        expectedPlanes != numPlanes) {
+    auto locs = yuvaInfo.toYUVALocations(masks);
+    int expected = 0;
+    if (!SkYUVAInfo::YUVALocation::AreValidLocations(locs, &expected) || expected != nPlanes) {
         return nullptr;
     }
     SkISize yDims = yuvaInfo.dimensions();
 #if defined(SK_ENABLE_YUVA_PACKED_422)
-    if (yuvaInfo.planeConfig() == SkYUVAInfo::PlaneConfig::kYUYV) {
-        SkASSERT(numPlanes == 1);
-        yDims = SK_UNSAFE_TODO(planeDimensions[0]);
-    }
+    if (yuvaInfo.planeConfig() == SkYUVAInfo::PlaneConfig::kYUYV) yDims = SK_UNSAFE_TODO(planeDims[0]);
 #endif
-    if (planes[locations[kY].fPlane].dimensions() != yDims) {
-        return nullptr;
-    }
-    if (planes[locations[kU].fPlane].dimensions() != planes[locations[kV].fPlane].dimensions()) {
-        return nullptr;
-    }
-    if (locations[kA].fPlane >= 0 &&
-        planes[locations[kA].fPlane].dimensions() != yuvaInfo.dimensions()) {
+    if (planes[locs[kY].fPlane].dimensions() != yDims ||
+        planes[locs[kU].fPlane].dimensions() != planes[locs[kV].fPlane].dimensions() ||
+        (locs[kA].fPlane >= 0 && planes[locs[kA].fPlane].dimensions() != yuvaInfo.dimensions()) ||
+        yuvaInfo.planeSubsamplingFactors(locs[kU].fPlane) !=
+                yuvaInfo.planeSubsamplingFactors(locs[kV].fPlane)) {
         return nullptr;
     }
 
-    if (yuvaInfo.planeSubsamplingFactors(locations[kU].fPlane) !=
-        yuvaInfo.planeSubsamplingFactors(locations[kV].fPlane)) {
-        return nullptr;
-    }
-
-    YUVAProxies channelProxies;
+    YUVAProxies chProxies;
     for (int i = 0; i < SkYUVAInfo::kYUVAChannelCount; ++i) {
-        auto [plane, channel] = locations[i];
+        auto [plane, ch] = locs[i];
         if (plane >= 0) {
             uint16_t key = skia_rs_graphite_device_yuva_channel_swizzle(
                     planes[plane].swizzle().asKey(),
                     static_cast<uint8_t>(planes[plane].proxy()->format()),
-                    static_cast<size_t>(channel));
-            Swizzle channelSwizzle = swizzle_from_key(key);
-            channelProxies[i] = planes[plane].replaceSwizzle(channelSwizzle);
+                    static_cast<size_t>(ch));
+            chProxies[i] = planes[plane].replaceSwizzle(swizzle_from_key(key));
         } else if (i == kA) {
-            channelProxies[i] = {};
+            chProxies[i] = {};
         } else {
             SKIA_LOG_W("YUVA channel %d does not have a valid location", i);
             return nullptr;
         }
     }
-
-    return sk_sp<Image_YUVA>(new Image_YUVA(std::move(channelProxies),
-                                            yuvaInfo,
-                                            std::move(imageColorSpace)));
+    return sk_sp<Image_YUVA>(new Image_YUVA(std::move(chProxies), yuvaInfo, std::move(cs)));
 }
 
-sk_sp<Image_YUVA> Image_YUVA::WrapImages(const Caps* caps,
-                                         const SkYUVAInfo& yuvaInfo,
-                                         SkSpan<const sk_sp<SkImage>> images,
-                                         sk_sp<SkColorSpace> imageColorSpace) {
-    if (SkTo<int>(images.size()) < yuvaInfo.numPlanes()) {
-        return nullptr;
-    }
-
+sk_sp<Image_YUVA> Image_YUVA::WrapImages(const Caps* caps, const SkYUVAInfo& yuvaInfo,
+                                         SkSpan<const sk_sp<SkImage>> images, sk_sp<SkColorSpace> cs) {
+    if (SkTo<int>(images.size()) < yuvaInfo.numPlanes()) return nullptr;
     TextureProxyView planes[SkYUVAInfo::kMaxPlanes];
     for (int i = 0; i < yuvaInfo.numPlanes(); ++i) {
         SK_UNSAFE_TODO(planes[i]) = AsView(images[i]);
-        if (SK_UNSAFE_TODO(!planes[i])) {
-            return nullptr;
+        if (SK_UNSAFE_TODO(!planes[i])) return nullptr;
+    }
+    sk_sp<Image_YUVA> img = Make(caps, yuvaInfo, SkSpan(planes), std::move(cs));
+    if (img) {
+        for (int i = 0; i < yuvaInfo.numPlanes(); ++i) {
+            img->linkDevices(static_cast<Image_Base*>(images[i].get()));
         }
     }
-
-    sk_sp<Image_YUVA> image = Make(caps, yuvaInfo, SkSpan(planes), std::move(imageColorSpace));
-    if (image) {
-        for (int plane = 0; plane < yuvaInfo.numPlanes(); ++plane) {
-            SkASSERT(as_IB(images[plane])->isGraphiteBacked());
-            image->linkDevices(static_cast<Image_Base*>(images[plane].get()));
-        }
-    }
-    return image;
+    return img;
 }
 
 size_t Image_YUVA::textureSize() const {
     size_t size = 0;
     for (int i = 0; i < SkYUVAInfo::kYUVAChannelCount; ++i) {
-        if (!fProxies[i]) {
-            continue;
-        }
-        bool repeat = false;
-        for (int j = i - 1; j >= 0; --j) {
-            if (fProxies[i].proxy() == fProxies[j].proxy()) {
-                repeat = true;
-                break;
-            }
-        }
-        if (!repeat) {
-            if (fProxies[i].proxy()->isInstantiated()) {
-                size += fProxies[i].proxy()->texture()->gpuMemorySize();
-            } else {
-                size += fProxies[i].proxy()->uninstantiatedGpuMemorySize();
-            }
+        if (!fProxies[i]) continue;
+        bool dup = false;
+        for (int j = i - 1; j >= 0 && !dup; --j) dup = (fProxies[i].proxy() == fProxies[j].proxy());
+        if (!dup) {
+            const TextureProxy* p = fProxies[i].proxy();
+            size += p->isInstantiated() ? p->texture()->gpuMemorySize()
+                                        : p->uninstantiatedGpuMemorySize();
         }
     }
-
     return size;
 }
 
 sk_sp<SkImage> Image_YUVA::onReinterpretColorSpace(sk_sp<SkColorSpace> newCS) const {
-    sk_sp<Image_YUVA> view{new Image_YUVA(fProxies,
-                                          fYUVAInfo,
-                                          std::move(newCS))};
+    sk_sp<Image_YUVA> view{new Image_YUVA(fProxies, fYUVAInfo, std::move(newCS))};
     view->linkDevices(this);
     return view;
 }
@@ -976,27 +563,14 @@ class SpecialImage final : public SkSpecialImage {
 public:
     SpecialImage(const SkIRect& subset, sk_sp<SkImage> image, const SkSurfaceProps& props)
             : SkSpecialImage(subset, image->uniqueID(), image->imageInfo().colorInfo(), props)
-            , fImage(std::move(image)) {
-        SkASSERT(as_IB(fImage)->isGraphiteBacked());
-    }
-
-    size_t getSize() const override {
-        return fImage->textureSize();
-    }
-
+            , fImage(std::move(image)) { SkASSERT(as_IB(fImage)->isGraphiteBacked()); }
+    size_t getSize() const override { return fImage->textureSize(); }
     bool isGraphiteBacked() const override { return true; }
-
-    SkISize backingStoreDimensions() const override {
-        return fImage->dimensions();
-    }
-
+    SkISize backingStoreDimensions() const override { return fImage->dimensions(); }
     sk_sp<SkSpecialImage> onMakeBackingStoreSubset(const SkIRect& subset) const override {
-        SkASSERT(fImage->bounds().contains(subset));
         return sk_make_sp<skgpu::graphite::SpecialImage>(subset, fImage, this->props());
     }
-
     sk_sp<SkImage> asImage() const override { return fImage; }
-
 private:
     sk_sp<SkImage> fImage;
 };
@@ -1007,45 +581,30 @@ private:
 
 namespace {
 
-SkColorType renderable_colortype(SkColorType srcCT, SkColorType dstCT) {
-    return static_cast<SkColorType>(skia_rs_graphite_device_renderable_colortype(
-            static_cast<int32_t>(srcCT), static_cast<int32_t>(dstCT)));
+inline SkColorInfo make_renderable(const SkColorInfo& src, const SkColorInfo& dst) {
+    return dst.makeColorType(static_cast<SkColorType>(skia_rs_graphite_device_renderable_colortype(
+                      static_cast<int32_t>(src.colorType()), static_cast<int32_t>(dst.colorType()))))
+              .makeAlphaType(static_cast<SkAlphaType>(skia_rs_graphite_device_renderable_alphatype(
+                      static_cast<int32_t>(src.alphaType()), static_cast<int32_t>(dst.alphaType()))));
 }
 
-SkAlphaType renderable_alphatype(SkAlphaType srcAT, SkAlphaType dstAT) {
-    return static_cast<SkAlphaType>(skia_rs_graphite_device_renderable_alphatype(
-            static_cast<int32_t>(srcAT), static_cast<int32_t>(dstAT)));
-}
-
-SkAlphaType final_alphatype(SkAlphaType srcAT, SkAlphaType renderedAT) {
+inline SkAlphaType final_alphatype(SkAlphaType srcAT, SkAlphaType renderedAT) {
     return static_cast<SkAlphaType>(skia_rs_graphite_device_final_alphatype(
             static_cast<int32_t>(srcAT), static_cast<int32_t>(renderedAT)));
 }
 
-SkColorInfo make_renderable(const SkColorInfo& srcInfo, const SkColorInfo& dstInfo) {
-    return dstInfo.makeColorType(renderable_colortype(srcInfo.colorType(), dstInfo.colorType()))
-                  .makeAlphaType(renderable_alphatype(srcInfo.alphaType(), dstInfo.alphaType()));
-}
-
-bool valid_client_provided_image(const SkImage* clientProvided,
-                                 const SkImage* original,
-                                 SkImage::RequiredProperties requiredProps) {
-    const bool hasClient = clientProvided != nullptr;
-    const bool isGraphite = hasClient && as_IB(clientProvided)->isGraphiteBacked();
-    const bool dimsMatch = hasClient && original->dimensions() == clientProvided->dimensions();
-    const bool atMatch = hasClient && original->alphaType() == clientProvided->alphaType();
-    const uint32_t origChannels = SkColorTypeChannelFlags(original->colorType());
-    const uint32_t clientChannels =
-            hasClient ? SkColorTypeChannelFlags(clientProvided->colorType()) : 0;
-    const bool isTopLeft =
-            isGraphite &&
-            static_cast<const Image*>(clientProvided)->textureProxyView().origin() ==
-                    Origin::kTopLeft;
-
+bool valid_client_provided_image(const SkImage* client, const SkImage* orig) {
+    const bool has = client != nullptr;
+    const bool isG = has && as_IB(client)->isGraphiteBacked();
+    const bool dims = has && orig->dimensions() == client->dimensions();
+    const bool at = has && orig->alphaType() == client->alphaType();
+    const uint32_t oCh = SkColorTypeChannelFlags(orig->colorType());
+    const uint32_t cCh = has ? SkColorTypeChannelFlags(client->colorType()) : 0;
+    const bool topLeft = isG && static_cast<const Image*>(client)->textureProxyView().origin() ==
+                                        Origin::kTopLeft;
     bool ok = skia_rs_graphite_device_valid_client_provided_image(
-            hasClient, isGraphite, dimsMatch, atMatch, origChannels, clientChannels, isTopLeft);
-    if (!ok && isGraphite && dimsMatch && atMatch &&
-        (origChannels & clientChannels) == origChannels && !isTopLeft) {
+            has, isG, dims, at, oCh, cCh, topLeft);
+    if (!ok && isG && dims && at && (oCh & cCh) == oCh && !topLeft) {
         SKIA_LOG_E("Client provided image must have a TopLeft origin.");
     }
     return ok;
@@ -1053,231 +612,136 @@ bool valid_client_provided_image(const SkImage* clientProvided,
 
 class PromiseLazyInstantiateCallback {
 public:
-    PromiseLazyInstantiateCallback(sk_sp<RefCntedCallback> releaseHelper,
-                                   GraphitePromiseTextureFulfillProc fulfillProc,
-                                   GraphitePromiseTextureFulfillContext fulfillContext,
-                                   GraphitePromiseTextureReleaseProc textureReleaseProc,
+    PromiseLazyInstantiateCallback(sk_sp<RefCntedCallback> rel,
+                                   GraphitePromiseTextureFulfillProc fulfill,
+                                   GraphitePromiseTextureFulfillContext ctx,
+                                   GraphitePromiseTextureReleaseProc texRel,
                                    std::string_view label)
-            : fReleaseHelper(std::move(releaseHelper))
-            , fFulfillProc(fulfillProc)
-            , fFulfillContext(fulfillContext)
-            , fTextureReleaseProc(textureReleaseProc)
-            , fLabel(label) {}
+            : fRel(std::move(rel)), fFulfill(fulfill), fCtx(ctx), fTexRel(texRel), fLabel(label) {}
     PromiseLazyInstantiateCallback(PromiseLazyInstantiateCallback&&) = default;
-    PromiseLazyInstantiateCallback(const PromiseLazyInstantiateCallback&) {
-        SkASSERT(false);
-    }
+    PromiseLazyInstantiateCallback(const PromiseLazyInstantiateCallback&) { SkASSERT(false); }
     PromiseLazyInstantiateCallback& operator=(PromiseLazyInstantiateCallback&&) = default;
     PromiseLazyInstantiateCallback& operator=(const PromiseLazyInstantiateCallback&) {
-        SkASSERT(false);
-        return *this;
+        SkASSERT(false); return *this;
     }
-
-    sk_sp<Texture> operator()(ResourceProvider* resourceProvider) {
-        auto [backendTexture, textureReleaseCtx] = fFulfillProc(fFulfillContext);
-        if (!backendTexture.isValid()) {
+    sk_sp<Texture> operator()(ResourceProvider* rp) {
+        auto [bt, relCtx] = fFulfill(fCtx);
+        if (!bt.isValid()) {
             SKIA_LOG_W("FulfillProc returned an invalid backend texture");
             return nullptr;
         }
-
-        sk_sp<RefCntedCallback> textureReleaseCB = RefCntedCallback::Make(fTextureReleaseProc,
-                                                                          textureReleaseCtx);
-
-        sk_sp<Texture> texture = resourceProvider->createWrappedTexture(backendTexture,
-                                                                        std::move(fLabel));
-        if (!texture) {
+        auto cb = RefCntedCallback::Make(fTexRel, relCtx);
+        sk_sp<Texture> tex = rp->createWrappedTexture(bt, std::move(fLabel));
+        if (!tex) {
             SKIA_LOG_W("Failed to wrap BackendTexture returned by fulfill proc");
             return nullptr;
         }
-        texture->setReleaseCallback(std::move(textureReleaseCB));
-        return texture;
+        tex->setReleaseCallback(std::move(cb));
+        return tex;
     }
-
 private:
-    sk_sp<RefCntedCallback> fReleaseHelper;
-    GraphitePromiseTextureFulfillProc fFulfillProc;
-    GraphitePromiseTextureFulfillContext fFulfillContext;
-    GraphitePromiseTextureReleaseProc fTextureReleaseProc;
+    sk_sp<RefCntedCallback> fRel;
+    GraphitePromiseTextureFulfillProc fFulfill;
+    GraphitePromiseTextureFulfillContext fCtx;
+    GraphitePromiseTextureReleaseProc fTexRel;
     std::string fLabel;
 };
 
-}  // anonymous namespace
+}  // namespace
 
-TextureProxyView MakeBitmapProxyView(Recorder* recorder,
-                                     const SkBitmap& bitmap,
-                                     sk_sp<SkMipmap> mipmapsIn,
-                                     Mipmapped mipmapped,
-                                     Budgeted budgeted,
-                                     std::string_view label) {
+TextureProxyView MakeBitmapProxyView(Recorder* recorder, const SkBitmap& bitmap,
+                                     sk_sp<SkMipmap> mipmapsIn, Mipmapped mipmapped,
+                                     Budgeted budgeted, std::string_view label) {
     const Caps* caps = recorder->priv().caps();
     const SkColorType ct = bitmap.info().colorType();
+    if (bitmap.dimensions().area() <= 1) mipmapped = Mipmapped::kNo;
+    auto ti = caps->getDefaultSampledTextureInfo(ct, mipmapped, recorder->priv().isProtected(),
+                                                 Renderable::kNo);
+    if (!ti.isValid() || !SkImageInfoIsValid(bitmap.info())) return {};
 
-    if (bitmap.dimensions().area() <= 1) {
-        mipmapped = Mipmapped::kNo;
-    }
-
-    Protected isProtected = recorder->priv().isProtected();
-    auto textureInfo = caps->getDefaultSampledTextureInfo(ct, mipmapped, isProtected,
-                                                          Renderable::kNo);
-    if (!textureInfo.isValid()) {
-        return {};
-    }
-    if (!SkImageInfoIsValid(bitmap.info())) {
-        return {};
-    }
-
-    int mipLevelCount = (mipmapped == Mipmapped::kYes) ?
-            SkMipmap::ComputeLevelCount(bitmap.width(), bitmap.height()) + 1 : 1;
-
-    sk_sp<SkMipmap> mipmaps = mipmapsIn;
-    skia_private::STArray<16, MipLevel> levels(mipLevelCount);
+    int nLevels = (mipmapped == Mipmapped::kYes)
+            ? SkMipmap::ComputeLevelCount(bitmap.width(), bitmap.height()) + 1 : 1;
+    sk_sp<SkMipmap> mips = std::move(mipmapsIn);
+    skia_private::STArray<16, MipLevel> levels(nLevels);
     levels.push_back({bitmap.getPixels(), bitmap.rowBytes()});
-    if (mipLevelCount > 1) {
-        if (!mipmaps && !(mipmaps = sk_sp<SkMipmap>(SkMipmap::Build(bitmap.pixmap(), nullptr)))) {
+    if (nLevels > 1) {
+        if (!mips && !(mips = sk_sp<SkMipmap>(SkMipmap::Build(bitmap.pixmap(), nullptr)))) {
             SKIA_LOG_E("Generating mipmaps failed");
             return {};
         }
-        SkASSERT(mipLevelCount == mipmaps->countLevels() + 1);
-        for (int i = 1; i < mipLevelCount; ++i) {
-            SkMipmap::Level mipLevel;
-            SkAssertResult(mipmaps->getLevel(i - 1, &mipLevel));
-            levels.push_back({mipLevel.fPixmap.addr(), mipLevel.fPixmap.rowBytes()});
+        for (int i = 1; i < nLevels; ++i) {
+            SkMipmap::Level lvl;
+            SkAssertResult(mips->getLevel(i - 1, &lvl));
+            levels.push_back({lvl.fPixmap.addr(), lvl.fPixmap.rowBytes()});
         }
     }
 
-    sk_sp<TextureProxy> proxy = TextureProxy::Make(caps,
-                                                   recorder->priv().resourceProvider(),
-                                                   bitmap.dimensions(),
-                                                   textureInfo,
-                                                   budgeted,
-                                                   label);
-    if (!proxy) {
-        return {};
-    }
-
-    const TextureFormat format = proxy->format();
-    SkASSERT(AreColorTypeAndFormatCompatible(ct, format));
-    SkASSERT(mipmapped == Mipmapped::kNo || proxy->mipmapped() == Mipmapped::kYes);
-
-    const Swizzle swizzle = ReadSwizzleForColorType(ct, format);
-    TextureProxyView view{std::move(proxy), swizzle};
-
-    const SkColorInfo& colorInfo = bitmap.info().colorInfo();
-    const SkIRect dimensions = SkIRect::MakeSize(bitmap.dimensions());
-    UploadSource uploadSource = UploadSource::Make(
-            recorder->priv().caps(), std::move(view), colorInfo, colorInfo, levels, dimensions);
-    if (!uploadSource.isValid()) {
+    sk_sp<TextureProxy> proxy = TextureProxy::Make(
+            caps, recorder->priv().resourceProvider(), bitmap.dimensions(), ti, budgeted, label);
+    if (!proxy) return {};
+    Swizzle swiz = ReadSwizzleForColorType(ct, proxy->format());
+    const SkColorInfo& ci = bitmap.info().colorInfo();
+    UploadSource src = UploadSource::Make(
+            caps, {std::move(proxy), swiz}, ci, ci, levels, SkIRect::MakeSize(bitmap.dimensions()));
+    if (!src.isValid()) {
         SKIA_LOG_E("MakeBitmapProxyView: Could not create UploadSource");
         return {};
     }
-
-    if (uploadSource.attemptUploadOnhost()) {
-        return uploadSource.view();
-    }
-
-    if (!recorder->priv().rootUploadList()->recordUpload(recorder,
-                                                         uploadSource,
-                                                         std::make_unique<ImageUploadContext>())) {
+    if (src.attemptUploadOnhost()) return src.view();
+    if (!recorder->priv().rootUploadList()->recordUpload(
+                recorder, src, std::make_unique<ImageUploadContext>())) {
         SKIA_LOG_E("MakeBitmapProxyView: Could not create UploadInstance");
         return {};
     }
-
-    return uploadSource.view();
+    return src.view();
 }
 
 sk_sp<TextureProxy> MakePromiseImageLazyProxy(
-        const Caps* caps,
-        SkISize dimensions,
-        TextureInfo textureInfo,
-        Volatile isVolatile,
-        sk_sp<RefCntedCallback> releaseHelper,
-        GraphitePromiseTextureFulfillProc fulfillProc,
-        GraphitePromiseTextureFulfillContext fulfillContext,
-        GraphitePromiseTextureReleaseProc textureReleaseProc,
+        const Caps* caps, SkISize dims, TextureInfo ti, Volatile isVolatile,
+        sk_sp<RefCntedCallback> rel, GraphitePromiseTextureFulfillProc fulfill,
+        GraphitePromiseTextureFulfillContext ctx, GraphitePromiseTextureReleaseProc texRel,
         std::string_view label) {
-    SkASSERT(!dimensions.isEmpty());
-    SkASSERT(releaseHelper);
-
-    if (!fulfillProc) {
-        return nullptr;
-    }
-
-    PromiseLazyInstantiateCallback callback{std::move(releaseHelper), fulfillProc,
-                                            fulfillContext, textureReleaseProc, label};
-    return TextureProxy::MakeLazy(caps, dimensions, textureInfo, Budgeted::kNo, isVolatile,
-                                  std::move(callback));
+    if (!fulfill) return nullptr;
+    return TextureProxy::MakeLazy(
+            caps, dims, ti, Budgeted::kNo, isVolatile,
+            PromiseLazyInstantiateCallback{std::move(rel), fulfill, ctx, texRel, label});
 }
 
-size_t ComputeSize(SkISize dimensions, const TextureInfo& info) {
-    TextureFormat format = TextureInfoPriv::ViewFormat(info);
+size_t ComputeSize(SkISize dims, const TextureInfo& info) {
     return skia_rs_graphite_device_compute_texture_size(
-            to_rs_isize(dimensions),
-            static_cast<uint8_t>(format),
-            static_cast<uint8_t>(info.sampleCount()),
-            info.mipmapped() == Mipmapped::kYes);
+            to_rs_isize(dims), static_cast<uint8_t>(TextureInfoPriv::ViewFormat(info)),
+            static_cast<uint8_t>(info.sampleCount()), info.mipmapped() == Mipmapped::kYes);
 }
 
-sk_sp<Image> CopyAsDraw(Recorder* recorder,
-                        DrawContext* drawContext,
-                        const SkImage* image,
-                        const SkIRect& subset,
-                        const SkColorInfo& dstColorInfo,
-                        Budgeted budgeted,
-                        Mipmapped mipmapped,
-                        SkBackingFit backingFit,
-                        std::string_view label) {
+sk_sp<Image> CopyAsDraw(Recorder* recorder, DrawContext* dc, const SkImage* image,
+                        const SkIRect& subset, const SkColorInfo& dstCI, Budgeted budgeted,
+                        Mipmapped mipmapped, SkBackingFit fit, std::string_view label) {
     SkImageInfo dstInfo = SkImageInfo::Make(
-            subset.size(), make_renderable(image->imageInfo().colorInfo(), dstColorInfo));
-
-    sk_sp<Surface> surface =
-            Surface::MakeScratch(recorder, dstInfo, label, budgeted, mipmapped, backingFit,
-                                 /*allowUnpremul=*/true);
-    if (!surface) {
-        return nullptr;
-    }
-
+            subset.size(), make_renderable(image->imageInfo().colorInfo(), dstCI));
+    sk_sp<Surface> surf = Surface::MakeScratch(
+            recorder, dstInfo, label, budgeted, mipmapped, fit, /*allowUnpremul=*/true);
+    if (!surf) return nullptr;
     SkPaint paint;
     paint.setBlendMode(SkBlendMode::kSrc);
-    surface->getCanvas()->drawImage(image, -subset.left(), -subset.top(),
-                                    SkFilterMode::kNearest, &paint);
-    surface->flushToDrawContext(drawContext);
-    return surface->asImage(dstColorInfo.colorType(),
-                            final_alphatype(image->alphaType(), dstInfo.alphaType()));
+    surf->getCanvas()->drawImage(image, -subset.left(), -subset.top(), SkFilterMode::kNearest, &paint);
+    surf->flushToDrawContext(dc);
+    return surf->asImage(dstCI.colorType(), final_alphatype(image->alphaType(), dstInfo.alphaType()));
 }
 
-sk_sp<Image> RescaleImage(Recorder* recorder,
-                          const Image_Base* srcImage,
-                          SkIRect srcIRect,
-                          const SkImageInfo& dstInfo,
-                          SkImage::RescaleGamma rescaleGamma,
+sk_sp<Image> RescaleImage(Recorder* recorder, const Image_Base* srcImage, SkIRect srcIRect,
+                          const SkImageInfo& dstInfo, SkImage::RescaleGamma rescaleGamma,
                           SkImage::RescaleMode rescaleMode) {
     TRACE_EVENT0("skia.gpu", TRACE_FUNC);
-    TRACE_EVENT_INSTANT2("skia.gpu", "RescaleImage Src", TRACE_EVENT_SCOPE_THREAD,
-                         "width", srcIRect.width(), "height", srcIRect.height());
-    TRACE_EVENT_INSTANT2("skia.gpu", "RescaleImage Dst", TRACE_EVENT_SCOPE_THREAD,
-                         "width", dstInfo.width(), "height", dstInfo.height());
-
     SkColorInfo stepInfo = make_renderable(srcImage->imageInfo().colorInfo(),
                                            srcImage->imageInfo().colorInfo());
-
-    SkColorInfo renderableDstInfo =
-            make_renderable(srcImage->imageInfo().colorInfo(), dstInfo.colorInfo());
+    SkColorInfo renderDstCI = make_renderable(srcImage->imageInfo().colorInfo(), dstInfo.colorInfo());
     sk_sp<Surface> dst = Surface::MakeScratch(
-            recorder,
-            SkImageInfo::Make(dstInfo.dimensions(), renderableDstInfo),
-            "RescaleDstTexture",
-            Budgeted::kYes,
-            Mipmapped::kNo,
-            SkBackingFit::kExact,
-            /*allowUnpremul=*/true);
-    if (!dst) {
-        return nullptr;
-    }
+            recorder, SkImageInfo::Make(dstInfo.dimensions(), renderDstCI),
+            "RescaleDstTexture", Budgeted::kYes, Mipmapped::kNo, SkBackingFit::kExact, true);
+    if (!dst) return nullptr;
 
-    SkRect srcRect = SkRect::Make(srcIRect);
-    SkRect dstRect = SkRect::Make(dstInfo.dimensions());
-
-    SkISize finalSize = SkISize::Make(dstRect.width(), dstRect.height());
+    SkRect srcRect = SkRect::Make(srcIRect), dstRect = SkRect::Make(dstInfo.dimensions());
+    SkISize finalSize = dstInfo.dimensions();
     if (finalSize == srcIRect.size()) {
         rescaleGamma = Image::RescaleGamma::kSrc;
         rescaleMode = Image::RescaleMode::kNearest;
@@ -1285,362 +749,214 @@ sk_sp<Image> RescaleImage(Recorder* recorder,
 
     sk_sp<Image_Base> tempInput = sk_ref_sp(srcImage);
     sk_sp<Surface> tempOutput;
+    SkPaint paint;
+    paint.setBlendMode(SkBlendMode::kSrc);
 
-    if (rescaleGamma == Image::RescaleGamma::kLinear &&
-        stepInfo.colorSpace() &&
+    if (rescaleGamma == Image::RescaleGamma::kLinear && stepInfo.colorSpace() &&
         !stepInfo.colorSpace()->gammaIsLinear()) {
-        sk_sp<SkColorSpace> linearGamma = stepInfo.colorSpace()->makeLinearGamma();
-        SkImageInfo gammaDstInfo = SkImageInfo::Make(srcIRect.size(),
-                                                     stepInfo.makeColorSpace(linearGamma));
-        tempOutput = Surface::MakeScratch(recorder,
-                                          gammaDstInfo,
-                                          "RescaleLinearGammaTexture");
-
-        if (!tempOutput) {
-            return nullptr;
-        }
-        SkCanvas* gammaDst = tempOutput->getCanvas();
-        SkRect gammaDstRect = SkRect::Make(srcIRect.size());
-
-        SkPaint paint;
-        paint.setBlendMode(SkBlendMode::kSrc);
-        gammaDst->drawImageRect(tempInput, srcRect, gammaDstRect,
-                                SkSamplingOptions(SkFilterMode::kNearest), &paint,
-                                SkCanvas::kStrict_SrcRectConstraint);
+        SkImageInfo gammaInfo = SkImageInfo::Make(
+                srcIRect.size(), stepInfo.makeColorSpace(stepInfo.colorSpace()->makeLinearGamma()));
+        tempOutput = Surface::MakeScratch(recorder, gammaInfo, "RescaleLinearGammaTexture");
+        if (!tempOutput) return nullptr;
+        SkRect gr = SkRect::Make(srcIRect.size());
+        tempOutput->getCanvas()->drawImageRect(
+                tempInput, srcRect, gr, SkSamplingOptions(SkFilterMode::kNearest), &paint,
+                SkCanvas::kStrict_SrcRectConstraint);
         tempInput = tempOutput->asImage();
-        srcRect = gammaDstRect;
-        stepInfo = gammaDstInfo.colorInfo();
+        srcRect = gr;
+        stepInfo = gammaInfo.colorInfo();
     }
 
+    SkSamplingOptions sampling =
+            rescaleMode == Image::RescaleMode::kRepeatedCubic
+                    ? SkSamplingOptions(SkCubicResampler::CatmullRom())
+                    : SkSamplingOptions(rescaleMode == Image::RescaleMode::kNearest
+                                                ? SkFilterMode::kNearest : SkFilterMode::kLinear);
     do {
-        RsISize nextRs = skia_rs_graphite_device_compute_next_rescale_step(
-                srcRect.width(),
-                srcRect.height(),
-                to_rs_isize(finalSize),
+        FfiISize nrs = skia_rs_graphite_device_compute_next_rescale_step(
+                srcRect.width(), srcRect.height(), to_rs_isize(finalSize),
                 static_cast<int32_t>(rescaleMode));
-        SkISize nextDims = SkISize::Make(nextRs.width, nextRs.height);
-
+        SkISize nextDims = {nrs.width, nrs.height};
         SkRect stepDstRect;
         if (nextDims == finalSize) {
             tempOutput = dst;
             stepDstRect = dstRect;
         } else {
-            tempOutput = Surface::MakeScratch(recorder,
-                                              SkImageInfo::Make(nextDims, stepInfo),
-                                              "RescaleImageTempTexture");
-            if (!tempOutput) {
-                return nullptr;
-            }
+            tempOutput = Surface::MakeScratch(
+                    recorder, SkImageInfo::Make(nextDims, stepInfo), "RescaleImageTempTexture");
+            if (!tempOutput) return nullptr;
             stepDstRect = SkRect::Make(tempOutput->imageInfo().dimensions());
         }
-
-        SkSamplingOptions samplingOptions;
-        if (rescaleMode == Image::RescaleMode::kRepeatedCubic) {
-            samplingOptions = SkSamplingOptions(SkCubicResampler::CatmullRom());
-        } else {
-            samplingOptions = (rescaleMode == Image::RescaleMode::kNearest) ?
-                               SkSamplingOptions(SkFilterMode::kNearest) :
-                               SkSamplingOptions(SkFilterMode::kLinear);
-        }
-        SkPaint paint;
-        paint.setBlendMode(SkBlendMode::kSrc);
-        tempOutput->getCanvas()->drawImageRect(tempInput, srcRect, stepDstRect, samplingOptions,
-                                               &paint, SkCanvas::kStrict_SrcRectConstraint);
-
+        tempOutput->getCanvas()->drawImageRect(
+                tempInput, srcRect, stepDstRect, sampling, &paint,
+                SkCanvas::kStrict_SrcRectConstraint);
         tempInput = tempOutput->asImage();
         srcRect = SkRect::Make(nextDims);
     } while (srcRect.width() != finalSize.width() || srcRect.height() != finalSize.height());
 
     return dst->asImage(dstInfo.colorType(),
-                        final_alphatype(srcImage->alphaType(), renderableDstInfo.alphaType()));
+                        final_alphatype(srcImage->alphaType(), renderDstCI.alphaType()));
 }
 
-bool GenerateMipmaps(Recorder* recorder, DrawContext* drawContext, sk_sp<TextureProxy> texture) {
+bool GenerateMipmaps(Recorder* recorder, DrawContext* dc, sk_sp<TextureProxy> texture) {
     SkASSERT(texture->mipmapped() == Mipmapped::kYes);
-
-    auto [colorType, _] = TextureFormatColorTypeInfo(texture->format());
-    SkColorInfo colorInfo{colorType, kOpaque_SkAlphaType, /*cs=*/nullptr};
-    SkASSERT(make_renderable(colorInfo, colorInfo) == colorInfo);
-
-    auto imgSwizzle = ReadSwizzleForColorType(colorInfo.colorType(), texture->format());
-    sk_sp<SkImage> scratchImg(new Image(TextureProxyView(texture, imgSwizzle), colorInfo));
-
-    SkISize baseSize = texture->dimensions();
-    sk_sp<Surface> scratchSurfaces[2];
+    auto [ct, _] = TextureFormatColorTypeInfo(texture->format());
+    SkColorInfo ci{ct, kOpaque_SkAlphaType, nullptr};
+    sk_sp<SkImage> scratchImg(new Image({texture, ReadSwizzleForColorType(ct, texture->format())}, ci));
+    SkISize base = texture->dimensions();
+    sk_sp<Surface> scratch[2];
     for (int i = 0; i < 2; ++i) {
-        SK_UNSAFE_TODO(scratchSurfaces[i]) = Surface::MakeScratch(
-                recorder,
-                SkImageInfo::Make(SkISize::Make(std::max(1, baseSize.width() >> (i + 1)),
-                                                std::max(1, baseSize.height() >> (i + 1))),
-                                  colorInfo),
-                "GenerateMipmapsScratchTexture",
-                Budgeted::kYes,
-                Mipmapped::kNo,
-                SkBackingFit::kApprox);
-        if (SK_UNSAFE_TODO(!scratchSurfaces[i])) {
-            return false;
-        }
+        SK_UNSAFE_TODO(scratch[i]) = Surface::MakeScratch(
+                recorder, SkImageInfo::Make({std::max(1, base.width() >> (i + 1)),
+                                             std::max(1, base.height() >> (i + 1))}, ci),
+                "GenerateMipmapsScratchTexture", Budgeted::kYes, Mipmapped::kNo, SkBackingFit::kApprox);
+        if (SK_UNSAFE_TODO(!scratch[i])) return false;
     }
 
-    RsMipmapStep stepsBuf[32];
-    size_t numLevels = skia_rs_graphite_device_compute_mipmap_level_sizes(
-            to_rs_isize(baseSize), stepsBuf, std::size(stepsBuf));
-    std::vector<RsMipmapStep> overflowSteps;
-    const RsMipmapStep* steps = stepsBuf;
-    if (numLevels > std::size(stepsBuf)) {
-        overflowSteps.resize(numLevels);
-        skia_rs_graphite_device_compute_mipmap_level_sizes(
-                to_rs_isize(baseSize), overflowSteps.data(), overflowSteps.size());
-        steps = overflowSteps.data();
+    FfiMipmapStep buf[32];
+    size_t n = skia_rs_graphite_device_compute_mipmap_level_sizes(to_rs_isize(base), buf, std::size(buf));
+    std::vector<FfiMipmapStep> ov;
+    const FfiMipmapStep* steps = buf;
+    if (n > std::size(buf)) {
+        ov.resize(n);
+        skia_rs_graphite_device_compute_mipmap_level_sizes(to_rs_isize(base), ov.data(), ov.size());
+        steps = ov.data();
     }
-
-    for (size_t i = 0; i < numLevels; ++i) {
-        const int mipLevel = steps[i].mip_level;
-        const SkISize srcSize = SkISize::Make(steps[i].src_size.width, steps[i].src_size.height);
-        const SkISize dstSize = SkISize::Make(steps[i].dst_size.width, steps[i].dst_size.height);
-
-        Surface* scratchSurface = scratchSurfaces[(mipLevel - 1) & 1].get();
-
-        SkPaint paint;
-        paint.setBlendMode(SkBlendMode::kSrc);
-        scratchSurface->getCanvas()->drawImageRect(scratchImg,
-                                                   SkRect::Make(srcSize),
-                                                   SkRect::Make(dstSize),
-                                                   SkFilterMode::kLinear,
-                                                   &paint,
-                                                   SkCanvas::kStrict_SrcRectConstraint);
-
-        scratchSurface->flushToDrawContext(drawContext);
-
-        sk_sp<CopyTextureToTextureTask> copyTask = CopyTextureToTextureTask::Make(
-                static_cast<const Surface*>(scratchSurface)->target().refProxy(),
-                SkIRect::MakeSize(dstSize),
-                texture,
-                {0, 0},
-                mipLevel);
-        if (!copyTask) {
-            return false;
-        }
-
-        if (drawContext) {
-            drawContext->recordDependency(std::move(copyTask));
-        } else {
-            recorder->priv().add(std::move(copyTask));
-        }
-
-        scratchImg = scratchSurface->asImage();
+    SkPaint paint;
+    paint.setBlendMode(SkBlendMode::kSrc);
+    for (size_t i = 0; i < n; ++i) {
+        const int lvl = steps[i].mip_level;
+        SkISize srcSz{steps[i].src_size.width, steps[i].src_size.height};
+        SkISize dstSz{steps[i].dst_size.width, steps[i].dst_size.height};
+        Surface* s = scratch[(lvl - 1) & 1].get();
+        s->getCanvas()->drawImageRect(scratchImg, SkRect::Make(srcSz), SkRect::Make(dstSz),
+                                      SkFilterMode::kLinear, &paint, SkCanvas::kStrict_SrcRectConstraint);
+        s->flushToDrawContext(dc);
+        auto copy = CopyTextureToTextureTask::Make(
+                s->target().refProxy(), SkIRect::MakeSize(dstSz), texture, {0, 0}, lvl);
+        if (!copy) return false;
+        if (dc) dc->recordDependency(std::move(copy));
+        else    recorder->priv().add(std::move(copy));
+        scratchImg = s->asImage();
     }
-
     return true;
 }
 
 std::pair<sk_sp<SkImage>, SkSamplingOptions> GetGraphiteBacked(Recorder* recorder,
                                                                const SkImage* imageIn,
                                                                SkSamplingOptions sampling) {
-    bool reqMipmapped = sampling.mipmap != SkMipmapMode::kNone;
-    const bool isGraphiteBacked = as_IB(imageIn)->isGraphiteBacked();
-
+    bool reqMip = sampling.mipmap != SkMipmapMode::kNone;
+    const bool isG = as_IB(imageIn)->isGraphiteBacked();
     sk_sp<SkImage> result;
     bool isTexturable = true;
-    if (isGraphiteBacked) {
+    if (isG) {
         result = sk_ref_sp(imageIn);
-        const auto graphiteImage = static_cast<const Image_Base*>(result.get());
-        for (const TextureProxyView& view : graphiteImage->textureProxyViews()) {
-            if (view && !recorder->priv().caps()->isTexturable(view.proxy()->textureInfo())) {
+        for (const TextureProxyView& v : static_cast<const Image_Base*>(result.get())->textureProxyViews()) {
+            if (v && !recorder->priv().caps()->isTexturable(v.proxy()->textureInfo())) {
                 isTexturable = false;
                 break;
             }
         }
     } else {
-        RsGraphiteBackedSampling pre = skia_rs_graphite_device_resolve_graphite_backed_sampling(
-                imageIn->dimensions().area(),
-                reqMipmapped,
-                false,
-                true,
-                false,
-                false);
-        auto clientImageProvider = recorder->clientImageProvider();
-        result = clientImageProvider->findOrCreate(recorder, imageIn, {pre.mipmapped});
-        if (!valid_client_provided_image(result.get(), imageIn, {pre.mipmapped})) {
-            result = nullptr;
-        }
+        auto pre = skia_rs_graphite_device_resolve_graphite_backed_sampling(
+                imageIn->dimensions().area(), reqMip, false, true, false, false);
+        result = recorder->clientImageProvider()->findOrCreate(recorder, imageIn, {pre.mipmapped});
+        if (!valid_client_provided_image(result.get(), imageIn)) result = nullptr;
     }
 
-    RsGraphiteBackedSampling resolved = skia_rs_graphite_device_resolve_graphite_backed_sampling(
-            imageIn->dimensions().area(),
-            reqMipmapped,
-            isGraphiteBacked,
-            isTexturable,
-            result ? result->hasMipmaps() : false,
-            sampling.isAniso() && result != nullptr);
-
-    switch (resolved.sampling_override) {
-        case 1:  // ForceNearest
-            sampling = SkSamplingOptions(SkFilterMode::kNearest);
-            break;
-        case 2:  // ForceLinear
-            sampling = SkSamplingOptions(SkFilterMode::kLinear);
-            break;
-        case 3:  // AnisoFallbackWithMips
-            sampling = SkSamplingPriv::AnisoFallback(true);
-            break;
-        case 4:  // AnisoFallbackNoMips
-            sampling = SkSamplingPriv::AnisoFallback(false);
-            break;
-        default:
-            break;
+    auto res = skia_rs_graphite_device_resolve_graphite_backed_sampling(
+            imageIn->dimensions().area(), reqMip, isG, isTexturable,
+            result ? result->hasMipmaps() : false, sampling.isAniso() && result != nullptr);
+    switch (res.sampling_override) {
+        case 1: sampling = SkSamplingOptions(SkFilterMode::kNearest); break;
+        case 2: sampling = SkSamplingOptions(SkFilterMode::kLinear);  break;
+        case 3: sampling = SkSamplingPriv::AnisoFallback(true);       break;
+        case 4: sampling = SkSamplingPriv::AnisoFallback(false);      break;
+        default: break;
     }
-
     return {result, sampling};
 }
 
-TextureProxyView AsView(const SkImage* image) {
-    if (!image) {
-        return {};
-    }
-    if (!as_IB(image)->isGraphiteBacked()) {
-        return {};
-    }
-    if (as_IB(image)->isYUVA()) {
-        return {};
-    }
-
-    auto gi = reinterpret_cast<const Image*>(image);
-    return gi->textureProxyView();
+TextureProxyView AsView(const SkImage* img) {
+    if (!img || !as_IB(img)->isGraphiteBacked() || as_IB(img)->isYUVA()) return {};
+    return reinterpret_cast<const Image*>(img)->textureProxyView();
 }
 
 SkColorType ComputeShaderCoverageMaskTargetFormat(const Caps* caps) {
-    bool alpha8Storage = caps->isStorage(caps->getDefaultStorageTextureInfo(kAlpha_8_SkColorType));
-    return static_cast<SkColorType>(
-            skia_rs_graphite_device_compute_shader_coverage_mask_target_format(alpha8Storage));
+    return static_cast<SkColorType>(skia_rs_graphite_device_compute_shader_coverage_mask_target_format(
+            caps->isStorage(caps->getDefaultStorageTextureInfo(kAlpha_8_SkColorType))));
 }
 
 }  // namespace skgpu::graphite
 
 // ============================================================================
-// SkSurfaces (Surface_Graphite.cpp)
+// SkSurfaces
 // ============================================================================
 
 namespace SkSurfaces {
 
 using namespace skgpu::graphite;
 
-sk_sp<SkImage> AsImage(sk_sp<const SkSurface> surface) {
-    if (!surface) {
-        return nullptr;
-    }
-    auto sb = asConstSB(surface.get());
-    if (!sb->isGraphiteBacked()) {
-        return nullptr;
-    }
-    auto gs = static_cast<const Surface*>(surface.get());
-    return gs->asImage();
+sk_sp<SkImage> AsImage(sk_sp<const SkSurface> s) {
+    return (s && asConstSB(s.get())->isGraphiteBacked())
+            ? static_cast<const Surface*>(s.get())->asImage() : nullptr;
 }
 
-sk_sp<SkImage> AsImageCopy(sk_sp<const SkSurface> surface,
-                           const SkIRect* subset,
-                           skgpu::Mipmapped mipmapped) {
-    if (!surface) {
-        return nullptr;
-    }
-    auto sb = asConstSB(surface.get());
-    if (!sb->isGraphiteBacked()) {
-        return nullptr;
-    }
-    auto gs = static_cast<const Surface*>(surface.get());
-    return gs->makeImageCopy(subset, mipmapped);
+sk_sp<SkImage> AsImageCopy(sk_sp<const SkSurface> s, const SkIRect* subset, skgpu::Mipmapped mm) {
+    return (s && asConstSB(s.get())->isGraphiteBacked())
+            ? static_cast<const Surface*>(s.get())->makeImageCopy(subset, mm) : nullptr;
 }
 
-sk_sp<SkSurface> RenderTarget(Recorder* recorder,
-                              const SkImageInfo& info,
-                              skgpu::Mipmapped mipmapped,
-                              const SkSurfaceProps* props,
-                              std::string_view label) {
-    if (label.empty()) {
-        label = "SkSurfaceRenderTarget";
+sk_sp<SkSurface> RenderTarget(Recorder* r, const SkImageInfo& info, skgpu::Mipmapped mm,
+                              const SkSurfaceProps* props, std::string_view label) {
+    if (label.empty()) label = "SkSurfaceRenderTarget";
+    auto s = Surface::Make(r, info, label, skgpu::Budgeted::kNo, mm, SkBackingFit::kExact, props);
+    if (s && s->target().proxy()) {
+        s->target().proxy()->setProvenance(SkPixelStorage::Provenance::ClientRequest());
     }
-    sk_sp<Surface> surface = skgpu::graphite::Surface::Make(recorder, info, label,
-                                                            skgpu::Budgeted::kNo,
-                                                            mipmapped, SkBackingFit::kExact,
-                                                            props);
-    if (surface && surface->target().proxy()) {
-        surface->target().proxy()->setProvenance(SkPixelStorage::Provenance::ClientRequest());
-    }
-    return surface;
+    return s;
 }
 
-sk_sp<SkSurface> WrapBackendTexture(Recorder* recorder,
-                                    const BackendTexture& backendTex,
-                                    sk_sp<SkColorSpace> cs,
-                                    const SkSurfaceProps* props,
-                                    TextureReleaseProc releaseP,
-                                    ReleaseContext releaseC,
+sk_sp<SkSurface> WrapBackendTexture(Recorder* r, const BackendTexture& bt, sk_sp<SkColorSpace> cs,
+                                    const SkSurfaceProps* props, TextureReleaseProc relP,
+                                    ReleaseContext relC, std::string_view label) {
+    auto ct = static_cast<SkColorType>(skia_rs_graphite_device_wrap_surface_default_color_type(
+            static_cast<uint8_t>(TextureInfoPriv::ViewFormat(bt.info()))));
+    return WrapBackendTexture(r, bt, ct, std::move(cs), props, relP, relC, label);
+}
+
+sk_sp<SkSurface> WrapBackendTexture(Recorder* r, const BackendTexture& bt, SkColorType ct,
+                                    sk_sp<SkColorSpace> cs, const SkSurfaceProps* props,
+                                    TextureReleaseProc relP, ReleaseContext relC,
                                     std::string_view label) {
-    SkColorType colorType = static_cast<SkColorType>(
-            skia_rs_graphite_device_wrap_surface_default_color_type(
-                    static_cast<uint8_t>(TextureInfoPriv::ViewFormat(backendTex.info()))));
-    return WrapBackendTexture(recorder, backendTex, colorType, std::move(cs), props,
-                              releaseP, releaseC, label);
-}
-
-sk_sp<SkSurface> WrapBackendTexture(Recorder* recorder,
-                                    const BackendTexture& backendTex,
-                                    SkColorType ct,
-                                    sk_sp<SkColorSpace> cs,
-                                    const SkSurfaceProps* props,
-                                    TextureReleaseProc releaseP,
-                                    ReleaseContext releaseC,
-                                    std::string_view label) {
-    auto releaseHelper = skgpu::RefCntedCallback::Make(releaseP, releaseC);
-
-    if (!recorder) {
-        return nullptr;
-    }
-
-    const Caps* caps = recorder->priv().caps();
+    auto rel = skgpu::RefCntedCallback::Make(relP, relC);
+    if (!r) return nullptr;
     SkColorInfo info(ct, kPremul_SkAlphaType, std::move(cs));
-
     if (!skia_rs_graphite_device_validate_backend_texture(
-                backendTex.isValid(),
-                backendTex.dimensions().width(),
-                backendTex.dimensions().height(),
-                SkColorInfoIsValid(info),
-                caps->isRenderable(backendTex.info()),
+                bt.isValid(), bt.dimensions().width(), bt.dimensions().height(),
+                SkColorInfoIsValid(info), r->priv().caps()->isRenderable(bt.info()),
                 static_cast<int32_t>(info.colorType()),
-                static_cast<uint8_t>(TextureInfoPriv::ViewFormat(backendTex.info())))) {
+                static_cast<uint8_t>(TextureInfoPriv::ViewFormat(bt.info())))) {
         SKIA_LOG_E("validate_backend_texture failed: backendTex.info = %s; colorType = %d",
-                   backendTex.info().toString().c_str(),
-                   info.colorType());
+                   bt.info().toString().c_str(), info.colorType());
         return nullptr;
     }
-
-    if (label.empty()) {
-        label = "SkSurfaceWrappedTexture";
-    }
-
-    sk_sp<Texture> texture =
-            recorder->priv().resourceProvider()->createWrappedTexture(backendTex, label);
-    if (!texture) {
-        return nullptr;
-    }
-    texture->setReleaseCallback(std::move(releaseHelper));
-
-    sk_sp<TextureProxy> proxy = TextureProxy::Wrap(std::move(texture));
+    if (label.empty()) label = "SkSurfaceWrappedTexture";
+    sk_sp<Texture> tex = r->priv().resourceProvider()->createWrappedTexture(bt, label);
+    if (!tex) return nullptr;
+    tex->setReleaseCallback(std::move(rel));
+    sk_sp<TextureProxy> proxy = TextureProxy::Wrap(std::move(tex));
     proxy->setProvenance(SkPixelStorage::Provenance::ClientRequest());
-    SkISize deviceSize = proxy->dimensions();
-    sk_sp<Device> device = Device::Make(recorder,
-                                        std::move(proxy),
-                                        deviceSize,
-                                        info,
-                                        SkSurfacePropsCopyOrDefault(props),
-                                        LoadOp::kLoad);
-    return device ? sk_make_sp<Surface>(std::move(device)) : nullptr;
+    SkISize sz = proxy->dimensions();
+    sk_sp<Device> dev = Device::Make(
+            r, std::move(proxy), sz, info, SkSurfacePropsCopyOrDefault(props), LoadOp::kLoad);
+    return dev ? sk_make_sp<Surface>(std::move(dev)) : nullptr;
 }
 
 }  // namespace SkSurfaces
 
 // ============================================================================
-// SkImages (ImageFactories.cpp)
+// SkImages
 // ============================================================================
 
 namespace SkImages {
@@ -1649,638 +965,295 @@ using namespace skgpu::graphite;
 
 namespace {
 
-bool validate_texturable_backend_texture(const Caps* caps,
-                                         const BackendTexture& texture,
-                                         const SkColorInfo& info) {
-    return skia_rs_graphite_device_validate_backend_texture(
-            texture.isValid(),
-            texture.dimensions().width(),
-            texture.dimensions().height(),
-            SkColorInfoIsValid(info),
-            caps->isTexturable(texture.info()),
-            static_cast<int32_t>(info.colorType()),
-            static_cast<uint8_t>(TextureInfoPriv::ViewFormat(texture.info())));
-}
-
-}  // anonymous namespace
-
-sk_sp<SkImage> WrapTexture(Recorder* recorder,
-                           const BackendTexture& backendTex,
-                           SkColorType ct,
-                           SkAlphaType at,
-                           sk_sp<SkColorSpace> cs,
-                           skgpu::Origin origin,
-                           GenerateMipmapsFromBase genMipmaps,
-                           TextureReleaseProc releaseP,
-                           ReleaseContext releaseC,
-                           std::string_view label) {
-    auto releaseHelper = skgpu::RefCntedCallback::Make(releaseP, releaseC);
-
-    if (!recorder) {
+sk_sp<SkImage> wrap_texture_impl(Recorder* r, const BackendTexture& bt, const SkColorInfo& info,
+                                 skgpu::Swizzle swiz, skgpu::Origin origin,
+                                 GenerateMipmapsFromBase genMips, sk_sp<skgpu::RefCntedCallback> rel,
+                                 std::string_view label) {
+    if (!skia_rs_graphite_device_validate_backend_texture(
+                bt.isValid(), bt.dimensions().width(), bt.dimensions().height(),
+                SkColorInfoIsValid(info), r->priv().caps()->isTexturable(bt.info()),
+                static_cast<int32_t>(info.colorType()),
+                static_cast<uint8_t>(TextureInfoPriv::ViewFormat(bt.info())))) {
         return nullptr;
     }
-
-    const Caps* caps = recorder->priv().caps();
-    SkColorInfo info(ct, at, std::move(cs));
-
-    if (!validate_texturable_backend_texture(caps, backendTex, info)) {
-        return nullptr;
-    }
-
-    if (label.empty()) {
-        label = "WrappedImage";
-    }
-
-    sk_sp<Texture> texture =
-            recorder->priv().resourceProvider()->createWrappedTexture(backendTex, label);
-    if (!texture) {
-        SKIA_LOG_W("Texture creation failed");
-        return nullptr;
-    }
-    texture->setReleaseCallback(std::move(releaseHelper));
-
-    sk_sp<TextureProxy> proxy = TextureProxy::Wrap(std::move(texture));
-    SkASSERT(proxy);
-
-    skgpu::Swizzle swizzle = ReadSwizzleForColorType(ct, proxy->format());
-    TextureProxyView view(std::move(proxy), swizzle, origin);
-
-    if (genMipmaps == GenerateMipmapsFromBase::kYes) {
-        if (view.proxy()->mipmapped() == skgpu::Mipmapped::kNo) {
-            SKIA_LOG_W("Failed SkImage:::WrapTexture because asked to generate mipmaps for "
-                       "nonmipmapped texture");
-            return nullptr;
-        }
-        if (!GenerateMipmaps(recorder, /*drawContext=*/nullptr, view.refProxy())) {
-            SKIA_LOG_W("Failed SkImage::WrapTexture. Could not generate mipmaps.");
+    if (label.empty()) label = "WrappedImage";
+    sk_sp<Texture> tex = r->priv().resourceProvider()->createWrappedTexture(bt, label);
+    if (!tex) { SKIA_LOG_W("Texture creation failed"); return nullptr; }
+    tex->setReleaseCallback(std::move(rel));
+    TextureProxyView view(TextureProxy::Wrap(std::move(tex)), swiz, origin);
+    if (genMips == GenerateMipmapsFromBase::kYes) {
+        if (view.proxy()->mipmapped() == skgpu::Mipmapped::kNo ||
+            !GenerateMipmaps(r, nullptr, view.refProxy())) {
+            SKIA_LOG_W("Failed SkImage::WrapTexture mipmap generation");
             return nullptr;
         }
     }
-
-    return sk_make_sp<Image>(view, info);
+    return sk_make_sp<Image>(std::move(view), info);
 }
 
-sk_sp<SkImage> WrapTexture(Recorder* recorder,
-                           const BackendTexture& backendTex,
-                           SkAlphaType at,
-                           sk_sp<SkColorSpace> cs,
-                           skgpu::Origin origin,
-                           GenerateMipmapsFromBase genMipmaps,
-                           TextureReleaseProc releaseP,
-                           ReleaseContext releaseC,
+sk_sp<SkImage> make_from_bitmap(Recorder* r, const SkColorInfo& ci, const SkBitmap& bmp,
+                                sk_sp<SkMipmap> mips, skgpu::Budgeted budgeted,
+                                SkImage::RequiredProperties props, std::string_view label) {
+    auto view = MakeBitmapProxyView(
+            r, bmp, std::move(mips),
+            props.fMipmapped ? skgpu::Mipmapped::kYes : skgpu::Mipmapped::kNo, budgeted, label);
+    return view ? sk_make_sp<Image>(std::move(view), ci) : nullptr;
+}
+
+}  // namespace
+
+sk_sp<SkImage> WrapTexture(Recorder* r, const BackendTexture& bt, SkColorType ct, SkAlphaType at,
+                           sk_sp<SkColorSpace> cs, skgpu::Origin origin,
+                           GenerateMipmapsFromBase genMips, TextureReleaseProc relP,
+                           ReleaseContext relC, std::string_view label) {
+    auto rel = skgpu::RefCntedCallback::Make(relP, relC);
+    if (!r) return nullptr;
+    return wrap_texture_impl(r, bt, {ct, at, std::move(cs)},
+                             ReadSwizzleForColorType(ct, TextureInfoPriv::ViewFormat(bt.info())),
+                             origin, genMips, std::move(rel), label);
+}
+
+sk_sp<SkImage> WrapTexture(Recorder* r, const BackendTexture& bt, SkAlphaType at,
+                           sk_sp<SkColorSpace> cs, skgpu::Origin origin,
+                           GenerateMipmapsFromBase genMips, TextureReleaseProc relP,
+                           ReleaseContext relC, std::string_view label) {
+    auto rel = skgpu::RefCntedCallback::Make(relP, relC);
+    if (!r) return nullptr;
+    auto res = skia_rs_graphite_device_resolve_wrap_texture_format(
+            static_cast<uint8_t>(TextureInfoPriv::ViewFormat(bt.info())), static_cast<int32_t>(at));
+    return wrap_texture_impl(r, bt,
+                             {static_cast<SkColorType>(res.color_type),
+                              static_cast<SkAlphaType>(res.alpha_type), std::move(cs)},
+                             swizzle_from_key(res.swizzle_key), origin, genMips, std::move(rel), label);
+}
+
+sk_sp<SkImage> WrapTexture(Recorder* r, const BackendTexture& bt, SkColorType ct, SkAlphaType at,
+                           sk_sp<SkColorSpace> cs, skgpu::Origin origin, TextureReleaseProc relP,
+                           ReleaseContext relC, std::string_view label) {
+    return WrapTexture(r, bt, ct, at, std::move(cs), origin, GenerateMipmapsFromBase::kNo,
+                       relP, relC, label);
+}
+
+sk_sp<SkImage> WrapTexture(Recorder* r, const BackendTexture& bt, SkColorType ct, SkAlphaType at,
+                           sk_sp<SkColorSpace> cs, TextureReleaseProc relP, ReleaseContext relC,
                            std::string_view label) {
-    auto releaseHelper = skgpu::RefCntedCallback::Make(releaseP, releaseC);
-
-    if (!recorder) {
-        return nullptr;
-    }
-
-    const Caps* caps = recorder->priv().caps();
-    TextureFormat format = TextureInfoPriv::ViewFormat(backendTex.info());
-    RsResolvedWrapTextureFormat resolved = skia_rs_graphite_device_resolve_wrap_texture_format(
-            static_cast<uint8_t>(format), static_cast<int32_t>(at));
-
-    SkColorType ct = static_cast<SkColorType>(resolved.color_type);
-    SkAlphaType finalAt = static_cast<SkAlphaType>(resolved.alpha_type);
-    skgpu::Swizzle swizzle = swizzle_from_key(resolved.swizzle_key);
-
-    SkColorInfo info(ct, finalAt, std::move(cs));
-    if (!validate_texturable_backend_texture(caps, backendTex, info)) {
-        return nullptr;
-    }
-
-    if (label.empty()) {
-        label = "WrappedImage";
-    }
-
-    sk_sp<Texture> texture =
-            recorder->priv().resourceProvider()->createWrappedTexture(backendTex, label);
-    if (!texture) {
-        SKIA_LOG_W("Texture creation failed");
-        return nullptr;
-    }
-    texture->setReleaseCallback(std::move(releaseHelper));
-
-    TextureProxyView view(TextureProxy::Wrap(std::move(texture)), swizzle, origin);
-    if (genMipmaps == GenerateMipmapsFromBase::kYes) {
-        if (view.proxy()->mipmapped() == skgpu::Mipmapped::kNo) {
-            SKIA_LOG_W("Failed SkImage:::WrapTexture because asked to generate mipmaps for "
-                       "nonmipmapped texture");
-            return nullptr;
-        }
-        if (!GenerateMipmaps(recorder, /*drawContext=*/nullptr, view.refProxy())) {
-            SKIA_LOG_W("Failed SkImage::WrapTexture. Could not generate mipmaps.");
-            return nullptr;
-        }
-    }
-
-    return sk_make_sp<skgpu::graphite::Image>(view, info);
+    return WrapTexture(r, bt, ct, at, std::move(cs), skgpu::Origin::kTopLeft,
+                       GenerateMipmapsFromBase::kNo, relP, relC, label);
 }
 
-sk_sp<SkImage> WrapTexture(Recorder* recorder,
-                           const BackendTexture& backendTex,
-                           SkColorType ct,
-                           SkAlphaType at,
-                           sk_sp<SkColorSpace> cs,
-                           skgpu::Origin origin,
-                           TextureReleaseProc releaseP,
-                           ReleaseContext releaseC,
-                           std::string_view label) {
-    return WrapTexture(recorder,
-                       backendTex,
-                       ct,
-                       at,
-                       std::move(cs),
-                       origin,
-                       SkImages::GenerateMipmapsFromBase::kNo,
-                       releaseP,
-                       releaseC,
-                       label);
+sk_sp<SkImage> PromiseTextureFrom(Recorder* r, SkISize dims, const TextureInfo& ti,
+                                  const SkColorInfo& ci, skgpu::Origin origin, Volatile isVolatile,
+                                  GraphitePromiseTextureFulfillProc fulfill,
+                                  GraphitePromiseImageReleaseProc imgRel,
+                                  GraphitePromiseTextureReleaseProc texRel,
+                                  GraphitePromiseImageContext imgCtx, std::string_view label) {
+    imgRel = imgRel ? imgRel : [](void*) {};
+    auto rel = skgpu::RefCntedCallback::Make(imgRel, imgCtx);
+    if (!r || !SkImageInfoIsValid(SkImageInfo::Make(dims, ci))) return nullptr;
+    TextureFormat fmt = TextureInfoPriv::ViewFormat(ti);
+    if (!AreColorTypeAndFormatCompatible(ci.colorType(), fmt)) return nullptr;
+    auto proxy = MakePromiseImageLazyProxy(r->priv().caps(), dims, ti, isVolatile, std::move(rel),
+                                           fulfill, imgCtx, texRel, label);
+    if (!proxy) return nullptr;
+    return sk_make_sp<Image>(TextureProxyView(std::move(proxy),
+                                              ReadSwizzleForColorType(ci.colorType(), fmt), origin),
+                             ci);
 }
 
-sk_sp<SkImage> WrapTexture(Recorder* recorder,
-                           const BackendTexture& backendTex,
-                           SkColorType ct,
-                           SkAlphaType at,
-                           sk_sp<SkColorSpace> cs,
-                           TextureReleaseProc releaseP,
-                           ReleaseContext releaseC,
-                           std::string_view label) {
-    return WrapTexture(recorder,
-                       backendTex,
-                       ct,
-                       at,
-                       std::move(cs),
-                       skgpu::Origin::kTopLeft,
-                       SkImages::GenerateMipmapsFromBase::kNo,
-                       releaseP,
-                       releaseC,
-                       label);
+sk_sp<SkImage> PromiseTextureFrom(Recorder* r, SkISize dims, const TextureInfo& ti,
+                                  const SkColorInfo& ci, Volatile isVolatile,
+                                  GraphitePromiseTextureFulfillProc fulfill,
+                                  GraphitePromiseImageReleaseProc imgRel,
+                                  GraphitePromiseTextureReleaseProc texRel,
+                                  GraphitePromiseImageContext imgCtx) {
+    return PromiseTextureFrom(r, dims, ti, ci, skgpu::Origin::kTopLeft, isVolatile,
+                              fulfill, imgRel, texRel, imgCtx);
 }
 
-sk_sp<SkImage> PromiseTextureFrom(Recorder* recorder,
-                                  SkISize dimensions,
-                                  const TextureInfo& textureInfo,
-                                  const SkColorInfo& colorInfo,
-                                  skgpu::Origin origin,
-                                  Volatile isVolatile,
-                                  GraphitePromiseTextureFulfillProc fulfillProc,
-                                  GraphitePromiseImageReleaseProc imageReleaseProc,
-                                  GraphitePromiseTextureReleaseProc textureReleaseProc,
-                                  GraphitePromiseImageContext imageContext,
-                                  std::string_view label) {
-    imageReleaseProc = imageReleaseProc ? imageReleaseProc : [](void*) {};
-    auto releaseHelper = skgpu::RefCntedCallback::Make(imageReleaseProc, imageContext);
-
-    if (!recorder) {
-        SKIA_LOG_W("Null Recorder");
-        return nullptr;
-    }
-
-    const Caps* caps = recorder->priv().caps();
-
-    SkImageInfo info = SkImageInfo::Make(dimensions, colorInfo);
-    if (!SkImageInfoIsValid(info)) {
-        SKIA_LOG_W("Invalid SkImageInfo");
-        return nullptr;
-    }
-
-    const TextureFormat format = TextureInfoPriv::ViewFormat(textureInfo);
-    if (!AreColorTypeAndFormatCompatible(colorInfo.colorType(), format)) {
-        SKIA_LOG_W("Incompatible SkColorType and TextureInfo");
-        return nullptr;
-    }
-
-    sk_sp<TextureProxy> proxy = MakePromiseImageLazyProxy(caps,
-                                                          dimensions,
-                                                          textureInfo,
-                                                          isVolatile,
-                                                          std::move(releaseHelper),
-                                                          fulfillProc,
-                                                          imageContext,
-                                                          textureReleaseProc,
-                                                          label);
-    if (!proxy) {
-        return nullptr;
-    }
-
-    skgpu::Swizzle swizzle = ReadSwizzleForColorType(colorInfo.colorType(), format);
-    TextureProxyView view(std::move(proxy), swizzle, origin);
-    return sk_make_sp<Image>(view, colorInfo);
-}
-
-sk_sp<SkImage> PromiseTextureFrom(Recorder* recorder,
-                                  SkISize dimensions,
-                                  const TextureInfo& textureInfo,
-                                  const SkColorInfo& colorInfo,
-                                  Volatile isVolatile,
-                                  GraphitePromiseTextureFulfillProc fulfillProc,
-                                  GraphitePromiseImageReleaseProc imageReleaseProc,
-                                  GraphitePromiseTextureReleaseProc textureReleaseProc,
-                                  GraphitePromiseImageContext imageContext) {
-    return PromiseTextureFrom(recorder,
-                              dimensions,
-                              textureInfo,
-                              colorInfo,
-                              skgpu::Origin::kTopLeft,
-                              isVolatile,
-                              fulfillProc,
-                              imageReleaseProc,
-                              textureReleaseProc,
-                              imageContext);
-}
-
-sk_sp<SkImage> PromiseTextureFromYUVA(Recorder* recorder,
-                                      const YUVABackendTextureInfo& backendTextureInfo,
-                                      sk_sp<SkColorSpace> imageColorSpace,
-                                      Volatile isVolatile,
-                                      GraphitePromiseTextureFulfillProc fulfillProc,
-                                      GraphitePromiseImageReleaseProc imageReleaseProc,
-                                      GraphitePromiseTextureReleaseProc textureReleaseProc,
-                                      GraphitePromiseImageContext imageContext,
-                                      GraphitePromiseTextureFulfillContext planeContexts[],
+sk_sp<SkImage> PromiseTextureFromYUVA(Recorder* r, const YUVABackendTextureInfo& bti,
+                                      sk_sp<SkColorSpace> cs, Volatile isVolatile,
+                                      GraphitePromiseTextureFulfillProc fulfill,
+                                      GraphitePromiseImageReleaseProc imgRel,
+                                      GraphitePromiseTextureReleaseProc texRel,
+                                      GraphitePromiseImageContext imgCtx,
+                                      GraphitePromiseTextureFulfillContext planeCtxs[],
                                       std::string_view label) {
-    auto releaseHelper = skgpu::RefCntedCallback::Make(imageReleaseProc, imageContext);
-    if (!recorder) {
-        return nullptr;
-    }
-    SkISize planeDimensions[SkYUVAInfo::kMaxPlanes];
-    if (!backendTextureInfo.yuvaInfo().planeDimensions(planeDimensions)) {
-        return nullptr;
-    }
-
-    std::string labelStr =
-            rust_chained_label(label, "Wrapped_PromiseYUVPlane", "_PromiseYUVPlane");
-
+    auto rel = skgpu::RefCntedCallback::Make(imgRel, imgCtx);
+    if (!r) return nullptr;
+    SkISize dims[SkYUVAInfo::kMaxPlanes];
+    if (!bti.yuvaInfo().planeDimensions(dims)) return nullptr;
+    std::string lbl = rust_chained_label(label, "Wrapped_PromiseYUVPlane", "_PromiseYUVPlane");
     TextureProxyView planes[SkYUVAInfo::kMaxPlanes];
-    for (int i = 0; i < backendTextureInfo.numPlanes(); ++i) {
-        sk_sp<TextureProxy> lazyProxy =
-                MakePromiseImageLazyProxy(recorder->priv().caps(),
-                                          SK_UNSAFE_TODO(planeDimensions[i]),
-                                          backendTextureInfo.planeTextureInfo(i),
-                                          isVolatile,
-                                          releaseHelper,
-                                          fulfillProc,
-                                          SK_UNSAFE_TODO(planeContexts[i]),
-                                          textureReleaseProc,
-                                          labelStr);
-        SK_UNSAFE_TODO(planes[i]) = TextureProxyView(std::move(lazyProxy));
+    for (int i = 0; i < bti.numPlanes(); ++i) {
+        SK_UNSAFE_TODO(planes[i]) = TextureProxyView(MakePromiseImageLazyProxy(
+                r->priv().caps(), SK_UNSAFE_TODO(dims[i]), bti.planeTextureInfo(i), isVolatile,
+                rel, fulfill, SK_UNSAFE_TODO(planeCtxs[i]), texRel, lbl));
     }
-    return Image_YUVA::Make(recorder->priv().caps(), backendTextureInfo.yuvaInfo(),
-                            SkSpan(planes), std::move(imageColorSpace));
+    return Image_YUVA::Make(r->priv().caps(), bti.yuvaInfo(), SkSpan(planes), std::move(cs));
 }
 
-sk_sp<SkImage> SubsetTextureFrom(Recorder* recorder,
-                                 const SkImage* img,
-                                 const SkIRect& subset,
+sk_sp<SkImage> SubsetTextureFrom(Recorder* r, const SkImage* img, const SkIRect& subset,
                                  SkImage::RequiredProperties props) {
-    if (!recorder || !img) {
-        return nullptr;
-    }
-    auto subsetImg = img->makeSubset(recorder, subset, props);
-    return SkImages::TextureFromImage(recorder, subsetImg, props);
+    return (r && img) ? TextureFromImage(r, img->makeSubset(r, subset, props), props) : nullptr;
 }
 
-sk_sp<SkImage> MakeWithFilter(Recorder* recorder,
-                              sk_sp<SkImage> src,
-                              const SkImageFilter* filter,
-                              const SkIRect& subset,
-                              const SkIRect& clipBounds,
-                              SkIRect* outSubset,
-                              SkIPoint* offset) {
-    if (!recorder || !src || !filter) {
-        return nullptr;
-    }
-
-    sk_sp<skif::Backend> backend = skif::MakeGraphiteBackend(recorder, {}, src->colorType());
-    sk_sp<SkImage> image = as_IFB(filter)->makeImageWithFilter(std::move(backend),
-                                                               std::move(src),
-                                                               subset,
-                                                               clipBounds,
-                                                               outSubset,
-                                                               offset);
-    if (image) {
-        SkASSERT(as_IB(image)->isGraphiteBacked());
-        image = static_cast<Image_Base*>(image.get())->makeNonBudgeted(recorder);
-    }
-    return image;
+sk_sp<SkImage> MakeWithFilter(Recorder* r, sk_sp<SkImage> src, const SkImageFilter* filter,
+                              const SkIRect& subset, const SkIRect& clipBounds,
+                              SkIRect* outSubset, SkIPoint* offset) {
+    if (!r || !src || !filter) return nullptr;
+    auto backend = skif::MakeGraphiteBackend(r, {}, src->colorType());
+    auto img = as_IFB(filter)->makeImageWithFilter(
+            std::move(backend), std::move(src), subset, clipBounds, outSubset, offset);
+    return img ? static_cast<Image_Base*>(img.get())->makeNonBudgeted(r) : nullptr;
 }
 
-static sk_sp<SkImage> generate_picture_texture(Recorder* recorder,
-                                               const SkImage_Picture* img,
-                                               const SkImageInfo& info,
-                                               SkImage::RequiredProperties requiredProps) {
-    auto mm = requiredProps.fMipmapped ? skgpu::Mipmapped::kYes : skgpu::Mipmapped::kNo;
-    sk_sp<Surface> surface = Surface::Make(recorder,
-                                           info,
-                                           "LazySkImagePictureTexture",
-                                           skgpu::Budgeted::kNo,
-                                           mm,
-                                           SkBackingFit::kExact,
-                                           img->props());
-
-    if (!surface) {
-        SKIA_LOG_E("Failed to create Surface");
-        return nullptr;
-    }
-
-    img->replay(surface->getCanvas());
-    return surface->asImage();
-}
-
-sk_sp<SkImage> make_from_bitmap(Recorder* recorder,
-                                const SkColorInfo& colorInfo,
-                                const SkBitmap& bitmap,
-                                sk_sp<SkMipmap> mipmaps,
-                                skgpu::Budgeted budgeted,
-                                SkImage::RequiredProperties requiredProps,
-                                std::string_view label) {
-    auto mm = requiredProps.fMipmapped ? skgpu::Mipmapped::kYes : skgpu::Mipmapped::kNo;
-    auto view = MakeBitmapProxyView(recorder, bitmap, std::move(mipmaps), mm, budgeted, label);
-    if (!view) {
-        return nullptr;
-    }
-
-    SkASSERT(!requiredProps.fMipmapped || view.proxy()->mipmapped() == skgpu::Mipmapped::kYes);
-    return sk_make_sp<Image>(std::move(view), colorInfo);
-}
-
-static sk_sp<SkImage> make_texture_image_from_lazy(Recorder* recorder,
-                                                   const SkImage_Lazy* img,
-                                                   SkImage::RequiredProperties requiredProps) {
-    {
-        if (img->type() == SkImage_Base::Type::kLazyPicture) {
-            sk_sp<SkImage> newImage =
-                    generate_picture_texture(recorder,
-                                             static_cast<const SkImage_Picture*>(img),
-                                             img->imageInfo(),
-                                             requiredProps);
-            if (newImage) {
-                SkASSERT(as_IB(newImage)->isGraphiteBacked());
-                return newImage;
-            }
-            return nullptr;
-        }
-    }
-
-    {
-        SkBitmap bitmap;
-        if (img->getROPixels(nullptr, &bitmap, SkImage_Lazy::CachingHint::kDisallow_CachingHint)) {
-            return make_from_bitmap(recorder,
-                                    img->imageInfo().colorInfo(),
-                                    bitmap,
-                                    nullptr,
-                                    skgpu::Budgeted::kNo,
-                                    requiredProps,
-                                    "LazySkImageBitmapTexture");
-        }
-    }
-
-    return nullptr;
-}
-
-sk_sp<SkImage> TextureFromImage(Recorder* recorder,
-                                const SkImage* image,
-                                SkImage::RequiredProperties requiredProps) {
-    if (!recorder || !image) {
-        return nullptr;
-    }
-    if (image->dimensions().area() <= 1) {
-        requiredProps.fMipmapped = false;
-    }
-
-    auto ib = as_IB(image);
+sk_sp<SkImage> TextureFromImage(Recorder* r, const SkImage* img, SkImage::RequiredProperties props) {
+    if (!r || !img) return nullptr;
+    if (img->dimensions().area() <= 1) props.fMipmapped = false;
+    auto* ib = as_IB(img);
     SkASSERT(!ib->isGaneshBacked());
-
     if (ib->isRasterBacked()) {
-        auto raster = static_cast<const SkImage_Raster*>(ib);
-        return make_from_bitmap(recorder,
-                                raster->imageInfo().colorInfo(),
-                                raster->bitmap(),
-                                raster->refMips(),
-                                skgpu::Budgeted::kNo,
-                                requiredProps,
-                                "RasterBitmapTexture");
+        auto* ras = static_cast<const SkImage_Raster*>(ib);
+        return make_from_bitmap(r, ras->imageInfo().colorInfo(), ras->bitmap(), ras->refMips(),
+                                skgpu::Budgeted::kNo, props, "RasterBitmapTexture");
     }
     if (ib->isLazyGenerated()) {
-        return make_texture_image_from_lazy(
-                recorder, static_cast<const SkImage_Lazy*>(ib), requiredProps);
+        auto* lazy = static_cast<const SkImage_Lazy*>(ib);
+        if (lazy->type() == SkImage_Base::Type::kLazyPicture) {
+            auto* pic = static_cast<const SkImage_Picture*>(lazy);
+            auto surf = Surface::Make(
+                    r, lazy->imageInfo(), "LazySkImagePictureTexture", skgpu::Budgeted::kNo,
+                    props.fMipmapped ? skgpu::Mipmapped::kYes : skgpu::Mipmapped::kNo,
+                    SkBackingFit::kExact, pic->props());
+            if (!surf) { SKIA_LOG_E("Failed to create Surface"); return nullptr; }
+            pic->replay(surf->getCanvas());
+            return surf->asImage();
+        }
+        SkBitmap bmp;
+        if (lazy->getROPixels(nullptr, &bmp, SkImage_Lazy::CachingHint::kDisallow_CachingHint)) {
+            return make_from_bitmap(r, lazy->imageInfo().colorInfo(), bmp, nullptr,
+                                    skgpu::Budgeted::kNo, props, "LazySkImageBitmapTexture");
+        }
+        return nullptr;
     }
     SkASSERT(ib->isGraphiteBacked());
-    return ib->makeSubset(recorder, ib->bounds(), requiredProps);
+    return ib->makeSubset(r, ib->bounds(), props);
 }
 
-sk_sp<SkImage> TextureFromYUVAPixmaps(Recorder* recorder,
-                                      const SkYUVAPixmaps& pixmaps,
-                                      SkImage::RequiredProperties requiredProps,
-                                      bool limitToMaxTextureSize,
-                                      sk_sp<SkColorSpace> imageColorSpace,
-                                      std::string_view label) {
-    if (!recorder) {
-        return nullptr;
-    }
-
-    const int maxTextureSize = recorder->priv().caps()->maxTextureSize();
-    RsYuvaScaleResult scaleRes = skia_rs_graphite_device_compute_yuva_scale_dimensions(
-            pixmaps.yuvaInfo().width(),
-            pixmaps.yuvaInfo().height(),
-            maxTextureSize,
-            limitToMaxTextureSize);
-    if (scaleRes.status == 2) {
-        return nullptr;
-    }
-
-    const bool resized = (scaleRes.status == 1);
-    SkYUVAPixmapInfo finalInfo = pixmaps.pixmapsInfo();
-    if (resized) {
-        SkISize newDimensions = {scaleRes.new_dims.width, scaleRes.new_dims.height};
-        finalInfo = SkYUVAPixmapInfo(pixmaps.yuvaInfo().makeDimensions(newDimensions),
-                                     pixmaps.dataType(),
-                                     /*rowBytes=*/nullptr);
-    }
-
-    std::string labelStr = rust_chained_label(label, "YUVRasterBitmapPlane", "_YUVBitmapPlane");
-
-    auto mipmapped = requiredProps.fMipmapped ? skgpu::Mipmapped::kYes : skgpu::Mipmapped::kNo;
+sk_sp<SkImage> TextureFromYUVAPixmaps(Recorder* r, const SkYUVAPixmaps& pixmaps,
+                                      SkImage::RequiredProperties props, bool limitToMaxTexSize,
+                                      sk_sp<SkColorSpace> cs, std::string_view label) {
+    if (!r) return nullptr;
+    auto sr = skia_rs_graphite_device_compute_yuva_scale_dimensions(
+            pixmaps.yuvaInfo().width(), pixmaps.yuvaInfo().height(),
+            r->priv().caps()->maxTextureSize(), limitToMaxTexSize);
+    if (sr.status == 2) return nullptr;
+    const bool resized = (sr.status == 1);
+    SkYUVAPixmapInfo info = resized
+            ? SkYUVAPixmapInfo(pixmaps.yuvaInfo().makeDimensions({sr.new_dims.width, sr.new_dims.height}),
+                               pixmaps.dataType(), nullptr)
+            : pixmaps.pixmapsInfo();
+    std::string lbl = rust_chained_label(label, "YUVRasterBitmapPlane", "_YUVBitmapPlane");
+    auto mm = props.fMipmapped ? skgpu::Mipmapped::kYes : skgpu::Mipmapped::kNo;
     TextureProxyView planes[SkYUVAInfo::kMaxPlanes];
-    for (int i = 0; i < finalInfo.yuvaInfo().numPlanes(); ++i) {
+    for (int i = 0; i < info.yuvaInfo().numPlanes(); ++i) {
         SkBitmap bmp;
-        if (resized) {
-            if (!bmp.tryAllocPixels(finalInfo.planeInfo(i)) ||
-                !pixmaps.plane(i).scalePixels(bmp.pixmap(), SkFilterMode::kLinear)) {
-                return nullptr;
-            }
-        } else {
-            if (!bmp.installPixels(pixmaps.plane(i))) {
-                return nullptr;
-            }
-        }
-
-        auto view = MakeBitmapProxyView(recorder, bmp, /*mipmapsIn=*/nullptr, mipmapped,
-                                        skgpu::Budgeted::kNo, labelStr);
-        SK_UNSAFE_TODO(planes[i]) = std::move(view);
+        bool ok = resized ? (bmp.tryAllocPixels(info.planeInfo(i)) &&
+                             pixmaps.plane(i).scalePixels(bmp.pixmap(), SkFilterMode::kLinear))
+                          : bmp.installPixels(pixmaps.plane(i));
+        if (!ok) return nullptr;
+        SK_UNSAFE_TODO(planes[i]) = MakeBitmapProxyView(r, bmp, nullptr, mm, skgpu::Budgeted::kNo, lbl);
     }
-    return Image_YUVA::Make(recorder->priv().caps(), finalInfo.yuvaInfo(),
-                            SkSpan(planes), std::move(imageColorSpace));
+    return Image_YUVA::Make(r->priv().caps(), info.yuvaInfo(), SkSpan(planes), std::move(cs));
 }
 
-sk_sp<SkImage> TextureFromYUVATextures(Recorder* recorder,
-                                       const YUVABackendTextures& yuvaTextures,
-                                       sk_sp<SkColorSpace> imageColorSpace,
-                                       TextureReleaseProc releaseP,
-                                       ReleaseContext releaseC,
-                                       std::string_view label) {
-    auto releaseHelper = skgpu::RefCntedCallback::Make(releaseP, releaseC);
-    if (!recorder) {
-        return nullptr;
-    }
-
-    std::string labelStr = rust_chained_label(label, "Wrapped_YUVPlane", "_YUVPlane");
-
+sk_sp<SkImage> TextureFromYUVATextures(Recorder* r, const YUVABackendTextures& yuvaTex,
+                                       sk_sp<SkColorSpace> cs, TextureReleaseProc relP,
+                                       ReleaseContext relC, std::string_view label) {
+    auto rel = skgpu::RefCntedCallback::Make(relP, relC);
+    if (!r) return nullptr;
+    std::string lbl = rust_chained_label(label, "Wrapped_YUVPlane", "_YUVPlane");
     TextureProxyView planes[SkYUVAInfo::kMaxPlanes];
-    for (int i = 0; i < yuvaTextures.yuvaInfo().numPlanes(); ++i) {
-        sk_sp<Texture> texture = recorder->priv().resourceProvider()->createWrappedTexture(
-                yuvaTextures.planeTexture(i), labelStr);
-        if (!texture) {
-            SKIA_LOG_W("Failed to wrap backend texture for YUVA plane %d", i);
-            return nullptr;
-        }
-        texture->setReleaseCallback(releaseHelper);
-        SK_UNSAFE_TODO(planes[i]) = TextureProxyView(TextureProxy::Wrap(std::move(texture)));
+    for (int i = 0; i < yuvaTex.yuvaInfo().numPlanes(); ++i) {
+        auto tex = r->priv().resourceProvider()->createWrappedTexture(yuvaTex.planeTexture(i), lbl);
+        if (!tex) { SKIA_LOG_W("Failed to wrap backend texture for YUVA plane %d", i); return nullptr; }
+        tex->setReleaseCallback(rel);
+        SK_UNSAFE_TODO(planes[i]) = TextureProxyView(TextureProxy::Wrap(std::move(tex)));
     }
-
-    return Image_YUVA::Make(recorder->priv().caps(), yuvaTextures.yuvaInfo(),
-                            SkSpan(planes), std::move(imageColorSpace));
+    return Image_YUVA::Make(r->priv().caps(), yuvaTex.yuvaInfo(), SkSpan(planes), std::move(cs));
 }
 
-sk_sp<SkImage> TextureFromYUVAImages(Recorder* recorder,
-                                     const SkYUVAInfo& yuvaInfo,
-                                     SkSpan<const sk_sp<SkImage>> images,
-                                     sk_sp<SkColorSpace> imageColorSpace) {
-    return Image_YUVA::WrapImages(recorder->priv().caps(), yuvaInfo, images, imageColorSpace);
+sk_sp<SkImage> TextureFromYUVAImages(Recorder* r, const SkYUVAInfo& info,
+                                     SkSpan<const sk_sp<SkImage>> imgs, sk_sp<SkColorSpace> cs) {
+    return Image_YUVA::WrapImages(r->priv().caps(), info, imgs, std::move(cs));
 }
 
 }  // namespace SkImages
 
 // ============================================================================
-// SkSpecialImages (SpecialImage_Graphite.cpp)
+// SkSpecialImages & skif::MakeGraphiteBackend
 // ============================================================================
 
 namespace SkSpecialImages {
 
-sk_sp<SkSpecialImage> MakeGraphite(skgpu::graphite::Recorder* recorder,
-                                   const SkIRect& subset,
-                                   sk_sp<SkImage> image,
-                                   const SkSurfaceProps& props) {
-    if (!image || subset.isEmpty()) {
-        return nullptr;
+sk_sp<SkSpecialImage> MakeGraphite(skgpu::graphite::Recorder* r, const SkIRect& subset,
+                                   sk_sp<SkImage> img, const SkSurfaceProps& props) {
+    if (!img || subset.isEmpty()) return nullptr;
+    SkASSERT(img->bounds().contains(subset));
+    if (!as_IB(img)->isGraphiteBacked()) {
+        if (!r) return nullptr;
+        auto [gImg, _] = skgpu::graphite::GetGraphiteBacked(r, img.get(), {});
+        if (!gImg) return nullptr;
+        img = std::move(gImg);
     }
-
-    SkASSERT(image->bounds().contains(subset));
-
-    if (!as_IB(image)->isGraphiteBacked()) {
-        if (!recorder) {
-            return nullptr;
-        }
-        auto [graphiteImage, _] =
-                skgpu::graphite::GetGraphiteBacked(recorder, image.get(), {});
-        if (!graphiteImage) {
-            return nullptr;
-        }
-
-        image = graphiteImage;
-    }
-
-    return sk_make_sp<skgpu::graphite::SpecialImage>(subset, std::move(image), props);
+    return sk_make_sp<skgpu::graphite::SpecialImage>(subset, std::move(img), props);
 }
 
 }  // namespace SkSpecialImages
 
-// ============================================================================
-// skif::MakeGraphiteBackend (TextureUtils.cpp)
-// ============================================================================
-
 namespace skif {
 
 namespace {
-
-class GraphiteBackend :
-        public Backend,
-        private SkShaderBlurAlgorithm,
-        private SkBlurEngine {
+class GraphiteBackend : public Backend, private SkShaderBlurAlgorithm, private SkBlurEngine {
 public:
-    GraphiteBackend(skgpu::graphite::Recorder* recorder,
-                    const SkSurfaceProps& surfaceProps,
-                    SkColorType colorType)
-            : Backend(SkImageFilterCache::Create(SkImageFilterCache::kDefaultTransientSize),
-                      surfaceProps, colorType)
-            , fRecorder(recorder) {}
-
-    sk_sp<SkDevice> makeDevice(SkISize size,
-                               sk_sp<SkColorSpace> colorSpace,
-                               const SkSurfaceProps* props) const override {
-        SkImageInfo imageInfo = SkImageInfo::Make(size,
-                                                  this->colorType(),
-                                                  kPremul_SkAlphaType,
-                                                  std::move(colorSpace));
-        return skgpu::graphite::Device::Make(fRecorder,
-                                             imageInfo,
-                                             skgpu::Budgeted::kYes,
-                                             skgpu::Mipmapped::kNo,
-                                             SkBackingFit::kApprox,
-                                             props ? *props : this->surfaceProps(),
-                                             skgpu::graphite::LoadOp::kDiscard,
-                                             "ImageFilterResult");
+    GraphiteBackend(skgpu::graphite::Recorder* r, const SkSurfaceProps& p, SkColorType ct)
+            : Backend(SkImageFilterCache::Create(SkImageFilterCache::kDefaultTransientSize), p, ct)
+            , fRecorder(r) {}
+    sk_sp<SkDevice> makeDevice(SkISize sz, sk_sp<SkColorSpace> cs,
+                               const SkSurfaceProps* p) const override {
+        return skgpu::graphite::Device::Make(
+                fRecorder, SkImageInfo::Make(sz, this->colorType(), kPremul_SkAlphaType, std::move(cs)),
+                skgpu::Budgeted::kYes, skgpu::Mipmapped::kNo, SkBackingFit::kApprox,
+                p ? *p : this->surfaceProps(), skgpu::graphite::LoadOp::kDiscard, "ImageFilterResult");
     }
-
-    sk_sp<SkSpecialImage> makeImage(const SkIRect& subset, sk_sp<SkImage> image) const override {
-        return SkSpecialImages::MakeGraphite(fRecorder, subset, image, this->surfaceProps());
+    sk_sp<SkSpecialImage> makeImage(const SkIRect& sub, sk_sp<SkImage> img) const override {
+        return SkSpecialImages::MakeGraphite(fRecorder, sub, std::move(img), this->surfaceProps());
     }
-
     sk_sp<SkImage> getCachedBitmap(const SkBitmap& data) const override {
-        auto proxy = skgpu::graphite::RecorderPriv::CreateCachedProxy(fRecorder, data,
-                                                                      "ImageFilterCachedBitmap");
-        if (!proxy) {
-            return nullptr;
-        }
-
-        const SkColorInfo& colorInfo = data.info().colorInfo();
-        skgpu::Swizzle swizzle = skgpu::graphite::ReadSwizzleForColorType(
-                colorInfo.colorType(), proxy->format());
+        auto proxy = skgpu::graphite::RecorderPriv::CreateCachedProxy(
+                fRecorder, data, "ImageFilterCachedBitmap");
+        if (!proxy) return nullptr;
+        const SkColorInfo& ci = data.info().colorInfo();
+        auto swiz = skgpu::graphite::ReadSwizzleForColorType(ci.colorType(), proxy->format());
         return sk_make_sp<skgpu::graphite::Image>(
-                skgpu::graphite::TextureProxyView(std::move(proxy), swizzle),
-                colorInfo);
+                skgpu::graphite::TextureProxyView(std::move(proxy), swiz), ci);
     }
-
     const SkBlurEngine* getBlurEngine() const override { return this; }
-
-    const SkBlurEngine::Algorithm* findAlgorithm(SkSize sigma,
-                                                 SkColorType colorType) const override {
-        return this;
+    const SkBlurEngine::Algorithm* findAlgorithm(SkSize, SkColorType) const override { return this; }
+    sk_sp<SkDevice> makeDevice(const SkImageInfo& ii) const override {
+        return skgpu::graphite::Device::Make(
+                fRecorder, ii, skgpu::Budgeted::kYes, skgpu::Mipmapped::kNo, SkBackingFit::kApprox,
+                this->surfaceProps(), skgpu::graphite::LoadOp::kDiscard, "EvalBlurTexture");
     }
-
-    sk_sp<SkDevice> makeDevice(const SkImageInfo& imageInfo) const override {
-        return skgpu::graphite::Device::Make(fRecorder,
-                                             imageInfo,
-                                             skgpu::Budgeted::kYes,
-                                             skgpu::Mipmapped::kNo,
-                                             SkBackingFit::kApprox,
-                                             this->surfaceProps(),
-                                             skgpu::graphite::LoadOp::kDiscard,
-                                             "EvalBlurTexture");
-    }
-
 private:
     skgpu::graphite::Recorder* fRecorder;
 };
+}  // namespace
 
-}  // anonymous namespace
-
-sk_sp<Backend> MakeGraphiteBackend(skgpu::graphite::Recorder* recorder,
-                                   const SkSurfaceProps& surfaceProps,
-                                   SkColorType colorType) {
-    SkASSERT(recorder);
-    return sk_make_sp<GraphiteBackend>(recorder, surfaceProps, colorType);
+sk_sp<Backend> MakeGraphiteBackend(skgpu::graphite::Recorder* r, const SkSurfaceProps& p,
+                                   SkColorType ct) {
+    SkASSERT(r);
+    return sk_make_sp<GraphiteBackend>(r, p, ct);
 }
 
 }  // namespace skif

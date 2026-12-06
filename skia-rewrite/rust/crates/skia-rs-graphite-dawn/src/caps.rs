@@ -168,7 +168,7 @@ pub struct ExtractedDawnGraphicsDescs {
 /// Output words of `DawnCaps::buildKeyForTexture`.
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
-pub struct TextureResourceKeyWords {
+pub struct DawnTextureResourceKeyWords {
     pub count: u16,
     pub words: [u32; 7],
 }
@@ -649,14 +649,14 @@ pub fn build_key_for_texture(
     width: i32,
     height: i32,
     info: &DawnTextureInfoData,
-) -> TextureResourceKeyWords {
+) -> DawnTextureResourceKeyWords {
     let format_key = get_view_format(info);
     let samples_key = SampleCount::from_u8(info.sample_count)
         .unwrap_or(SampleCount::K1)
         .to_key();
     let is_mipped: u32 = if info.mipmapped != 0 { 1 } else { 0 };
 
-    let mut out = TextureResourceKeyWords {
+    let mut out = DawnTextureResourceKeyWords {
         count: 4,
         words: [0; 7],
     };

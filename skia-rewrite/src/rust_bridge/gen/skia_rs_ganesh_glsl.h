@@ -16,17 +16,9 @@ extern "C" {
 #define SKIA_RS_FWD_AttributeLayoutInput_DEFINED
 typedef struct AttributeLayoutInput AttributeLayoutInput;
 #endif
-#ifndef SKIA_RS_FWD_CollectTransformsCb_DEFINED
-#define SKIA_RS_FWD_CollectTransformsCb_DEFINED
-typedef struct CollectTransformsCb CollectTransformsCb;
-#endif
 #ifndef SKIA_RS_FWD_ColorFPAnalysisState_DEFINED
 #define SKIA_RS_FWD_ColorFPAnalysisState_DEFINED
 typedef struct ColorFPAnalysisState ColorFPAnalysisState;
-#endif
-#ifndef SKIA_RS_FWD_EmitHelperFuncCb_DEFINED
-#define SKIA_RS_FWD_EmitHelperFuncCb_DEFINED
-typedef struct EmitHelperFuncCb EmitHelperFuncCb;
 #endif
 #ifndef SKIA_RS_FWD_FfiAttrKeyEntry_DEFINED
 #define SKIA_RS_FWD_FfiAttrKeyEntry_DEFINED
@@ -40,9 +32,17 @@ typedef struct FfiColorGamutXformInput FfiColorGamutXformInput;
 #define SKIA_RS_FWD_FfiDstColorPlan_DEFINED
 typedef struct FfiDstColorPlan FfiDstColorPlan;
 #endif
+#ifndef SKIA_RS_FWD_FpCoordsDecision_DEFINED
+#define SKIA_RS_FWD_FpCoordsDecision_DEFINED
+typedef struct FpCoordsDecision FpCoordsDecision;
+#endif
 #ifndef SKIA_RS_FWD_FpTreeNode_DEFINED
 #define SKIA_RS_FWD_FpTreeNode_DEFINED
 typedef struct FpTreeNode FpTreeNode;
+#endif
+#ifndef SKIA_RS_FWD_LiftedVaryingPlan_DEFINED
+#define SKIA_RS_FWD_LiftedVaryingPlan_DEFINED
+typedef struct LiftedVaryingPlan LiftedVaryingPlan;
 #endif
 #ifndef SKIA_RS_FWD_PMColor4f_DEFINED
 #define SKIA_RS_FWD_PMColor4f_DEFINED
@@ -60,18 +60,35 @@ typedef struct ProcessorSetFinalizeInputs ProcessorSetFinalizeInputs;
 #define SKIA_RS_FWD_ProcessorSetFinalizeResult_DEFINED
 typedef struct ProcessorSetFinalizeResult ProcessorSetFinalizeResult;
 #endif
-#ifndef SKIA_RS_FWD_RuntimeUniformDispatchCb_DEFINED
-#define SKIA_RS_FWD_RuntimeUniformDispatchCb_DEFINED
-typedef struct RuntimeUniformDispatchCb RuntimeUniformDispatchCb;
+#ifndef SKIA_RS_FWD_RuntimeUniformDispatch_DEFINED
+#define SKIA_RS_FWD_RuntimeUniformDispatch_DEFINED
+typedef struct RuntimeUniformDispatch RuntimeUniformDispatch;
 #endif
 #ifndef SKIA_RS_FWD_RuntimeUniformEntry_DEFINED
 #define SKIA_RS_FWD_RuntimeUniformEntry_DEFINED
 typedef struct RuntimeUniformEntry RuntimeUniformEntry;
 #endif
 
+#ifndef SKIA_RS_TYPE_AttributeLayoutInput_DEFINED
+#define SKIA_RS_TYPE_AttributeLayoutInput_DEFINED
+struct AttributeLayoutInput {
+    bool initialized;
+    uint32_t cpu_type;
+    uint8_t gpu_type;
+    bool has_explicit_offset;
+    uint32_t explicit_offset;
+    size_t size;
+};
+#endif
+
 #ifndef SKIA_RS_TYPE_BytesOutCb_DEFINED
 #define SKIA_RS_TYPE_BytesOutCb_DEFINED
 typedef void (*BytesOutCb)(const uint8_t*, size_t, void*);
+#endif
+
+#ifndef SKIA_RS_TYPE_CollectTransformsCb_DEFINED
+#define SKIA_RS_TYPE_CollectTransformsCb_DEFINED
+typedef void (*CollectTransformsCb)(bool needs_base_local_coord, const FpCoordsDecision* decisions, size_t decision_count, const LiftedVaryingPlan* lifted, size_t lifted_count, void* ctx);
 #endif
 
 #ifndef SKIA_RS_TYPE_PMColor4f_DEFINED
@@ -97,6 +114,11 @@ struct ColorFPAnalysisState {
 };
 #endif
 
+#ifndef SKIA_RS_TYPE_EmitHelperFuncCb_DEFINED
+#define SKIA_RS_TYPE_EmitHelperFuncCb_DEFINED
+typedef void (*EmitHelperFuncCb)(uint8_t ret_type, const uint8_t* mangled_name, size_t mangled_len, const uint8_t* arg_name, size_t arg_name_len, uint8_t arg_type, const uint8_t* body, size_t body_len, void* ctx);
+#endif
+
 #ifndef SKIA_RS_TYPE_FfiAttrKeyEntry_DEFINED
 #define SKIA_RS_TYPE_FfiAttrKeyEntry_DEFINED
 struct FfiAttrKeyEntry {
@@ -104,6 +126,16 @@ struct FfiAttrKeyEntry {
     uint8_t gpu_type;
     uint16_t offset;
 };
+#endif
+
+#ifndef SKIA_RS_TYPE_FfiAttributeLayoutInput_DEFINED
+#define SKIA_RS_TYPE_FfiAttributeLayoutInput_DEFINED
+typedef AttributeLayoutInput FfiAttributeLayoutInput;
+#endif
+
+#ifndef SKIA_RS_TYPE_FfiColorFPAnalysisState_DEFINED
+#define SKIA_RS_TYPE_FfiColorFPAnalysisState_DEFINED
+typedef ColorFPAnalysisState FfiColorFPAnalysisState;
 #endif
 
 #ifndef SKIA_RS_TYPE_FfiColorGamutXformInput_DEFINED
@@ -142,12 +174,146 @@ struct FfiDstColorPlan {
 };
 #endif
 
+#ifndef SKIA_RS_TYPE_FpCoordsDecision_DEFINED
+#define SKIA_RS_TYPE_FpCoordsDecision_DEFINED
+struct FpCoordsDecision {
+    int32_t source_kind;
+    int32_t lifted_varying_index;
+    bool has_coords_param;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_FfiFpCoordsDecision_DEFINED
+#define SKIA_RS_TYPE_FfiFpCoordsDecision_DEFINED
+typedef FpCoordsDecision FfiFpCoordsDecision;
+#endif
+
+#ifndef SKIA_RS_TYPE_FpTreeNode_DEFINED
+#define SKIA_RS_TYPE_FpTreeNode_DEFINED
+struct FpTreeNode {
+    int32_t parent_index;
+    int32_t sample_kind;
+    bool has_perspective;
+    bool uses_sample_coords_directly;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_FfiFpTreeNode_DEFINED
+#define SKIA_RS_TYPE_FfiFpTreeNode_DEFINED
+typedef FpTreeNode FfiFpTreeNode;
+#endif
+
+#ifndef SKIA_RS_TYPE_LiftedVaryingPlan_DEFINED
+#define SKIA_RS_TYPE_LiftedVaryingPlan_DEFINED
+struct LiftedVaryingPlan {
+    int32_t matrix_fp_index;
+    int32_t traversal_index;
+    uint8_t varying_type;
+    int32_t input_base_coord;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_FfiLiftedVaryingPlan_DEFINED
+#define SKIA_RS_TYPE_FfiLiftedVaryingPlan_DEFINED
+typedef LiftedVaryingPlan FfiLiftedVaryingPlan;
+#endif
+
+#ifndef SKIA_RS_TYPE_FfiPMColor4f_DEFINED
+#define SKIA_RS_TYPE_FfiPMColor4f_DEFINED
+typedef PMColor4f FfiPMColor4f;
+#endif
+
 #ifndef SKIA_RS_TYPE_ProcessorAnalysisColor_DEFINED
 #define SKIA_RS_TYPE_ProcessorAnalysisColor_DEFINED
 struct ProcessorAnalysisColor {
     uint32_t flags;
     PMColor4f color;
 };
+#endif
+
+#ifndef SKIA_RS_TYPE_FfiProcessorAnalysisColor_DEFINED
+#define SKIA_RS_TYPE_FfiProcessorAnalysisColor_DEFINED
+typedef ProcessorAnalysisColor FfiProcessorAnalysisColor;
+#endif
+
+#ifndef SKIA_RS_TYPE_ProcessorSetFinalizeInputs_DEFINED
+#define SKIA_RS_TYPE_ProcessorSetFinalizeInputs_DEFINED
+struct ProcessorSetFinalizeInputs {
+    int32_t coverage_input;
+    bool has_color_fp;
+    bool has_coverage_fp;
+    bool coverage_fp_compat_with_caa;
+    bool coverage_fp_uses_coords;
+    bool has_clip_fp;
+    bool clip_fp_compat_with_caa;
+    bool clip_fp_uses_coords;
+    int32_t color_fps_to_eliminate;
+    bool color_analysis_requires_dst_tex;
+    bool color_analysis_compat_with_caa;
+    bool color_analysis_uses_local_coords;
+    uint32_t xp_analysis_props;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_FfiProcessorSetFinalizeInputs_DEFINED
+#define SKIA_RS_TYPE_FfiProcessorSetFinalizeInputs_DEFINED
+typedef ProcessorSetFinalizeInputs FfiProcessorSetFinalizeInputs;
+#endif
+
+#ifndef SKIA_RS_TYPE_ProcessorSetFinalizeResult_DEFINED
+#define SKIA_RS_TYPE_ProcessorSetFinalizeResult_DEFINED
+struct ProcessorSetFinalizeResult {
+    bool uses_local_coords;
+    bool compatible_with_coverage_as_alpha;
+    bool requires_dst_texture;
+    bool requires_non_overlapping_draws;
+    bool has_color_fragment_processor;
+    bool is_initialized;
+    bool uses_non_coherent_hw_blending;
+    bool unaffected_by_dst_value;
+    uint32_t input_color_type;
+    bool eliminate_color_fp;
+    int32_t output_coverage;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_FfiProcessorSetFinalizeResult_DEFINED
+#define SKIA_RS_TYPE_FfiProcessorSetFinalizeResult_DEFINED
+typedef ProcessorSetFinalizeResult FfiProcessorSetFinalizeResult;
+#endif
+
+#ifndef SKIA_RS_TYPE_RuntimeUniformDispatch_DEFINED
+#define SKIA_RS_TYPE_RuntimeUniformDispatch_DEFINED
+struct RuntimeUniformDispatch {
+    size_t handle_index;
+    int32_t ty;
+    int32_t count;
+    size_t offset;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_FfiRuntimeUniformDispatch_DEFINED
+#define SKIA_RS_TYPE_FfiRuntimeUniformDispatch_DEFINED
+typedef RuntimeUniformDispatch FfiRuntimeUniformDispatch;
+#endif
+
+#ifndef SKIA_RS_TYPE_RuntimeUniformEntry_DEFINED
+#define SKIA_RS_TYPE_RuntimeUniformEntry_DEFINED
+struct RuntimeUniformEntry {
+    int32_t ty;
+    int32_t count;
+    size_t offset;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_FfiRuntimeUniformEntry_DEFINED
+#define SKIA_RS_TYPE_FfiRuntimeUniformEntry_DEFINED
+typedef RuntimeUniformEntry FfiRuntimeUniformEntry;
+#endif
+
+#ifndef SKIA_RS_TYPE_RuntimeUniformDispatchCb_DEFINED
+#define SKIA_RS_TYPE_RuntimeUniformDispatchCb_DEFINED
+typedef void (*RuntimeUniformDispatchCb)(const RuntimeUniformDispatch*, size_t, void*);
 #endif
 
 int32_t skia_rs_ganesh_glsl_blend_key(int32_t mode);

@@ -12,13 +12,33 @@
 extern "C" {
 #endif
 
+#ifndef SKIA_RS_FWD_FfiCacheStatsReport_DEFINED
+#define SKIA_RS_FWD_FfiCacheStatsReport_DEFINED
+typedef struct FfiCacheStatsReport FfiCacheStatsReport;
+#endif
 #ifndef SKIA_RS_FWD_FfiColorSpaceXformFlags_DEFINED
 #define SKIA_RS_FWD_FfiColorSpaceXformFlags_DEFINED
 typedef struct FfiColorSpaceXformFlags FfiColorSpaceXformFlags;
 #endif
+#ifndef SKIA_RS_FWD_FfiColorTypeInfo_DEFINED
+#define SKIA_RS_FWD_FfiColorTypeInfo_DEFINED
+typedef struct FfiColorTypeInfo FfiColorTypeInfo;
+#endif
 #ifndef SKIA_RS_FWD_FfiFindResourceResult_DEFINED
 #define SKIA_RS_FWD_FfiFindResourceResult_DEFINED
 typedef struct FfiFindResourceResult FfiFindResourceResult;
+#endif
+#ifndef SKIA_RS_FWD_FfiGlobalCacheAdded_DEFINED
+#define SKIA_RS_FWD_FfiGlobalCacheAdded_DEFINED
+typedef struct FfiGlobalCacheAdded FfiGlobalCacheAdded;
+#endif
+#ifndef SKIA_RS_FWD_FfiGlobalCacheHit_DEFINED
+#define SKIA_RS_FWD_FfiGlobalCacheHit_DEFINED
+typedef struct FfiGlobalCacheHit FfiGlobalCacheHit;
+#endif
+#ifndef SKIA_RS_FWD_FfiI32Pair_DEFINED
+#define SKIA_RS_FWD_FfiI32Pair_DEFINED
+typedef struct FfiI32Pair FfiI32Pair;
 #endif
 #ifndef SKIA_RS_FWD_FfiPurgedResourceInfo_DEFINED
 #define SKIA_RS_FWD_FfiPurgedResourceInfo_DEFINED
@@ -32,13 +52,21 @@ typedef struct FfiReturnedResourceResult FfiReturnedResourceResult;
 #define SKIA_RS_FWD_FfiRowInvokePlan_DEFINED
 typedef struct FfiRowInvokePlan FfiRowInvokePlan;
 #endif
+#ifndef SKIA_RS_FWD_FfiSelectedTexture_DEFINED
+#define SKIA_RS_FWD_FfiSelectedTexture_DEFINED
+typedef struct FfiSelectedTexture FfiSelectedTexture;
+#endif
 #ifndef SKIA_RS_FWD_FfiXferPlan_DEFINED
 #define SKIA_RS_FWD_FfiXferPlan_DEFINED
 typedef struct FfiXferPlan FfiXferPlan;
 #endif
-#ifndef SKIA_RS_FWD_FormatSupport_DEFINED
-#define SKIA_RS_FWD_FormatSupport_DEFINED
-typedef struct FormatSupport FormatSupport;
+#ifndef SKIA_RS_FWD_FfiYuvaPlaneBackendTextureDesc_DEFINED
+#define SKIA_RS_FWD_FfiYuvaPlaneBackendTextureDesc_DEFINED
+typedef struct FfiYuvaPlaneBackendTextureDesc FfiYuvaPlaneBackendTextureDesc;
+#endif
+#ifndef SKIA_RS_FWD_FfiYuvaPlaneTextureInfoDesc_DEFINED
+#define SKIA_RS_FWD_FfiYuvaPlaneTextureInfoDesc_DEFINED
+typedef struct FfiYuvaPlaneTextureInfoDesc FfiYuvaPlaneTextureInfoDesc;
 #endif
 #ifndef SKIA_RS_FWD_PipelineStats_DEFINED
 #define SKIA_RS_FWD_PipelineStats_DEFINED
@@ -48,13 +76,13 @@ typedef struct PipelineStats PipelineStats;
 #define SKIA_RS_FWD_ResourceCacheCounters_DEFINED
 typedef struct ResourceCacheCounters ResourceCacheCounters;
 #endif
-#ifndef SKIA_RS_FWD_YuvaPlaneBackendTextureDesc_DEFINED
-#define SKIA_RS_FWD_YuvaPlaneBackendTextureDesc_DEFINED
-typedef struct YuvaPlaneBackendTextureDesc YuvaPlaneBackendTextureDesc;
-#endif
-#ifndef SKIA_RS_FWD_YuvaPlaneTextureInfoDesc_DEFINED
-#define SKIA_RS_FWD_YuvaPlaneTextureInfoDesc_DEFINED
-typedef struct YuvaPlaneTextureInfoDesc YuvaPlaneTextureInfoDesc;
+
+#ifndef SKIA_RS_TYPE_FfiCacheStatsReport_DEFINED
+#define SKIA_RS_TYPE_FfiCacheStatsReport_DEFINED
+struct FfiCacheStatsReport {
+    uint32_t uses;
+    bool wrapped;
+};
 #endif
 
 #ifndef SKIA_RS_TYPE_FfiColorSpaceXformFlags_DEFINED
@@ -70,6 +98,14 @@ struct FfiColorSpaceXformFlags {
 };
 #endif
 
+#ifndef SKIA_RS_TYPE_FfiColorTypeInfo_DEFINED
+#define SKIA_RS_TYPE_FfiColorTypeInfo_DEFINED
+struct FfiColorTypeInfo {
+    int32_t color_type;
+    uint8_t ops;
+};
+#endif
+
 #ifndef SKIA_RS_TYPE_FfiFindResourceResult_DEFINED
 #define SKIA_RS_TYPE_FfiFindResourceResult_DEFINED
 struct FfiFindResourceResult {
@@ -82,6 +118,31 @@ struct FfiFindResourceResult {
     uint32_t new_use_token;
     size_t gpu_memory_size;
     bool is_protected;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_FfiGlobalCacheAdded_DEFINED
+#define SKIA_RS_TYPE_FfiGlobalCacheAdded_DEFINED
+struct FfiGlobalCacheAdded {
+    uint16_t mark_epoch;
+    bool mark_used;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_FfiGlobalCacheHit_DEFINED
+#define SKIA_RS_TYPE_FfiGlobalCacheHit_DEFINED
+struct FfiGlobalCacheHit {
+    bool update_epoch;
+    uint16_t new_epoch;
+    bool mark_used;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_FfiI32Pair_DEFINED
+#define SKIA_RS_TYPE_FfiI32Pair_DEFINED
+struct FfiI32Pair {
+    int32_t first;
+    int32_t second;
 };
 #endif
 
@@ -129,6 +190,15 @@ struct FfiRowInvokePlan {
 };
 #endif
 
+#ifndef SKIA_RS_TYPE_FfiSelectedTexture_DEFINED
+#define SKIA_RS_TYPE_FfiSelectedTexture_DEFINED
+struct FfiSelectedTexture {
+    bool ok;
+    uint8_t format;
+    uint8_t usage;
+};
+#endif
+
 #ifndef SKIA_RS_TYPE_FfiTokenUpdateFn_DEFINED
 #define SKIA_RS_TYPE_FfiTokenUpdateFn_DEFINED
 typedef void (*FfiTokenUpdateFn)(void* ctx, size_t handle, uint32_t new_token);
@@ -137,6 +207,7 @@ typedef void (*FfiTokenUpdateFn)(void* ctx, size_t handle, uint32_t new_token);
 #ifndef SKIA_RS_TYPE_FfiXferPlan_DEFINED
 #define SKIA_RS_TYPE_FfiXferPlan_DEFINED
 struct FfiXferPlan {
+    bool valid;
     uint8_t format;
     uint8_t pre_ops;
     uint8_t post_ops;
@@ -149,6 +220,30 @@ struct FfiXferPlan {
     uint16_t rp_swizzle_key;
     bool rp_luminance;
     FfiColorSpaceXformFlags cs_flags;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_FfiYuvaPlaneBackendTextureDesc_DEFINED
+#define SKIA_RS_TYPE_FfiYuvaPlaneBackendTextureDesc_DEFINED
+struct FfiYuvaPlaneBackendTextureDesc {
+    bool is_valid;
+    uint32_t backend;
+    uint32_t channel_mask;
+    int32_t required_channels;
+    int32_t tex_width;
+    int32_t tex_height;
+    int32_t expected_width;
+    int32_t expected_height;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_FfiYuvaPlaneTextureInfoDesc_DEFINED
+#define SKIA_RS_TYPE_FfiYuvaPlaneTextureInfoDesc_DEFINED
+struct FfiYuvaPlaneTextureInfoDesc {
+    bool is_valid;
+    uint32_t backend;
+    uint32_t channel_mask;
+    int32_t required_channels;
 };
 #endif
 
@@ -167,6 +262,20 @@ struct PipelineStats {
 };
 #endif
 
+#ifndef SKIA_RS_TYPE_ResourceCacheCounters_DEFINED
+#define SKIA_RS_TYPE_ResourceCacheCounters_DEFINED
+struct ResourceCacheCounters {
+    size_t max_bytes;
+    size_t budgeted_bytes;
+    size_t purgeable_bytes;
+    uint32_t use_token;
+    size_t resource_count;
+    size_t findable_count;
+    size_t purgeable_count;
+    size_t nonpurgeable_count;
+};
+#endif
+
 const char* skia_rs_graphite_core_texture_format_name(uint8_t format);
 int32_t skia_rs_graphite_core_texture_format_compression_type(uint8_t format);
 uint8_t skia_rs_graphite_core_compression_type_to_texture_format(int32_t compression);
@@ -181,24 +290,24 @@ bool skia_rs_graphite_core_texture_format_is_floating_point(uint8_t format);
 uint16_t skia_rs_graphite_core_read_swizzle_for_color_type(int32_t ct, uint8_t format);
 bool skia_rs_graphite_core_write_swizzle_for_color_type(int32_t ct, uint8_t format, uint16_t* out_key);
 const uint8_t* skia_rs_graphite_core_preferred_texture_formats(int32_t ct, size_t* out_len);
-void skia_rs_graphite_core_texture_format_color_type_info(uint8_t format, int32_t* out_ct, uint8_t* out_ops);
+FfiColorTypeInfo skia_rs_graphite_core_texture_format_color_type_info(uint8_t format);
 bool skia_rs_graphite_core_are_color_type_and_format_compatible(int32_t ct, uint8_t format);
-bool skia_rs_graphite_core_xfer_plan_cpu_to_gpu(int32_t src_ct, FfiColorSpaceXformFlags cs_flags, uint8_t dst_format, uint16_t dst_read_swizzle, FfiXferPlan* out_plan);
-bool skia_rs_graphite_core_xfer_plan_gpu_to_cpu(uint8_t src_format, uint16_t src_read_swizzle, FfiColorSpaceXformFlags cs_flags, int32_t dst_ct, FfiXferPlan* out_plan);
-bool skia_rs_graphite_core_xfer_plan_identity(uint8_t format, FfiXferPlan* out_plan);
+FfiXferPlan skia_rs_graphite_core_xfer_plan_cpu_to_gpu(int32_t src_ct, FfiColorSpaceXformFlags cs_flags, uint8_t dst_format, uint16_t dst_read_swizzle);
+FfiXferPlan skia_rs_graphite_core_xfer_plan_gpu_to_cpu(uint8_t src_format, uint16_t src_read_swizzle, FfiColorSpaceXformFlags cs_flags, int32_t dst_ct);
+FfiXferPlan skia_rs_graphite_core_xfer_plan_identity(uint8_t format);
 FfiRowInvokePlan skia_rs_graphite_core_xfer_compute_row_invoke_plan(uint8_t format, uint8_t pre_ops, uint8_t post_ops, bool has_rp, bool has_swizzler, bool rp_is_empty, int32_t rp_src_bpp, int32_t rp_dst_bpp, int32_t width, int32_t height, size_t src_row_bytes, size_t dst_row_bytes);
 void skia_rs_graphite_core_xfer_run_row(uint8_t format, uint8_t ops, const uint8_t* src, uint8_t* dst, int32_t width);
 bool skia_rs_graphite_core_xfer_is_ignore_src_force_opaque(uint8_t pre_ops, uint8_t post_ops);
 bool skia_rs_graphite_core_xfer_is_drop_or_pad_alpha(uint8_t pre_ops, uint8_t post_ops);
-void skia_rs_graphite_core_caps_fallback_texture_limits(int32_t max_tex_size, int32_t* out_size, int32_t* out_bytes);
-bool skia_rs_graphite_core_caps_is_sample_count_supported(const FormatSupport* optimal_table, uint8_t format, uint8_t sample_count);
-uint8_t skia_rs_graphite_core_caps_get_depth_stencil_format(const FormatSupport* optimal_table, bool avoid_msaa, int32_t dss_flags);
-bool skia_rs_graphite_core_caps_is_supported(const FormatSupport* table_ptr, uint8_t format, uint8_t tex_usage, uint8_t tiling, uint8_t sample_count, bool is_protected, uint8_t test_usage, bool allow_msaa, bool allow_external, bool allow_compressed, bool allow_protected);
-bool skia_rs_graphite_core_caps_select_default_texture(const FormatSupport* optimal_table, bool protected_support, uint8_t usage, const uint8_t* formats, size_t format_count, uint8_t sample_count, bool is_protected, bool discardable, uint8_t* out_format, uint8_t* out_usage);
-bool skia_rs_graphite_core_caps_select_default_sampled_texture(const FormatSupport* optimal_table, bool protected_support, int32_t color_type, bool is_protected, bool renderable, uint8_t* out_format, uint8_t* out_usage);
-bool skia_rs_graphite_core_caps_select_default_compressed_texture(const FormatSupport* optimal_table, bool protected_support, int32_t compression, bool is_protected, uint8_t* out_format, uint8_t* out_usage);
-bool skia_rs_graphite_core_caps_select_default_storage_texture(const FormatSupport* optimal_table, bool protected_support, int32_t color_type, uint8_t* out_format, uint8_t* out_usage);
-uint8_t skia_rs_graphite_core_caps_get_compatible_msaa_sample_count(const FormatSupport* optimal_table, bool avoid_msaa, uint8_t max_internal_sc, uint8_t format, uint8_t info_sc);
+FfiI32Pair skia_rs_graphite_core_caps_fallback_texture_limits(int32_t max_tex_size);
+bool skia_rs_graphite_core_caps_is_sample_count_supported(const uint8_t* optimal_table, uint8_t format, uint8_t sample_count);
+uint8_t skia_rs_graphite_core_caps_get_depth_stencil_format(const uint8_t* optimal_table, bool avoid_msaa, int32_t dss_flags);
+bool skia_rs_graphite_core_caps_is_supported(const uint8_t* table_ptr, uint8_t format, uint8_t tex_usage, uint8_t tiling, uint8_t sample_count, bool is_protected, uint8_t test_usage, bool allow_msaa, bool allow_external, bool allow_compressed, bool allow_protected);
+FfiSelectedTexture skia_rs_graphite_core_caps_select_default_texture(const uint8_t* optimal_table, bool protected_support, uint8_t usage, const uint8_t* formats, size_t format_count, uint8_t sample_count, bool is_protected, bool discardable);
+FfiSelectedTexture skia_rs_graphite_core_caps_select_default_sampled_texture(const uint8_t* optimal_table, bool protected_support, int32_t color_type, bool is_protected, bool renderable);
+FfiSelectedTexture skia_rs_graphite_core_caps_select_default_compressed_texture(const uint8_t* optimal_table, bool protected_support, int32_t compression, bool is_protected);
+FfiSelectedTexture skia_rs_graphite_core_caps_select_default_storage_texture(const uint8_t* optimal_table, bool protected_support, int32_t color_type);
+uint8_t skia_rs_graphite_core_caps_get_compatible_msaa_sample_count(const uint8_t* optimal_table, bool avoid_msaa, uint8_t max_internal_sc, uint8_t format, uint8_t info_sc);
 uint8_t skia_rs_graphite_core_caps_get_dst_read_strategy(bool fb_fetch_support);
 bool skia_rs_graphite_core_generate_resource_type(uint32_t* out_type);
 uint8_t skia_rs_graphite_core_texture_info_base_compatible(uint32_t lhs_backend, uint8_t lhs_sc, bool lhs_mip, uint32_t rhs_backend, uint8_t rhs_sc, bool rhs_mip);
@@ -206,8 +315,8 @@ size_t skia_rs_graphite_core_texture_info_to_string(bool is_valid, uint32_t back
 bool skia_rs_graphite_core_backend_texture_is_supported_api(uint32_t backend);
 bool skia_rs_graphite_core_backend_texture_base_equal(bool lhs_valid, bool rhs_valid, int32_t lw, int32_t lh, int32_t rw, int32_t rh, bool info_equal);
 bool skia_rs_graphite_core_backend_semaphore_supports_api(uint32_t backend);
-bool skia_rs_graphite_core_yuva_validate_texture_infos(bool yuva_valid, int32_t num_planes, const YuvaPlaneTextureInfoDesc* planes, size_t planes_len);
-bool skia_rs_graphite_core_yuva_validate_backend_textures(bool yuva_valid, int32_t num_planes, const YuvaPlaneBackendTextureDesc* planes, size_t planes_len);
+bool skia_rs_graphite_core_yuva_validate_texture_infos(bool yuva_valid, int32_t num_planes, const FfiYuvaPlaneTextureInfoDesc* planes, size_t planes_len);
+bool skia_rs_graphite_core_yuva_validate_backend_textures(bool yuva_valid, int32_t num_planes, const FfiYuvaPlaneBackendTextureDesc* planes, size_t planes_len);
 uint32_t skia_rs_graphite_core_create_resource_unique_id(void);
 bool skia_rs_graphite_core_should_dump_resource_memory(uint8_t ownership, bool budgeted, size_t gpu_memory_size, bool is_texture, bool dump_wrapped, bool dump_unbudgeted, bool dump_sizeless);
 size_t skia_rs_graphite_core_format_resource_dump_name(uint32_t unique_id, uint8_t* out_buf, size_t out_cap);
@@ -218,15 +327,15 @@ bool skia_rs_graphite_core_texture_proxy_is_fully_lazy(int32_t w, int32_t h);
 bool skia_rs_graphite_core_texture_proxy_should_instantiate_on_make(bool budgeted);
 void skia_rs_graphite_core_cache_create(size_t cache_id, size_t max_bytes);
 void skia_rs_graphite_core_cache_destroy(size_t cache_id);
-void skia_rs_graphite_core_cache_set_max_budget(size_t cache_id, size_t max_bytes, ResourceCacheCounters* out_counters);
+ResourceCacheCounters skia_rs_graphite_core_cache_set_max_budget(size_t cache_id, size_t max_bytes);
 uint32_t skia_rs_graphite_core_cache_insert_resource(size_t cache_id, size_t handle, const uint32_t* key_words, size_t key_count, size_t gpu_memory_size, bool is_protected, bool budgeted, uint8_t shareable, uint64_t now_ns, FfiTokenUpdateFn token_update_cb, void* cb_ctx, ResourceCacheCounters* out_counters);
 FfiFindResourceResult skia_rs_graphite_core_cache_find_and_ref_resource(size_t cache_id, const uint32_t* key_words, size_t key_count, bool budgeted, uint8_t shareable, const size_t* unavailable_handles, size_t unavailable_count, bool has_unavailable, FfiTokenUpdateFn token_update_cb, void* cb_ctx, ResourceCacheCounters* out_counters);
 FfiReturnedResourceResult skia_rs_graphite_core_cache_process_returned_resource(size_t cache_id, size_t handle, bool is_reusable, bool is_purgeable, size_t new_gpu_memory_size, bool delete_asap, uint64_t now_ns, FfiTokenUpdateFn token_update_cb, void* cb_ctx, ResourceCacheCounters* out_counters);
-void skia_rs_graphite_core_cache_purge_as_needed(size_t cache_id, FfiPurgedCb purged_cb, void* cb_ctx, ResourceCacheCounters* out_counters);
+ResourceCacheCounters skia_rs_graphite_core_cache_purge_as_needed(size_t cache_id, FfiPurgedCb purged_cb, void* cb_ctx);
 size_t skia_rs_graphite_core_cache_sorted_purgeable(size_t cache_id, size_t* out_handles, size_t cap);
 bool skia_rs_graphite_core_cache_purge_single_purgeable(size_t cache_id, size_t handle, FfiPurgedResourceInfo* out_info, ResourceCacheCounters* out_counters);
-void skia_rs_graphite_core_cache_shutdown(size_t cache_id, FfiPurgedCb purged_cb, void* cb_ctx, ResourceCacheCounters* out_counters);
-void skia_rs_graphite_core_cache_counters(size_t cache_id, ResourceCacheCounters* out_counters);
+ResourceCacheCounters skia_rs_graphite_core_cache_shutdown(size_t cache_id, FfiPurgedCb purged_cb, void* cb_ctx);
+ResourceCacheCounters skia_rs_graphite_core_cache_counters(size_t cache_id);
 size_t skia_rs_graphite_core_cache_top_of_purgeable(size_t cache_id);
 bool skia_rs_graphite_core_cache_in_purgeable(size_t cache_id, size_t handle);
 bool skia_rs_graphite_core_cache_overbudget(size_t cache_id);
@@ -244,13 +353,13 @@ void skia_rs_graphite_core_global_cache_destroy(size_t gc_id);
 PipelineStats skia_rs_graphite_core_global_cache_stats(size_t gc_id);
 uint16_t skia_rs_graphite_core_global_cache_epoch(size_t gc_id);
 void skia_rs_graphite_core_global_cache_force_next_epoch_overflow(size_t gc_id);
-void skia_rs_graphite_core_global_cache_on_hit(size_t gc_id, bool for_precompile, bool from_precompile, bool was_used, uint16_t pipeline_epoch, bool* out_update_epoch, uint16_t* out_new_epoch, bool* out_mark_used);
+FfiGlobalCacheHit skia_rs_graphite_core_global_cache_on_hit(size_t gc_id, bool for_precompile, bool from_precompile, bool was_used, uint16_t pipeline_epoch);
 void skia_rs_graphite_core_global_cache_on_miss(size_t gc_id, bool want_comp_id, uint32_t* out_comp_id);
-void skia_rs_graphite_core_global_cache_on_added(size_t gc_id, bool from_precompile, uint16_t* out_mark_epoch, bool* out_mark_used);
+FfiGlobalCacheAdded skia_rs_graphite_core_global_cache_on_added(size_t gc_id, bool from_precompile);
 int32_t skia_rs_graphite_core_global_cache_on_race(size_t gc_id, bool winner_from_precompile, bool loser_from_precompile);
 void skia_rs_graphite_core_global_cache_on_log_purge(size_t gc_id, bool from_precompile, bool was_used);
 void skia_rs_graphite_core_global_cache_on_purged(size_t gc_id);
-void skia_rs_graphite_core_global_cache_report_cache_stats(size_t gc_id, uint32_t* out_uses, bool* out_wrapped);
+FfiCacheStatsReport skia_rs_graphite_core_global_cache_report_cache_stats(size_t gc_id);
 size_t skia_rs_graphite_core_global_cache_dynamic_samplers(bool supports_clamp_to_border, uint32_t* out_descs, size_t cap);
 void skia_rs_graphite_core_proxy_make_bitmap_key_words(uint32_t gen_id, int32_t ox, int32_t oy, int32_t w, int32_t h, uint32_t* out_words);
 bool skia_rs_graphite_core_proxy_should_add_listener(bool pixel_ref_unique);

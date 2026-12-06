@@ -72,10 +72,6 @@ typedef struct Matrix Matrix;
 #define SKIA_RS_FWD_PlotUploadPrep_DEFINED
 typedef struct PlotUploadPrep PlotUploadPrep;
 #endif
-#ifndef SKIA_RS_FWD_Point_DEFINED
-#define SKIA_RS_FWD_Point_DEFINED
-typedef struct Point Point;
-#endif
 #ifndef SKIA_RS_FWD_PreClipSummary_DEFINED
 #define SKIA_RS_FWD_PreClipSummary_DEFINED
 typedef struct PreClipSummary PreClipSummary;
@@ -88,6 +84,10 @@ typedef struct Rect Rect;
 #define SKIA_RS_FWD_SdfParameters_DEFINED
 typedef struct SdfParameters SdfParameters;
 #endif
+#ifndef SKIA_RS_FWD_SkiaRsPoint_DEFINED
+#define SKIA_RS_FWD_SkiaRsPoint_DEFINED
+typedef struct SkiaRsPoint SkiaRsPoint;
+#endif
 #ifndef SKIA_RS_FWD_SwMaskInitPlan_DEFINED
 #define SKIA_RS_FWD_SwMaskInitPlan_DEFINED
 typedef struct SwMaskInitPlan SwMaskInitPlan;
@@ -99,6 +99,363 @@ typedef struct SwMaskPaintConfig SwMaskPaintConfig;
 #ifndef SKIA_RS_FWD_VertexBatchLimits_DEFINED
 #define SKIA_RS_FWD_VertexBatchLimits_DEFINED
 typedef struct VertexBatchLimits VertexBatchLimits;
+#endif
+
+#ifndef SKIA_RS_TYPE_ClipMethod_DEFINED
+#define SKIA_RS_TYPE_ClipMethod_DEFINED
+typedef int32_t ClipMethod;
+enum {
+    ClipMethod_ClippedOut = 0,
+    ClipMethod_Unclipped = 1,
+    ClipMethod_GpuClipped = 2,
+    ClipMethod_GeometryClipped = 3,
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_EvictionActionKind_DEFINED
+#define SKIA_RS_TYPE_EvictionActionKind_DEFINED
+typedef int32_t EvictionActionKind;
+enum {
+    EvictionActionKind_Error = 0,
+    EvictionActionKind_EvictFlushed = 1,
+    EvictionActionKind_ActivateNewPage = 2,
+    EvictionActionKind_InlineUpload = 3,
+    EvictionActionKind_TryAgain = 4,
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_MaskType_DEFINED
+#define SKIA_RS_TYPE_MaskType_DEFINED
+typedef uint32_t MaskType;
+enum {
+    MaskType_GrayscaleCoverage = 0,
+    MaskType_LcdCoverage = 1,
+    MaskType_ColorBitmap = 2,
+    MaskType_AliasedDistanceField = 3,
+    MaskType_GrayscaleDistanceField = 4,
+    MaskType_LcdDistanceField = 5,
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_PreClipEffect_DEFINED
+#define SKIA_RS_TYPE_PreClipEffect_DEFINED
+typedef int32_t PreClipEffect;
+enum {
+    PreClipEffect_Clipped = 0,
+    PreClipEffect_Unclipped = 1,
+    PreClipEffect_ClippedOut = 2,
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_ProcessorCoverageKind_DEFINED
+#define SKIA_RS_TYPE_ProcessorCoverageKind_DEFINED
+typedef int32_t ProcessorCoverageKind;
+enum {
+    ProcessorCoverageKind_None = 0,
+    ProcessorCoverageKind_SingleChannel = 1,
+    ProcessorCoverageKind_Lcd = 2,
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_IRect_DEFINED
+#define SKIA_RS_TYPE_IRect_DEFINED
+struct IRect {
+    int32_t left;
+    int32_t top;
+    int32_t right;
+    int32_t bottom;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_ClipCalcResult_DEFINED
+#define SKIA_RS_TYPE_ClipCalcResult_DEFINED
+struct ClipCalcResult {
+    ClipMethod method;
+    IRect clip_rect;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_Matrix_DEFINED
+#define SKIA_RS_TYPE_Matrix_DEFINED
+struct Matrix {
+    float mat[9];
+    int32_t type_mask;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_CombineCheckInput_DEFINED
+#define SKIA_RS_TYPE_CombineCheckInput_DEFINED
+struct CombineCheckInput {
+    uint32_t dfgp_flags_a;
+    uint32_t dfgp_flags_b;
+    uint32_t mask_type_a;
+    uint32_t mask_type_b;
+    bool uses_local_coords_a;
+    bool uses_local_coords_b;
+    bool needs_glyph_transform_a;
+    bool needs_glyph_transform_b;
+    bool has_perspective_a;
+    bool has_perspective_b;
+    bool use_gamma_correct_a;
+    bool use_gamma_correct_b;
+    int32_t glyph_src_padding_a;
+    int32_t glyph_src_padding_b;
+    bool processors_equal;
+    Matrix draw_matrix_a;
+    Matrix draw_matrix_b;
+    uint32_t luminance_color_a;
+    uint32_t luminance_color_b;
+    float head_color_a[4];
+    float head_color_b[4];
+    int32_t num_glyphs_a;
+    int32_t num_glyphs_b;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_CompactEviction_DEFINED
+#define SKIA_RS_TYPE_CompactEviction_DEFINED
+struct CompactEviction {
+    uint32_t page_index;
+    uint32_t plot_index;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_CompactPlotMeta_DEFINED
+#define SKIA_RS_TYPE_CompactPlotMeta_DEFINED
+struct CompactPlotMeta {
+    uint32_t page_index;
+    uint32_t plot_index;
+    uint64_t last_use_token;
+    int32_t flushes_since_last_use;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_ISize_DEFINED
+#define SKIA_RS_TYPE_ISize_DEFINED
+struct ISize {
+    int32_t width;
+    int32_t height;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_DrawOpAtlasConfig_DEFINED
+#define SKIA_RS_TYPE_DrawOpAtlasConfig_DEFINED
+struct DrawOpAtlasConfig {
+    ISize argb_dimensions;
+    int32_t max_texture_size;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_EvictionDecision_DEFINED
+#define SKIA_RS_TYPE_EvictionDecision_DEFINED
+struct EvictionDecision {
+    EvictionActionKind kind;
+    uint32_t page_index;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_FinalizeSetup_DEFINED
+#define SKIA_RS_TYPE_FinalizeSetup_DEFINED
+struct FinalizeSetup {
+    bool color_is_unknown;
+    ProcessorCoverageKind coverage;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_GlyphPackPlan_DEFINED
+#define SKIA_RS_TYPE_GlyphPackPlan_DEFINED
+struct GlyphPackPlan {
+    bool valid;
+    int32_t padding;
+    int32_t width;
+    int32_t height;
+    int32_t bpp;
+    int32_t row_bytes;
+    size_t total_bytes;
+    size_t dst_offset;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_GrowthStep_DEFINED
+#define SKIA_RS_TYPE_GrowthStep_DEFINED
+struct GrowthStep {
+    bool can_grow;
+    int32_t new_width;
+    int32_t new_height;
+    int32_t node_l;
+    int32_t node_t;
+    int32_t node_r;
+    int32_t node_b;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_IRect16_DEFINED
+#define SKIA_RS_TYPE_IRect16_DEFINED
+struct IRect16 {
+    int16_t left;
+    int16_t top;
+    int16_t right;
+    int16_t bottom;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_PlotUploadPrep_DEFINED
+#define SKIA_RS_TYPE_PlotUploadPrep_DEFINED
+struct PlotUploadPrep {
+    bool has_upload;
+    IRect aligned_dirty_rect;
+    IRect atlas_offset_rect;
+    size_t data_byte_offset;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_Rect_DEFINED
+#define SKIA_RS_TYPE_Rect_DEFINED
+struct Rect {
+    float left;
+    float top;
+    float right;
+    float bottom;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_PreClipSummary_DEFINED
+#define SKIA_RS_TYPE_PreClipSummary_DEFINED
+struct PreClipSummary {
+    bool has_clip;
+    PreClipEffect effect;
+    bool is_rect;
+    bool is_aa;
+    Rect rect;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_RsClipCalcResult_DEFINED
+#define SKIA_RS_TYPE_RsClipCalcResult_DEFINED
+typedef ClipCalcResult RsClipCalcResult;
+#endif
+
+#ifndef SKIA_RS_TYPE_RsCombineCheckInput_DEFINED
+#define SKIA_RS_TYPE_RsCombineCheckInput_DEFINED
+typedef CombineCheckInput RsCombineCheckInput;
+#endif
+
+#ifndef SKIA_RS_TYPE_RsCompactEviction_DEFINED
+#define SKIA_RS_TYPE_RsCompactEviction_DEFINED
+typedef CompactEviction RsCompactEviction;
+#endif
+
+#ifndef SKIA_RS_TYPE_RsCompactPlotMeta_DEFINED
+#define SKIA_RS_TYPE_RsCompactPlotMeta_DEFINED
+typedef CompactPlotMeta RsCompactPlotMeta;
+#endif
+
+#ifndef SKIA_RS_TYPE_RsDrawOpAtlasConfig_DEFINED
+#define SKIA_RS_TYPE_RsDrawOpAtlasConfig_DEFINED
+typedef DrawOpAtlasConfig RsDrawOpAtlasConfig;
+#endif
+
+#ifndef SKIA_RS_TYPE_RsEvictionDecision_DEFINED
+#define SKIA_RS_TYPE_RsEvictionDecision_DEFINED
+typedef EvictionDecision RsEvictionDecision;
+#endif
+
+#ifndef SKIA_RS_TYPE_RsFinalizeSetup_DEFINED
+#define SKIA_RS_TYPE_RsFinalizeSetup_DEFINED
+typedef FinalizeSetup RsFinalizeSetup;
+#endif
+
+#ifndef SKIA_RS_TYPE_RsGlyphPackPlan_DEFINED
+#define SKIA_RS_TYPE_RsGlyphPackPlan_DEFINED
+typedef GlyphPackPlan RsGlyphPackPlan;
+#endif
+
+#ifndef SKIA_RS_TYPE_RsGrowthStep_DEFINED
+#define SKIA_RS_TYPE_RsGrowthStep_DEFINED
+typedef GrowthStep RsGrowthStep;
+#endif
+
+#ifndef SKIA_RS_TYPE_RsIRect16_DEFINED
+#define SKIA_RS_TYPE_RsIRect16_DEFINED
+typedef IRect16 RsIRect16;
+#endif
+
+#ifndef SKIA_RS_TYPE_RsPlotUploadPrep_DEFINED
+#define SKIA_RS_TYPE_RsPlotUploadPrep_DEFINED
+typedef PlotUploadPrep RsPlotUploadPrep;
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsPoint_DEFINED
+#define SKIA_RS_TYPE_SkiaRsPoint_DEFINED
+struct SkiaRsPoint {
+    float x;
+    float y;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_RsPoint_DEFINED
+#define SKIA_RS_TYPE_RsPoint_DEFINED
+typedef SkiaRsPoint RsPoint;
+#endif
+
+#ifndef SKIA_RS_TYPE_RsPreClipSummary_DEFINED
+#define SKIA_RS_TYPE_RsPreClipSummary_DEFINED
+typedef PreClipSummary RsPreClipSummary;
+#endif
+
+#ifndef SKIA_RS_TYPE_SdfParameters_DEFINED
+#define SKIA_RS_TYPE_SdfParameters_DEFINED
+struct SdfParameters {
+    MaskType mask_type;
+    uint32_t dfgp_flags;
+    bool use_gamma_correct_distance_table;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_RsSdfParameters_DEFINED
+#define SKIA_RS_TYPE_RsSdfParameters_DEFINED
+typedef SdfParameters RsSdfParameters;
+#endif
+
+#ifndef SKIA_RS_TYPE_SwMaskInitPlan_DEFINED
+#define SKIA_RS_TYPE_SwMaskInitPlan_DEFINED
+struct SwMaskInitPlan {
+    float translate_x;
+    float translate_y;
+    IRect bounds;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_RsSwMaskInitPlan_DEFINED
+#define SKIA_RS_TYPE_RsSwMaskInitPlan_DEFINED
+typedef SwMaskInitPlan RsSwMaskInitPlan;
+#endif
+
+#ifndef SKIA_RS_TYPE_SwMaskPaintConfig_DEFINED
+#define SKIA_RS_TYPE_SwMaskPaintConfig_DEFINED
+struct SwMaskPaintConfig {
+    uint32_t color;
+    bool anti_alias;
+    bool use_coverage_path;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_RsSwMaskPaintConfig_DEFINED
+#define SKIA_RS_TYPE_RsSwMaskPaintConfig_DEFINED
+typedef SwMaskPaintConfig RsSwMaskPaintConfig;
+#endif
+
+#ifndef SKIA_RS_TYPE_VertexBatchLimits_DEFINED
+#define SKIA_RS_TYPE_VertexBatchLimits_DEFINED
+struct VertexBatchLimits {
+    int32_t quad_size;
+    int32_t max_quads_per_buffer;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_RsVertexBatchLimits_DEFINED
+#define SKIA_RS_TYPE_RsVertexBatchLimits_DEFINED
+typedef VertexBatchLimits RsVertexBatchLimits;
 #endif
 
 void skia_rs_ganesh_atlas_plot_join_dirty_and_offset(IRect* dirty_rect, int16_t loc_x, int16_t loc_y, int32_t width, int32_t height, int16_t offset_x, int16_t offset_y, IRect16* out_rect16);
@@ -133,9 +490,9 @@ void skia_rs_ganesh_atlas_text_op_batch_limits(int32_t vertex_stride, int32_t de
 int32_t skia_rs_ganesh_atlas_text_op_max_glyphs_per_draw(size_t index_buffer_bytes);
 size_t skia_rs_ganesh_atlas_glyph_data_vertex_stride(int32_t mask_format, bool has_perspective);
 bool skia_rs_ganesh_atlas_glyph_data_should_update_gen(bool success, int32_t begin, int32_t placed, int32_t total);
-void skia_rs_ganesh_atlas_glyph_data_fill_direct(uint16_t (*uvs)[4], const Point* top_lefts, size_t count, int32_t mask_format, uint32_t color, float origin_x, float origin_y, bool has_clip, const IRect* clip, uint8_t* out_bytes, size_t out_len);
-void skia_rs_ganesh_atlas_glyph_data_fill_2d(uint16_t (*uvs)[4], const Point* top_lefts, size_t count, int32_t mask_format, uint32_t color, const Matrix* view_diff, uint8_t* out_bytes, size_t out_len);
-void skia_rs_ganesh_atlas_glyph_data_fill_3d(uint16_t (*uvs)[4], const Point* top_lefts, size_t count, int32_t mask_format, uint32_t color, const Matrix* view_diff, uint8_t* out_bytes, size_t out_len);
+void skia_rs_ganesh_atlas_glyph_data_fill_direct(const uint16_t* uvs, const SkiaRsPoint* top_lefts, size_t count, int32_t mask_format, uint32_t color, float origin_x, float origin_y, bool has_clip, const IRect* clip, uint8_t* out_bytes, size_t out_len);
+void skia_rs_ganesh_atlas_glyph_data_fill_2d(const uint16_t* uvs, const SkiaRsPoint* top_lefts, size_t count, int32_t mask_format, uint32_t color, const Matrix* view_diff, uint8_t* out_bytes, size_t out_len);
+void skia_rs_ganesh_atlas_glyph_data_fill_3d(const uint16_t* uvs, const SkiaRsPoint* top_lefts, size_t count, int32_t mask_format, uint32_t color, const Matrix* view_diff, uint8_t* out_bytes, size_t out_len);
 void skia_rs_ganesh_atlas_manager_plan_glyph_pack(int32_t glyph_w, int32_t glyph_h, int32_t src_padding, bool is_sdf, int32_t expected_mask_format, GlyphPackPlan* out);
 bool skia_rs_ganesh_atlas_manager_pack_padded_glyph(const uint8_t* src, size_t src_len, int32_t glyph_w, int32_t glyph_h, size_t src_row_bytes, uint8_t src_sk_mask_format, int32_t expected_mask_format, const GlyphPackPlan* plan, uint8_t* dst_full, size_t dst_full_len, bool bgra_is_native);
 uint32_t skia_rs_ganesh_atlas_text_strike_hash_key(uint32_t raw_id);

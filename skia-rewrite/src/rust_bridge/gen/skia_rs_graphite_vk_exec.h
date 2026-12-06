@@ -12,9 +12,9 @@
 extern "C" {
 #endif
 
-#ifndef SKIA_RS_FWD_FfiColorBlendStateDesc_DEFINED
-#define SKIA_RS_FWD_FfiColorBlendStateDesc_DEFINED
-typedef struct FfiColorBlendStateDesc FfiColorBlendStateDesc;
+#ifndef SKIA_RS_FWD_FfiBufferTextureCopyRegion_DEFINED
+#define SKIA_RS_FWD_FfiBufferTextureCopyRegion_DEFINED
+typedef struct FfiBufferTextureCopyRegion FfiBufferTextureCopyRegion;
 #endif
 #ifndef SKIA_RS_FWD_FfiComputeBindingPlan_DEFINED
 #define SKIA_RS_FWD_FfiComputeBindingPlan_DEFINED
@@ -24,33 +24,25 @@ typedef struct FfiComputeBindingPlan FfiComputeBindingPlan;
 #define SKIA_RS_FWD_FfiDepthStencilInput_DEFINED
 typedef struct FfiDepthStencilInput FfiDepthStencilInput;
 #endif
-#ifndef SKIA_RS_FWD_FfiDepthStencilStateDesc_DEFINED
-#define SKIA_RS_FWD_FfiDepthStencilStateDesc_DEFINED
-typedef struct FfiDepthStencilStateDesc FfiDepthStencilStateDesc;
-#endif
 #ifndef SKIA_RS_FWD_FfiDescriptorDataInput_DEFINED
 #define SKIA_RS_FWD_FfiDescriptorDataInput_DEFINED
 typedef struct FfiDescriptorDataInput FfiDescriptorDataInput;
 #endif
-#ifndef SKIA_RS_FWD_FfiDescriptorPoolSize_DEFINED
-#define SKIA_RS_FWD_FfiDescriptorPoolSize_DEFINED
-typedef struct FfiDescriptorPoolSize FfiDescriptorPoolSize;
+#ifndef SKIA_RS_FWD_FfiDescriptorWriteEntry_DEFINED
+#define SKIA_RS_FWD_FfiDescriptorWriteEntry_DEFINED
+typedef struct FfiDescriptorWriteEntry FfiDescriptorWriteEntry;
 #endif
 #ifndef SKIA_RS_FWD_FfiDrawBarrierParams_DEFINED
 #define SKIA_RS_FWD_FfiDrawBarrierParams_DEFINED
 typedef struct FfiDrawBarrierParams FfiDrawBarrierParams;
 #endif
-#ifndef SKIA_RS_FWD_FfiDynamicStateDiff_DEFINED
-#define SKIA_RS_FWD_FfiDynamicStateDiff_DEFINED
-typedef struct FfiDynamicStateDiff FfiDynamicStateDiff;
-#endif
 #ifndef SKIA_RS_FWD_FfiFramebufferSelection_DEFINED
 #define SKIA_RS_FWD_FfiFramebufferSelection_DEFINED
 typedef struct FfiFramebufferSelection FfiFramebufferSelection;
 #endif
-#ifndef SKIA_RS_FWD_FfiIRect_DEFINED
-#define SKIA_RS_FWD_FfiIRect_DEFINED
-typedef struct FfiIRect FfiIRect;
+#ifndef SKIA_RS_FWD_FfiGraphicsPipelineCreateParams_DEFINED
+#define SKIA_RS_FWD_FfiGraphicsPipelineCreateParams_DEFINED
+typedef struct FfiGraphicsPipelineCreateParams FfiGraphicsPipelineCreateParams;
 #endif
 #ifndef SKIA_RS_FWD_FfiImageLayoutTransition_DEFINED
 #define SKIA_RS_FWD_FfiImageLayoutTransition_DEFINED
@@ -68,17 +60,9 @@ typedef struct FfiPipelineDynamicSnapshot FfiPipelineDynamicSnapshot;
 #define SKIA_RS_FWD_FfiQueueSubmissionPlan_DEFINED
 typedef struct FfiQueueSubmissionPlan FfiQueueSubmissionPlan;
 #endif
-#ifndef SKIA_RS_FWD_FfiRasterizationStateDesc_DEFINED
-#define SKIA_RS_FWD_FfiRasterizationStateDesc_DEFINED
-typedef struct FfiRasterizationStateDesc FfiRasterizationStateDesc;
-#endif
 #ifndef SKIA_RS_FWD_FfiStencilFace_DEFINED
 #define SKIA_RS_FWD_FfiStencilFace_DEFINED
 typedef struct FfiStencilFace FfiStencilFace;
-#endif
-#ifndef SKIA_RS_FWD_FfiSubmitFailureAction_DEFINED
-#define SKIA_RS_FWD_FfiSubmitFailureAction_DEFINED
-typedef struct FfiSubmitFailureAction FfiSubmitFailureAction;
 #endif
 #ifndef SKIA_RS_FWD_FfiVertexAttributeDesc_DEFINED
 #define SKIA_RS_FWD_FfiVertexAttributeDesc_DEFINED
@@ -88,27 +72,29 @@ typedef struct FfiVertexAttributeDesc FfiVertexAttributeDesc;
 #define SKIA_RS_FWD_FfiVertexBindingDesc_DEFINED
 typedef struct FfiVertexBindingDesc FfiVertexBindingDesc;
 #endif
-#ifndef SKIA_RS_FWD_FfiVkStencilOpState_DEFINED
-#define SKIA_RS_FWD_FfiVkStencilOpState_DEFINED
-typedef struct FfiVkStencilOpState FfiVkStencilOpState;
-#endif
 #ifndef SKIA_RS_FWD_FfiVulkanYcbcrPrecompilePlan_DEFINED
 #define SKIA_RS_FWD_FfiVulkanYcbcrPrecompilePlan_DEFINED
 typedef struct FfiVulkanYcbcrPrecompilePlan FfiVulkanYcbcrPrecompilePlan;
 #endif
+#ifndef SKIA_RS_FWD_IRect_DEFINED
+#define SKIA_RS_FWD_IRect_DEFINED
+typedef struct IRect IRect;
+#endif
+#ifndef SKIA_RS_FWD_SkiaRsVkDeviceCtx_DEFINED
+#define SKIA_RS_FWD_SkiaRsVkDeviceCtx_DEFINED
+typedef struct SkiaRsVkDeviceCtx SkiaRsVkDeviceCtx;
+#endif
 
-#ifndef SKIA_RS_TYPE_FfiColorBlendStateDesc_DEFINED
-#define SKIA_RS_TYPE_FfiColorBlendStateDesc_DEFINED
-struct FfiColorBlendStateDesc {
-    bool blend_enable;
-    uint32_t src_color_blend_factor;
-    uint32_t dst_color_blend_factor;
-    uint32_t color_blend_op;
-    uint32_t src_alpha_blend_factor;
-    uint32_t dst_alpha_blend_factor;
-    uint32_t alpha_blend_op;
-    uint32_t color_write_mask;
-    uint32_t color_blend_create_flags;
+#ifndef SKIA_RS_TYPE_FfiBufferTextureCopyRegion_DEFINED
+#define SKIA_RS_TYPE_FfiBufferTextureCopyRegion_DEFINED
+struct FfiBufferTextureCopyRegion {
+    uint64_t buffer_offset;
+    size_t buffer_row_bytes;
+    uint32_t mip_level;
+    int32_t x;
+    int32_t y;
+    uint32_t w;
+    uint32_t h;
 };
 #endif
 
@@ -148,34 +134,6 @@ struct FfiDepthStencilInput {
 };
 #endif
 
-#ifndef SKIA_RS_TYPE_FfiVkStencilOpState_DEFINED
-#define SKIA_RS_TYPE_FfiVkStencilOpState_DEFINED
-struct FfiVkStencilOpState {
-    uint32_t fail_op;
-    uint32_t pass_op;
-    uint32_t depth_fail_op;
-    uint32_t compare_op;
-    uint32_t compare_mask;
-    uint32_t write_mask;
-    uint32_t reference;
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_FfiDepthStencilStateDesc_DEFINED
-#define SKIA_RS_TYPE_FfiDepthStencilStateDesc_DEFINED
-struct FfiDepthStencilStateDesc {
-    bool depth_test_enable;
-    bool depth_write_enable;
-    uint32_t depth_compare_op;
-    bool depth_bounds_test_enable;
-    bool stencil_test_enable;
-    FfiVkStencilOpState front;
-    FfiVkStencilOpState back;
-    float min_depth_bounds;
-    float max_depth_bounds;
-};
-#endif
-
 #ifndef SKIA_RS_TYPE_FfiDescriptorDataInput_DEFINED
 #define SKIA_RS_TYPE_FfiDescriptorDataInput_DEFINED
 struct FfiDescriptorDataInput {
@@ -186,11 +144,16 @@ struct FfiDescriptorDataInput {
 };
 #endif
 
-#ifndef SKIA_RS_TYPE_FfiDescriptorPoolSize_DEFINED
-#define SKIA_RS_TYPE_FfiDescriptorPoolSize_DEFINED
-struct FfiDescriptorPoolSize {
-    uint32_t vk_type;
+#ifndef SKIA_RS_TYPE_FfiDescriptorWriteEntry_DEFINED
+#define SKIA_RS_TYPE_FfiDescriptorWriteEntry_DEFINED
+struct FfiDescriptorWriteEntry {
+    uint32_t dst_binding;
     uint32_t descriptor_count;
+    uint32_t vk_descriptor_type;
+    bool is_image;
+    uint64_t buffer_or_sampler;
+    uint64_t offset_or_image_view;
+    uint64_t range_or_layout;
 };
 #endif
 
@@ -204,39 +167,6 @@ struct FfiDrawBarrierParams {
 };
 #endif
 
-#ifndef SKIA_RS_TYPE_FfiDynamicStateDiff_DEFINED
-#define SKIA_RS_TYPE_FfiDynamicStateDiff_DEFINED
-struct FfiDynamicStateDiff {
-    bool set_primitive_topology;
-    uint32_t vk_primitive_topology;
-    bool set_depth_test_enable;
-    bool depth_test_enable;
-    bool set_depth_compare_op;
-    uint32_t vk_depth_compare_op;
-    bool set_depth_write_enable;
-    bool depth_write_enable;
-    bool set_stencil_test_enable;
-    bool stencil_test_enable;
-    bool set_stencil_compare_mask;
-    uint32_t stencil_read_mask;
-    bool set_stencil_write_mask;
-    uint32_t stencil_write_mask;
-    bool set_stencil_reference;
-    uint32_t stencil_reference;
-    bool set_front_stencil_op;
-    uint32_t front_fail_op;
-    uint32_t front_pass_op;
-    uint32_t front_depth_fail_op;
-    uint32_t front_compare_op;
-    bool set_back_stencil_op;
-    uint32_t back_fail_op;
-    uint32_t back_pass_op;
-    uint32_t back_depth_fail_op;
-    uint32_t back_compare_op;
-    bool set_vertex_input;
-};
-#endif
-
 #ifndef SKIA_RS_TYPE_FfiFramebufferSelection_DEFINED
 #define SKIA_RS_TYPE_FfiFramebufferSelection_DEFINED
 struct FfiFramebufferSelection {
@@ -247,14 +177,47 @@ struct FfiFramebufferSelection {
 };
 #endif
 
-#ifndef SKIA_RS_TYPE_FfiIRect_DEFINED
-#define SKIA_RS_TYPE_FfiIRect_DEFINED
-struct FfiIRect {
+#ifndef SKIA_RS_TYPE_FfiGraphicsPipelineCreateParams_DEFINED
+#define SKIA_RS_TYPE_FfiGraphicsPipelineCreateParams_DEFINED
+struct FfiGraphicsPipelineCreateParams {
+    uint64_t pipeline_cache;
+    uint64_t layout;
+    uint64_t render_pass;
+    uint32_t subpass_index;
+    uint64_t vs_module;
+    uint64_t fs_module;
+    uint8_t primitive_type;
+    uint32_t append_input_rate;
+    uint32_t sample_count_vk;
+    uint8_t blend_equation;
+    uint8_t blend_src_coeff;
+    uint8_t blend_dst_coeff;
+    bool blend_writes_color;
+    FfiDepthStencilInput depth_stencil;
+    bool use_basic_dynamic_state;
+    bool use_vertex_input_dynamic_state;
+    bool use_pipeline_libraries;
+    bool want_shaders_pipeline;
+    bool supports_roaa;
+    bool supports_cache_control;
+    bool supports_protected_access;
+    bool protected_support;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_IRect_DEFINED
+#define SKIA_RS_TYPE_IRect_DEFINED
+struct IRect {
     int32_t left;
     int32_t top;
     int32_t right;
     int32_t bottom;
 };
+#endif
+
+#ifndef SKIA_RS_TYPE_FfiIRect_DEFINED
+#define SKIA_RS_TYPE_FfiIRect_DEFINED
+typedef IRect FfiIRect;
 #endif
 
 #ifndef SKIA_RS_TYPE_FfiImageLayoutTransition_DEFINED
@@ -295,25 +258,6 @@ struct FfiQueueSubmissionPlan {
 };
 #endif
 
-#ifndef SKIA_RS_TYPE_FfiRasterizationStateDesc_DEFINED
-#define SKIA_RS_TYPE_FfiRasterizationStateDesc_DEFINED
-struct FfiRasterizationStateDesc {
-    uint32_t polygon_mode;
-    uint32_t cull_mode;
-    uint32_t front_face;
-    float line_width;
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_FfiSubmitFailureAction_DEFINED
-#define SKIA_RS_TYPE_FfiSubmitFailureAction_DEFINED
-struct FfiSubmitFailureAction {
-    bool wait_queue_idle;
-    bool sleep_1ms;
-    bool destroy_fence;
-};
-#endif
-
 #ifndef SKIA_RS_TYPE_FfiVertexAttributeDesc_DEFINED
 #define SKIA_RS_TYPE_FfiVertexAttributeDesc_DEFINED
 struct FfiVertexAttributeDesc {
@@ -345,43 +289,70 @@ struct FfiVulkanYcbcrPrecompilePlan {
 
 bool skia_rs_graphite_vk_exec_transform_spirv(const uint32_t* words_in, size_t len_in, bool multisample_input_load, uint32_t**out_ptr, size_t* out_len);
 void skia_rs_graphite_vk_exec_free_u32_slice(uint32_t* ptr, size_t len);
-bool skia_rs_graphite_vk_exec_consolidate_pool_sizes(const FfiDescriptorDataInput* descs, size_t desc_count, uint32_t num_sets, FfiDescriptorPoolSize* out_sizes, size_t out_cap, size_t* out_len);
-bool skia_rs_graphite_vk_exec_should_leak_pool_on_error(bool must_leak_on_error, int32_t vk_result);
-bool skia_rs_graphite_vk_exec_plan_compute_bindings(const uint8_t* resource_types, size_t count, FfiComputeBindingPlan* out_plans, size_t out_cap);
-uint32_t skia_rs_graphite_vk_exec_compute_stage_flags(bool use_subgroups);
-bool skia_rs_graphite_vk_exec_compute_vertex_input_state(uint32_t append_input_rate, const uint8_t* static_attrs, size_t static_count, const uint8_t* append_attrs, size_t append_count, FfiVertexBindingDesc* out_bindings, size_t out_binding_cap, size_t* out_binding_len, FfiVertexAttributeDesc* out_attribs, size_t out_attrib_cap, size_t* out_attrib_len);
-uint32_t skia_rs_graphite_vk_exec_primitive_type_to_vk_topology(uint8_t primitive_type);
-uint32_t skia_rs_graphite_vk_exec_input_assembly_topology(bool use_basic_dynamic_state, uint8_t primitive_type);
-bool skia_rs_graphite_vk_exec_build_depth_stencil_state(bool use_basic_dynamic_state, const FfiDepthStencilInput* input, FfiDepthStencilStateDesc* out);
-bool skia_rs_graphite_vk_exec_build_color_blend_state(uint8_t equation, uint8_t src_coeff, uint8_t dst_coeff, bool writes_color, bool supports_rasterization_order_color_access, FfiColorBlendStateDesc* out);
-bool skia_rs_graphite_vk_exec_build_raster_state(bool is_wireframe, FfiRasterizationStateDesc* out);
-uint32_t skia_rs_graphite_vk_exec_build_dynamic_states(bool use_basic_dynamic_state, bool use_vertex_input_dynamic_state, uint32_t* out_states, size_t out_cap);
-size_t skia_rs_graphite_vk_exec_build_uniform_descriptor_plan(bool storage_buffer_support, bool has_combined_uniforms, uint8_t storage_stage_flags, FfiDescriptorDataInput* out_descs, size_t out_cap);
-uint32_t skia_rs_graphite_vk_exec_pipeline_protected_access_flags(bool supports_pipeline_protected_access, bool protected_support);
+bool skia_rs_graphite_vk_exec_plan_ycbcr_precompile_shader(bool ycbcr_info_is_valid, FfiVulkanYcbcrPrecompilePlan* out);
+bool skia_rs_graphite_vk_exec_create_descriptor_pool(const SkiaRsVkDeviceCtx* ctx, const FfiDescriptorDataInput* descs, size_t desc_count, uint32_t num_sets, uint64_t* out_pool);
+void skia_rs_graphite_vk_exec_destroy_descriptor_pool(const SkiaRsVkDeviceCtx* ctx, uint64_t pool, uint64_t layout);
+bool skia_rs_graphite_vk_exec_allocate_descriptor_set(const SkiaRsVkDeviceCtx* ctx, uint64_t pool, uint64_t layout, bool must_leak_on_error, uint64_t* out_set, bool* out_should_leak);
+int32_t skia_rs_graphite_vk_exec_create_compute_pipeline(const SkiaRsVkDeviceCtx* ctx, uint64_t pipeline_cache, uint64_t shader_module, const uint8_t* resource_types, size_t res_count, bool use_subgroups, FfiComputeBindingPlan* out_plans, uint64_t* out_pipeline, uint64_t* out_layout);
+void skia_rs_graphite_vk_exec_destroy_compute_pipeline(const SkiaRsVkDeviceCtx* ctx, uint64_t pipeline, uint64_t layout);
+bool skia_rs_graphite_vk_exec_create_graphics_pipeline_layout(const SkiaRsVkDeviceCtx* ctx, uint32_t push_const_size, uint32_t push_const_stages, bool storage_buffer_support, bool has_combined_uniforms, uint8_t storage_stage_flags, uint32_t num_tex_samplers, bool load_msaa_from_resolve, const uint64_t* immutable_samplers, size_t immutable_count, uint64_t* out_layout);
+bool skia_rs_graphite_vk_exec_create_graphics_pipeline(const SkiaRsVkDeviceCtx* ctx, const FfiGraphicsPipelineCreateParams* params, const uint8_t* static_attrs, size_t static_count, const uint8_t* append_attrs, size_t append_count, FfiVertexBindingDesc* out_dyn_bindings, size_t out_dyn_binding_cap, size_t* out_dyn_binding_len, FfiVertexAttributeDesc* out_dyn_attribs, size_t out_dyn_attrib_cap, size_t* out_dyn_attrib_len, uint64_t* out_pipeline, uint64_t* out_shaders_pipeline, bool* out_compile_was_required);
+void skia_rs_graphite_vk_exec_destroy_program_info(const SkiaRsVkDeviceCtx* ctx, uint64_t vs, uint64_t fs, uint64_t layout);
+void skia_rs_graphite_vk_exec_destroy_graphics_pipeline(const SkiaRsVkDeviceCtx* ctx, uint64_t shaders_pipeline, uint64_t pipeline, bool owns_layout, uint64_t layout);
+void skia_rs_graphite_vk_exec_update_dynamic_state(const SkiaRsVkDeviceCtx* ctx, void* cmd_buf, bool use_basic_dynamic_state, bool use_vertex_input_dynamic_state, const FfiPipelineDynamicSnapshot* current, const FfiPipelineDynamicSnapshot* previous, const void* bindings_2ext, uint32_t binding_count, const void* attribs_2ext, uint32_t attrib_count);
 int32_t skia_rs_graphite_vk_exec_main_subpass_index(bool will_load_msaa_from_resolve);
 const uint8_t* skia_rs_graphite_vk_exec_load_msaa_vertex_sksl(size_t* out_len);
 const uint8_t* skia_rs_graphite_vk_exec_load_msaa_fragment_sksl(size_t* out_len);
-bool skia_rs_graphite_vk_exec_compute_dynamic_state_diff(bool use_basic_dynamic_state, bool use_vertex_input_dynamic_state, const FfiPipelineDynamicSnapshot* current, const FfiPipelineDynamicSnapshot* previous, FfiDynamicStateDiff* out);
-uint32_t skia_rs_graphite_vk_exec_command_pool_create_flags(bool is_protected);
-uint64_t skia_rs_graphite_vk_exec_compute_elapsed_nanos(uint64_t start_ts, uint64_t end_ts, uint32_t valid_bits, float timestamp_period);
+bool skia_rs_graphite_vk_exec_create_cmd_pool_and_buf(const SkiaRsVkDeviceCtx* ctx, uint32_t queue_family_index, bool is_protected, uint64_t* out_pool, void**out_cmd_buf);
+void skia_rs_graphite_vk_exec_destroy_cmd_buf_resources(const SkiaRsVkDeviceCtx* ctx, void* cmd_buf, bool active, uint64_t ts_query_pool, uint64_t occ_query_pool, uint64_t submit_fence, uint64_t cmd_pool);
+void skia_rs_graphite_vk_exec_begin_cmd_buf(const SkiaRsVkDeviceCtx* ctx, void* cmd_buf, bool use_basic_dynamic_state);
+void skia_rs_graphite_vk_exec_end_cmd_buf(const SkiaRsVkDeviceCtx* ctx, void* cmd_buf);
+void skia_rs_graphite_vk_exec_reset_cmd_pool(const SkiaRsVkDeviceCtx* ctx, uint64_t pool);
+bool skia_rs_graphite_vk_exec_start_stats_query(const SkiaRsVkDeviceCtx* ctx, void* cmd_buf, bool has_elapsed, bool has_occlusion, uint64_t* ts_pool_io, uint64_t* occ_pool_io);
+void skia_rs_graphite_vk_exec_end_stats_query(const SkiaRsVkDeviceCtx* ctx, void* cmd_buf, bool has_elapsed, bool has_occlusion, uint64_t ts_pool, uint64_t occ_pool);
+void skia_rs_graphite_vk_exec_read_gpu_stats(const SkiaRsVkDeviceCtx* ctx, uint64_t ts_pool, uint64_t occ_pool, uint32_t valid_bits, float ts_period, bool* out_has_elapsed, uint64_t* out_elapsed, bool* out_has_occ, uint64_t* out_occ);
+bool skia_rs_graphite_vk_exec_submit_cmd_buf(const SkiaRsVkDeviceCtx* ctx, void* queue, void* cmd_buf, uint64_t* fence_io, bool include_fence, const uint64_t* wait_sems, size_t wait_count, const uint64_t* signal_sems, size_t signal_count, bool is_protected, bool mark_frame_boundary, bool supports_frame_boundary, uint64_t frame_id, bool sleep_after_lost_wait);
+uint8_t skia_rs_graphite_vk_exec_is_fence_finished(const SkiaRsVkDeviceCtx* ctx, uint64_t fence, int32_t* out_vk_result);
+int32_t skia_rs_graphite_vk_exec_wait_for_fence(const SkiaRsVkDeviceCtx* ctx, uint64_t fence, bool sleep_after_lost_wait);
+void skia_rs_graphite_vk_exec_begin_render_pass(const SkiaRsVkDeviceCtx* ctx, void* cmd_buf, uint64_t render_pass, uint64_t framebuffer, bool has_color, float clear_r, float clear_g, float clear_b, float clear_a, bool has_resolve, bool has_ds, float clear_depth, uint32_t clear_stencil, FfiIRect src_bounds, uint32_t gran_w, uint32_t gran_h, int32_t fb_w, int32_t fb_h, FfiIRect* out_area);
+void skia_rs_graphite_vk_exec_end_render_pass(const SkiaRsVkDeviceCtx* ctx, void* cmd_buf);
+void skia_rs_graphite_vk_exec_next_subpass(const SkiaRsVkDeviceCtx* ctx, void* cmd_buf);
+void skia_rs_graphite_vk_exec_update_desc_set(const SkiaRsVkDeviceCtx* ctx, uint64_t desc_set, const FfiDescriptorWriteEntry* entries, size_t count);
+void skia_rs_graphite_vk_exec_update_and_bind_input_attachment(const SkiaRsVkDeviceCtx* ctx, void* cmd_buf, uint64_t desc_set, uint64_t image_view, uint64_t pipeline_layout, uint32_t set_idx);
+void skia_rs_graphite_vk_exec_cmd_bind_pipeline(const SkiaRsVkDeviceCtx* ctx, void* cmd_buf, uint32_t bind_point, uint64_t pipeline);
+void skia_rs_graphite_vk_exec_cmd_bind_desc_set(const SkiaRsVkDeviceCtx* ctx, void* cmd_buf, uint32_t bind_point, uint64_t layout, uint32_t set_idx, uint64_t desc_set, const uint32_t* dyn_offsets, uint32_t dyn_count);
+void skia_rs_graphite_vk_exec_cmd_bind_vertex_buffer(const SkiaRsVkDeviceCtx* ctx, void* cmd_buf, uint32_t binding, uint64_t buffer, uint64_t offset);
+void skia_rs_graphite_vk_exec_cmd_bind_index_buffer(const SkiaRsVkDeviceCtx* ctx, void* cmd_buf, uint64_t buffer, uint64_t offset);
+void skia_rs_graphite_vk_exec_cmd_set_viewport(const SkiaRsVkDeviceCtx* ctx, void* cmd_buf, float x, float y, float w, float h);
+void skia_rs_graphite_vk_exec_cmd_set_scissor(const SkiaRsVkDeviceCtx* ctx, void* cmd_buf, int32_t x, int32_t y, uint32_t w, uint32_t h);
+void skia_rs_graphite_vk_exec_cmd_set_blend_constants(const SkiaRsVkDeviceCtx* ctx, void* cmd_buf, const float* constants);
+void skia_rs_graphite_vk_exec_cmd_push_constants(const SkiaRsVkDeviceCtx* ctx, void* cmd_buf, uint64_t layout, uint32_t stage_flags, uint32_t offset, uint32_t size, const void* values);
+void skia_rs_graphite_vk_exec_cmd_draw(const SkiaRsVkDeviceCtx* ctx, void* cmd_buf, uint32_t vertex_count, uint32_t instance_count, uint32_t first_vertex, uint32_t first_instance);
+void skia_rs_graphite_vk_exec_cmd_draw_indexed(const SkiaRsVkDeviceCtx* ctx, void* cmd_buf, uint32_t index_count, uint32_t instance_count, uint32_t first_index, int32_t vertex_offset, uint32_t first_instance);
+void skia_rs_graphite_vk_exec_cmd_draw_indirect(const SkiaRsVkDeviceCtx* ctx, void* cmd_buf, uint64_t buffer, uint64_t offset, bool indexed);
+void skia_rs_graphite_vk_exec_cmd_dispatch(const SkiaRsVkDeviceCtx* ctx, void* cmd_buf, uint32_t x, uint32_t y, uint32_t z);
+void skia_rs_graphite_vk_exec_cmd_dispatch_indirect(const SkiaRsVkDeviceCtx* ctx, void* cmd_buf, uint64_t buffer, uint64_t offset);
+void skia_rs_graphite_vk_exec_cmd_copy_buffer(const SkiaRsVkDeviceCtx* ctx, void* cmd_buf, uint64_t src_buf, uint64_t dst_buf, uint64_t src_offset, uint64_t dst_offset, uint64_t size);
+void skia_rs_graphite_vk_exec_cmd_copy_image_to_buffer(const SkiaRsVkDeviceCtx* ctx, void* cmd_buf, uint64_t src_img, uint64_t dst_buf, uint64_t buf_offset, size_t buf_row_bytes, size_t bytes_per_block, int32_t x, int32_t y, uint32_t w, uint32_t h);
+void skia_rs_graphite_vk_exec_cmd_copy_buffer_to_image(const SkiaRsVkDeviceCtx* ctx, void* cmd_buf, uint64_t src_buf, uint64_t dst_img, const FfiBufferTextureCopyRegion* copies, size_t count, size_t bytes_per_block, int32_t one_block_width);
+void skia_rs_graphite_vk_exec_cmd_copy_image(const SkiaRsVkDeviceCtx* ctx, void* cmd_buf, uint64_t src_img, uint64_t dst_img, int32_t sx, int32_t sy, int32_t dx, int32_t dy, uint32_t w, uint32_t h, uint32_t dst_mip);
+void skia_rs_graphite_vk_exec_cmd_fill_buffer(const SkiaRsVkDeviceCtx* ctx, void* cmd_buf, uint64_t buffer, uint64_t offset, uint64_t size);
+void skia_rs_graphite_vk_exec_cmd_pipeline_barrier(const SkiaRsVkDeviceCtx* ctx, void* cmd_buf, uint32_t src_stage, uint32_t dst_stage, bool by_region, const void* buf_barriers, uint32_t buf_count, const void* img_barriers, uint32_t img_count);
 bool skia_rs_graphite_vk_exec_decide_image_state_update(uint32_t current_layout, uint32_t current_queue, uint32_t requested_layout, uint32_t requested_queue, FfiImageStateUpdateDecision* out);
-uint8_t skia_rs_graphite_vk_exec_classify_fence_status(int32_t vk_result);
-bool skia_rs_graphite_vk_exec_classify_submit_failure(int32_t vk_result, bool sleep_after_lost_device_wait, FfiSubmitFailureAction* out);
-bool skia_rs_graphite_vk_exec_should_retry_fence_wait(int32_t vk_result);
-bool skia_rs_graphite_vk_exec_should_sleep_after_fence_wait(int32_t vk_result, bool sleep_after_lost_device_wait);
 bool skia_rs_graphite_vk_exec_color_texture_layout(bool rp_reads_dst_as_input, FfiImageLayoutTransition* out);
 bool skia_rs_graphite_vk_exec_resolve_texture_layout(bool load_msaa_from_resolve, FfiImageLayoutTransition* out);
 bool skia_rs_graphite_vk_exec_depth_stencil_texture_layout(FfiImageLayoutTransition* out);
-bool skia_rs_graphite_vk_exec_compute_render_area(FfiIRect src, uint32_t granularity_width, uint32_t granularity_height, int32_t max_width, int32_t max_height, FfiIRect* out);
 bool skia_rs_graphite_vk_exec_draw_barrier_params(uint8_t barrier_type, bool is_input_attachment_read_coherent, FfiDrawBarrierParams* out);
 int32_t skia_rs_graphite_vk_exec_uniform_slot_to_buffer_index(uint32_t slot);
 bool skia_rs_graphite_vk_exec_post_copy_buffer_access(uint32_t buffer_usage_flags, bool used_for_cpu_read, uint32_t* out_access, uint32_t* out_stage);
-uint32_t skia_rs_graphite_vk_exec_compute_buffer_row_length(size_t buffer_row_bytes, size_t bytes_per_block, int32_t one_block_width);
-bool skia_rs_graphite_vk_exec_validate_push_constants(uint32_t offset, uint32_t size);
 bool skia_rs_graphite_vk_exec_image_barrier_mip_overlap(uint32_t new_base_mip, uint32_t new_level_count, uint32_t old_base_mip, uint32_t old_level_count);
 uint8_t skia_rs_graphite_vk_exec_decide_clear_buffer(size_t offset, size_t size, size_t buffer_size, uint32_t usage_flags);
 uint32_t skia_rs_graphite_vk_exec_resolve_storage_fallback_stage_flags(uint32_t vk_stage_flags);
 bool skia_rs_graphite_vk_exec_compute_dispatch_texture_transition(uint32_t vk_descriptor_type, FfiImageLayoutTransition* out);
+uint64_t skia_rs_graphite_vk_exec_create_mock_pipeline_layout(const SkiaRsVkDeviceCtx* ctx, uint32_t push_const_size, uint32_t push_const_stages);
+void skia_rs_graphite_vk_exec_destroy_pipeline_layout(const SkiaRsVkDeviceCtx* ctx, uint64_t layout);
+void skia_rs_graphite_vk_exec_destroy_desc_set_layout(const SkiaRsVkDeviceCtx* ctx, uint64_t layout);
+void skia_rs_graphite_vk_exec_destroy_backend_image(const SkiaRsVkDeviceCtx* ctx, uint64_t image, uint64_t memory_to_free);
 bool skia_rs_graphite_vk_exec_pack_descriptor_key_word(uint8_t desc_type, uint8_t stage_flags, int32_t binding_index, uint32_t count, uint32_t* out_word);
 uint32_t skia_rs_graphite_vk_exec_next_descriptor_pool_size(bool has_current, uint32_t current_size);
 bool skia_rs_graphite_vk_exec_pack_ycbcr_conversion_key(uint32_t non_format_info, uint64_t format, uint32_t* out_words);
@@ -389,7 +360,6 @@ bool skia_rs_graphite_vk_exec_select_framebuffer_attachments(bool has_color, boo
 bool skia_rs_graphite_vk_exec_can_create_load_msaa_pipeline(bool has_valid_color_format, bool has_valid_resolve_format);
 bool skia_rs_graphite_vk_exec_plan_queue_submission(bool has_unprotected, bool has_protected, FfiQueueSubmissionPlan* out);
 bool skia_rs_graphite_vk_exec_work_submission_is_finished(bool has_unprotected, bool unprotected_finished, bool has_protected, bool protected_finished);
-bool skia_rs_graphite_vk_exec_plan_ycbcr_precompile_shader(bool ycbcr_info_is_valid, FfiVulkanYcbcrPrecompilePlan* out);
 
 #ifdef __cplusplus
 }  // extern "C"

@@ -4,9 +4,9 @@
  * Use of this source code is governed by a BSD-style license that can be
  * found in the LICENSE file.
  */
-// Rust-backed bridge for:
-// - src/gpu/graphite/vk/VulkanQueueManager.cpp
-// - src/gpu/graphite/vk/VulkanResourceProvider.cpp
+
+// Thin C++ bridge for VulkanQueueManager and VulkanResourceProvider
+// with direct `VulkanInterface::fFunctions` execution in Rust.
 
 #include "include/core/SkSpan.h"
 #include "include/gpu/MutableTextureState.h"
@@ -38,55 +38,44 @@
 #include "src/gpu/graphite/vk/VulkanTexture.h"
 #include "src/gpu/graphite/vk/VulkanYcbcrConversion.h"
 #include "src/gpu/vk/VulkanMemory.h"
-#include "src/sksl/SkSLCompiler.h"
+#include "src/rust_bridge/gen/skia_rs_gpu_vk_shared.h"
+#include "src/rust_bridge/gen/skia_rs_graphite_vk_exec.h"
 
 #ifdef SK_BUILD_FOR_ANDROID
 #include "src/gpu/vk/VulkanUtilsPriv.h"
 #include <android/hardware_buffer.h>
 #endif
 
+#include <type_traits>
+
 namespace {
 
-struct FfiQueueSubmissionPlan {
-    bool submit_unprotected;
-    bool unprotected_include_fence;
-    bool submit_protected;
-    bool protected_include_fence;
-};
-
-struct FfiFramebufferSelection {
-    uint8_t main_role;
-    bool msaa_is_color;
-    uint8_t attachment_count;
-    uint8_t attachments[3];
-};
-
-extern "C" {
-bool skia_rs_graphite_vk_exec_plan_queue_submission(bool has_unprotected,
-                                                    bool has_protected,
-                                                    FfiQueueSubmissionPlan* out);
-bool skia_rs_graphite_vk_exec_work_submission_is_finished(bool has_unprotected,
-                                                          bool unprotected_finished,
-                                                          bool has_protected,
-                                                          bool protected_finished);
-
-bool skia_rs_graphite_vk_exec_pack_descriptor_key_word(uint8_t desc_type,
-                                                       uint8_t stage_flags,
-                                                       int32_t binding_index,
-                                                       uint32_t count,
-                                                       uint32_t* out_word);
-uint32_t skia_rs_graphite_vk_exec_next_descriptor_pool_size(bool has_current,
-                                                            uint32_t current_size);
-bool skia_rs_graphite_vk_exec_pack_ycbcr_conversion_key(uint32_t non_format_info,
-                                                        uint64_t format,
-                                                        uint32_t* out_words);
-bool skia_rs_graphite_vk_exec_select_framebuffer_attachments(bool has_color,
-                                                             bool has_resolve,
-                                                             bool has_depth_stencil,
-                                                             FfiFramebufferSelection* out);
-bool skia_rs_graphite_vk_exec_can_create_load_msaa_pipeline(bool has_valid_color_format,
-                                                            bool has_valid_resolve_format);
+template <typename H> inline uint64_t vk_to_u64(H h) {
+    if constexpr (std::is_pointer_v<H>) { return reinterpret_cast<uintptr_t>(h); }
+    else { return static_cast<uint64_t>(h); }
 }
+template <typename H> inline H u64_to_vk(uint64_t v) {
+    if constexpr (std::is_pointer_v<H>) { return reinterpret_cast<H>(static_cast<uintptr_t>(v)); }
+    else { return static_cast<H>(v); }
+}
+
+bool vk_check_result_cb(void* ctx, int32_t res, const char* op, bool logOnErr) {
+    auto* sc = static_cast<const skgpu::graphite::VulkanSharedContext*>(ctx);
+    VkResult vkRes = static_cast<VkResult>(res);
+    if (logOnErr) {
+        SkASSERT(VK_SUCCESS == vkRes || VK_ERROR_DEVICE_LOST == vkRes);
+        VULKAN_LOG_IF_NOT_SUCCESS(sc, vkRes, "%s", op ? op : "");
+    }
+    return sc->checkVkResult(vkRes);
+}
+
+struct GrVkCtx {
+    SkiaRsVkDeviceCtx c;
+    explicit GrVkCtx(const skgpu::graphite::VulkanSharedContext* sc)
+            : c{&sc->interface()->fFunctions, sc->device(),
+                const_cast<skgpu::graphite::VulkanSharedContext*>(sc), vk_check_result_cb} {}
+    operator const SkiaRsVkDeviceCtx*() const { return &c; }
+};
 
 }  // namespace
 
@@ -97,8 +86,7 @@ namespace skgpu::graphite {
 // ============================================================================
 
 VulkanQueueManager::VulkanQueueManager(VkQueue queue, const SharedContext* sharedContext)
-        : QueueManager(sharedContext)
-        , fQueue(queue) {}
+        : QueueManager(sharedContext), fQueue(queue) {}
 
 const VulkanSharedContext* VulkanQueueManager::vkSharedContext() const {
     return static_cast<const VulkanSharedContext*>(fSharedContext);
@@ -106,12 +94,9 @@ const VulkanSharedContext* VulkanQueueManager::vkSharedContext() const {
 
 std::unique_ptr<CommandBuffer> VulkanQueueManager::getNewCommandBuffer(
         ResourceProvider* resourceProvider, Protected isProtected) {
-    VulkanResourceProvider* vkResourceProvider =
-            static_cast<VulkanResourceProvider*>(resourceProvider);
-
-    return VulkanCommandBuffer::Make(this->vkSharedContext(),
-                                     vkResourceProvider,
-                                     isProtected);
+    return VulkanCommandBuffer::Make(
+            this->vkSharedContext(), static_cast<VulkanResourceProvider*>(resourceProvider),
+            isProtected);
 }
 
 class VulkanWorkSubmission final : public GpuWorkSubmission {
@@ -119,27 +104,24 @@ public:
     VulkanWorkSubmission(std::unique_ptr<CommandBuffer> cmdBuffer,
                          std::unique_ptr<CommandBuffer> protectedCmdBuffer,
                          QueueManager* queueManager)
-        : GpuWorkSubmission(std::move(cmdBuffer), std::move(protectedCmdBuffer), queueManager) {}
+            : GpuWorkSubmission(std::move(cmdBuffer), std::move(protectedCmdBuffer), queueManager) {}
     VulkanWorkSubmission(std::unique_ptr<CommandBuffer> cmdBuffer, QueueManager* queueManager)
-        : GpuWorkSubmission(std::move(cmdBuffer), queueManager) {}
+            : GpuWorkSubmission(std::move(cmdBuffer), queueManager) {}
     ~VulkanWorkSubmission() override {}
 
 private:
     bool onIsFinished(const SharedContext*) override {
-        bool hasUnprot = this->commandBuffer() != nullptr;
-        bool unprotDone = hasUnprot
-                ? static_cast<VulkanCommandBuffer*>(this->commandBuffer())->isFinished()
-                : true;
-        if (!skia_rs_graphite_vk_exec_work_submission_is_finished(
-                    hasUnprot, unprotDone, false, true)) {
+        bool hasU = this->commandBuffer() != nullptr;
+        bool doneU = hasU ? static_cast<VulkanCommandBuffer*>(this->commandBuffer())->isFinished()
+                          : true;
+        if (!skia_rs_graphite_vk_exec_work_submission_is_finished(hasU, doneU, false, true)) {
             return false;
         }
-        bool hasProt = this->protectedCommandBuffer() != nullptr;
-        bool protDone = hasProt
-                ? static_cast<VulkanCommandBuffer*>(this->protectedCommandBuffer())->isFinished()
-                : true;
-        return skia_rs_graphite_vk_exec_work_submission_is_finished(
-                hasUnprot, unprotDone, hasProt, protDone);
+        bool hasP = this->protectedCommandBuffer() != nullptr;
+        bool doneP = hasP ? static_cast<VulkanCommandBuffer*>(
+                                    this->protectedCommandBuffer())->isFinished()
+                          : true;
+        return skia_rs_graphite_vk_exec_work_submission_is_finished(hasU, doneU, hasP, doneP);
     }
 
     void onWaitUntilFinished(const SharedContext*) override {
@@ -154,43 +136,27 @@ private:
 
 QueueManager::OutstandingSubmission VulkanQueueManager::onSubmitToGpu(
         const SubmitInfo& submitInfo) {
-    FfiQueueSubmissionPlan plan = {};
+    FfiQueueSubmissionPlan plan{};
     if (!skia_rs_graphite_vk_exec_plan_queue_submission(
                 fCurrentCommandBuffer != nullptr,
-                fCurrentProtectedCommandBuffer != nullptr,
-                &plan)) {
-        SKIA_LOG_W("VulkanQueueManager::onSubmitToGpu - no command buffers to submit");
+                fCurrentProtectedCommandBuffer != nullptr, &plan)) {
         return nullptr;
     }
-
-    auto onFailure = [this]() {
-        fCurrentCommandBuffer.reset();
-        fCurrentProtectedCommandBuffer.reset();
-    };
-
-    if (plan.submit_unprotected) {
-        VulkanCommandBuffer* vkCmdBuffer =
-                static_cast<VulkanCommandBuffer*>(fCurrentCommandBuffer.get());
-        if (!vkCmdBuffer->submit(fQueue, submitInfo, plan.unprotected_include_fence)) {
-            SKIA_LOG_E("VulkanQueueManager::onSubmitToGpu - unprotected submission failed!");
-            onFailure();
-            return nullptr;
-        }
+    auto fail = [this]() { fCurrentCommandBuffer.reset(); fCurrentProtectedCommandBuffer.reset(); };
+    if (plan.submit_unprotected &&
+        !static_cast<VulkanCommandBuffer*>(fCurrentCommandBuffer.get())
+                 ->submit(fQueue, submitInfo, plan.unprotected_include_fence)) {
+        fail();
+        return nullptr;
     }
-
-    if (plan.submit_protected) {
-        VulkanCommandBuffer* vkCmdBuffer =
-                static_cast<VulkanCommandBuffer*>(fCurrentProtectedCommandBuffer.get());
-        if (!vkCmdBuffer->submit(fQueue, submitInfo, plan.protected_include_fence)) {
-            SKIA_LOG_E("VulkanQueueManager::onSubmitToGpu - protected submission failed!");
-            onFailure();
-            return nullptr;
-        }
+    if (plan.submit_protected &&
+        !static_cast<VulkanCommandBuffer*>(fCurrentProtectedCommandBuffer.get())
+                 ->submit(fQueue, submitInfo, plan.protected_include_fence)) {
+        fail();
+        return nullptr;
     }
-
-    return std::make_unique<VulkanWorkSubmission>(std::move(fCurrentCommandBuffer),
-                                                  std::move(fCurrentProtectedCommandBuffer),
-                                                  this);
+    return std::make_unique<VulkanWorkSubmission>(
+            std::move(fCurrentCommandBuffer), std::move(fCurrentProtectedCommandBuffer), this);
 }
 
 // ============================================================================
@@ -199,130 +165,78 @@ QueueManager::OutstandingSubmission VulkanQueueManager::onSubmitToGpu(
 
 namespace {
 
-VkPipelineLayout create_mock_layout(const VulkanSharedContext* sharedContext) {
-    SkASSERT(sharedContext);
-    VkPushConstantRange pushConstantRange;
-    pushConstantRange.offset = 0;
-    pushConstantRange.size = VulkanResourceProvider::kIntrinsicConstantSize;
-    pushConstantRange.stageFlags = VulkanResourceProvider::kIntrinsicConstantStageFlags;
-
-    skia_private::STArray<1, DescriptorData> inputDesc {
-            VulkanGraphicsPipeline::GetInputAttachmentDescriptor()};
-    VkDescriptorSetLayout setLayout;
-    DescriptorDataToVkDescSetLayout(sharedContext, inputDesc, &setLayout);
-
-    VkPipelineLayoutCreateInfo layoutCreateInfo = {};
-    layoutCreateInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
-    layoutCreateInfo.setLayoutCount = 1;
-    layoutCreateInfo.pSetLayouts = &setLayout;
-    layoutCreateInfo.pushConstantRangeCount = 1;
-    layoutCreateInfo.pPushConstantRanges = &pushConstantRange;
-
-    VkResult result;
-    VkPipelineLayout pipelineLayout;
-    VULKAN_CALL_RESULT(sharedContext,
-                       result,
-                       CreatePipelineLayout(sharedContext->device(),
-                                            &layoutCreateInfo,
-                                            nullptr,
-                                            &pipelineLayout));
-
-    VULKAN_CALL(sharedContext->interface(),
-                DestroyDescriptorSetLayout(sharedContext->device(), setLayout, nullptr));
-
-    return pipelineLayout;
-}
-
 GraphiteResourceKey build_desc_set_key(const SkSpan<const DescriptorData>& requestedDescriptors) {
     static const ResourceType kType = GraphiteResourceKey::GenerateResourceType();
-
     skia_private::TArray<uint32_t> keyData(requestedDescriptors.size() + 1);
     keyData.push_back(requestedDescriptors.size());
     for (const DescriptorData& desc : requestedDescriptors) {
-        uint32_t packedDesc = 0;
+        uint32_t packed = 0;
         SkAssertResult(skia_rs_graphite_vk_exec_pack_descriptor_key_word(
                 static_cast<uint8_t>(desc.fType),
                 static_cast<uint8_t>(desc.fPipelineStageFlags.value()),
-                desc.fBindingIndex,
-                desc.fCount,
-                &packedDesc));
-        keyData.push_back(packedDesc);
+                desc.fBindingIndex, desc.fCount, &packed));
+        keyData.push_back(packed);
         if (desc.fImmutableSampler) {
-            const VulkanSampler* sampler =
-                    static_cast<const VulkanSampler*>(desc.fImmutableSampler);
-            SkASSERT(sampler);
+            auto* sampler = static_cast<const VulkanSampler*>(desc.fImmutableSampler);
             keyData.push_back_n(sampler->samplerDesc().asSpan().size(),
                                 sampler->samplerDesc().asSpan().data());
         }
     }
-
     GraphiteResourceKey key;
     GraphiteResourceKey::Builder builder(&key, kType, SkTo<uint16_t>(keyData.size()));
-    for (int i = 0; i < keyData.size(); i++) {
-        builder[i] = keyData[i];
-    }
+    for (int i = 0; i < keyData.size(); ++i) { builder[i] = keyData[i]; }
     builder.finish();
     return key;
 }
 
 sk_sp<VulkanDescriptorSet> add_new_desc_set_to_cache(const VulkanSharedContext* context,
                                                      const sk_sp<VulkanDescriptorPool>& pool,
-                                                     const GraphiteResourceKey& descSetKey,
-                                                     ResourceCache* resourceCache) {
-    sk_sp<VulkanDescriptorSet> descSet = VulkanDescriptorSet::Make(context, pool);
-    if (!descSet) {
-        return nullptr;
-    }
-    resourceCache->insertResource(descSet.get(), descSetKey, Budgeted::kYes, Shareable::kNo);
+                                                     const GraphiteResourceKey& key,
+                                                     ResourceCache* cache) {
+    auto descSet = VulkanDescriptorSet::Make(context, pool);
+    if (!descSet) { return nullptr; }
+    cache->insertResource(descSet.get(), key, Budgeted::kYes, Shareable::kNo);
     return descSet;
 }
 
-}  // anonymous namespace
+}  // namespace
 
 VulkanResourceProvider::VulkanResourceProvider(SharedContext* sharedContext,
                                                SingleOwner* singleOwner,
                                                uint32_t recorderID,
                                                size_t resourceBudget)
         : ResourceProvider(sharedContext, singleOwner, recorderID, resourceBudget)
-        , fMockPipelineLayout(
-                create_mock_layout(static_cast<const VulkanSharedContext*>(sharedContext))) {}
+        , fMockPipelineLayout(u64_to_vk<VkPipelineLayout>(
+                  skia_rs_graphite_vk_exec_create_mock_pipeline_layout(
+                          GrVkCtx(static_cast<const VulkanSharedContext*>(sharedContext)),
+                          kIntrinsicConstantSize, kIntrinsicConstantStageFlags))) {}
 
 VulkanResourceProvider::~VulkanResourceProvider() {
     if (fMockPipelineLayout) {
-        VULKAN_CALL(this->vulkanSharedContext()->interface(),
-                    DestroyPipelineLayout(this->vulkanSharedContext()->device(),
-                                          fMockPipelineLayout,
-                                          nullptr));
+        skia_rs_graphite_vk_exec_destroy_pipeline_layout(
+                GrVkCtx(this->vulkanSharedContext()), vk_to_u64(fMockPipelineLayout));
     }
 }
 
 const VulkanSharedContext* VulkanResourceProvider::vulkanSharedContext() const {
     return static_cast<const VulkanSharedContext*>(fSharedContext);
 }
-
 VulkanSharedContext* VulkanResourceProvider::nonConstVulkanSharedContext() {
     return static_cast<VulkanSharedContext*>(fSharedContext);
 }
 
 sk_sp<Texture> VulkanResourceProvider::onCreateWrappedTexture(const BackendTexture& texture,
                                                               std::string_view label) {
-    sk_sp<VulkanYcbcrConversion> ycbcrConversion;
+    sk_sp<VulkanYcbcrConversion> ycbcr;
     const auto& vkInfo = TextureInfoPriv::Get<VulkanTextureInfo>(texture.info());
     if (vkInfo.fYcbcrConversionInfo.isValid()) {
-        ycbcrConversion = this->findOrCreateCompatibleYcbcrConversion(vkInfo.fYcbcrConversionInfo);
-        if (!ycbcrConversion) {
-            return nullptr;
-        }
+        ycbcr = this->findOrCreateCompatibleYcbcrConversion(vkInfo.fYcbcrConversionInfo);
+        if (!ycbcr) { return nullptr; }
     }
-
-    return VulkanTexture::MakeWrapped(this->vulkanSharedContext(),
-                                      texture.dimensions(),
-                                      texture.info(),
-                                      BackendTextures::GetMutableState(texture),
-                                      BackendTextures::GetVkImage(texture),
-                                      /*alloc=*/{},
-                                      std::move(ycbcrConversion),
-                                      label);
+    return VulkanTexture::MakeWrapped(
+            this->vulkanSharedContext(), texture.dimensions(), texture.info(),
+            BackendTextures::GetMutableState(texture), BackendTextures::GetVkImage(texture),
+            {}, std::move(ycbcr), label);
 }
 
 sk_sp<ComputePipeline> VulkanResourceProvider::createComputePipeline(
@@ -333,10 +247,8 @@ sk_sp<ComputePipeline> VulkanResourceProvider::createComputePipeline(
 const VulkanTexture* VulkanResourceProvider::getOrCreateNullTexture() {
     if (!fNullTexture) {
         TextureInfo info = this->vulkanSharedContext()->caps()->getDefaultReadableTextureInfo(
-                StorageContext::kTextureFormat,
-                Protected::kNo);
+                StorageContext::kTextureFormat, Protected::kNo);
         fNullTexture = this->createTexture(SkISize::Make(1, 1), info, "UnusedTextureSlot");
-        SkASSERT(fNullTexture);
     }
     return static_cast<const VulkanTexture*>(fNullTexture.get());
 }
@@ -344,20 +256,13 @@ const VulkanTexture* VulkanResourceProvider::getOrCreateNullTexture() {
 sk_sp<Texture> VulkanResourceProvider::createTexture(SkISize size,
                                                      const TextureInfo& info,
                                                      std::string_view label) {
-    sk_sp<VulkanYcbcrConversion> ycbcrConversion;
+    sk_sp<VulkanYcbcrConversion> ycbcr;
     const auto& vkInfo = TextureInfoPriv::Get<VulkanTextureInfo>(info);
     if (vkInfo.fYcbcrConversionInfo.isValid()) {
-        ycbcrConversion = this->findOrCreateCompatibleYcbcrConversion(vkInfo.fYcbcrConversionInfo);
-        if (!ycbcrConversion) {
-            return nullptr;
-        }
+        ycbcr = this->findOrCreateCompatibleYcbcrConversion(vkInfo.fYcbcrConversionInfo);
+        if (!ycbcr) { return nullptr; }
     }
-
-    return VulkanTexture::Make(this->vulkanSharedContext(),
-                               size,
-                               info,
-                               std::move(ycbcrConversion),
-                               label);
+    return VulkanTexture::Make(this->vulkanSharedContext(), size, info, std::move(ycbcr), label);
 }
 
 sk_sp<Buffer> VulkanResourceProvider::createBuffer(size_t size,
@@ -368,65 +273,49 @@ sk_sp<Buffer> VulkanResourceProvider::createBuffer(size_t size,
 }
 
 sk_sp<Sampler> VulkanResourceProvider::createSampler(const SamplerDesc& samplerDesc) {
-    sk_sp<VulkanYcbcrConversion> ycbcrConversion = nullptr;
+    sk_sp<VulkanYcbcrConversion> ycbcr;
     if (samplerDesc.isImmutable()) {
-        VulkanYcbcrConversionInfo ycbcrInfo = VulkanYcbcrConversion::FromImmutableSamplerInfo(
-                samplerDesc.immutableSamplerInfo());
-        ycbcrConversion = this->findOrCreateCompatibleYcbcrConversion(ycbcrInfo);
-        if (!ycbcrConversion) {
-            return nullptr;
-        }
+        ycbcr = this->findOrCreateCompatibleYcbcrConversion(
+                VulkanYcbcrConversion::FromImmutableSamplerInfo(
+                        samplerDesc.immutableSamplerInfo()));
+        if (!ycbcr) { return nullptr; }
     }
-
-    return VulkanSampler::Make(this->vulkanSharedContext(),
-                               samplerDesc,
-                               std::move(ycbcrConversion));
+    return VulkanSampler::Make(this->vulkanSharedContext(), samplerDesc, std::move(ycbcr));
 }
 
 BackendTexture VulkanResourceProvider::onCreateBackendTexture(SkISize dimensions,
                                                               const TextureInfo& info) {
     const auto& vkTexInfo = TextureInfoPriv::Get<VulkanTextureInfo>(info);
-    VulkanTexture::CreatedImageInfo createdTextureInfo;
-    if (!VulkanTexture::MakeVkImage(this->vulkanSharedContext(), dimensions, info,
-                                    &createdTextureInfo)) {
+    VulkanTexture::CreatedImageInfo created;
+    if (!VulkanTexture::MakeVkImage(this->vulkanSharedContext(), dimensions, info, &created)) {
         return {};
     }
     return BackendTextures::MakeVulkan(
-            dimensions,
-            vkTexInfo,
-            skgpu::MutableTextureStates::GetVkImageLayout(createdTextureInfo.fMutableState.get()),
-            skgpu::MutableTextureStates::GetVkQueueFamilyIndex(
-                    createdTextureInfo.fMutableState.get()),
-            createdTextureInfo.fImage,
-            createdTextureInfo.fMemoryAlloc);
+            dimensions, vkTexInfo,
+            skgpu::MutableTextureStates::GetVkImageLayout(created.fMutableState.get()),
+            skgpu::MutableTextureStates::GetVkQueueFamilyIndex(created.fMutableState.get()),
+            created.fImage, created.fMemoryAlloc);
 }
 
 sk_sp<VulkanDescriptorSet> VulkanResourceProvider::findOrCreateDescriptorSet(
         SkSpan<const DescriptorData> requestedDescriptors) {
-    if (requestedDescriptors.empty()) {
-        return nullptr;
-    }
-
+    if (requestedDescriptors.empty()) { return nullptr; }
     GraphiteResourceKey key = build_desc_set_key(requestedDescriptors);
-    if (auto descSet =
-            fResourceCache->findAndRefResource(key, skgpu::Budgeted::kYes, Shareable::kNo)) {
-        return sk_sp<VulkanDescriptorSet>(static_cast<VulkanDescriptorSet*>(descSet));
+    if (auto* ds = fResourceCache->findAndRefResource(key, Budgeted::kYes, Shareable::kNo)) {
+        return sk_sp<VulkanDescriptorSet>(static_cast<VulkanDescriptorSet*>(ds));
     }
-
-    VkDescriptorSetLayout layout;
+    VkDescriptorSetLayout layout = VK_NULL_HANDLE;
     const VulkanSharedContext* context = this->vulkanSharedContext();
     DescriptorDataToVkDescSetLayout(context, requestedDescriptors, &layout);
-    if (!layout) {
-        return nullptr;
-    }
+    if (!layout) { return nullptr; }
 
     bool found = false;
     uint32_t numSets = 0;
-    for (int i = 0; i < fCurrentPoolSizes.size(); i++) {
+    for (int i = 0; i < fCurrentPoolSizes.size(); ++i) {
         if (key == fCurrentPoolSizes.at(i).first) {
-            uint32_t& poolSize = fCurrentPoolSizes.at(i).second;
-            numSets = skia_rs_graphite_vk_exec_next_descriptor_pool_size(true, poolSize);
-            poolSize = numSets;
+            numSets = skia_rs_graphite_vk_exec_next_descriptor_pool_size(
+                    true, fCurrentPoolSizes.at(i).second);
+            fCurrentPoolSizes.at(i).second = numSets;
             found = true;
             break;
         }
@@ -438,57 +327,35 @@ sk_sp<VulkanDescriptorSet> VulkanResourceProvider::findOrCreateDescriptorSet(
 
     auto pool = VulkanDescriptorPool::Make(context, requestedDescriptors, layout, numSets);
     if (!pool) {
-        VULKAN_CALL(context->interface(), DestroyDescriptorSetLayout(context->device(),
-                                                                     layout,
-                                                                     nullptr));
+        skia_rs_graphite_vk_exec_destroy_desc_set_layout(GrVkCtx(context), vk_to_u64(layout));
         return nullptr;
     }
-
-    auto firstDescSet = add_new_desc_set_to_cache(context, pool, key, fResourceCache.get());
-    if (!firstDescSet) {
-        return nullptr;
+    auto first = add_new_desc_set_to_cache(context, pool, key, fResourceCache.get());
+    if (!first) { return nullptr; }
+    for (uint32_t i = 1; i < numSets; ++i) {
+        if (!add_new_desc_set_to_cache(context, pool, key, fResourceCache.get())) { break; }
     }
-
-    for (uint32_t i = 1; i < numSets; i++) {
-        auto descSet = add_new_desc_set_to_cache(context, pool, key, fResourceCache.get());
-        if (!descSet) {
-            SKIA_LOG_W("Descriptor set allocation %u of %u was unsuccessful; no more sets will be"
-                       "allocated from this pool.", i, numSets);
-            break;
-        }
-    }
-
-    return firstDescSet;
+    return first;
 }
 
 sk_sp<VulkanRenderPass> VulkanResourceProvider::findOrCreateRenderPass(
         const RenderPassDesc& originalRenderPassDesc, bool compatibleOnly) {
-    static constexpr Budgeted kBudgeted = Budgeted::kYes;
-    static constexpr Shareable kShareable = Shareable::kYes;
     static const ResourceType kType = GraphiteResourceKey::GenerateResourceType();
-
-    const RenderPassDesc renderPassDesc =
-            compatibleOnly ? MakePipelineCompatibleRenderPass(originalRenderPassDesc)
-                           : originalRenderPassDesc;
-
+    const RenderPassDesc rpDesc = compatibleOnly
+            ? MakePipelineCompatibleRenderPass(originalRenderPassDesc)
+            : originalRenderPassDesc;
     GraphiteResourceKey key;
     {
         GraphiteResourceKey::Builder builder(&key, kType, 1);
-        builder[0] = VulkanRenderPass::GetRenderPassKey(renderPassDesc,
-                                                        /*compatibleForPipelineKey=*/false);
+        builder[0] = VulkanRenderPass::GetRenderPassKey(rpDesc, false);
     }
-    if (Resource* resource = fResourceCache->findAndRefResource(key, kBudgeted, kShareable)) {
-        return sk_sp<VulkanRenderPass>(static_cast<VulkanRenderPass*>(resource));
+    if (Resource* r = fResourceCache->findAndRefResource(key, Budgeted::kYes, Shareable::kYes)) {
+        return sk_sp<VulkanRenderPass>(static_cast<VulkanRenderPass*>(r));
     }
-
-    sk_sp<VulkanRenderPass> renderPass =
-            VulkanRenderPass::Make(this->vulkanSharedContext(), renderPassDesc);
-    if (!renderPass) {
-        return nullptr;
-    }
-
-    fResourceCache->insertResource(renderPass.get(), key, kBudgeted, kShareable);
-    return renderPass;
+    auto rp = VulkanRenderPass::Make(this->vulkanSharedContext(), rpDesc);
+    if (!rp) { return nullptr; }
+    fResourceCache->insertResource(rp.get(), key, Budgeted::kYes, Shareable::kYes);
+    return rp;
 }
 
 sk_sp<VulkanFramebuffer> VulkanResourceProvider::findOrCreateFramebuffer(
@@ -498,114 +365,68 @@ sk_sp<VulkanFramebuffer> VulkanResourceProvider::findOrCreateFramebuffer(
         VulkanTexture* depthStencilTexture,
         const RenderPassDesc& renderPassDesc,
         const VulkanRenderPass& renderPass) {
-    FfiFramebufferSelection sel = {};
+    FfiFramebufferSelection sel{};
     skia_rs_graphite_vk_exec_select_framebuffer_attachments(
-            colorTexture != nullptr,
-            resolveTexture != nullptr,
-            depthStencilTexture != nullptr,
-            &sel);
-
-    VulkanTexture* mainTexture = nullptr;
-    switch (sel.main_role) {
-        case 1: mainTexture = colorTexture; break;
-        case 2: mainTexture = resolveTexture; break;
-        case 3: mainTexture = depthStencilTexture; break;
-        default: break;
-    }
-    SkASSERT(mainTexture);
-    VulkanTexture* msaaTexture = sel.msaa_is_color ? colorTexture : nullptr;
-
-    sk_sp<VulkanFramebuffer> fb = mainTexture->getCachedFramebuffer(renderPassDesc,
-                                                                    msaaTexture,
-                                                                    depthStencilTexture);
-    if (fb) {
+            colorTexture != nullptr, resolveTexture != nullptr,
+            depthStencilTexture != nullptr, &sel);
+    VulkanTexture* texByIdx[3] = {colorTexture, resolveTexture, depthStencilTexture};
+    VulkanTexture* mainTex = (sel.main_role >= 1 && sel.main_role <= 3)
+            ? texByIdx[sel.main_role - 1] : nullptr;
+    VulkanTexture* msaaTex = sel.msaa_is_color ? colorTexture : nullptr;
+    if (auto fb = mainTex->getCachedFramebuffer(renderPassDesc, msaaTex, depthStencilTexture)) {
         return fb;
     }
-
-    skia_private::STArray<3, VkImageView> attachmentViews;
+    skia_private::STArray<3, VkImageView> views;
     for (uint8_t i = 0; i < sel.attachment_count; ++i) {
-        VulkanTexture* tex = nullptr;
-        switch (sel.attachments[i]) {
-            case 0: tex = colorTexture; break;
-            case 1: tex = resolveTexture; break;
-            case 2: tex = depthStencilTexture; break;
-            default: break;
-        }
-        SkASSERT(tex);
-        attachmentViews.push_back(
-                tex->getImageView(VulkanImageView::Usage::kAttachment)->imageView());
+        views.push_back(
+                texByIdx[sel.attachments[i]]->getImageView(VulkanImageView::Usage::kAttachment)
+                        ->imageView());
     }
-
-    VkFramebufferCreateInfo framebufferInfo = {};
-    framebufferInfo.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
-    framebufferInfo.renderPass = renderPass.renderPass();
-    framebufferInfo.attachmentCount = attachmentViews.size();
-    framebufferInfo.pAttachments = attachmentViews.begin();
-    framebufferInfo.width = mainTexture->dimensions().width();
-    framebufferInfo.height = mainTexture->dimensions().height();
-    framebufferInfo.layers = 1;
-    fb = VulkanFramebuffer::Make(context,
-                                 framebufferInfo,
-                                 renderPassDesc,
-                                 sk_ref_sp(msaaTexture),
-                                 sk_ref_sp(depthStencilTexture));
-    mainTexture->addCachedFramebuffer(fb);
+    VkFramebufferCreateInfo fbInfo = {};
+    fbInfo.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
+    fbInfo.renderPass = renderPass.renderPass();
+    fbInfo.attachmentCount = views.size();
+    fbInfo.pAttachments = views.begin();
+    fbInfo.width = mainTex->dimensions().width();
+    fbInfo.height = mainTex->dimensions().height();
+    fbInfo.layers = 1;
+    auto fb = VulkanFramebuffer::Make(
+            context, fbInfo, renderPassDesc, sk_ref_sp(msaaTex), sk_ref_sp(depthStencilTexture));
+    mainTex->addCachedFramebuffer(fb);
     return fb;
 }
 
 void VulkanResourceProvider::onDeleteBackendTexture(const BackendTexture& texture) {
-    SkASSERT(texture.isValid());
-    SkASSERT(texture.backend() == BackendApi::kVulkan);
-
-    VULKAN_CALL(this->vulkanSharedContext()->interface(),
-                DestroyImage(this->vulkanSharedContext()->device(),
-                             BackendTextures::GetVkImage(texture),
-                             nullptr));
-
     VulkanAlloc alloc = BackendTextures::GetMemoryAlloc(texture);
+    skia_rs_graphite_vk_exec_destroy_backend_image(
+            GrVkCtx(this->vulkanSharedContext()),
+            vk_to_u64(BackendTextures::GetVkImage(texture)),
+            alloc.fBackendMemory ? 0 : vk_to_u64(alloc.fMemory));
     if (alloc.fBackendMemory) {
         skgpu::VulkanMemory::FreeImageMemory(this->vulkanSharedContext()->memoryAllocator(), alloc);
-    } else {
-        SkASSERT(alloc.fMemory != VK_NULL_HANDLE);
-        VULKAN_CALL(this->vulkanSharedContext()->interface(),
-                    FreeMemory(this->vulkanSharedContext()->device(), alloc.fMemory, nullptr));
     }
 }
 
 sk_sp<VulkanYcbcrConversion> VulkanResourceProvider::findOrCreateCompatibleYcbcrConversion(
         const VulkanYcbcrConversionInfo& ycbcrInfo) const {
-    static constexpr Budgeted kBudgeted = Budgeted::kYes;
-    static constexpr Shareable kShareable = Shareable::kYes;
-    if (!ycbcrInfo.isValid()) {
-        return nullptr;
-    }
-
+    if (!ycbcrInfo.isValid()) { return nullptr; }
     GraphiteResourceKey key;
     {
         static const ResourceType kType = GraphiteResourceKey::GenerateResourceType();
-        static constexpr uint16_t kKeySize = 3;
-
-        GraphiteResourceKey::Builder builder(&key, kType, kKeySize);
-        ImmutableSamplerInfo packedInfo = VulkanYcbcrConversion::ToImmutableSamplerInfo(ycbcrInfo);
+        GraphiteResourceKey::Builder builder(&key, kType, 3);
+        ImmutableSamplerInfo packed = VulkanYcbcrConversion::ToImmutableSamplerInfo(ycbcrInfo);
         uint32_t words[3] = {};
         skia_rs_graphite_vk_exec_pack_ycbcr_conversion_key(
-                packedInfo.fNonFormatYcbcrConversionInfo, packedInfo.fFormat, words);
-        builder[0] = words[0];
-        builder[1] = words[1];
-        builder[2] = words[2];
+                packed.fNonFormatYcbcrConversionInfo, packed.fFormat, words);
+        builder[0] = words[0]; builder[1] = words[1]; builder[2] = words[2];
     }
-
-    if (Resource* resource = fResourceCache->findAndRefResource(key, kBudgeted, kShareable)) {
-        return sk_sp(static_cast<VulkanYcbcrConversion*>(resource));
+    if (Resource* r = fResourceCache->findAndRefResource(key, Budgeted::kYes, Shareable::kYes)) {
+        return sk_sp(static_cast<VulkanYcbcrConversion*>(r));
     }
-
-    auto ycbcrConversion = VulkanYcbcrConversion::Make(this->vulkanSharedContext(), ycbcrInfo);
-    if (!ycbcrConversion) {
-        return nullptr;
-    }
-
-    fResourceCache->insertResource(ycbcrConversion.get(), key, kBudgeted, kShareable);
-    return ycbcrConversion;
+    auto conv = VulkanYcbcrConversion::Make(this->vulkanSharedContext(), ycbcrInfo);
+    if (!conv) { return nullptr; }
+    fResourceCache->insertResource(conv.get(), key, Budgeted::kYes, Shareable::kYes);
+    return conv;
 }
 
 sk_sp<VulkanGraphicsPipeline> VulkanResourceProvider::findOrCreateLoadMSAAPipeline(
@@ -613,35 +434,21 @@ sk_sp<VulkanGraphicsPipeline> VulkanResourceProvider::findOrCreateLoadMSAAPipeli
     if (!skia_rs_graphite_vk_exec_can_create_load_msaa_pipeline(
                 renderPassDesc.fColorAttachment.fFormat != TextureFormat::kUnsupported,
                 renderPassDesc.fColorResolveAttachment.fFormat != TextureFormat::kUnsupported)) {
-        SKIA_LOG_E("Loading MSAA from resolve texture requires valid color & resolve attachment");
         return nullptr;
     }
-
-    const uint32_t compatibleRenderPassHash =
-            VulkanRenderPass::GetRenderPassKey(renderPassDesc, /*compatibleForPipelineKey=*/true);
-    for (int i = 0; i < fLoadMSAAPipelines.size(); i++) {
-        if (compatibleRenderPassHash == fLoadMSAAPipelines.at(i).first) {
-            return fLoadMSAAPipelines.at(i).second;
-        }
+    const uint32_t hash = VulkanRenderPass::GetRenderPassKey(renderPassDesc, true);
+    for (int i = 0; i < fLoadMSAAPipelines.size(); ++i) {
+        if (hash == fLoadMSAAPipelines.at(i).first) { return fLoadMSAAPipelines.at(i).second; }
     }
-
     if (!fLoadMSAAProgram) {
-        fLoadMSAAProgram =
-                VulkanGraphicsPipeline::CreateLoadMSAAProgram(this->vulkanSharedContext());
-        if (!fLoadMSAAProgram) {
-            SKIA_LOG_E("Failed to initialize MSAA load pipeline creation structure(s)");
-            return nullptr;
-        }
+        fLoadMSAAProgram = VulkanGraphicsPipeline::CreateLoadMSAAProgram(
+                this->vulkanSharedContext());
+        if (!fLoadMSAAProgram) { return nullptr; }
     }
-
-    sk_sp<VulkanGraphicsPipeline> pipeline = VulkanGraphicsPipeline::MakeLoadMSAAPipeline(
+    auto pipeline = VulkanGraphicsPipeline::MakeLoadMSAAPipeline(
             this->nonConstVulkanSharedContext(), *fLoadMSAAProgram, renderPassDesc);
-    if (!pipeline) {
-        SKIA_LOG_E("Failed to create MSAA load pipeline");
-        return nullptr;
-    }
-
-    fLoadMSAAPipelines.push_back(std::make_pair(compatibleRenderPassHash, pipeline));
+    if (!pipeline) { return nullptr; }
+    fLoadMSAAPipelines.push_back(std::make_pair(hash, pipeline));
     return pipeline;
 }
 
@@ -650,18 +457,10 @@ VulkanThreadSafeResourceProvider::VulkanThreadSafeResourceProvider(
         : ThreadSafeResourceProvider(std::move(resourceProvider)) {}
 
 sk_sp<VulkanRenderPass> VulkanThreadSafeResourceProvider::findOrCreateRenderPass(
-        const RenderPassDesc& renderPassDesc,
-        bool compatibleOnly) {
+        const RenderPassDesc& renderPassDesc, bool compatibleOnly) {
     SkAutoSpinlock lock{fSpinLock};
-
-    VulkanResourceProvider* vkResourceProvider =
-            static_cast<VulkanResourceProvider*>(fWrappedProvider.get());
-
-    sk_sp<VulkanRenderPass> renderPass =
-            vkResourceProvider->findOrCreateRenderPass(renderPassDesc, compatibleOnly);
-    SkAssertResult(renderPass->gpuMemorySize() == 0);
-
-    return renderPass;
+    return static_cast<VulkanResourceProvider*>(fWrappedProvider.get())
+            ->findOrCreateRenderPass(renderPassDesc, compatibleOnly);
 }
 
 #ifdef SK_BUILD_FOR_ANDROID
@@ -669,29 +468,23 @@ BackendTexture VulkanResourceProvider::onCreateBackendTexture(AHardwareBuffer* h
                                                               bool isRenderable,
                                                               bool isProtectedContent,
                                                               SkISize dimensions,
-                                                              bool fromAndroidWindow) const {
+                                                              bool) const {
     const VulkanSharedContext* vkContext = this->vulkanSharedContext();
     VkDevice device = vkContext->device();
     const VulkanCaps& vkCaps = vkContext->vulkanCaps();
-
     VkAndroidHardwareBufferFormatPropertiesANDROID hwbFormatProps;
     VkAndroidHardwareBufferPropertiesANDROID hwbProps;
     if (!skgpu::GetAHardwareBufferProperties(
                 &hwbFormatProps, &hwbProps, vkContext->interface(), hardwareBuffer, device)) {
         return {};
     }
-
     bool importAsExternalFormat = hwbFormatProps.format == VK_FORMAT_UNDEFINED ||
             VkFormatToTextureFormat(hwbFormatProps.format) == TextureFormat::kUnsupported;
-
-    VkImageTiling tiling = VK_IMAGE_TILING_OPTIMAL;
     VkImageCreateFlags imgCreateflags = isProtectedContent ? VK_IMAGE_CREATE_PROTECTED_BIT : 0;
     VkImageUsageFlags usageFlags = VK_IMAGE_USAGE_SAMPLED_BIT;
     if (!importAsExternalFormat) {
         usageFlags |= VK_IMAGE_USAGE_TRANSFER_DST_BIT;
-        if (!isProtectedContent) {
-            usageFlags |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
-        }
+        if (!isProtectedContent) { usageFlags |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT; }
         if (isRenderable) {
             usageFlags |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT;
             if (vkCaps.msaaRenderToSingleSampledSupport()) {
@@ -699,92 +492,47 @@ BackendTexture VulkanResourceProvider::onCreateBackendTexture(AHardwareBuffer* h
             }
         }
     }
-    VulkanTextureInfo vkTexInfo {
-            VK_SAMPLE_COUNT_1_BIT,
-            Mipmapped::kNo,
-            imgCreateflags,
-            importAsExternalFormat ? VK_FORMAT_UNDEFINED : hwbFormatProps.format,
-            tiling,
-            usageFlags,
-            VK_SHARING_MODE_EXCLUSIVE,
-            VK_IMAGE_ASPECT_COLOR_BIT,
-            VulkanYcbcrConversionInfo() };
-
+    VulkanTextureInfo vkTexInfo{VK_SAMPLE_COUNT_1_BIT, Mipmapped::kNo, imgCreateflags,
+                                importAsExternalFormat ? VK_FORMAT_UNDEFINED : hwbFormatProps.format,
+                                VK_IMAGE_TILING_OPTIMAL, usageFlags, VK_SHARING_MODE_EXCLUSIVE,
+                                VK_IMAGE_ASPECT_COLOR_BIT, VulkanYcbcrConversionInfo()};
     TextureInfo texInfo = TextureInfos::MakeVulkan(vkTexInfo);
-    if (isRenderable && (importAsExternalFormat || !vkCaps.isRenderable(texInfo))) {
-        return {};
-    }
-
+    if (isRenderable && (importAsExternalFormat || !vkCaps.isRenderable(texInfo))) { return {}; }
     if (!importAsExternalFormat && (!(vkCaps.isCopyableSrc(texInfo) || isProtectedContent) ||
-                                    !vkCaps.isCopyableDst(texInfo) ||
-                                    !vkCaps.isTexturable(texInfo))) {
-        if (isRenderable) {
-            return {};
-        }
+                                    !vkCaps.isCopyableDst(texInfo) || !vkCaps.isTexturable(texInfo))) {
+        if (isRenderable) { return {}; }
         importAsExternalFormat = true;
         vkTexInfo.fFormat = VK_FORMAT_UNDEFINED;
         vkTexInfo.fImageUsageFlags = VK_IMAGE_USAGE_SAMPLED_BIT;
     }
-
     VulkanYcbcrConversionInfo ycbcrInfo;
-    VkExternalFormatANDROID externalFormat;
-    externalFormat.sType = VK_STRUCTURE_TYPE_EXTERNAL_FORMAT_ANDROID;
-    externalFormat.pNext = nullptr;
-    externalFormat.externalFormat = 0;
+    VkExternalFormatANDROID externalFormat{VK_STRUCTURE_TYPE_EXTERNAL_FORMAT_ANDROID, nullptr, 0};
     if (importAsExternalFormat || skgpu::VkFormatNeedsYcbcrSampler(hwbFormatProps.format)) {
         GetYcbcrConversionInfoFromFormatProps(&ycbcrInfo, hwbFormatProps);
-        if (!ycbcrInfo.isValid()) {
-            return {};
-        }
+        if (!ycbcrInfo.isValid()) { return {}; }
         vkTexInfo.fYcbcrConversionInfo = ycbcrInfo;
         externalFormat.externalFormat = hwbFormatProps.externalFormat;
     }
-    const VkExternalMemoryImageCreateInfo externalMemoryImageInfo{
-            VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO,
-            &externalFormat,
-            VK_EXTERNAL_MEMORY_HANDLE_TYPE_ANDROID_HARDWARE_BUFFER_BIT_ANDROID,
-    };
-
-    const VkImageCreateInfo imageCreateInfo = {
-        VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
-        &externalMemoryImageInfo,
-        vkTexInfo.fFlags,
-        VK_IMAGE_TYPE_2D,
-        vkTexInfo.fFormat,
-        { (uint32_t)dimensions.fWidth, (uint32_t)dimensions.fHeight, 1 },
-        1,
-        1,
-        VK_SAMPLE_COUNT_1_BIT,
-        vkTexInfo.fImageTiling,
-        vkTexInfo.fImageUsageFlags,
-        vkTexInfo.fSharingMode,
-        0,
-        nullptr,
-        VK_IMAGE_LAYOUT_UNDEFINED,
-    };
-
+    const VkExternalMemoryImageCreateInfo extMemInfo{
+            VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO, &externalFormat,
+            VK_EXTERNAL_MEMORY_HANDLE_TYPE_ANDROID_HARDWARE_BUFFER_BIT_ANDROID};
+    const VkImageCreateInfo imageCreateInfo{
+            VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, &extMemInfo, vkTexInfo.fFlags, VK_IMAGE_TYPE_2D,
+            vkTexInfo.fFormat, {(uint32_t)dimensions.fWidth, (uint32_t)dimensions.fHeight, 1},
+            1, 1, VK_SAMPLE_COUNT_1_BIT, vkTexInfo.fImageTiling, vkTexInfo.fImageUsageFlags,
+            vkTexInfo.fSharingMode, 0, nullptr, VK_IMAGE_LAYOUT_UNDEFINED};
     VkResult result;
     VkImage image;
     VULKAN_CALL_RESULT(vkContext, result, CreateImage(device, &imageCreateInfo, nullptr, &image));
-    if (result != VK_SUCCESS) {
-        return {};
-    }
-
-    const VkPhysicalDeviceMemoryProperties2& phyDevMemProps =
-            vkContext->vulkanCaps().physicalDeviceMemoryProperties2();
+    if (result != VK_SUCCESS) { return {}; }
     VulkanAlloc alloc;
-    if (!AllocateAndBindImageMemory(&alloc, image, phyDevMemProps, hwbProps, hardwareBuffer,
-                                    vkContext->interface(), device)) {
+    if (!AllocateAndBindImageMemory(&alloc, image, vkCaps.physicalDeviceMemoryProperties2(),
+                                    hwbProps, hardwareBuffer, vkContext->interface(), device)) {
         VULKAN_CALL(vkContext->interface(), DestroyImage(device, image, nullptr));
         return {};
     }
-
-    return BackendTextures::MakeVulkan(dimensions,
-                                       vkTexInfo,
-                                       VK_IMAGE_LAYOUT_UNDEFINED,
-                                       VK_QUEUE_FAMILY_FOREIGN_EXT,
-                                       image,
-                                       alloc);
+    return BackendTextures::MakeVulkan(
+            dimensions, vkTexInfo, VK_IMAGE_LAYOUT_UNDEFINED, VK_QUEUE_FAMILY_FOREIGN_EXT, image, alloc);
 }
 #endif
 

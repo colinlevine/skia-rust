@@ -12,21 +12,49 @@
 extern "C" {
 #endif
 
-#ifndef SKIA_RS_FWD_BytesCallback_DEFINED
-#define SKIA_RS_FWD_BytesCallback_DEFINED
-typedef struct BytesCallback BytesCallback;
+#ifndef SKIA_RS_FWD_FfiAtlasClipUniforms_DEFINED
+#define SKIA_RS_FWD_FfiAtlasClipUniforms_DEFINED
+typedef struct FfiAtlasClipUniforms FfiAtlasClipUniforms;
 #endif
-#ifndef SKIA_RS_FWD_FormatSamplerCallback_DEFINED
-#define SKIA_RS_FWD_FormatSamplerCallback_DEFINED
-typedef struct FormatSamplerCallback FormatSamplerCallback;
+#ifndef SKIA_RS_FWD_FfiBlendModeClass_DEFINED
+#define SKIA_RS_FWD_FfiBlendModeClass_DEFINED
+typedef struct FfiBlendModeClass FfiBlendModeClass;
 #endif
-#ifndef SKIA_RS_FWD_Int32SpanCallback_DEFINED
-#define SKIA_RS_FWD_Int32SpanCallback_DEFINED
-typedef struct Int32SpanCallback Int32SpanCallback;
+#ifndef SKIA_RS_FWD_FfiConicalParams_DEFINED
+#define SKIA_RS_FWD_FfiConicalParams_DEFINED
+typedef struct FfiConicalParams FfiConicalParams;
 #endif
-#ifndef SKIA_RS_FWD_IsUdKnownCallback_DEFINED
-#define SKIA_RS_FWD_IsUdKnownCallback_DEFINED
-typedef struct IsUdKnownCallback IsUdKnownCallback;
+#ifndef SKIA_RS_FWD_FfiDepthSettings_DEFINED
+#define SKIA_RS_FWD_FfiDepthSettings_DEFINED
+typedef struct FfiDepthSettings FfiDepthSettings;
+#endif
+#ifndef SKIA_RS_FWD_FfiFinalizedBlend_DEFINED
+#define SKIA_RS_FWD_FfiFinalizedBlend_DEFINED
+typedef struct FfiFinalizedBlend FfiFinalizedBlend;
+#endif
+#ifndef SKIA_RS_FWD_FfiImageSnippetSel_DEFINED
+#define SKIA_RS_FWD_FfiImageSnippetSel_DEFINED
+typedef struct FfiImageSnippetSel FfiImageSnippetSel;
+#endif
+#ifndef SKIA_RS_FWD_FfiPmStats_DEFINED
+#define SKIA_RS_FWD_FfiPmStats_DEFINED
+typedef struct FfiPmStats FfiPmStats;
+#endif
+#ifndef SKIA_RS_FWD_FfiResolvedFinalBlend_DEFINED
+#define SKIA_RS_FWD_FfiResolvedFinalBlend_DEFINED
+typedef struct FfiResolvedFinalBlend FfiResolvedFinalBlend;
+#endif
+#ifndef SKIA_RS_FWD_FfiShaderStrSlice_DEFINED
+#define SKIA_RS_FWD_FfiShaderStrSlice_DEFINED
+typedef struct FfiShaderStrSlice FfiShaderStrSlice;
+#endif
+#ifndef SKIA_RS_FWD_FfiShaderVec2_DEFINED
+#define SKIA_RS_FWD_FfiShaderVec2_DEFINED
+typedef struct FfiShaderVec2 FfiShaderVec2;
+#endif
+#ifndef SKIA_RS_FWD_FfiShaderVec4_DEFINED
+#define SKIA_RS_FWD_FfiShaderVec4_DEFINED
+typedef struct FfiShaderVec4 FfiShaderVec4;
 #endif
 #ifndef SKIA_RS_FWD_RsBindingReqs_DEFINED
 #define SKIA_RS_FWD_RsBindingReqs_DEFINED
@@ -60,13 +88,116 @@ typedef struct RsSerializedRP RsSerializedRP;
 #define SKIA_RS_FWD_RsUniformDesc_DEFINED
 typedef struct RsUniformDesc RsUniformDesc;
 #endif
-#ifndef SKIA_RS_FWD_SamplerDescCallback_DEFINED
-#define SKIA_RS_FWD_SamplerDescCallback_DEFINED
-typedef struct SamplerDescCallback SamplerDescCallback;
+
+#ifndef SKIA_RS_TYPE_BytesCallback_DEFINED
+#define SKIA_RS_TYPE_BytesCallback_DEFINED
+typedef void (*BytesCallback)(void*, const uint8_t*, size_t);
 #endif
-#ifndef SKIA_RS_FWD_SnippetLookupCallback_DEFINED
-#define SKIA_RS_FWD_SnippetLookupCallback_DEFINED
-typedef struct SnippetLookupCallback SnippetLookupCallback;
+
+#ifndef SKIA_RS_TYPE_FfiAtlasClipUniforms_DEFINED
+#define SKIA_RS_TYPE_FfiAtlasClipUniforms_DEFINED
+struct FfiAtlasClipUniforms {
+    float bounds[4];
+    float offset[2];
+    float inv_size[2];
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_FfiBlendModeClass_DEFINED
+#define SKIA_RS_TYPE_FfiBlendModeClass_DEFINED
+struct FfiBlendModeClass {
+    uint8_t kind;
+    uint32_t snippet;
+    float coeffs[4];
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_FfiConicalParams_DEFINED
+#define SKIA_RS_TYPE_FfiConicalParams_DEFINED
+struct FfiConicalParams {
+    float d_radius;
+    float a;
+    float inv_a;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_FfiDepthSettings_DEFINED
+#define SKIA_RS_TYPE_FfiDepthSettings_DEFINED
+struct FfiDepthSettings {
+    uint8_t compare_op;
+    bool write_enabled;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_FfiFinalizedBlend_DEFINED
+#define SKIA_RS_TYPE_FfiFinalizedBlend_DEFINED
+struct FfiFinalizedBlend {
+    int32_t blend_mode;
+    uint8_t dst_usage;
+    bool use_fixed;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_FfiImageSnippetSel_DEFINED
+#define SKIA_RS_TYPE_FfiImageSnippetSel_DEFINED
+struct FfiImageSnippetSel {
+    uint32_t snippet_id;
+    bool do_hw;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_FfiPmStats_DEFINED
+#define SKIA_RS_TYPE_FfiPmStats_DEFINED
+struct FfiPmStats {
+    int32_t found;
+    int32_t created;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_FfiResolvedFinalBlend_DEFINED
+#define SKIA_RS_TYPE_FfiResolvedFinalBlend_DEFINED
+struct FfiResolvedFinalBlend {
+    int32_t blend_mode;
+    uint8_t dst_read;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_FfiShaderStrSlice_DEFINED
+#define SKIA_RS_TYPE_FfiShaderStrSlice_DEFINED
+struct FfiShaderStrSlice {
+    const uint8_t* ptr;
+    size_t len;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_FfiShaderVec2_DEFINED
+#define SKIA_RS_TYPE_FfiShaderVec2_DEFINED
+struct FfiShaderVec2 {
+    float x;
+    float y;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_FfiShaderVec4_DEFINED
+#define SKIA_RS_TYPE_FfiShaderVec4_DEFINED
+struct FfiShaderVec4 {
+    float vals[4];
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_FormatSamplerCallback_DEFINED
+#define SKIA_RS_TYPE_FormatSamplerCallback_DEFINED
+typedef void (*FormatSamplerCallback)(void*, uint32_t, uint64_t, BytesCallback, void*);
+#endif
+
+#ifndef SKIA_RS_TYPE_Int32SpanCallback_DEFINED
+#define SKIA_RS_TYPE_Int32SpanCallback_DEFINED
+typedef void (*Int32SpanCallback)(void*, const int32_t*, size_t);
+#endif
+
+#ifndef SKIA_RS_TYPE_IsUdKnownCallback_DEFINED
+#define SKIA_RS_TYPE_IsUdKnownCallback_DEFINED
+typedef bool (*IsUdKnownCallback)(void*, int32_t);
 #endif
 
 #ifndef SKIA_RS_TYPE_RsBindingReqs_DEFINED
@@ -183,17 +314,25 @@ struct RsUniformDesc {
 };
 #endif
 
+#ifndef SKIA_RS_TYPE_SamplerDescCallback_DEFINED
+#define SKIA_RS_TYPE_SamplerDescCallback_DEFINED
+typedef void (*SamplerDescCallback)(void*, uint32_t, uint32_t, uint32_t);
+#endif
+
+#ifndef SKIA_RS_TYPE_SnippetLookupCallback_DEFINED
+#define SKIA_RS_TYPE_SnippetLookupCallback_DEFINED
+typedef bool (*SnippetLookupCallback)(void*, int32_t, const char**, int32_t*, bool*);
+#endif
+
 bool skia_rs_graphite_shaders_load_modules(const uint8_t* frag, size_t frag_len, const uint8_t* vert, size_t vert_len);
-void skia_rs_graphite_shaders_rte_dict_create(size_t dict_id);
-void skia_rs_graphite_shaders_rte_dict_destroy(size_t dict_id);
 bool skia_rs_graphite_shaders_rte_dict_set_effect(size_t dict_id, int32_t snippet_id, uint32_t hash);
 bool skia_rs_graphite_shaders_rte_dict_set_mesh_spec(size_t dict_id, int32_t snippet_id, uint32_t hash);
 size_t skia_rs_graphite_shaders_builtin_count(void);
 bool skia_rs_graphite_shaders_builtin_info(size_t idx, bool legacy_linear_inset, RsBuiltinSnippetInfo* out);
 bool skia_rs_graphite_shaders_builtin_uniform(size_t snippet_idx, size_t uniform_idx, RsUniformDesc* out);
-bool skia_rs_graphite_shaders_builtin_sampler(size_t snippet_idx, size_t sampler_idx, const uint8_t**out_ptr, size_t* out_len);
+FfiShaderStrSlice skia_rs_graphite_shaders_builtin_sampler(size_t snippet_idx, size_t sampler_idx);
 int8_t skia_rs_graphite_shaders_uniform_type_to_sksl_type(int32_t raw_type, uint32_t flags);
-bool skia_rs_graphite_shaders_known_rte_name(int32_t stable_key, const uint8_t**out_ptr, size_t* out_len);
+FfiShaderStrSlice skia_rs_graphite_shaders_known_rte_name(int32_t stable_key);
 uint32_t skia_rs_graphite_shaders_rte_requirement_flags(bool allow_shader, bool allow_color_filter, bool allow_blender, bool all_passthrough);
 void skia_rs_graphite_shaders_mangle_name(const uint8_t* base, size_t base_len, int32_t suffix, BytesCallback out_cb, void* ctx);
 void skia_rs_graphite_shaders_mangle_uniform(const uint8_t* ssbo_idx, size_t ssbo_len, const uint8_t* name, size_t name_len, bool is_paint_color, int32_t suffix, BytesCallback out_cb, void* ctx);
@@ -201,16 +340,14 @@ void skia_rs_graphite_shaders_expression_varying_name(const uint8_t* name, size_
 void skia_rs_graphite_shaders_emit_helper_decl(const uint8_t* name, size_t name_len, int32_t key_index, uint32_t required_flags, BytesCallback out_cb, void* ctx);
 void skia_rs_graphite_shaders_format_local_matrix_expr(const uint8_t* upper, size_t upper_len, const uint8_t* trans, size_t trans_len, const uint8_t* frag_coord, size_t frag_len, BytesCallback out_cb, void* ctx);
 int32_t skia_rs_graphite_shaders_encode_data_size(int32_t size);
-void skia_rs_graphite_shaders_format_base64_data(const int32_t* data, size_t count, BytesCallback out_cb, void* ctx);
 bool skia_rs_graphite_shaders_key_is_serializable(const int32_t* key_data, size_t key_len, SnippetLookupCallback lookup_cb, IsUdKnownCallback is_ud_known_cb, void* ctx);
 void skia_rs_graphite_shaders_key_to_string(const int32_t* key_data, size_t key_len, int32_t indent, SnippetLookupCallback lookup_cb, IsUdKnownCallback is_ud_known_cb, FormatSamplerCallback fmt_sampler_cb, void* ctx, BytesCallback out_cb, void* out_ctx);
-void skia_rs_graphite_shaders_blend_info_for_mode(int32_t mode, RsBlendInfo* out);
-void skia_rs_graphite_shaders_compute_depth_settings(uint8_t depth_stencil_format, bool step_requires_depth, bool step_performs_shading, uint8_t* out_compare_op, bool* out_write_enabled);
-void skia_rs_graphite_shaders_resolve_final_blend(int32_t final_blend_snippet_id, bool can_use_hw_blending, uint8_t initial_dst_read, int32_t* out_blend_mode, uint8_t* out_dst_read);
+RsBlendInfo skia_rs_graphite_shaders_blend_info_for_mode(int32_t mode);
+FfiDepthSettings skia_rs_graphite_shaders_compute_depth_settings(uint8_t depth_stencil_format, bool step_requires_depth, bool step_performs_shading);
+FfiResolvedFinalBlend skia_rs_graphite_shaders_resolve_final_blend(int32_t final_blend_snippet_id, bool can_use_hw_blending, uint8_t initial_dst_read);
 void skia_rs_graphite_shaders_emit_intrinsic_constants(const RsBindingReqs* reqs, BytesCallback out_cb, void* ctx);
 void skia_rs_graphite_shaders_emit_uniform_header(int32_t set, int32_t buffer_id, BytesCallback out_cb, void* ctx);
-void skia_rs_graphite_shaders_emit_step_storage_buffer(const RsBindingReqs* reqs, const RsUniformDesc* uniforms, size_t count, BytesCallback out_cb, void* ctx);
-void skia_rs_graphite_shaders_emit_storage_fallback_texture(const RsBindingReqs* reqs, const RsUniformDesc* uniforms, size_t count, BytesCallback out_cb, void* ctx);
+void skia_rs_graphite_shaders_emit_step_storage(const RsBindingReqs* reqs, const RsUniformDesc* uniforms, size_t count, bool is_ssbo, BytesCallback out_cb, void* ctx);
 void skia_rs_graphite_shaders_emit_uniforms_from_ssbo(const uint8_t* idx_var, size_t idx_len, const RsUniformDesc* uniforms, size_t count, BytesCallback out_cb, void* ctx);
 void skia_rs_graphite_shaders_append_sampler_descs(const uint32_t* data, size_t len, SamplerDescCallback out_cb, void* ctx);
 void skia_rs_graphite_shaders_emit_color_output(uint8_t output_type, const uint8_t* out_color, size_t out_len, const uint8_t* in_color, size_t in_len, BytesCallback out_cb, void* ctx);
@@ -218,26 +355,26 @@ void skia_rs_graphite_shaders_format_labels(const uint8_t* step_name, size_t ste
 bool skia_rs_graphite_shaders_should_dither(bool paint_dither, int32_t dst_color_type, bool has_image_shader, bool has_shader, bool shader_is_constant);
 int32_t skia_rs_graphite_shaders_effective_coverage(int32_t renderer_coverage, bool has_analytic_clip);
 uint8_t skia_rs_graphite_shaders_get_dst_usage(bool has_final_blender, int32_t final_blend_mode, int32_t renderer_coverage, bool has_analytic_clip, bool can_use_hw_blending);
-void skia_rs_graphite_shaders_finalize_blend_and_dst_usage(int32_t final_blend_mode, uint8_t base_dst_usage, bool is_opaque, uint8_t key_gen_flags, int32_t* out_blend_mode, uint8_t* out_dst_usage, bool* out_use_fixed);
+FfiFinalizedBlend skia_rs_graphite_shaders_finalize_blend_and_dst_usage(int32_t final_blend_mode, uint8_t base_dst_usage, bool is_opaque, uint8_t key_gen_flags);
 bool skia_rs_graphite_shaders_primitive_blend_is_opaque(bool has_mode, int32_t prim_blend, bool src_is_opaque);
 uint8_t skia_rs_graphite_shaders_key_ctx_initial_flags(uint8_t initial_flags, bool has_half_int_precision);
 uint8_t skia_rs_graphite_shaders_key_ctx_rte_child_flags(bool is_explicit);
 uint8_t skia_rs_graphite_shaders_key_ctx_mesh_child_flags(void);
 uint32_t skia_rs_graphite_shaders_select_gradient_snippet(int32_t grad_type, int32_t num_stops, bool use_storage_buffer);
-void skia_rs_graphite_shaders_compute_conical_params(float p0x, float p0y, float p1x, float p1y, float r0, float r1, float* out_d_radius, float* out_a, float* out_inv_a);
+FfiConicalParams skia_rs_graphite_shaders_compute_conical_params(float p0x, float p0y, float p1x, float p1y, float r0, float r1);
 void skia_rs_graphite_shaders_pad_gradient_stops(const float* colors, const float* offsets, size_t num_stops, float* out_colors, float* out_offsets);
 void skia_rs_graphite_shaders_pack_gradient_buffer(const float* colors, const float* offsets, size_t num_stops, float* dst);
 bool skia_rs_graphite_shaders_gradient_intermediate_premul(int32_t interp_cs, bool in_premul);
-uint32_t skia_rs_graphite_shaders_select_image_snippet(bool use_cubic, int32_t tile_x, int32_t tile_y, int32_t img_w, int32_t img_h, const float* subset, bool clamp_to_border, bool* out_do_hw);
-void skia_rs_graphite_shaders_clamp_subset_inset(const float* subset, int32_t filter_mode, bool legacy_inset, float* out_rect);
-bool skia_rs_graphite_shaders_can_do_yuv_hw_tiling(int32_t tile_x, int32_t tile_y, int32_t img_w, int32_t img_h, int32_t uv_w, int32_t uv_h, const float* subset, bool clamp_to_border);
+FfiImageSnippetSel skia_rs_graphite_shaders_select_image_snippet(bool use_cubic, int32_t tile_x, int32_t tile_y, int32_t img_w, int32_t img_h, FfiShaderVec4 subset, bool clamp_to_border);
+FfiShaderVec4 skia_rs_graphite_shaders_clamp_subset_inset(FfiShaderVec4 subset, int32_t filter_mode, bool legacy_inset);
+bool skia_rs_graphite_shaders_can_do_yuv_hw_tiling(int32_t tile_x, int32_t tile_y, int32_t img_w, int32_t img_h, int32_t uv_w, int32_t uv_h, FfiShaderVec4 subset, bool clamp_to_border);
 uint32_t skia_rs_graphite_shaders_select_yuv_snippet(bool packed, bool use_cubic, bool do_hw, bool no_swizzle);
-void skia_rs_graphite_shaders_encode_hw_yuv_inset(float in_x, float in_y, int32_t filter_mode, const float* subset, int32_t img_w, int32_t img_h, int32_t uv_w, int32_t uv_h, float* out_x, float* out_y);
-void skia_rs_graphite_shaders_yuv_subsample_linear_inset(const float* subset, int32_t ssx, int32_t ssy, bool legacy_inset, float* out_x, float* out_y);
+FfiShaderVec2 skia_rs_graphite_shaders_encode_hw_yuv_inset(float in_x, float in_y, int32_t filter_mode, FfiShaderVec4 subset, int32_t img_w, int32_t img_h, int32_t uv_w, int32_t uv_h);
+FfiShaderVec2 skia_rs_graphite_shaders_yuv_subsample_linear_inset(FfiShaderVec4 subset, int32_t ssx, int32_t ssy, bool legacy_inset);
 size_t skia_rs_graphite_shaders_plan_csxform(const RsCsXformInput* input, RsCsXformStage* out_stages, size_t max_stages);
-void skia_rs_graphite_shaders_encode_analytic_clip_radii(const float* radii, bool inverted, float* out);
-void skia_rs_graphite_shaders_compute_atlas_clip(const int32_t* mask_bounds, const int32_t* out_pos, const int32_t* atlas_dims, float* out_bounds, float* out_offset, float* out_inv_size);
-void skia_rs_graphite_shaders_classify_blend_mode(int32_t mode, uint8_t* out_kind, uint32_t* out_snippet, float* out_coeffs);
+FfiShaderVec4 skia_rs_graphite_shaders_encode_analytic_clip_radii(FfiShaderVec4 radii, bool inverted);
+FfiAtlasClipUniforms skia_rs_graphite_shaders_compute_atlas_clip(int32_t mb_l, int32_t mb_t, int32_t mb_r, int32_t mb_b, int32_t op_x, int32_t op_y, int32_t ad_w, int32_t ad_h);
+FfiBlendModeClass skia_rs_graphite_shaders_classify_blend_mode(int32_t mode);
 bool skia_rs_graphite_shaders_serialize_pipeline_desc(uint32_t render_step_id, const int32_t* paint_key, size_t paint_key_len, const RsSerializedRP* rp, SnippetLookupCallback lookup_cb, IsUdKnownCallback is_ud_known_cb, void* lookup_ctx, BytesCallback out_cb, void* out_ctx);
 bool skia_rs_graphite_shaders_deserialize_pipeline_desc(const uint8_t* data, size_t data_len, SnippetLookupCallback lookup_cb, IsUdKnownCallback is_ud_known_cb, void* lookup_ctx, uint32_t* out_step_id, RsSerializedRP* out_rp, Int32SpanCallback key_cb, void* key_ctx);
 bool skia_rs_graphite_shaders_data_contains_ext_format(const uint8_t* data, size_t data_len, bool initial_ext, SnippetLookupCallback lookup_cb, IsUdKnownCallback is_ud_known_cb, void* lookup_ctx, bool* out_contains_ext);
@@ -246,13 +383,12 @@ void skia_rs_graphite_shaders_pm_create(size_t pm_id, bool has_executor);
 void skia_rs_graphite_shaders_pm_destroy(size_t pm_id);
 int32_t skia_rs_graphite_shaders_pm_priority_from_flags(uint8_t flags);
 int32_t skia_rs_graphite_shaders_pm_select_work_list(size_t pm_id, int32_t priority);
-bool skia_rs_graphite_shaders_pm_find_or_record_task(size_t pm_id, const uint32_t* key, size_t key_len, uint64_t* out_handle);
+bool skia_rs_graphite_shaders_pm_find_or_record_task(size_t pm_id, const uint32_t* key, size_t key_len);
 void skia_rs_graphite_shaders_pm_insert_task(size_t pm_id, const uint32_t* key, size_t key_len, uint64_t handle);
 void skia_rs_graphite_shaders_pm_mark_started(size_t pm_id, const uint32_t* key, size_t key_len);
 void skia_rs_graphite_shaders_pm_remove_task(size_t pm_id, const uint32_t* key, size_t key_len);
-bool skia_rs_graphite_shaders_pm_get_work(size_t pm_id, bool incl_in_progress, uint64_t* out_handle);
 void skia_rs_graphite_shaders_pm_detach_executor(size_t pm_id);
-void skia_rs_graphite_shaders_pm_stats(size_t pm_id, int32_t* out_found, int32_t* out_created);
+FfiPmStats skia_rs_graphite_shaders_pm_stats(size_t pm_id);
 
 #ifdef __cplusplus
 }  // extern "C"

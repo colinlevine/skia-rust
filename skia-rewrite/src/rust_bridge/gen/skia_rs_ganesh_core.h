@@ -48,9 +48,17 @@ typedef struct FfiCapsOverrideState FfiCapsOverrideState;
 #define SKIA_RS_FWD_FfiConvertPixelsPlan_DEFINED
 typedef struct FfiConvertPixelsPlan FfiConvertPixelsPlan;
 #endif
+#ifndef SKIA_RS_FWD_FfiMockSurfaceInfo_DEFINED
+#define SKIA_RS_FWD_FfiMockSurfaceInfo_DEFINED
+typedef struct FfiMockSurfaceInfo FfiMockSurfaceInfo;
+#endif
 #ifndef SKIA_RS_FWD_FfiPathEdge_DEFINED
 #define SKIA_RS_FWD_FfiPathEdge_DEFINED
 typedef struct FfiPathEdge FfiPathEdge;
+#endif
+#ifndef SKIA_RS_FWD_FfiProgramInterface_DEFINED
+#define SKIA_RS_FWD_FfiProgramInterface_DEFINED
+typedef struct FfiProgramInterface FfiProgramInterface;
 #endif
 #ifndef SKIA_RS_FWD_FfiRandomStrokeRec_DEFINED
 #define SKIA_RS_FWD_FfiRandomStrokeRec_DEFINED
@@ -76,14 +84,6 @@ typedef struct FfiStyleKeyParams FfiStyleKeyParams;
 #define SKIA_RS_FWD_FfiSurfaceCharMeta_DEFINED
 typedef struct FfiSurfaceCharMeta FfiSurfaceCharMeta;
 #endif
-#ifndef SKIA_RS_FWD_MockSurfaceInfo_DEFINED
-#define SKIA_RS_FWD_MockSurfaceInfo_DEFINED
-typedef struct MockSurfaceInfo MockSurfaceInfo;
-#endif
-#ifndef SKIA_RS_FWD_ProgramInterface_DEFINED
-#define SKIA_RS_FWD_ProgramInterface_DEFINED
-typedef struct ProgramInterface ProgramInterface;
-#endif
 #ifndef SKIA_RS_FWD_SkRandomState_DEFINED
 #define SKIA_RS_FWD_SkRandomState_DEFINED
 typedef struct SkRandomState SkRandomState;
@@ -103,61 +103,6 @@ typedef struct TransferFunction TransferFunction;
 #ifndef SKIA_RS_FWD_UserStencilFace_DEFINED
 #define SKIA_RS_FWD_UserStencilFace_DEFINED
 typedef struct UserStencilFace UserStencilFace;
-#endif
-
-#ifndef SKIA_RS_TYPE_GrColorType_DEFINED
-#define SKIA_RS_TYPE_GrColorType_DEFINED
-typedef uint32_t GrColorType;
-enum {
-    GrColorType_Unknown = 0,
-    GrColorType_Alpha8 = 1,
-    GrColorType_Bgr565 = 2,
-    GrColorType_Rgb565 = 3,
-    GrColorType_Abgr4444 = 4,
-    GrColorType_Rgba8888 = 5,
-    GrColorType_Rgba8888Srgb = 6,
-    GrColorType_Rgb888x = 7,
-    GrColorType_Rg88 = 8,
-    GrColorType_Bgra8888 = 9,
-    GrColorType_Bgr888x = 10,
-    GrColorType_Rgba1010102 = 11,
-    GrColorType_Bgra1010102 = 12,
-    GrColorType_Rgb101010x = 13,
-    GrColorType_Rgba10x6 = 14,
-    GrColorType_Gray8 = 15,
-    GrColorType_GrayAlpha88 = 16,
-    GrColorType_AlphaF16 = 17,
-    GrColorType_RgbaF16 = 18,
-    GrColorType_RgbF16F16F16x = 19,
-    GrColorType_RgbaF16Clamped = 20,
-    GrColorType_RgbaF32 = 21,
-    GrColorType_Alpha16 = 22,
-    GrColorType_Rg1616 = 23,
-    GrColorType_RgF16 = 24,
-    GrColorType_Rgba16161616 = 25,
-    GrColorType_Alpha8xxx = 26,
-    GrColorType_AlphaF32xxx = 27,
-    GrColorType_Gray8xxx = 28,
-    GrColorType_R8xxx = 29,
-    GrColorType_Rgb888 = 30,
-    GrColorType_R8 = 31,
-    GrColorType_R16 = 32,
-    GrColorType_RF16 = 33,
-    GrColorType_GrayF16 = 34,
-    GrColorType_Bgra4444 = 35,
-    GrColorType_Argb4444 = 36,
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_TextureCompressionType_DEFINED
-#define SKIA_RS_TYPE_TextureCompressionType_DEFINED
-typedef uint32_t TextureCompressionType;
-enum {
-    TextureCompressionType_None = 0,
-    TextureCompressionType_Etc2Rgb8Unorm = 1,
-    TextureCompressionType_Bc1Rgb8Unorm = 2,
-    TextureCompressionType_Bc1Rgba8Unorm = 3,
-};
 #endif
 
 #ifndef SKIA_RS_TYPE_BytesOutCb_DEFINED
@@ -343,12 +288,33 @@ struct FfiConvertPixelsPlan {
 };
 #endif
 
+#ifndef SKIA_RS_TYPE_FfiMockSurfaceInfo_DEFINED
+#define SKIA_RS_TYPE_FfiMockSurfaceInfo_DEFINED
+struct FfiMockSurfaceInfo {
+    uint32_t sample_count;
+    uint32_t level_count;
+    bool is_protected;
+    uint32_t color_type;
+    uint32_t compression;
+};
+#endif
+
 #ifndef SKIA_RS_TYPE_FfiPathEdge_DEFINED
 #define SKIA_RS_TYPE_FfiPathEdge_DEFINED
 struct FfiPathEdge {
     uint32_t kind;
     float pts[8];
     float weight;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_FfiProgramInterface_DEFINED
+#define SKIA_RS_TYPE_FfiProgramInterface_DEFINED
+struct FfiProgramInterface {
+    uint8_t rt_flip_uniform;
+    bool use_last_frag_color;
+    bool output_secondary_color;
+    bool use_subgroups;
 };
 #endif
 
@@ -490,17 +456,6 @@ typedef void (*JsonS32Cb)(const char*, size_t, int32_t, void*);
 typedef void (*JsonStrCb)(const char*, size_t, const char*, size_t, void*);
 #endif
 
-#ifndef SKIA_RS_TYPE_MockSurfaceInfo_DEFINED
-#define SKIA_RS_TYPE_MockSurfaceInfo_DEFINED
-struct MockSurfaceInfo {
-    uint32_t sample_count;
-    uint32_t level_count;
-    bool is_protected;
-    GrColorType color_type;
-    TextureCompressionType compression;
-};
-#endif
-
 #ifndef SKIA_RS_TYPE_UnpackAttrCb_DEFINED
 #define SKIA_RS_TYPE_UnpackAttrCb_DEFINED
 typedef void (*UnpackAttrCb)(const uint8_t*, size_t, void*);
@@ -542,7 +497,6 @@ bool skia_rs_ganesh_core_surface_char_validate_flags(const FfiSurfaceCharMeta* m
 bool skia_rs_ganesh_core_surface_char_eq_scalars(const FfiSurfaceCharMeta* a, const FfiSurfaceCharMeta* b);
 bool skia_rs_ganesh_core_surface_char_can_resize(int32_t width, int32_t height, int32_t max_rt_size);
 bool skia_rs_ganesh_core_surface_char_can_create_fbo0(const FfiSurfaceCharMeta* meta);
-int32_t skia_rs_ganesh_core_yuva_num_channels(uint32_t channel_mask);
 bool skia_rs_ganesh_core_yuva_validate_info(bool yuva_valid, size_t num_planes, const bool* plane_valid, const uint32_t* plane_backends, const uint32_t* plane_channel_masks, const int32_t* required_channels);
 bool skia_rs_ganesh_core_yuva_validate_textures(bool yuva_valid, size_t num_planes, const bool* tex_valid, const int32_t* tex_widths, const int32_t* tex_heights, const int32_t* expected_widths, const int32_t* expected_heights, const uint32_t* tex_backends, const uint32_t* tex_channel_masks, const int32_t* required_channels);
 int32_t skia_rs_ganesh_core_intel_gpu_family(uint32_t device_id);
@@ -569,9 +523,9 @@ size_t skia_rs_ganesh_core_memory_pool_head_inline_bytes(size_t prealloc_size, s
 uint32_t skia_rs_ganesh_core_memory_pool_plan_release(int32_t alive, int32_t* out_new_alive);
 bool skia_rs_ganesh_core_memory_pool_format_leaks(const int32_t* ids, size_t count, BytesOutCb out_cb, void* ctx);
 int32_t skia_rs_ganesh_core_persistent_cache_version(void);
-void skia_rs_ganesh_core_persistent_cache_pack(uint32_t shader_type, const FfiCachedShaderInput* shaders, const ProgramInterface* interfaces, size_t num_interfaces, bool has_meta, bool has_settings, const FfiCachedSettings* settings, const FfiByteSlice* attrs, size_t num_attrs, bool has_secondary_color_output, const uint8_t* platform_ptr, size_t platform_len, bool has_platform_data, BytesOutCb out_cb, void* ctx);
+void skia_rs_ganesh_core_persistent_cache_pack(uint32_t shader_type, const FfiCachedShaderInput* shaders, const FfiProgramInterface* interfaces, size_t num_interfaces, bool has_meta, bool has_settings, const FfiCachedSettings* settings, const FfiByteSlice* attrs, size_t num_attrs, bool has_secondary_color_output, const uint8_t* platform_ptr, size_t platform_len, bool has_platform_data, BytesOutCb out_cb, void* ctx);
 uint32_t skia_rs_ganesh_core_persistent_cache_get_type(const uint8_t* data, size_t len, size_t offset, size_t* out_new_offset, bool* out_valid);
-bool skia_rs_ganesh_core_persistent_cache_unpack(const uint8_t* data, size_t len, size_t offset, bool are_shaders_binary, ProgramInterface* out_interfaces, size_t num_interfaces, bool want_meta, bool* out_has_meta, bool* out_has_settings, FfiCachedSettings* out_settings, bool* out_has_secondary_color, size_t* out_bytes_consumed, UnpackShaderCb shader_cb, UnpackAttrCb attr_cb, void* ctx);
+bool skia_rs_ganesh_core_persistent_cache_unpack(const uint8_t* data, size_t len, size_t offset, bool are_shaders_binary, FfiProgramInterface* out_interfaces, size_t num_interfaces, bool want_meta, bool* out_has_meta, bool* out_has_settings, FfiCachedSettings* out_settings, bool* out_has_secondary_color, size_t* out_bytes_consumed, UnpackShaderCb shader_cb, UnpackAttrCb attr_cb, void* ctx);
 void skia_rs_ganesh_core_shader_var_format_decl(const char* layout_qualifier, const char* extra_modifiers, int32_t type_modifier, const char* type_string, const char* name, int32_t array_count, BytesOutCb out_cb, void* ctx);
 void skia_rs_ganesh_core_stencil_face_reset(StencilFace* face, const UserStencilFace* user, bool has_stencil_clip, int32_t num_stencil_bits);
 void skia_rs_ganesh_core_stencil_face_set_disabled(StencilFace* face);
@@ -614,7 +568,7 @@ int32_t skia_rs_ganesh_core_mock_next_internal_rt_id(void);
 int32_t skia_rs_ganesh_core_mock_next_external_rt_id(void);
 uint32_t skia_rs_ganesh_core_mock_mipmap_status_for_create(int32_t mip_level_count);
 uint32_t skia_rs_ganesh_core_mock_mipmap_status_for_flag(bool has_mips);
-MockSurfaceInfo skia_rs_ganesh_core_mock_spec_to_surface_info(uint32_t color_type, uint32_t compression, uint32_t sample_count, uint32_t level_count, bool is_protected);
+FfiMockSurfaceInfo skia_rs_ganesh_core_mock_spec_to_surface_info(uint32_t color_type, uint32_t compression, uint32_t sample_count, uint32_t level_count, bool is_protected);
 
 #ifdef __cplusplus
 }  // extern "C"

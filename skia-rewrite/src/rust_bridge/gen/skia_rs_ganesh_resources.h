@@ -249,7 +249,6 @@ size_t skia_rs_ganesh_res_alloc_compute_headroom(size_t owner_key, void* ctx, Ff
 bool skia_rs_ganesh_res_alloc_pop_assign_step(size_t owner_key, void* ctx, FfiQueryAssignStateFn query_state, FfiAssignStep* out_step);
 void skia_rs_ganesh_res_alloc_reset(size_t owner_key, void* ctx, FfiUnrefSurfaceFn unref_surface);
 void skia_rs_ganesh_res_alloc_destroy(size_t owner_key, void* ctx, FfiUnrefSurfaceFn unref_surface);
-bool skia_rs_ganesh_res_alloc_is_recyclable(bool reuse_scratch_textures, bool is_render_target_proxy, bool scratch_key_valid, bool unique_key_valid, bool ref_cnt_gt, bool allow_recycling);
 void skia_rs_ganesh_cache_create(size_t owner_key);
 void skia_rs_ganesh_cache_destroy(size_t owner_key);
 void skia_rs_ganesh_cache_set_limit(size_t owner_key, size_t bytes, FfiResourceCacheCounters* out_counters);
@@ -266,7 +265,6 @@ void skia_rs_ganesh_cache_did_change_budget_status(size_t owner_key, size_t hand
 bool skia_rs_ganesh_cache_plan_headroom(size_t owner_key, size_t desired_headroom_bytes, void* ctx, FfiHandleListCb cb);
 void skia_rs_ganesh_cache_plan_purge_scratch_unlocked(size_t owner_key, bool has_purge_time, int64_t purge_time_ns, void* ctx, FfiHandleListCb cb);
 void skia_rs_ganesh_cache_plan_purge_scratch_bytes(size_t owner_key, size_t bytes_to_purge, void* ctx, FfiHandleListCb cb);
-uint8_t skia_rs_ganesh_cache_evaluate_zero_ref_policy(uint8_t budgeted_type, bool has_unique_key, bool has_scratch_key, bool refs_wrapped_objects, bool over_budget, bool would_fit);
 size_t skia_rs_ganesh_cache_compute_tmp_budget(size_t current_bytes, size_t bytes_to_purge);
 size_t skia_rs_ganesh_cache_format_stats(const FfiResourceCacheStats* stats, uint8_t* out_buf, size_t out_cap);
 void skia_rs_ganesh_ts_cache_create(size_t owner_key);
@@ -307,7 +305,6 @@ size_t skia_rs_ganesh_eager_cpu_realloc_bytes(int32_t actual_count, size_t strid
 uint8_t skia_rs_ganesh_mesh_buffer_update_path(bool context_valid_and_matches, bool transfer_b2b_supported);
 bool skia_rs_ganesh_should_post_buffer_finished(uint32_t intended_recipient, uint32_t potential_recipient);
 uint32_t skia_rs_ganesh_create_resource_unique_id(void);
-uint32_t skia_rs_ganesh_next_managed_trace_key(void);
 bool skia_rs_ganesh_resource_is_purgeable(bool has_ref, bool has_no_cmd_buf_usages, uint8_t budgeted_type, bool has_unique_key);
 bool skia_rs_ganesh_resource_can_set_unique_key(uint8_t budgeted_type, bool refs_wrapped, bool was_destroyed);
 bool skia_rs_ganesh_resource_can_make_budgeted(bool was_destroyed, uint8_t budgeted_type);

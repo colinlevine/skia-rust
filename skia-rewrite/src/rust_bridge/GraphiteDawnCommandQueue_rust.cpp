@@ -5,13 +5,10 @@
  * found in the LICENSE file.
  */
 
-// Phase 4B Module P4.27 C++/Rust FFI bridge (Graphite Dawn CommandBuffer, QueueManager,
+// Phase 5.5 thin C++/Rust FFI bridge (Graphite Dawn CommandBuffer, QueueManager,
 // AsyncWait, ErrorChecker):
-// Replaces 4 C++ files under `src/gpu/graphite/dawn/`:
-//   DawnAsyncWait.cpp
-//   DawnErrorChecker.cpp
-//   DawnQueueManager.cpp
-//   DawnCommandBuffer.cpp
+// Replaces `DawnAsyncWait.cpp`, `DawnErrorChecker.cpp`, `DawnQueueManager.cpp`,
+// `DawnCommandBuffer.cpp`.
 
 #include "include/gpu/graphite/TextureInfo.h"
 #include "include/private/SkAssert.h"
@@ -36,243 +33,23 @@
 #include "src/gpu/graphite/dawn/DawnSharedContext.h"
 #include "src/gpu/graphite/dawn/DawnTexture.h"
 #include "src/gpu/graphite/layout/UniformManager.h"
+#include "src/rust_bridge/gen/skia_rs_graphite_dawn.h"
 
 #include "webgpu/webgpu_cpp.h"  // NO_G3_REWRITE
 
-#include <array>
 #include <cstdint>
 #include <limits>
 #include <vector>
 
-#if defined(__EMSCRIPTEN__)
-#include <emscripten/version.h>
-
-namespace wgpu {
-using TexelCopyBufferInfo = ImageCopyBuffer;
-using TexelCopyTextureInfo = ImageCopyTexture;
-}  // namespace wgpu
-#endif
-
-#if defined(__EMSCRIPTEN__) &&                                                                    \
-        ((__EMSCRIPTEN_major__ < 3) || (__EMSCRIPTEN_major__ == 3 && __EMSCRIPTEN_minor__ < 1) || \
-         (__EMSCRIPTEN_major__ == 3 && __EMSCRIPTEN_minor__ == 1 && __EMSCRIPTEN_tiny__ < 48))
-#define WGPU_TIMESTAMP_WRITES_DEFINED 0
-#else
-#define WGPU_TIMESTAMP_WRITES_DEFINED 1
-#endif
-
-// ============================================================================
-// ABI static_asserts & Rust FFI Declarations
-// ============================================================================
-
-static_assert(static_cast<uint32_t>(wgpu::ErrorType::NoError) == 1);
-static_assert(static_cast<uint32_t>(wgpu::ErrorType::Validation) == 2);
-static_assert(static_cast<uint32_t>(wgpu::ErrorType::OutOfMemory) == 3);
-static_assert(static_cast<uint32_t>(wgpu::ErrorType::Internal) == 4);
-static_assert(static_cast<uint32_t>(skgpu::graphite::DawnErrorType::kNoError) == 0b000);
-static_assert(static_cast<uint32_t>(skgpu::graphite::DawnErrorType::kValidation) == 0b001);
-static_assert(static_cast<uint32_t>(skgpu::graphite::DawnErrorType::kOutOfMemory) == 0b010);
-static_assert(static_cast<uint32_t>(skgpu::graphite::DawnErrorType::kInternal) == 0b100);
-static_assert(static_cast<uint8_t>(skgpu::graphite::UniformSlot::kCombinedUniforms) == 0);
-static_assert(static_cast<uint8_t>(skgpu::graphite::UniformSlot::kStorage) == 1);
-
 namespace {
 
-struct RsDawnIRect {
-    int32_t left;
-    int32_t top;
-    int32_t right;
-    int32_t bottom;
-};
-
-struct RsDawnErrorScopePopState {
-    uint32_t error_mask;
-    int32_t scope_idx;
-};
-
-struct RsDawnStatsQueryStartPlan {
-    uint8_t allowed;
-    size_t query_buffer_size;
-    uint8_t needs_xfer_buffer;
-    uint8_t write_cb_timestamp_begin;
-    uint8_t reset_wrote_first_pass;
-};
-
-struct RsDawnStatsQueryEndPlan {
-    uint8_t write_cb_timestamp_end;
-    uint8_t abort_no_passes;
-    uint8_t resolve_query_set;
-    uint8_t copy_to_xfer_buffer;
-    uint8_t queue_async_map;
-};
-
-struct RsDawnPassTimestampsPlan {
-    uint8_t attach_timestamps;
-    uint8_t set_beginning_of_pass;
-    uint32_t beginning_index;
-    uint32_t end_index;
-    uint8_t new_wrote_first_pass;
-};
-
-struct RsDawnRenderPassInput {
-    uint8_t has_color_texture;
-    uint8_t has_resolve_texture;
-    uint8_t has_depth_stencil_texture;
-
-    uint8_t color_load_op;
-    uint8_t color_store_op;
-    uint8_t color_sample_count;
-    int32_t color_width;
-    int32_t color_height;
-
-    uint8_t resolve_load_op;
-    int32_t resolve_width;
-    int32_t resolve_height;
-    int32_t resolve_offset_x;
-    int32_t resolve_offset_y;
-
-    uint8_t ds_format;
-    uint8_t ds_load_op;
-    uint8_t ds_store_op;
-
-    uint8_t render_pass_sample_count;
-    RsDawnIRect render_area_bounds;
-
-    uint32_t discard_load_op;
-    uint32_t discard_store_op;
-    uint8_t emulate_load_store_resolve;
-    uint8_t has_resolve_texture_load_op;
-    uint32_t resolve_texture_load_op;
-    uint8_t supports_partial_load_resolve;
-    uint8_t supports_render_pass_render_area;
-    uint8_t supports_cb_timestamps;
-    uint8_t has_timestamp_query_buffer;
-    uint8_t wrote_first_pass_timestamps;
-};
-
-struct RsDawnRenderPassPlan {
-    uint8_t attach_render_area;
-    uint32_t render_area_x;
-    uint32_t render_area_y;
-    uint32_t render_area_w;
-    uint32_t render_area_h;
-
-    RsDawnPassTimestampsPlan timestamps;
-
-    uint32_t color_load_op;
-    uint32_t color_store_op;
-    uint8_t emulate_load_store_resolve;
-
-    uint8_t attach_partial_resolve_rect;
-    uint32_t partial_color_offset_x;
-    uint32_t partial_color_offset_y;
-    uint32_t partial_resolve_offset_x;
-    uint32_t partial_resolve_offset_y;
-    uint32_t partial_width;
-    uint32_t partial_height;
-
-    uint8_t is_msaa_to_single_sampled;
-    uint32_t msaa_rtss_sample_count;
-
-    uint8_t ds_has_depth;
-    uint32_t ds_depth_load_op;
-    uint32_t ds_depth_store_op;
-    uint8_t ds_has_stencil;
-    uint32_t ds_stencil_load_op;
-    uint32_t ds_stencil_store_op;
-};
-
-struct RsDawnEmulateLoadMsaaPlan {
-    uint8_t load_resolve;
-    uint32_t override_color_load_op;
-    uint32_t override_color_store_op;
-    RsDawnIRect msaa_area;
-    RsDawnIRect resolve_area;
-};
-
-struct RsDawnSyncUniformBuffersPlan {
-    uint8_t use_single_uniform_fast_path;
-    uint32_t num_dynamic_offsets;
-    uint32_t dynamic_offsets[3];
-    uint32_t binding_indices[3];
-    uint8_t slot_actions[3];
-};
-
-struct RsDawnTexSamplerBindEntry {
-    uint32_t binding;
-    uint8_t kind;
-    int32_t command_index;
-};
-
-extern "C" {
-uint8_t skia_rs_graphite_dawn_decide_yield_and_check(uint8_t has_tick,
-                                                     uint8_t currently_signaled);
-void skia_rs_graphite_dawn_error_scope_pop_init(RsDawnErrorScopePopState* state);
-size_t skia_rs_graphite_dawn_error_scope_on_popped(RsDawnErrorScopePopState* state,
-                                                   uint32_t wgpu_error_type,
-                                                   uint8_t* out_scope_name_buf,
-                                                   size_t out_scope_name_cap);
-
-void skia_rs_graphite_dawn_plan_stats_query_start(uint8_t has_stats_query,
-                                                  uint8_t draw_buffer_can_be_mapped,
-                                                  uint8_t supports_cb_timestamps,
-                                                  RsDawnStatsQueryStartPlan* out);
-void skia_rs_graphite_dawn_plan_stats_query_end(uint8_t supports_cb_timestamps,
-                                                uint8_t wrote_first_pass,
-                                                uint8_t has_xfer_buffer,
-                                                uint8_t buffer_maps_are_async,
-                                                RsDawnStatsQueryEndPlan* out);
-uint8_t skia_rs_graphite_dawn_compute_elapsed_time(uint64_t start_ts,
-                                                   uint64_t end_ts,
-                                                   uint64_t* out_elapsed);
-void skia_rs_graphite_dawn_plan_pass_timestamps(uint8_t supports_cb_timestamps,
-                                                uint8_t has_timestamp_query_buffer,
-                                                uint8_t wrote_first_pass,
-                                                RsDawnPassTimestampsPlan* out);
-
-void skia_rs_graphite_dawn_plan_render_pass(const RsDawnRenderPassInput* input,
-                                            RsDawnRenderPassPlan* out);
-void skia_rs_graphite_dawn_plan_emulate_load_msaa(uint32_t intended_color_load_op,
-                                                  uint8_t resolve_load_op,
-                                                  RsDawnIRect render_area_bounds,
-                                                  int32_t resolve_offset_x,
-                                                  int32_t resolve_offset_y,
-                                                  int32_t msaa_w,
-                                                  int32_t msaa_h,
-                                                  int32_t resolve_w,
-                                                  int32_t resolve_h,
-                                                  RsDawnEmulateLoadMsaaPlan* out);
-uint32_t skia_rs_graphite_dawn_uniform_slot_to_index(uint8_t slot);
-uint8_t skia_rs_graphite_dawn_bind_pipeline_needs_dst_copy(uint8_t dst_read_strategy,
-                                                           int32_t num_frag_tex_samplers);
-void skia_rs_graphite_dawn_plan_sync_uniform_buffers(uint8_t use_push_constants,
-                                                     uint8_t use_storage_buffers,
-                                                     uint8_t pipeline_uses_storage,
-                                                     uint8_t pipeline_has_combined_uniforms,
-                                                     uint8_t has_bound_0,
-                                                     uint8_t has_bound_1,
-                                                     uint8_t has_bound_2,
-                                                     uint32_t offset_0,
-                                                     uint32_t offset_1,
-                                                     uint32_t offset_2,
-                                                     uint8_t has_storage_fallback_texture,
-                                                     RsDawnSyncUniformBuffersPlan* out);
-size_t skia_rs_graphite_dawn_plan_bind_textures_and_samplers(
-        int32_t num_cmd_tex_samplers,
-        uint8_t dst_read_strategy,
-        const uint8_t* is_static_sampler,
-        size_t is_static_len,
-        uint8_t* out_use_fast_path,
-        RsDawnTexSamplerBindEntry* out_entries,
-        size_t out_cap);
-}  // extern "C"
-
-RsDawnIRect to_rs_irect(const SkIRect& r) {
-    return RsDawnIRect{r.fLeft, r.fTop, r.fRight, r.fBottom};
+DawnIRect to_rs_irect(const SkIRect& r) { return DawnIRect{r.fLeft, r.fTop, r.fRight, r.fBottom}; }
+SkIRect from_rs_irect(const DawnIRect& r) {
+    return SkIRect::MakeLTRB(r.left, r.top, r.right, r.bottom);
 }
 
-SkIRect from_rs_irect(const RsDawnIRect& r) {
-    return SkIRect::MakeLTRB(r.left, r.top, r.right, r.bottom);
+void dawn_log_err_cb(void*, const uint8_t* msg, size_t len) {
+    SKIA_LOG_E("%.*s", static_cast<int>(len), reinterpret_cast<const char*>(msg));
 }
 
 }  // namespace
@@ -280,7 +57,7 @@ SkIRect from_rs_irect(const RsDawnIRect& r) {
 namespace skgpu::graphite {
 
 // ============================================================================
-// 1. DawnAsyncWait (`src/gpu/graphite/dawn/DawnAsyncWait.cpp`)
+// 1. DawnAsyncWait
 // ============================================================================
 
 DawnAsyncWait::DawnAsyncWait(const DawnSharedContext* sharedContext)
@@ -300,9 +77,7 @@ bool DawnAsyncWait::yieldAndCheck() const {
     return signaled;
 }
 
-bool DawnAsyncWait::mayBusyWait() const {
-    return fSharedContext->caps()->allowCpuSync();
-}
+bool DawnAsyncWait::mayBusyWait() const { return fSharedContext->caps()->allowCpuSync(); }
 
 void DawnAsyncWait::busyWait() const {
     SkASSERT(fSharedContext->hasTick());
@@ -310,14 +85,12 @@ void DawnAsyncWait::busyWait() const {
 }
 
 // ============================================================================
-// 2. DawnErrorChecker (`src/gpu/graphite/dawn/DawnErrorChecker.cpp`)
+// 2. DawnErrorChecker
 // ============================================================================
 
 DawnErrorChecker::DawnErrorChecker(const DawnSharedContext* sharedContext)
         : fArmed(true), fSharedContext(sharedContext) {
-    fSharedContext->device().PushErrorScope(wgpu::ErrorFilter::Validation);
-    fSharedContext->device().PushErrorScope(wgpu::ErrorFilter::OutOfMemory);
-    fSharedContext->device().PushErrorScope(wgpu::ErrorFilter::Internal);
+    skia_rs_graphite_dawn_push_error_scopes(fSharedContext->device().Get());
 }
 
 DawnErrorChecker::~DawnErrorChecker() {
@@ -330,163 +103,48 @@ SkEnumBitMask<DawnErrorType> DawnErrorChecker::popErrorScopes() {
     if (!fArmed) {
         return DawnErrorType::kNoError;
     }
-
-    RsDawnErrorScopePopState popState{};
-    skia_rs_graphite_dawn_error_scope_pop_init(&popState);
-
-#if defined(__EMSCRIPTEN__)
-    struct ErrorState {
-        RsDawnErrorScopePopState* fPopState;
-        DawnAsyncWait fWait;
-        ErrorState(RsDawnErrorScopePopState* s, const DawnSharedContext* sc)
-                : fPopState(s), fWait(sc) {}
-    } errorState(&popState, fSharedContext);
-
-    wgpu::ErrorCallback errorCallback = [](WGPUErrorType status, const char* msg, void* userData) {
-        ErrorState* state = static_cast<ErrorState*>(userData);
-        char scopeName[32]{};
-        size_t n = skia_rs_graphite_dawn_error_scope_on_popped(
-                state->fPopState,
-                static_cast<uint32_t>(status),
-                reinterpret_cast<uint8_t*>(scopeName),
-                sizeof(scopeName) - 1);
-        if (n > 0) {
-            scopeName[n < sizeof(scopeName) ? n : sizeof(scopeName) - 1] = '\0';
-            SKIA_LOG_E("Failed in error scope (%s): %s", scopeName, msg);
-        }
-        state->fWait.signal();
-    };
-
-    fSharedContext->device().PopErrorScope(errorCallback, &errorState);
-    errorState.fWait.busyWait();
-    errorState.fWait.reset();
-
-    fSharedContext->device().PopErrorScope(errorCallback, &errorState);
-    errorState.fWait.busyWait();
-    errorState.fWait.reset();
-
-    fSharedContext->device().PopErrorScope(errorCallback, &errorState);
-    errorState.fWait.busyWait();
-#else
-    auto errorCallback = [](wgpu::PopErrorScopeStatus status,
-                            wgpu::ErrorType type,
-                            wgpu::StringView msg,
-                            RsDawnErrorScopePopState* state) {
-        SkASSERT(status == wgpu::PopErrorScopeStatus::Success);
-        char scopeName[32]{};
-        size_t n = skia_rs_graphite_dawn_error_scope_on_popped(
-                state,
-                static_cast<uint32_t>(type),
-                reinterpret_cast<uint8_t*>(scopeName),
-                sizeof(scopeName) - 1);
-        if (n > 0) {
-            scopeName[n < sizeof(scopeName) ? n : sizeof(scopeName) - 1] = '\0';
-            SKIA_LOG_E("Failed in error scope (%s): %.*s",
-                       scopeName,
-                       static_cast<int>(msg.length),
-                       msg.data);
-        }
-    };
-
-    auto internalFuture = fSharedContext->device().PopErrorScope(
-            wgpu::CallbackMode::WaitAnyOnly, errorCallback, &popState);
-    auto oomFuture = fSharedContext->device().PopErrorScope(
-            wgpu::CallbackMode::WaitAnyOnly, errorCallback, &popState);
-    auto validationFuture = fSharedContext->device().PopErrorScope(
-            wgpu::CallbackMode::WaitAnyOnly, errorCallback, &popState);
-
-    wgpu::Instance instance = fSharedContext->instance();
-    wgpu::WaitStatus status =
-            instance.WaitAny(internalFuture, std::numeric_limits<uint64_t>::max());
-    if (status != wgpu::WaitStatus::Success) {
-        SKIA_LOG_E("Failed waiting for 'internal' error scope to pop.");
-    }
-    SkASSERT(status == wgpu::WaitStatus::Success);
-
-    status = instance.WaitAny(oomFuture, std::numeric_limits<uint64_t>::max());
-    if (status != wgpu::WaitStatus::Success) {
-        SKIA_LOG_E("Failed waiting for 'out-of-memory' error scope to pop.");
-    }
-    SkASSERT(status == wgpu::WaitStatus::Success);
-
-    status = instance.WaitAny(validationFuture, std::numeric_limits<uint64_t>::max());
-    if (status != wgpu::WaitStatus::Success) {
-        SKIA_LOG_E("Failed waiting for 'validation' error scope to pop.");
-    }
-    SkASSERT(status == wgpu::WaitStatus::Success);
-#endif
-
+    uint32_t mask = skia_rs_graphite_dawn_pop_error_scopes(
+            fSharedContext->instance().Get(),
+            fSharedContext->device().Get(),
+            &dawn_log_err_cb,
+            nullptr);
     fArmed = false;
-    return static_cast<DawnErrorType>(popState.error_mask);
+    return static_cast<DawnErrorType>(mask);
 }
 
 // ============================================================================
-// 3. DawnQueueManager (`src/gpu/graphite/dawn/DawnQueueManager.cpp`)
+// 3. DawnQueueManager
 // ============================================================================
 
 namespace {
-#if defined(__EMSCRIPTEN__)
-class DawnWorkSubmissionWithAsyncWait final : public GpuWorkSubmission {
-public:
-    DawnWorkSubmissionWithAsyncWait(std::unique_ptr<CommandBuffer> cmdBuffer,
-                                    DawnQueueManager* queueManager,
-                                    const DawnSharedContext* sharedContext)
-            : GpuWorkSubmission(std::move(cmdBuffer), queueManager), fAsyncWait(sharedContext) {
-        queueManager->dawnQueue().OnSubmittedWorkDone(
-                [](WGPUQueueWorkDoneStatus, void* userData) {
-                    static_cast<DawnAsyncWait*>(userData)->signal();
-                },
-                &fAsyncWait);
-    }
-
-private:
-    bool onIsFinished(const SharedContext*) override { return fAsyncWait.yieldAndCheck(); }
-    void onWaitUntilFinished(const SharedContext*) override { fAsyncWait.busyWait(); }
-
-    DawnAsyncWait fAsyncWait;
-};
-#else
 class DawnWorkSubmissionWithFuture final : public GpuWorkSubmission {
 public:
     DawnWorkSubmissionWithFuture(std::unique_ptr<CommandBuffer> cmdBuffer,
-                                 DawnQueueManager* queueManager)
-            : GpuWorkSubmission(std::move(cmdBuffer), queueManager) {
-        fSubmittedWorkDoneFuture = queueManager->dawnQueue().OnSubmittedWorkDone(
-                wgpu::CallbackMode::WaitAnyOnly, [](wgpu::QueueWorkDoneStatus, wgpu::StringView) {});
-    }
+                                 DawnQueueManager* queueManager,
+                                 uint64_t futureId)
+            : GpuWorkSubmission(std::move(cmdBuffer), queueManager), fFutureId(futureId) {}
 
 private:
     bool onIsFinished(const SharedContext* sharedContext) override {
-        wgpu::FutureWaitInfo waitInfo{};
-        waitInfo.future = fSubmittedWorkDoneFuture;
         const auto& instance = static_cast<const DawnSharedContext*>(sharedContext)->instance();
-        if (instance.WaitAny(1, &waitInfo, /*timeoutNS=*/0) != wgpu::WaitStatus::Success) {
-            return false;
-        }
-        return waitInfo.completed;
+        return skia_rs_graphite_dawn_wait_future(instance.Get(), fFutureId, /*timeoutNS=*/0) != 0;
     }
 
     void onWaitUntilFinished(const SharedContext* sharedContext) override {
-        wgpu::FutureWaitInfo waitInfo{};
-        waitInfo.future = fSubmittedWorkDoneFuture;
         const auto& instance = static_cast<const DawnSharedContext*>(sharedContext)->instance();
-        [[maybe_unused]] auto status =
-                instance.WaitAny(1, &waitInfo, /*timeoutNS=*/std::numeric_limits<uint64_t>::max());
-        SkASSERT(status == wgpu::WaitStatus::Success);
-        SkASSERT(waitInfo.completed);
+        [[maybe_unused]] uint8_t ok = skia_rs_graphite_dawn_wait_future(
+                instance.Get(), fFutureId, std::numeric_limits<uint64_t>::max());
+        SkASSERT(ok != 0);
     }
 
-    wgpu::Future fSubmittedWorkDoneFuture;
+    uint64_t fFutureId;
 };
-#endif
 }  // namespace
 
 DawnQueueManager::DawnQueueManager(wgpu::Queue queue, const SharedContext* sharedContext)
         : QueueManager(sharedContext), fQueue(std::move(queue)) {}
 
-void DawnQueueManager::tick() const {
-    this->dawnSharedContext()->tick();
-}
+void DawnQueueManager::tick() const { this->dawnSharedContext()->tick(); }
 
 const DawnSharedContext* DawnQueueManager::dawnSharedContext() const {
     return static_cast<const DawnSharedContext*>(fSharedContext);
@@ -500,20 +158,15 @@ std::unique_ptr<CommandBuffer> DawnQueueManager::getNewCommandBuffer(
 
 QueueManager::OutstandingSubmission DawnQueueManager::onSubmitToGpu(const SubmitInfo&) {
     SkASSERT(fCurrentCommandBuffer);
-    DawnCommandBuffer* dawnCmdBuffer = static_cast<DawnCommandBuffer*>(fCurrentCommandBuffer.get());
-    auto wgpuCmdBuffer = dawnCmdBuffer->finishEncoding();
+    auto wgpuCmdBuffer =
+            static_cast<DawnCommandBuffer*>(fCurrentCommandBuffer.get())->finishEncoding();
     if (!wgpuCmdBuffer) {
         return nullptr;
     }
-
-    fQueue.Submit(/*commandCount=*/1, &wgpuCmdBuffer);
-
-#if defined(__EMSCRIPTEN__)
-    return std::make_unique<DawnWorkSubmissionWithAsyncWait>(
-            std::move(fCurrentCommandBuffer), this, dawnSharedContext());
-#else
-    return std::make_unique<DawnWorkSubmissionWithFuture>(std::move(fCurrentCommandBuffer), this);
-#endif
+    uint64_t futureId =
+            skia_rs_graphite_dawn_queue_submit_and_track(fQueue.Get(), wgpuCmdBuffer.Get());
+    return std::make_unique<DawnWorkSubmissionWithFuture>(
+            std::move(fCurrentCommandBuffer), this, futureId);
 }
 
 #if defined(GPU_TEST_UTILS)
@@ -522,17 +175,14 @@ void DawnQueueManager::stopCapture() {}
 #endif
 
 // ============================================================================
-// 4. DawnCommandBuffer (`src/gpu/graphite/dawn/DawnCommandBuffer.cpp`)
+// 4. DawnCommandBuffer
 // ============================================================================
 
 std::unique_ptr<DawnCommandBuffer> DawnCommandBuffer::Make(
         const DawnSharedContext* sharedContext, DawnResourceProvider* resourceProvider) {
     std::unique_ptr<DawnCommandBuffer> cmdBuffer(
             new DawnCommandBuffer(sharedContext, resourceProvider));
-    if (!cmdBuffer->setNewCommandBufferResources()) {
-        return {};
-    }
-    return cmdBuffer;
+    return cmdBuffer->setNewCommandBufferResources() ? std::move(cmdBuffer) : nullptr;
 }
 
 DawnCommandBuffer::DawnCommandBuffer(const DawnSharedContext* sharedContext,
@@ -544,31 +194,24 @@ DawnCommandBuffer::DawnCommandBuffer(const DawnSharedContext* sharedContext,
 DawnCommandBuffer::~DawnCommandBuffer() {}
 
 bool DawnCommandBuffer::startStatsQuery(GpuStatsFlags) {
-    RsDawnStatsQueryStartPlan plan{};
+    DawnStatsQueryStartPlan plan{};
     skia_rs_graphite_dawn_plan_stats_query_start(
             fHasStatsQuery ? 1 : 0,
             fSharedContext->caps()->drawBufferCanBeMapped() ? 1 : 0,
             fSharedContext->dawnCaps()->supportsCommandBufferTimestamps() ? 1 : 0,
             &plan);
-
     if (!plan.allowed) {
-        SKIA_LOG_W(
-                "startTimerQuery called more than once for the same command "
-                "buffer. Currently, stats queries are only supported when "
-                "each recording gets its own submission.");
+        SKIA_LOG_W("startTimerQuery called more than once for the same command buffer.");
         return false;
     }
 
     wgpu::QuerySet querySet = std::move(fTimestampQuerySet);
-
     auto buffer = fResourceProvider->findOrCreateDawnBuffer(
             plan.query_buffer_size, BufferType::kQuery, AccessPattern::kHostVisible, "TimerQuery");
     if (!buffer) {
-        SKIA_LOG_W("Failed to create buffer for resolving results, timer query will "
-                   "not be reported.");
+        SKIA_LOG_W("Failed to create buffer for resolving results, timer query will not be reported.");
         return false;
     }
-
     sk_sp<DawnBuffer> xferBuffer;
     if (plan.needs_xfer_buffer) {
         xferBuffer = fResourceProvider->findOrCreateDawnBuffer(plan.query_buffer_size,
@@ -576,23 +219,18 @@ bool DawnCommandBuffer::startStatsQuery(GpuStatsFlags) {
                                                                AccessPattern::kHostVisible,
                                                                "TimerQueryXfer");
         if (!xferBuffer) {
-            SKIA_LOG_W("Failed to create buffer for transferring timestamp results, timer "
-                       "query will not be reported.");
+            SKIA_LOG_W("Failed to create buffer for transferring timestamp results.");
             return false;
         }
     }
-
     if (!querySet) {
-        wgpu::QuerySetDescriptor descriptor;
-        descriptor.count = 2;
-        descriptor.label = "Command Buffer Timer Query";
-        descriptor.type = wgpu::QueryType::Timestamp;
-        descriptor.nextInChain = nullptr;
-        querySet = fSharedContext->device().CreateQuerySet(&descriptor);
-        if (!querySet) {
+        void* raw = skia_rs_graphite_dawn_create_timestamp_query_set(
+                fSharedContext->device().Get());
+        if (!raw) {
             SKIA_LOG_W("Failed to create query set, timer query will not be reported.");
             return false;
         }
+        querySet = wgpu::QuerySet::Acquire(static_cast<WGPUQuerySet>(raw));
     }
 
     fTimestampQuerySet = std::move(querySet);
@@ -604,56 +242,41 @@ bool DawnCommandBuffer::startStatsQuery(GpuStatsFlags) {
     } else if (plan.reset_wrote_first_pass) {
         fWroteFirstPassTimestamps = false;
     }
-
     fHasStatsQuery = true;
     return true;
 }
 
 void DawnCommandBuffer::endStatsQuery(GpuStatsFlags) {
-    SkASSERT(fTimestampQuerySet);
-    SkASSERT(fTimestampQueryBuffer);
-
-    RsDawnStatsQueryEndPlan plan{};
-    skia_rs_graphite_dawn_plan_stats_query_end(
+    SkASSERT(fTimestampQuerySet && fTimestampQueryBuffer);
+    SkiaRsDawnEndStatsFlags flags{};
+    skia_rs_graphite_dawn_end_stats_query(
+            fCommandEncoder.Get(),
+            fTimestampQuerySet.Get(),
+            fTimestampQueryBuffer->dawnBuffer().Get(),
+            fTimestampQueryXferBuffer ? fTimestampQueryXferBuffer->dawnBuffer().Get() : nullptr,
+            fTimestampQueryBuffer->size(),
             fSharedContext->dawnCaps()->supportsCommandBufferTimestamps() ? 1 : 0,
             fWroteFirstPassTimestamps ? 1 : 0,
-            fTimestampQueryXferBuffer ? 1 : 0,
             fSharedContext->caps()->bufferMapsAreAsync() ? 1 : 0,
-            &plan);
-
-    if (plan.abort_no_passes) {
+            &flags);
+    if (flags.abort_no_passes) {
         fTimestampQueryBuffer = nullptr;
         fTimestampQueryXferBuffer = nullptr;
         return;
     }
-    if (plan.write_cb_timestamp_end) {
-        fCommandEncoder.WriteTimestamp(fTimestampQuerySet, 1);
-    }
-    if (plan.resolve_query_set) {
-        fCommandEncoder.ResolveQuerySet(
-                fTimestampQuerySet, 0, 2, fTimestampQueryBuffer->dawnBuffer(), 0);
-    }
-    if (plan.copy_to_xfer_buffer) {
-        fCommandEncoder.CopyBufferToBuffer(fTimestampQueryBuffer->dawnBuffer(),
-                                           0,
-                                           fTimestampQueryXferBuffer->dawnBuffer(),
-                                           0,
-                                           fTimestampQueryBuffer->size());
+    if (flags.reset_query_buf) {
         fTimestampQueryBuffer.reset();
     }
-    if (plan.queue_async_map) {
-        sk_sp<Buffer> buffer =
+    if (flags.queue_async_map) {
+        sk_sp<Buffer> buf =
                 fTimestampQueryXferBuffer ? fTimestampQueryXferBuffer : fTimestampQueryBuffer;
-        this->addBuffersToAsyncMapOnSubmit({&buffer, 1});
+        this->addBuffersToAsyncMapOnSubmit({&buf, 1});
     }
 }
 
 std::optional<GpuStats> DawnCommandBuffer::gpuStats() {
     auto& buffer = fTimestampQueryXferBuffer ? fTimestampQueryXferBuffer : fTimestampQueryBuffer;
-    if (!buffer) {
-        return {};
-    }
-    if (fSharedContext->caps()->bufferMapsAreAsync() && !buffer->isMapped()) {
+    if (!buffer || (fSharedContext->caps()->bufferMapsAreAsync() && !buffer->isMapped())) {
         return {};
     }
     uint64_t* results = static_cast<uint64_t*>(buffer->map());
@@ -662,7 +285,8 @@ std::optional<GpuStats> DawnCommandBuffer::gpuStats() {
         return {};
     }
     uint64_t elapsed = 0;
-    if (!skia_rs_graphite_dawn_compute_elapsed_time(results[0], SK_UNSAFE_TODO(results[1]), &elapsed)) {
+    if (!skia_rs_graphite_dawn_compute_elapsed_time(
+                results[0], SK_UNSAFE_TODO(results[1]), &elapsed)) {
         return {};
     }
     GpuStats stats;
@@ -683,9 +307,8 @@ void DawnCommandBuffer::onResetCommandBuffer() {
     fActiveRenderPassEncoder = nullptr;
     fActiveComputePassEncoder = nullptr;
     fCommandEncoder = nullptr;
-
-    for (auto& bufferSlot : fBoundUniforms) {
-        bufferSlot = {};
+    for (auto& slot : fBoundUniforms) {
+        slot = {};
     }
     fBoundStorageFallbackTexture = nullptr;
     fBoundUniformBuffersDirty = true;
@@ -717,10 +340,8 @@ const DawnSampler* DawnCommandBuffer::getSampler(
             this->trackResource(sk_ref_sp<Sampler>(immutableSampler));
         }
         return immutableSampler;
-    } else {
-        return static_cast<const DawnSampler*>(
-                fSharedContext->globalCache()->getDynamicSampler(desc));
     }
+    return static_cast<const DawnSampler*>(fSharedContext->globalCache()->getDynamicSampler(desc));
 }
 
 bool DawnCommandBuffer::onAddRenderPass(const RenderPassDesc& renderPassDesc,
@@ -733,7 +354,6 @@ bool DawnCommandBuffer::onAddRenderPass(const RenderPassDesc& renderPassDesc,
     if (!SkIRect::Intersects(viewport, fRenderTargetBounds)) SK_UNLIKELY {
         return true;
     }
-
     UniformManager intrinsicValues{Layout::kStd140};
     CollectIntrinsicUniforms(fSharedContext->caps(), viewport, fDstReadBounds, &intrinsicValues);
     const auto uniformData = UniformDataBlock::Wrap(&intrinsicValues);
@@ -744,26 +364,21 @@ bool DawnCommandBuffer::onAddRenderPass(const RenderPassDesc& renderPassDesc,
     if (!usePushConstant && !this->updateIntrinsicUniformsAsUBO(uniformData)) SK_UNLIKELY {
         return false;
     }
-
     if (!this->beginRenderPass(
                 renderPassDesc, resolveOffset, colorTexture, resolveTexture, depthStencilTexture))
         SK_UNLIKELY {
         return false;
     }
-
     if (usePushConstant && !this->updateIntrinsicUniformsAsPushConstant(uniformData)) SK_UNLIKELY {
         return false;
     }
-
     this->setViewport(viewport);
-
     for (const auto& drawPass : drawPasses) {
         if (!this->addDrawPass(drawPass.get())) SK_UNLIKELY {
             this->endRenderPass();
             return false;
         }
     }
-
     return this->endRenderPass();
 }
 
@@ -778,7 +393,6 @@ bool DawnCommandBuffer::onAddComputePass(DispatchGroupSpan groups) {
                         std::get_if<WorkgroupSize>(&dispatch.fGlobalSizeOrIndirect)) {
                 this->dispatchWorkgroups(*globalSize);
             } else {
-                SkASSERT(std::holds_alternative<BindBufferInfo>(dispatch.fGlobalSizeOrIndirect));
                 const BindBufferInfo& indirect =
                         *std::get_if<BindBufferInfo>(&dispatch.fGlobalSizeOrIndirect);
                 this->dispatchWorkgroupsIndirect(indirect.fBuffer, indirect.fOffset);
@@ -794,23 +408,15 @@ bool DawnCommandBuffer::beginRenderPass(const RenderPassDesc& renderPassDesc,
                                         const Texture* colorTexture,
                                         const Texture* resolveTexture,
                                         const Texture* depthStencilTexture) {
-    SkASSERT(!fActiveRenderPassEncoder);
-    SkASSERT(!fActiveComputePassEncoder);
+    SkASSERT(!fActiveRenderPassEncoder && !fActiveComputePassEncoder);
 
     const auto& colorInfo = renderPassDesc.fColorAttachment;
     const auto& resolveInfo = renderPassDesc.fColorResolveAttachment;
-    const auto& depthStencilInfo = renderPassDesc.fDepthStencilAttachment;
-    SkASSERT(colorTexture ? colorInfo.isCompatible(colorTexture->textureInfo())
-                          : colorInfo.fFormat == TextureFormat::kUnsupported);
-    SkASSERT(resolveTexture ? resolveInfo.isCompatible(resolveTexture->textureInfo())
-                            : resolveInfo.fFormat == TextureFormat::kUnsupported);
-    SkASSERT(depthStencilTexture ? depthStencilInfo.isCompatible(depthStencilTexture->textureInfo())
-                                 : depthStencilInfo.fFormat == TextureFormat::kUnsupported);
-
+    const auto& dsInfo = renderPassDesc.fDepthStencilAttachment;
     const DawnCaps* caps = fSharedContext->dawnCaps();
     auto resolveLoadOpOpt = caps->resolveTextureLoadOp();
 
-    RsDawnRenderPassInput rsIn{};
+    DawnRenderPassInput rsIn{};
     rsIn.has_color_texture = colorTexture != nullptr ? 1 : 0;
     rsIn.has_resolve_texture = resolveTexture != nullptr ? 1 : 0;
     rsIn.has_depth_stencil_texture = depthStencilTexture != nullptr ? 1 : 0;
@@ -825,9 +431,9 @@ bool DawnCommandBuffer::beginRenderPass(const RenderPassDesc& renderPassDesc,
     rsIn.resolve_height = resolveTexture ? resolveTexture->dimensions().height() : 0;
     rsIn.resolve_offset_x = resolveOffset.x();
     rsIn.resolve_offset_y = resolveOffset.y();
-    rsIn.ds_format = static_cast<uint8_t>(depthStencilInfo.fFormat);
-    rsIn.ds_load_op = static_cast<uint8_t>(depthStencilInfo.fLoadOp);
-    rsIn.ds_store_op = static_cast<uint8_t>(depthStencilInfo.fStoreOp);
+    rsIn.ds_format = static_cast<uint8_t>(dsInfo.fFormat);
+    rsIn.ds_load_op = static_cast<uint8_t>(dsInfo.fLoadOp);
+    rsIn.ds_store_op = static_cast<uint8_t>(dsInfo.fStoreOp);
     rsIn.render_pass_sample_count = static_cast<uint8_t>(renderPassDesc.fSampleCount);
     rsIn.render_area_bounds = to_rs_irect(fRenderAreaBounds);
     rsIn.discard_load_op = static_cast<uint32_t>(caps->discardLoadOp());
@@ -842,193 +448,50 @@ bool DawnCommandBuffer::beginRenderPass(const RenderPassDesc& renderPassDesc,
     rsIn.has_timestamp_query_buffer = fTimestampQueryBuffer != nullptr ? 1 : 0;
     rsIn.wrote_first_pass_timestamps = fWroteFirstPassTimestamps ? 1 : 0;
 
-    RsDawnRenderPassPlan plan{};
-    skia_rs_graphite_dawn_plan_render_pass(&rsIn, &plan);
+    uint8_t wroteFirst = fWroteFirstPassTimestamps ? 1 : 0;
+    uint8_t usedEmulate = 0;
+    DawnEmulateLoadMsaaPlan emuPlan{};
 
-    wgpu::RenderPassDescriptor wgpuRenderPass = {};
-    wgpu::RenderPassColorAttachment wgpuColorAttachment;
-    wgpu::RenderPassDepthStencilAttachment wgpuDepthStencilAttachment;
+    const auto* dawnColor = static_cast<const DawnTexture*>(colorTexture);
+    const auto* dawnResolve = static_cast<const DawnTexture*>(resolveTexture);
+    const auto* dawnDS = static_cast<const DawnTexture*>(depthStencilTexture);
 
-#if !defined(__EMSCRIPTEN__)
-    wgpu::DawnRenderPassSampleCount msaaRenderToSingleSampledDesc;
-    wgpu::RenderPassDescriptorResolveRect wgpuPartialRect = {};
-    wgpu::RenderPassRenderAreaRect wgpuRenderArea = {};
+    void* rawEnc = skia_rs_graphite_dawn_begin_render_pass(
+            fCommandEncoder.Get(),
+            &rsIn,
+            renderPassDesc.fClearColor.data(),
+            renderPassDesc.fClearDepth,
+            renderPassDesc.fClearStencil,
+            dawnColor ? dawnColor->renderTextureView().Get() : nullptr,
+            dawnResolve ? dawnResolve->renderTextureView().Get() : nullptr,
+            dawnDS ? dawnDS->renderTextureView().Get() : nullptr,
+            fTimestampQuerySet ? fTimestampQuerySet.Get() : nullptr,
+            &wroteFirst,
+            &usedEmulate,
+            &emuPlan);
+    fWroteFirstPassTimestamps = wroteFirst != 0;
+    auto enc = wgpu::RenderPassEncoder::Acquire(static_cast<WGPURenderPassEncoder>(rawEnc));
 
-    if (plan.attach_render_area) {
-        wgpuRenderArea.origin.x = plan.render_area_x;
-        wgpuRenderArea.origin.y = plan.render_area_y;
-        wgpuRenderArea.size.width = plan.render_area_w;
-        wgpuRenderArea.size.height = plan.render_area_h;
-        wgpuRenderPass.nextInChain = &wgpuRenderArea;
-    }
-#endif
-
-#if WGPU_TIMESTAMP_WRITES_DEFINED
-#if defined(__EMSCRIPTEN__)
-    wgpu::RenderPassTimestampWrites wgpuTimestampWrites;
-#else
-    wgpu::PassTimestampWrites wgpuTimestampWrites;
-#endif
-    if (plan.timestamps.attach_timestamps) {
-        SkASSERT(fTimestampQuerySet);
-        wgpuTimestampWrites.querySet = fTimestampQuerySet;
-        if (plan.timestamps.set_beginning_of_pass) {
-            wgpuTimestampWrites.beginningOfPassWriteIndex = plan.timestamps.beginning_index;
-        }
-        fWroteFirstPassTimestamps = plan.timestamps.new_wrote_first_pass != 0;
-        wgpuTimestampWrites.endOfPassWriteIndex = plan.timestamps.end_index;
-        wgpuRenderPass.timestampWrites = &wgpuTimestampWrites;
-    }
-#else
-    SkASSERT(!fTimestampQueryBuffer);
-#endif
-
-    if (colorTexture) {
-        wgpuRenderPass.colorAttachments = &wgpuColorAttachment;
-        wgpuRenderPass.colorAttachmentCount = 1;
-
-        const auto* dawnColorTexture = static_cast<const DawnTexture*>(colorTexture);
-        SkASSERT(dawnColorTexture->renderTextureView());
-        wgpuColorAttachment.view = dawnColorTexture->renderTextureView();
-
-        const std::array<float, 4>& clearColor = renderPassDesc.fClearColor;
-        wgpuColorAttachment.clearValue = {
-                clearColor[0], clearColor[1], clearColor[2], clearColor[3]};
-        wgpuColorAttachment.loadOp = static_cast<wgpu::LoadOp>(plan.color_load_op);
-        wgpuColorAttachment.storeOp = static_cast<wgpu::StoreOp>(plan.color_store_op);
-
-        if (resolveTexture) {
-            SkASSERT(resolveInfo.fStoreOp == StoreOp::kStore);
-            const auto* dawnResolveTexture = static_cast<const DawnTexture*>(resolveTexture);
-            SkASSERT(dawnResolveTexture->renderTextureView());
-            wgpuColorAttachment.resolveTarget = dawnResolveTexture->renderTextureView();
-            SkASSERT(wgpuColorAttachment.storeOp == caps->discardStoreOp());
-
-            if (!plan.emulate_load_store_resolve) {
-#if !defined(__EMSCRIPTEN__)
-                if (plan.attach_partial_resolve_rect) {
-                    wgpuPartialRect.colorOffsetX = plan.partial_color_offset_x;
-                    wgpuPartialRect.colorOffsetY = plan.partial_color_offset_y;
-                    wgpuPartialRect.resolveOffsetX = plan.partial_resolve_offset_x;
-                    wgpuPartialRect.resolveOffsetY = plan.partial_resolve_offset_y;
-                    wgpuPartialRect.width = plan.partial_width;
-                    wgpuPartialRect.height = plan.partial_height;
-                    wgpuPartialRect.nextInChain = wgpuRenderPass.nextInChain;
-                    wgpuRenderPass.nextInChain = &wgpuPartialRect;
-                } else
-#endif
-                {
-                    SkASSERT(resolveOffset.isZero());
-                }
+    if (usedEmulate) {
+        SkIRect msaaArea = from_rs_irect(emuPlan.msaa_area);
+        SkIRect resolveArea = from_rs_irect(emuPlan.resolve_area);
+        if (emuPlan.load_resolve) {
+            RenderPassDesc rpNoResolve = renderPassDesc;
+            rpNoResolve.fColorResolveAttachment = {};
+            if (!this->doBlitWithDraw(enc,
+                                      rpNoResolve,
+                                      dawnResolve->renderTextureView(),
+                                      SampleCount::k1,
+                                      resolveArea.topLeft(),
+                                      msaaArea)) {
+                enc.End();
+                return false;
             }
-        } else {
-#if defined(__EMSCRIPTEN__)
-            SkASSERT(!plan.is_msaa_to_single_sampled);
-#else
-            if (plan.is_msaa_to_single_sampled) {
-                SkASSERT(fSharedContext->device().HasFeature(
-                        wgpu::FeatureName::MSAARenderToSingleSampled));
-                msaaRenderToSingleSampledDesc.nextInChain = wgpuRenderPass.nextInChain;
-                wgpuRenderPass.nextInChain = &msaaRenderToSingleSampledDesc;
-                msaaRenderToSingleSampledDesc.sampleCount = plan.msaa_rtss_sample_count;
-            }
-#endif
         }
+        fResolveStepEmulationInfo = {dawnColor, dawnResolve, msaaArea.topLeft(), resolveArea};
     }
 
-    if (depthStencilTexture) {
-        const auto* dawnDepthStencilTexture = static_cast<const DawnTexture*>(depthStencilTexture);
-        SkASSERT(dawnDepthStencilTexture->renderTextureView());
-        wgpuDepthStencilAttachment.view = dawnDepthStencilTexture->renderTextureView();
-
-        if (plan.ds_has_depth) {
-            wgpuDepthStencilAttachment.depthClearValue = renderPassDesc.fClearDepth;
-            wgpuDepthStencilAttachment.depthLoadOp =
-                    static_cast<wgpu::LoadOp>(plan.ds_depth_load_op);
-            wgpuDepthStencilAttachment.depthStoreOp =
-                    static_cast<wgpu::StoreOp>(plan.ds_depth_store_op);
-        }
-        if (plan.ds_has_stencil) {
-            wgpuDepthStencilAttachment.stencilClearValue = renderPassDesc.fClearStencil;
-            wgpuDepthStencilAttachment.stencilLoadOp =
-                    static_cast<wgpu::LoadOp>(plan.ds_stencil_load_op);
-            wgpuDepthStencilAttachment.stencilStoreOp =
-                    static_cast<wgpu::StoreOp>(plan.ds_stencil_store_op);
-        }
-        wgpuRenderPass.depthStencilAttachment = &wgpuDepthStencilAttachment;
-    }
-
-    if (plan.emulate_load_store_resolve) {
-        if (!this->emulateLoadMSAAFromResolveAndBeginRenderPassEncoder(
-                    renderPassDesc,
-                    wgpuRenderPass,
-                    resolveOffset,
-                    static_cast<const DawnTexture*>(colorTexture),
-                    static_cast<const DawnTexture*>(resolveTexture))) {
-            return false;
-        }
-    } else {
-        fActiveRenderPassEncoder = fCommandEncoder.BeginRenderPass(&wgpuRenderPass);
-    }
-
-    return true;
-}
-
-bool DawnCommandBuffer::emulateLoadMSAAFromResolveAndBeginRenderPassEncoder(
-        const RenderPassDesc& intendedRenderPassDesc,
-        const wgpu::RenderPassDescriptor& intendedDawnRenderPassDesc,
-        const SkIPoint& resolveOffset,
-        const DawnTexture* msaaTexture,
-        const DawnTexture* resolveTexture) {
-    SkASSERT(!fActiveRenderPassEncoder);
-
-    RsDawnEmulateLoadMsaaPlan plan{};
-    skia_rs_graphite_dawn_plan_emulate_load_msaa(
-            static_cast<uint32_t>(intendedDawnRenderPassDesc.colorAttachments[0].loadOp),
-            static_cast<uint8_t>(intendedRenderPassDesc.fColorResolveAttachment.fLoadOp),
-            to_rs_irect(fRenderAreaBounds),
-            resolveOffset.x(),
-            resolveOffset.y(),
-            msaaTexture->dimensions().width(),
-            msaaTexture->dimensions().height(),
-            resolveTexture->dimensions().width(),
-            resolveTexture->dimensions().height(),
-            &plan);
-
-    RenderPassDesc renderPassWithoutResolveDesc = intendedRenderPassDesc;
-    renderPassWithoutResolveDesc.fColorResolveAttachment = {};
-
-    wgpu::RenderPassColorAttachment dawnColorAttachmentWithoutResolve =
-            intendedDawnRenderPassDesc.colorAttachments[0];
-    dawnColorAttachmentWithoutResolve.resolveTarget = nullptr;
-    dawnColorAttachmentWithoutResolve.storeOp =
-            static_cast<wgpu::StoreOp>(plan.override_color_store_op);
-    dawnColorAttachmentWithoutResolve.loadOp =
-            static_cast<wgpu::LoadOp>(plan.override_color_load_op);
-
-    wgpu::RenderPassDescriptor dawnRenderPassDescWithoutResolve = intendedDawnRenderPassDesc;
-    dawnRenderPassDescWithoutResolve.colorAttachments = &dawnColorAttachmentWithoutResolve;
-    dawnRenderPassDescWithoutResolve.colorAttachmentCount = 1;
-
-    auto renderPassEncoder = fCommandEncoder.BeginRenderPass(&dawnRenderPassDescWithoutResolve);
-
-    SkIRect msaaArea = from_rs_irect(plan.msaa_area);
-    SkIRect resolveArea = from_rs_irect(plan.resolve_area);
-
-    if (plan.load_resolve) {
-        if (!this->doBlitWithDraw(renderPassEncoder,
-                                  renderPassWithoutResolveDesc,
-                                  resolveTexture->renderTextureView(),
-                                  SampleCount::k1,
-                                  resolveArea.topLeft(),
-                                  msaaArea)) {
-            renderPassEncoder.End();
-            return false;
-        }
-    }
-
-    fActiveRenderPassEncoder = renderPassEncoder;
-    fResolveStepEmulationInfo = {msaaTexture, resolveTexture, msaaArea.topLeft(), resolveArea};
+    fActiveRenderPassEncoder = std::move(enc);
     return true;
 }
 
@@ -1060,44 +523,32 @@ bool DawnCommandBuffer::endRenderPass() {
         return true;
     }
 
-    RenderPassDesc intermediateRenderPassDesc = {};
-    intermediateRenderPassDesc.fColorAttachment = {
+    RenderPassDesc intermediateRP = {};
+    intermediateRP.fColorAttachment = {
             TextureInfoPriv::ViewFormat(fResolveStepEmulationInfo->fResolveTexture->textureInfo()),
             LoadOp::kLoad,
             StoreOp::kStore,
             SampleCount::k1};
 
-    wgpu::RenderPassColorAttachment dawnIntermediateColorAttachment;
-    dawnIntermediateColorAttachment.clearValue = {0.f, 0.f, 0.f, 0.f};
-    dawnIntermediateColorAttachment.loadOp = wgpu::LoadOp::Load;
-    dawnIntermediateColorAttachment.storeOp = wgpu::StoreOp::Store;
-    dawnIntermediateColorAttachment.view =
-            fResolveStepEmulationInfo->fResolveTexture->renderTextureView();
-
-    wgpu::RenderPassDescriptor dawnIntermediateRenderPassDesc;
-    dawnIntermediateRenderPassDesc.colorAttachmentCount = 1;
-    dawnIntermediateRenderPassDesc.colorAttachments = &dawnIntermediateColorAttachment;
-
-    auto renderPassEncoder = fCommandEncoder.BeginRenderPass(&dawnIntermediateRenderPassDesc);
-
-    bool blitSucceeded = this->doBlitWithDraw(
-            renderPassEncoder,
-            intermediateRenderPassDesc,
-            fResolveStepEmulationInfo->fMSAATexture->renderTextureView(),
-            fResolveStepEmulationInfo->fMSAATexture->textureInfo().sampleCount(),
-            fResolveStepEmulationInfo->fMSAAAOffset,
-            fResolveStepEmulationInfo->fResolveArea);
-
-    renderPassEncoder.End();
+    void* rawEnc = skia_rs_graphite_dawn_begin_intermediate_resolve_pass(
+            fCommandEncoder.Get(),
+            fResolveStepEmulationInfo->fResolveTexture->renderTextureView().Get());
+    auto enc = wgpu::RenderPassEncoder::Acquire(static_cast<WGPURenderPassEncoder>(rawEnc));
+    bool ok = this->doBlitWithDraw(enc,
+                                   intermediateRP,
+                                   fResolveStepEmulationInfo->fMSAATexture->renderTextureView(),
+                                   fResolveStepEmulationInfo->fMSAATexture->textureInfo().sampleCount(),
+                                   fResolveStepEmulationInfo->fMSAAAOffset,
+                                   fResolveStepEmulationInfo->fResolveArea);
+    enc.End();
     fResolveStepEmulationInfo.reset();
-    return blitSucceeded;
+    return ok;
 }
 
 bool DawnCommandBuffer::addDrawPass(DrawPass* drawPass) {
     if (!drawPass->addResourceRefs(fResourceProvider, this)) SK_UNLIKELY {
         return false;
     }
-
     if (fSharedContext->caps()->storageBufferSupport()) {
         this->bindUniformBuffer(drawPass->storageBufferInfo(), UniformSlot::kStorage);
     } else {
@@ -1110,17 +561,15 @@ bool DawnCommandBuffer::addDrawPass(DrawPass* drawPass) {
         switch (type) {
             case DrawPassCommands::Type::kBindGraphicsPipeline: {
                 auto bgp = static_cast<DrawPassCommands::BindGraphicsPipeline*>(cmdPtr);
-                if (!this->bindGraphicsPipeline(drawPass->getPipeline(bgp->fPipelineIndex)))
-                    SK_UNLIKELY {
+                if (!this->bindGraphicsPipeline(drawPass->getPipeline(bgp->fPipelineIndex))) {
                     return false;
                 }
                 break;
             }
-            case DrawPassCommands::Type::kSetBlendConstants: {
-                auto sbc = static_cast<DrawPassCommands::SetBlendConstants*>(cmdPtr);
-                this->setBlendConstants(sbc->fBlendConstants);
+            case DrawPassCommands::Type::kSetBlendConstants:
+                this->setBlendConstants(
+                        static_cast<DrawPassCommands::SetBlendConstants*>(cmdPtr)->fBlendConstants);
                 break;
-            }
             case DrawPassCommands::Type::kBindUniformBuffer: {
                 auto bub = static_cast<DrawPassCommands::BindUniformBuffer*>(cmdPtr);
                 this->bindUniformBuffer(bub->fInfo, bub->fSlot);
@@ -1150,96 +599,79 @@ bool DawnCommandBuffer::addDrawPass(DrawPass* drawPass) {
                 this->bindIndirectBuffer(bdb->fIndirect.fBuffer, bdb->fIndirect.fOffset);
                 break;
             }
-            case DrawPassCommands::Type::kBindTexturesAndSamplers: {
-                auto bts = static_cast<DrawPassCommands::BindTexturesAndSamplers*>(cmdPtr);
-                this->bindTextureAndSamplers(*drawPass, *bts);
+            case DrawPassCommands::Type::kBindTexturesAndSamplers:
+                this->bindTextureAndSamplers(
+                        *drawPass, *static_cast<DrawPassCommands::BindTexturesAndSamplers*>(cmdPtr));
                 break;
-            }
-            case DrawPassCommands::Type::kSetScissor: {
-                auto ss = static_cast<DrawPassCommands::SetScissor*>(cmdPtr);
-                this->setScissor(ss->fScissor);
+            case DrawPassCommands::Type::kSetScissor:
+                this->setScissor(static_cast<DrawPassCommands::SetScissor*>(cmdPtr)->fScissor);
                 break;
-            }
             case DrawPassCommands::Type::kDraw: {
-                auto draw = static_cast<DrawPassCommands::Draw*>(cmdPtr);
-                this->draw(draw->fType, draw->fBaseVertex, draw->fVertexCount);
+                auto d = static_cast<DrawPassCommands::Draw*>(cmdPtr);
+                this->draw(d->fType, d->fBaseVertex, d->fVertexCount);
                 break;
             }
             case DrawPassCommands::Type::kDrawIndexed: {
-                auto draw = static_cast<DrawPassCommands::DrawIndexed*>(cmdPtr);
-                this->drawIndexed(
-                        draw->fType, draw->fBaseIndex, draw->fIndexCount, draw->fBaseVertex);
+                auto d = static_cast<DrawPassCommands::DrawIndexed*>(cmdPtr);
+                this->drawIndexed(d->fType, d->fBaseIndex, d->fIndexCount, d->fBaseVertex);
                 break;
             }
             case DrawPassCommands::Type::kDrawInstanced: {
-                auto draw = static_cast<DrawPassCommands::DrawInstanced*>(cmdPtr);
-                this->drawInstanced(draw->fType,
-                                    draw->fBaseVertex,
-                                    draw->fVertexCount,
-                                    draw->fBaseInstance,
-                                    draw->fInstanceCount);
+                auto d = static_cast<DrawPassCommands::DrawInstanced*>(cmdPtr);
+                this->drawInstanced(
+                        d->fType, d->fBaseVertex, d->fVertexCount, d->fBaseInstance, d->fInstanceCount);
                 break;
             }
             case DrawPassCommands::Type::kDrawIndexedInstanced: {
-                auto draw = static_cast<DrawPassCommands::DrawIndexedInstanced*>(cmdPtr);
-                this->drawIndexedInstanced(draw->fType,
-                                           draw->fBaseIndex,
-                                           draw->fIndexCount,
-                                           draw->fBaseVertex,
-                                           draw->fBaseInstance,
-                                           draw->fInstanceCount);
+                auto d = static_cast<DrawPassCommands::DrawIndexedInstanced*>(cmdPtr);
+                this->drawIndexedInstanced(d->fType,
+                                           d->fBaseIndex,
+                                           d->fIndexCount,
+                                           d->fBaseVertex,
+                                           d->fBaseInstance,
+                                           d->fInstanceCount);
                 break;
             }
-            case DrawPassCommands::Type::kDrawIndirect: {
-                auto draw = static_cast<DrawPassCommands::DrawIndirect*>(cmdPtr);
-                this->drawIndirect(draw->fType);
+            case DrawPassCommands::Type::kDrawIndirect:
+                this->drawIndirect(static_cast<DrawPassCommands::DrawIndirect*>(cmdPtr)->fType);
                 break;
-            }
-            case DrawPassCommands::Type::kDrawIndexedIndirect: {
-                auto draw = static_cast<DrawPassCommands::DrawIndexedIndirect*>(cmdPtr);
-                this->drawIndexedIndirect(draw->fType);
+            case DrawPassCommands::Type::kDrawIndexedIndirect:
+                this->drawIndexedIndirect(
+                        static_cast<DrawPassCommands::DrawIndexedIndirect*>(cmdPtr)->fType);
                 break;
-            }
-            case DrawPassCommands::Type::kAddBarrier: {
+            case DrawPassCommands::Type::kAddBarrier:
                 SKIA_LOG_E("DawnCommandBuffer does not support the addition of barriers.");
                 break;
-            }
         }
     }
-
     return true;
 }
 
 bool DawnCommandBuffer::bindGraphicsPipeline(const GraphicsPipeline* graphicsPipeline) {
     SkASSERT(fActiveRenderPassEncoder);
-
-    auto* dawnGraphicsPipeline = static_cast<const DawnGraphicsPipeline*>(graphicsPipeline);
-    auto& wgpuPipeline = dawnGraphicsPipeline->dawnRenderPipeline();
-    if (!wgpuPipeline) SK_UNLIKELY {
+    auto* dawnPipe = static_cast<const DawnGraphicsPipeline*>(graphicsPipeline);
+    auto& wgpuPipe = dawnPipe->dawnRenderPipeline();
+    if (!wgpuPipe) SK_UNLIKELY {
         return false;
     }
-    fActiveGraphicsPipeline = dawnGraphicsPipeline;
-    fActiveRenderPassEncoder.SetPipeline(wgpuPipeline);
+    fActiveGraphicsPipeline = dawnPipe;
+    fActiveRenderPassEncoder.SetPipeline(wgpuPipe);
     fBoundUniformBuffersDirty = true;
 
     if (skia_rs_graphite_dawn_bind_pipeline_needs_dst_copy(
                 static_cast<uint8_t>(fActiveGraphicsPipeline->dstReadStrategy()),
                 fActiveGraphicsPipeline->numFragTexturesAndSamplers())) {
-        const auto* texture = static_cast<const DawnTexture*>(fDstCopy.first);
-        const auto* sampler = static_cast<const DawnSampler*>(fDstCopy.second);
-        wgpu::BindGroup bindGroup =
-                fResourceProvider->findOrCreateSingleTextureSamplerBindGroup(sampler, texture);
-        fActiveRenderPassEncoder.SetBindGroup(
-                DawnGraphicsPipeline::kTextureBindGroupIndex, bindGroup);
+        wgpu::BindGroup bg = fResourceProvider->findOrCreateSingleTextureSamplerBindGroup(
+                static_cast<const DawnSampler*>(fDstCopy.second),
+                static_cast<const DawnTexture*>(fDstCopy.first));
+        fActiveRenderPassEncoder.SetBindGroup(DawnGraphicsPipeline::kTextureBindGroupIndex, bg);
     }
-
     return true;
 }
 
 void DawnCommandBuffer::bindUniformBuffer(const BindBufferInfo& info, UniformSlot slot) {
     SkASSERT(fActiveRenderPassEncoder);
-    uint32_t bufferIndex = skia_rs_graphite_dawn_uniform_slot_to_index(static_cast<uint8_t>(slot));
-    fBoundUniforms[bufferIndex] = info;
+    fBoundUniforms[skia_rs_graphite_dawn_uniform_slot_to_index(static_cast<uint8_t>(slot))] = info;
     fBoundUniformBuffersDirty = true;
 }
 
@@ -1248,16 +680,18 @@ void DawnCommandBuffer::bindInputBuffer(const Buffer* buffer,
                                         uint32_t bindingIndex) {
     SkASSERT(fActiveRenderPassEncoder);
     if (buffer) {
-        auto dawnBuffer = static_cast<const DawnBuffer*>(buffer)->dawnBuffer();
-        fActiveRenderPassEncoder.SetVertexBuffer(bindingIndex, dawnBuffer, offset);
+        fActiveRenderPassEncoder.SetVertexBuffer(
+                bindingIndex, static_cast<const DawnBuffer*>(buffer)->dawnBuffer(), offset);
     }
 }
 
 void DawnCommandBuffer::bindIndexBuffer(const Buffer* indexBuffer, size_t offset) {
     SkASSERT(fActiveRenderPassEncoder);
     if (indexBuffer) {
-        auto dawnBuffer = static_cast<const DawnBuffer*>(indexBuffer)->dawnBuffer();
-        fActiveRenderPassEncoder.SetIndexBuffer(dawnBuffer, wgpu::IndexFormat::Uint16, offset);
+        fActiveRenderPassEncoder.SetIndexBuffer(
+                static_cast<const DawnBuffer*>(indexBuffer)->dawnBuffer(),
+                wgpu::IndexFormat::Uint16,
+                offset);
     }
 }
 
@@ -1273,87 +707,52 @@ void DawnCommandBuffer::bindIndirectBuffer(const Buffer* indirectBuffer, size_t 
 
 void DawnCommandBuffer::bindTextureAndSamplers(
         const DrawPass&, const DrawPassCommands::BindTexturesAndSamplers& command) {
-    SkASSERT(fActiveRenderPassEncoder);
-    SkASSERT(fActiveGraphicsPipeline);
-
-    std::vector<uint8_t> isStatic(command.fNumTexSamplers, 0);
+    SkASSERT(fActiveRenderPassEncoder && fActiveGraphicsPipeline);
+    const int n = command.fNumTexSamplers;
+    std::vector<uint8_t> isStatic(n, 0);
 #if !defined(__EMSCRIPTEN__)
-    for (int i = 0; i < command.fNumTexSamplers; ++i) {
-        const auto* texture =
+    for (int i = 0; i < n; ++i) {
+        const auto* tex =
                 static_cast<const DawnTexture*>(SK_UNSAFE_TODO(command.fTextures[i]->texture()));
-        isStatic[i] = DawnDescriptorIsValid(texture->dawnTextureInfo().fYcbcrVkDescriptor) ? 1 : 0;
+        isStatic[i] = DawnDescriptorIsValid(tex->dawnTextureInfo().fYcbcrVkDescriptor) ? 1 : 0;
     }
 #endif
 
-    uint8_t useFastPath = 0;
-    size_t entryCount = skia_rs_graphite_dawn_plan_bind_textures_and_samplers(
-            command.fNumTexSamplers,
-            static_cast<uint8_t>(fActiveGraphicsPipeline->dstReadStrategy()),
-            isStatic.data(),
-            isStatic.size(),
-            &useFastPath,
-            nullptr,
-            0);
-
-    const auto& groupLayouts = fActiveGraphicsPipeline->dawnGroupLayouts();
-    wgpu::BindGroupLayout groupLayout = groupLayouts[DawnGraphicsPipeline::kTextureBindGroupIndex];
-
-    wgpu::BindGroup bindGroup;
-    if (useFastPath) {
-        SkASSERT(fActiveGraphicsPipeline->numFragTexturesAndSamplers() == 2);
-        SkASSERT(fActiveGraphicsPipeline->dstReadStrategy() != DstReadStrategy::kTextureCopy);
-        const auto* texture = static_cast<const DawnTexture*>(command.fTextures[0]->texture());
+    if (n == 1 && fActiveGraphicsPipeline->dstReadStrategy() != DstReadStrategy::kTextureCopy &&
+        !isStatic[0]) {
+        const auto* tex = static_cast<const DawnTexture*>(command.fTextures[0]->texture());
         const auto* sampler = this->getSampler(command, 0);
-        bindGroup = fResourceProvider->findOrCreateSingleTextureSamplerBindGroup(sampler, texture);
-    } else {
-        std::vector<RsDawnTexSamplerBindEntry> planEntries(entryCount);
-        if (entryCount > 0) {
-            skia_rs_graphite_dawn_plan_bind_textures_and_samplers(
-                    command.fNumTexSamplers,
-                    static_cast<uint8_t>(fActiveGraphicsPipeline->dstReadStrategy()),
-                    isStatic.data(),
-                    isStatic.size(),
-                    &useFastPath,
-                    planEntries.data(),
-                    planEntries.size());
-        }
-
-        // Resolve samplers once per command index so immutable samplers are tracked cleanly.
-        std::vector<const DawnSampler*> resolvedSamplers(command.fNumTexSamplers, nullptr);
-        for (int i = 0; i < command.fNumTexSamplers; ++i) {
-            resolvedSamplers[i] = this->getSampler(command, i);
-        }
-
-        std::vector<wgpu::BindGroupEntry> entries;
-        entries.reserve(entryCount);
-        for (const auto& pe : planEntries) {
-            wgpu::BindGroupEntry entry;
-            entry.binding = pe.binding;
-            switch (pe.kind) {
-                case 0:  // SAMPLER
-                    entry.sampler = resolvedSamplers[pe.command_index]->dawnSampler();
-                    break;
-                case 1: {  // TEXTURE
-                    const auto* tex = static_cast<const DawnTexture*>(
-                            SK_UNSAFE_TODO(command.fTextures[pe.command_index]->texture()));
-                    entry.textureView = tex->sampleTextureView();
-                    break;
-                }
-                case 2:  // DST_COPY_SAMPLER
-                    entry.sampler = static_cast<const DawnSampler*>(fDstCopy.second)->dawnSampler();
-                    break;
-                case 3:  // DST_COPY_TEXTURE
-                    entry.textureView =
-                            static_cast<const DawnTexture*>(fDstCopy.first)->sampleTextureView();
-                    break;
-            }
-            entries.push_back(entry);
-        }
-
-        bindGroup = fResourceProvider->createBindGroup(entries, groupLayout);
+        wgpu::BindGroup bg =
+                fResourceProvider->findOrCreateSingleTextureSamplerBindGroup(sampler, tex);
+        fActiveRenderPassEncoder.SetBindGroup(DawnGraphicsPipeline::kTextureBindGroupIndex, bg);
+        return;
     }
 
-    fActiveRenderPassEncoder.SetBindGroup(DawnGraphicsPipeline::kTextureBindGroupIndex, bindGroup);
+    std::vector<void*> samplers(n, nullptr);
+    std::vector<void*> views(n, nullptr);
+    for (int i = 0; i < n; ++i) {
+        const auto* s = this->getSampler(command, i);
+        samplers[i] = s ? s->dawnSampler().Get() : nullptr;
+        const auto* t =
+                static_cast<const DawnTexture*>(SK_UNSAFE_TODO(command.fTextures[i]->texture()));
+        views[i] = t->sampleTextureView().Get();
+    }
+
+    const auto& groupLayouts = fActiveGraphicsPipeline->dawnGroupLayouts();
+    const bool hasDst = fActiveGraphicsPipeline->dstReadStrategy() == DstReadStrategy::kTextureCopy;
+    skia_rs_graphite_dawn_bind_textures_and_samplers(
+            fSharedContext->device().Get(),
+            fActiveRenderPassEncoder.Get(),
+            groupLayouts[DawnGraphicsPipeline::kTextureBindGroupIndex].Get(),
+            n,
+            static_cast<uint8_t>(fActiveGraphicsPipeline->dstReadStrategy()),
+            isStatic.data(),
+            samplers.data(),
+            views.data(),
+            hasDst ? static_cast<const DawnSampler*>(fDstCopy.second)->dawnSampler().Get()
+                   : nullptr,
+            hasDst ? static_cast<const DawnTexture*>(fDstCopy.first)->sampleTextureView().Get()
+                   : nullptr);
 }
 
 void DawnCommandBuffer::syncUniformBuffers() {
@@ -1366,60 +765,55 @@ void DawnCommandBuffer::syncUniformBuffers() {
                                           ->resourceBindingRequirements()
                                           .fUsePushConstantsForIntrinsicConstants;
     const bool useStorageBuffers = fSharedContext->caps()->storageBufferSupport();
+    const bool usesStorage = fActiveGraphicsPipeline->usesStorageBuffer();
+    const bool hasCombined = fActiveGraphicsPipeline->hasCombinedUniforms();
 
-    RsDawnSyncUniformBuffersPlan plan{};
-    skia_rs_graphite_dawn_plan_sync_uniform_buffers(
-            usePushConstants ? 1 : 0,
-            useStorageBuffers ? 1 : 0,
-            fActiveGraphicsPipeline->usesStorageBuffer() ? 1 : 0,
-            fActiveGraphicsPipeline->hasCombinedUniforms() ? 1 : 0,
-            static_cast<bool>(fBoundUniforms[0]) ? 1 : 0,
-            static_cast<bool>(fBoundUniforms[1]) ? 1 : 0,
-            static_cast<bool>(fBoundUniforms[2]) ? 1 : 0,
-            fBoundUniforms[0].fOffset,
-            fBoundUniforms[1].fOffset,
-            fBoundUniforms[2].fOffset,
-            fBoundStorageFallbackTexture != nullptr ? 1 : 0,
-            &plan);
-
-    wgpu::BindGroup bindGroup;
-    if (plan.use_single_uniform_fast_path) {
-        const BindBufferInfo& bufferInfo =
-                fBoundUniforms[DawnGraphicsPipeline::kCombinedUniformIndex];
-        bindGroup = fResourceProvider->findOrCreateSingleUniformBindGroup(bufferInfo);
-    } else {
-        std::array<wgpu::BindGroupEntry, DawnGraphicsPipeline::kMaxNumUniformBuffers> entries{};
-        for (size_t i = 0; i < DawnGraphicsPipeline::kMaxNumUniformBuffers; ++i) {
-            entries[i].binding = plan.binding_indices[i];
-            switch (plan.slot_actions[i]) {
-                case 0:  // BIND_NULL_BUFFER
-                    entries[i].buffer = fResourceProvider->getOrCreateNullBuffer();
-                    break;
-                case 1:  // BIND_UNIFORM_BUFFER
-                    entries[i].size = fBoundUniforms[i].fSize;
-                    entries[i].buffer =
-                            static_cast<const DawnBuffer*>(fBoundUniforms[i].fBuffer)->dawnBuffer();
-                    break;
-                case 2:  // BIND_FALLBACK_TEXTURE
-                    entries[i].textureView =
-                            static_cast<const DawnTexture*>(fBoundStorageFallbackTexture)
-                                    ->sampleTextureView();
-                    break;
-                case 3:  // BIND_NULL_TEXTURE
-                    SkASSERT(!fActiveGraphicsPipeline->usesStorageBuffer());
-                    entries[i].textureView = fResourceProvider->getOrCreateNullTextureView();
-                    break;
-            }
-        }
-        const auto& groupLayouts = fActiveGraphicsPipeline->dawnGroupLayouts();
-        bindGroup = fResourceProvider->createBindGroup(
-                entries, groupLayouts[DawnGraphicsPipeline::kUniformBufferBindGroupIndex]);
+    wgpu::BindGroup cachedSingleBg;
+    if (usePushConstants && !usesStorage && hasCombined) {
+        cachedSingleBg = fResourceProvider->findOrCreateSingleUniformBindGroup(
+                fBoundUniforms[DawnGraphicsPipeline::kCombinedUniformIndex]);
     }
 
-    fActiveRenderPassEncoder.SetBindGroup(DawnGraphicsPipeline::kUniformBufferBindGroupIndex,
-                                          bindGroup,
-                                          plan.num_dynamic_offsets,
-                                          plan.dynamic_offsets);
+    void* boundBufs[3]{};
+    uint32_t boundOffsets[3]{};
+    uint32_t boundSizes[3]{};
+    for (size_t i = 0; i < 3; ++i) {
+        if (fBoundUniforms[i]) {
+            boundBufs[i] = static_cast<const DawnBuffer*>(fBoundUniforms[i].fBuffer)
+                                   ->dawnBuffer()
+                                   .Get();
+            boundOffsets[i] = fBoundUniforms[i].fOffset;
+            boundSizes[i] = fBoundUniforms[i].fSize;
+        }
+    }
+
+    void* nullBuf = cachedSingleBg ? nullptr : fResourceProvider->getOrCreateNullBuffer().Get();
+    void* fallbackView =
+            fBoundStorageFallbackTexture
+                    ? static_cast<const DawnTexture*>(fBoundStorageFallbackTexture)
+                              ->sampleTextureView()
+                              .Get()
+                    : nullptr;
+    void* nullTexView = (!cachedSingleBg && !useStorageBuffers && !fallbackView)
+                                ? fResourceProvider->getOrCreateNullTextureView().Get()
+                                : nullptr;
+
+    const auto& groupLayouts = fActiveGraphicsPipeline->dawnGroupLayouts();
+    skia_rs_graphite_dawn_sync_uniform_buffers(
+            fSharedContext->device().Get(),
+            fActiveRenderPassEncoder.Get(),
+            groupLayouts[DawnGraphicsPipeline::kUniformBufferBindGroupIndex].Get(),
+            usePushConstants ? 1 : 0,
+            useStorageBuffers ? 1 : 0,
+            usesStorage ? 1 : 0,
+            hasCombined ? 1 : 0,
+            boundBufs,
+            boundOffsets,
+            boundSizes,
+            nullBuf,
+            fallbackView,
+            nullTexView,
+            cachedSingleBg ? cachedSingleBg.Get() : nullptr);
 }
 
 void DawnCommandBuffer::setScissor(const Scissor& scissor) {
@@ -1433,7 +827,8 @@ bool DawnCommandBuffer::updateIntrinsicUniformsAsUBO(UniformDataBlock uniformDat
             fResourceProvider->findOrCreateIntrinsicBindBufferInfo(this, uniformData);
     if (!binding) {
         return false;
-    } else if (binding == fBoundUniforms[DawnGraphicsPipeline::kIntrinsicUniformBufferIndex]) {
+    }
+    if (binding == fBoundUniforms[DawnGraphicsPipeline::kIntrinsicUniformBufferIndex]) {
         return true;
     }
     fBoundUniforms[DawnGraphicsPipeline::kIntrinsicUniformBufferIndex] = binding;
@@ -1442,15 +837,10 @@ bool DawnCommandBuffer::updateIntrinsicUniformsAsUBO(UniformDataBlock uniformDat
 }
 
 bool DawnCommandBuffer::updateIntrinsicUniformsAsPushConstant(UniformDataBlock uniformData) {
-#if !defined(__EMSCRIPTEN__)
     SkASSERT(fActiveRenderPassEncoder);
     SkASSERT(uniformData.size() <= DawnGraphicsPipeline::kIntrinsicUniformSize);
     fActiveRenderPassEncoder.SetImmediates(0, uniformData.data(), uniformData.size());
     return true;
-#else
-    SkASSERT(false);
-    return false;
-#endif
 }
 
 void DawnCommandBuffer::setViewport(SkIRect viewport) {
@@ -1461,30 +851,27 @@ void DawnCommandBuffer::setViewport(SkIRect viewport) {
 
 void DawnCommandBuffer::setBlendConstants(std::array<float, 4> blendConstants) {
     SkASSERT(fActiveRenderPassEncoder);
-    wgpu::Color blendConst = {
-            blendConstants[0], blendConstants[1], blendConstants[2], blendConstants[3]};
-    fActiveRenderPassEncoder.SetBlendConstant(&blendConst);
+    wgpu::Color c = {blendConstants[0], blendConstants[1], blendConstants[2], blendConstants[3]};
+    fActiveRenderPassEncoder.SetBlendConstant(&c);
 }
 
 void DawnCommandBuffer::draw(PrimitiveType type,
                              unsigned int baseVertex,
                              unsigned int vertexCount) {
-    SkASSERT(fActiveRenderPassEncoder);
-    SkASSERT(fActiveGraphicsPipeline->primitiveType() == type);
+    SkASSERT(fActiveRenderPassEncoder && fActiveGraphicsPipeline->primitiveType() == type);
     (void)type;
     this->syncUniformBuffers();
-    fActiveRenderPassEncoder.Draw(vertexCount, /*instanceCount=*/1, baseVertex);
+    fActiveRenderPassEncoder.Draw(vertexCount, 1, baseVertex);
 }
 
 void DawnCommandBuffer::drawIndexed(PrimitiveType type,
                                     unsigned int baseIndex,
                                     unsigned int indexCount,
                                     unsigned int baseVertex) {
-    SkASSERT(fActiveRenderPassEncoder);
-    SkASSERT(fActiveGraphicsPipeline->primitiveType() == type);
+    SkASSERT(fActiveRenderPassEncoder && fActiveGraphicsPipeline->primitiveType() == type);
     (void)type;
     this->syncUniformBuffers();
-    fActiveRenderPassEncoder.DrawIndexed(indexCount, /*instanceCount=*/1, baseIndex, baseVertex);
+    fActiveRenderPassEncoder.DrawIndexed(indexCount, 1, baseIndex, baseVertex);
 }
 
 void DawnCommandBuffer::drawInstanced(PrimitiveType type,
@@ -1492,8 +879,7 @@ void DawnCommandBuffer::drawInstanced(PrimitiveType type,
                                       unsigned int vertexCount,
                                       unsigned int baseInstance,
                                       unsigned int instanceCount) {
-    SkASSERT(fActiveRenderPassEncoder);
-    SkASSERT(fActiveGraphicsPipeline->primitiveType() == type);
+    SkASSERT(fActiveRenderPassEncoder && fActiveGraphicsPipeline->primitiveType() == type);
     (void)type;
     this->syncUniformBuffers();
     fActiveRenderPassEncoder.Draw(vertexCount, instanceCount, baseVertex, baseInstance);
@@ -1505,8 +891,7 @@ void DawnCommandBuffer::drawIndexedInstanced(PrimitiveType type,
                                              unsigned int baseVertex,
                                              unsigned int baseInstance,
                                              unsigned int instanceCount) {
-    SkASSERT(fActiveRenderPassEncoder);
-    SkASSERT(fActiveGraphicsPipeline->primitiveType() == type);
+    SkASSERT(fActiveRenderPassEncoder && fActiveGraphicsPipeline->primitiveType() == type);
     (void)type;
     this->syncUniformBuffers();
     fActiveRenderPassEncoder.DrawIndexed(
@@ -1514,18 +899,16 @@ void DawnCommandBuffer::drawIndexedInstanced(PrimitiveType type,
 }
 
 void DawnCommandBuffer::drawIndirect(PrimitiveType type) {
-    SkASSERT(fActiveRenderPassEncoder);
-    SkASSERT(fActiveGraphicsPipeline->primitiveType() == type);
-    SkASSERT(fCurrentIndirectBuffer);
+    SkASSERT(fActiveRenderPassEncoder && fActiveGraphicsPipeline->primitiveType() == type &&
+             fCurrentIndirectBuffer);
     (void)type;
     this->syncUniformBuffers();
     fActiveRenderPassEncoder.DrawIndirect(fCurrentIndirectBuffer, fCurrentIndirectBufferOffset);
 }
 
 void DawnCommandBuffer::drawIndexedIndirect(PrimitiveType type) {
-    SkASSERT(fActiveRenderPassEncoder);
-    SkASSERT(fActiveGraphicsPipeline->primitiveType() == type);
-    SkASSERT(fCurrentIndirectBuffer);
+    SkASSERT(fActiveRenderPassEncoder && fActiveGraphicsPipeline->primitiveType() == type &&
+             fCurrentIndirectBuffer);
     (void)type;
     this->syncUniformBuffers();
     fActiveRenderPassEncoder.DrawIndexedIndirect(fCurrentIndirectBuffer,
@@ -1533,36 +916,17 @@ void DawnCommandBuffer::drawIndexedIndirect(PrimitiveType type) {
 }
 
 void DawnCommandBuffer::beginComputePass() {
-    SkASSERT(!fActiveRenderPassEncoder);
-    SkASSERT(!fActiveComputePassEncoder);
-
-    wgpu::ComputePassDescriptor wgpuComputePassDescriptor = {};
-#if WGPU_TIMESTAMP_WRITES_DEFINED
-#if defined(__EMSCRIPTEN__)
-    wgpu::ComputePassTimestampWrites wgpuTimestampWrites;
-#else
-    wgpu::PassTimestampWrites wgpuTimestampWrites;
-#endif
-    RsDawnPassTimestampsPlan tsPlan{};
-    skia_rs_graphite_dawn_plan_pass_timestamps(
+    SkASSERT(!fActiveRenderPassEncoder && !fActiveComputePassEncoder);
+    uint8_t wroteFirst = fWroteFirstPassTimestamps ? 1 : 0;
+    void* raw = skia_rs_graphite_dawn_begin_compute_pass(
+            fCommandEncoder.Get(),
+            fTimestampQuerySet ? fTimestampQuerySet.Get() : nullptr,
             fSharedContext->dawnCaps()->supportsCommandBufferTimestamps() ? 1 : 0,
             fTimestampQueryBuffer != nullptr ? 1 : 0,
-            fWroteFirstPassTimestamps ? 1 : 0,
-            &tsPlan);
-    if (tsPlan.attach_timestamps) {
-        SkASSERT(fTimestampQuerySet);
-        wgpuTimestampWrites.querySet = fTimestampQuerySet;
-        if (tsPlan.set_beginning_of_pass) {
-            wgpuTimestampWrites.beginningOfPassWriteIndex = tsPlan.beginning_index;
-        }
-        fWroteFirstPassTimestamps = tsPlan.new_wrote_first_pass != 0;
-        wgpuTimestampWrites.endOfPassWriteIndex = tsPlan.end_index;
-        wgpuComputePassDescriptor.timestampWrites = &wgpuTimestampWrites;
-    }
-#else
-    SkASSERT(!fTimestampQueryBuffer);
-#endif
-    fActiveComputePassEncoder = fCommandEncoder.BeginComputePass(&wgpuComputePassDescriptor);
+            &wroteFirst);
+    fWroteFirstPassTimestamps = wroteFirst != 0;
+    fActiveComputePassEncoder =
+            wgpu::ComputePassEncoder::Acquire(static_cast<WGPUComputePassEncoder>(raw));
 }
 
 void DawnCommandBuffer::bindComputePipeline(const ComputePipeline* computePipeline) {
@@ -1573,55 +937,46 @@ void DawnCommandBuffer::bindComputePipeline(const ComputePipeline* computePipeli
 
 void DawnCommandBuffer::bindDispatchResources(const DispatchGroup& group,
                                               const DispatchGroup::Dispatch& dispatch) {
-    SkASSERT(fActiveComputePassEncoder);
-    SkASSERT(fActiveComputePipeline);
-
-    skia_private::TArray<wgpu::BindGroupEntry> entries;
-    entries.reserve(dispatch.fBindings.size());
-
-    for (const ResourceBinding& binding : dispatch.fBindings) {
-        wgpu::BindGroupEntry& entry = entries.push_back();
-        entry.binding = binding.fIndex;
-        if (const BindBufferInfo* buffer = std::get_if<BindBufferInfo>(&binding.fResource)) {
-            entry.buffer = static_cast<const DawnBuffer*>(buffer->fBuffer)->dawnBuffer();
-            entry.offset = buffer->fOffset;
-            entry.size = buffer->fSize;
-        } else if (const TextureIndex* texIdx = std::get_if<TextureIndex>(&binding.fResource)) {
-            const DawnTexture* texture =
-                    static_cast<const DawnTexture*>(group.getTexture(texIdx->fValue));
-            SkASSERT(texture);
-            entry.textureView = texture->sampleTextureView();
-        } else if (const SamplerIndex* samplerIdx = std::get_if<SamplerIndex>(&binding.fResource)) {
-            const DawnSampler* sampler =
-                    static_cast<const DawnSampler*>(group.getSampler(samplerIdx->fValue));
-            entry.sampler = sampler->dawnSampler();
+    SkASSERT(fActiveComputePassEncoder && fActiveComputePipeline);
+    std::vector<SkiaRsDawnComputeBinding> bindings;
+    bindings.reserve(dispatch.fBindings.size());
+    for (const ResourceBinding& b : dispatch.fBindings) {
+        if (const BindBufferInfo* buf = std::get_if<BindBufferInfo>(&b.fResource)) {
+            bindings.push_back({static_cast<uint32_t>(b.fIndex),
+                                0,
+                                static_cast<const DawnBuffer*>(buf->fBuffer)->dawnBuffer().Get(),
+                                buf->fOffset,
+                                buf->fSize});
+        } else if (const TextureIndex* ti = std::get_if<TextureIndex>(&b.fResource)) {
+            const auto* tex = static_cast<const DawnTexture*>(group.getTexture(ti->fValue));
+            SkASSERT(tex);
+            bindings.push_back(
+                    {static_cast<uint32_t>(b.fIndex), 1, tex->sampleTextureView().Get(), 0, 0});
+        } else if (const SamplerIndex* si = std::get_if<SamplerIndex>(&b.fResource)) {
+            const auto* s = static_cast<const DawnSampler*>(group.getSampler(si->fValue));
+            bindings.push_back({static_cast<uint32_t>(b.fIndex), 2, s->dawnSampler().Get(), 0, 0});
         } else {
             SK_ABORT("unsupported dispatch resource type");
         }
     }
-
-    wgpu::BindGroupDescriptor desc;
-    desc.layout = fActiveComputePipeline->dawnGroupLayout();
-    desc.entryCount = entries.size();
-    desc.entries = entries.data();
-
-    auto bindGroup = fSharedContext->device().CreateBindGroup(&desc);
-    fActiveComputePassEncoder.SetBindGroup(0, bindGroup);
+    skia_rs_graphite_dawn_bind_compute_dispatch(fSharedContext->device().Get(),
+                                                fActiveComputePassEncoder.Get(),
+                                                fActiveComputePipeline->dawnGroupLayout().Get(),
+                                                bindings.data(),
+                                                bindings.size());
 }
 
 void DawnCommandBuffer::dispatchWorkgroups(const WorkgroupSize& globalSize) {
-    SkASSERT(fActiveComputePassEncoder);
-    SkASSERT(fActiveComputePipeline);
+    SkASSERT(fActiveComputePassEncoder && fActiveComputePipeline);
     fActiveComputePassEncoder.DispatchWorkgroups(
             globalSize.fWidth, globalSize.fHeight, globalSize.fDepth);
 }
 
 void DawnCommandBuffer::dispatchWorkgroupsIndirect(const Buffer* indirectBuffer,
                                                    size_t indirectBufferOffset) {
-    SkASSERT(fActiveComputePassEncoder);
-    SkASSERT(fActiveComputePipeline);
-    auto& wgpuIndirectBuffer = static_cast<const DawnBuffer*>(indirectBuffer)->dawnBuffer();
-    fActiveComputePassEncoder.DispatchWorkgroupsIndirect(wgpuIndirectBuffer, indirectBufferOffset);
+    SkASSERT(fActiveComputePassEncoder && fActiveComputePipeline);
+    fActiveComputePassEncoder.DispatchWorkgroupsIndirect(
+            static_cast<const DawnBuffer*>(indirectBuffer)->dawnBuffer(), indirectBufferOffset);
 }
 
 void DawnCommandBuffer::endComputePass() {
@@ -1635,11 +990,12 @@ bool DawnCommandBuffer::onCopyBufferToBuffer(const Buffer* srcBuffer,
                                              const Buffer* dstBuffer,
                                              size_t dstOffset,
                                              size_t size) {
-    SkASSERT(!fActiveRenderPassEncoder);
-    SkASSERT(!fActiveComputePassEncoder);
-    auto& wgpuBufferSrc = static_cast<const DawnBuffer*>(srcBuffer)->dawnBuffer();
-    auto& wgpuBufferDst = static_cast<const DawnBuffer*>(dstBuffer)->dawnBuffer();
-    fCommandEncoder.CopyBufferToBuffer(wgpuBufferSrc, srcOffset, wgpuBufferDst, dstOffset, size);
+    SkASSERT(!fActiveRenderPassEncoder && !fActiveComputePassEncoder);
+    fCommandEncoder.CopyBufferToBuffer(static_cast<const DawnBuffer*>(srcBuffer)->dawnBuffer(),
+                                       srcOffset,
+                                       static_cast<const DawnBuffer*>(dstBuffer)->dawnBuffer(),
+                                       dstOffset,
+                                       size);
     return true;
 }
 
@@ -1648,26 +1004,19 @@ bool DawnCommandBuffer::onCopyTextureToBuffer(const Texture* texture,
                                               const Buffer* buffer,
                                               size_t bufferOffset,
                                               size_t bufferRowBytes) {
-    SkASSERT(!fActiveRenderPassEncoder);
-    SkASSERT(!fActiveComputePassEncoder);
-
-    const auto* wgpuTexture = static_cast<const DawnTexture*>(texture);
-    auto& wgpuBuffer = static_cast<const DawnBuffer*>(buffer)->dawnBuffer();
-
-    wgpu::TexelCopyTextureInfo src;
-    src.texture = wgpuTexture->dawnTexture();
-    src.origin.x = srcRect.x();
-    src.origin.y = srcRect.y();
-    src.aspect = wgpuTexture->dawnTextureInfo().fAspect;
-
-    wgpu::TexelCopyBufferInfo dst;
-    dst.buffer = wgpuBuffer;
-    dst.layout.offset = bufferOffset;
-    dst.layout.bytesPerRow = bufferRowBytes;
-
-    wgpu::Extent3D copySize = {
-            static_cast<uint32_t>(srcRect.width()), static_cast<uint32_t>(srcRect.height()), 1};
-    fCommandEncoder.CopyTextureToBuffer(&src, &dst, &copySize);
+    SkASSERT(!fActiveRenderPassEncoder && !fActiveComputePassEncoder);
+    const auto* wgpuTex = static_cast<const DawnTexture*>(texture);
+    skia_rs_graphite_dawn_copy_texture_to_buffer(
+            fCommandEncoder.Get(),
+            wgpuTex->dawnTexture().Get(),
+            static_cast<uint32_t>(wgpuTex->dawnTextureInfo().fAspect),
+            static_cast<uint32_t>(srcRect.x()),
+            static_cast<uint32_t>(srcRect.y()),
+            static_cast<uint32_t>(srcRect.width()),
+            static_cast<uint32_t>(srcRect.height()),
+            static_cast<const DawnBuffer*>(buffer)->dawnBuffer().Get(),
+            bufferOffset,
+            static_cast<uint32_t>(bufferRowBytes));
     return true;
 }
 
@@ -1675,31 +1024,25 @@ bool DawnCommandBuffer::onCopyBufferToTexture(const Buffer* buffer,
                                               const Texture* texture,
                                               const BufferTextureCopyData* copyData,
                                               int count) {
-    SkASSERT(!fActiveRenderPassEncoder);
-    SkASSERT(!fActiveComputePassEncoder);
-
-    auto& wgpuTexture = static_cast<const DawnTexture*>(texture)->dawnTexture();
-    auto& wgpuBuffer = static_cast<const DawnBuffer*>(buffer)->dawnBuffer();
-
-    wgpu::TexelCopyBufferInfo src;
-    src.buffer = wgpuBuffer;
-
-    wgpu::TexelCopyTextureInfo dst;
-    dst.texture = wgpuTexture;
-
+    SkASSERT(!fActiveRenderPassEncoder && !fActiveComputePassEncoder);
+    std::vector<SkiaRsDawnBufToTexCopy> copies;
+    copies.reserve(count);
     for (int i = 0; i < count; ++i) {
-        src.layout.offset = SK_UNSAFE_TODO(copyData[i].fBufferOffset);
-        src.layout.bytesPerRow = SK_UNSAFE_TODO(copyData[i].fBufferRowBytes);
-        dst.origin.x = SK_UNSAFE_TODO(copyData[i].fRect.x());
-        dst.origin.y = SK_UNSAFE_TODO(copyData[i].fRect.y());
-        dst.mipLevel = SK_UNSAFE_TODO(copyData[i].fMipLevel);
-
-        wgpu::Extent3D copySize = {
-                static_cast<uint32_t>(SK_UNSAFE_TODO(copyData[i].fRect.width())),
-                static_cast<uint32_t>(SK_UNSAFE_TODO(copyData[i].fRect.height())),
-                1};
-        fCommandEncoder.CopyBufferToTexture(&src, &dst, &copySize);
+        const auto& c = SK_UNSAFE_TODO(copyData[i]);
+        copies.push_back({c.fBufferOffset,
+                          static_cast<uint32_t>(c.fBufferRowBytes),
+                          static_cast<uint32_t>(c.fMipLevel),
+                          static_cast<uint32_t>(c.fRect.x()),
+                          static_cast<uint32_t>(c.fRect.y()),
+                          static_cast<uint32_t>(c.fRect.width()),
+                          static_cast<uint32_t>(c.fRect.height())});
     }
+    skia_rs_graphite_dawn_copy_buffer_to_texture(
+            fCommandEncoder.Get(),
+            static_cast<const DawnBuffer*>(buffer)->dawnBuffer().Get(),
+            static_cast<const DawnTexture*>(texture)->dawnTexture().Get(),
+            copies.data(),
+            copies.size());
     return true;
 }
 
@@ -1708,38 +1051,26 @@ bool DawnCommandBuffer::onCopyTextureToTexture(const Texture* src,
                                                const Texture* dst,
                                                SkIPoint dstPoint,
                                                int mipLevel) {
-    SkASSERT(!fActiveRenderPassEncoder);
-    SkASSERT(!fActiveComputePassEncoder);
-
-    auto& wgpuTextureSrc = static_cast<const DawnTexture*>(src)->dawnTexture();
-    auto& wgpuTextureDst = static_cast<const DawnTexture*>(dst)->dawnTexture();
-
-    wgpu::TexelCopyTextureInfo srcArgs;
-    srcArgs.texture = wgpuTextureSrc;
-    srcArgs.origin.x = srcRect.fLeft;
-    srcArgs.origin.y = srcRect.fTop;
-
-    wgpu::TexelCopyTextureInfo dstArgs;
-    dstArgs.texture = wgpuTextureDst;
-    dstArgs.origin.x = dstPoint.fX;
-    dstArgs.origin.y = dstPoint.fY;
-    dstArgs.mipLevel = mipLevel;
-
-    wgpu::Extent3D copySize = {
-            static_cast<uint32_t>(srcRect.width()), static_cast<uint32_t>(srcRect.height()), 1};
-    fCommandEncoder.CopyTextureToTexture(&srcArgs, &dstArgs, &copySize);
+    SkASSERT(!fActiveRenderPassEncoder && !fActiveComputePassEncoder);
+    skia_rs_graphite_dawn_copy_texture_to_texture(
+            fCommandEncoder.Get(),
+            static_cast<const DawnTexture*>(src)->dawnTexture().Get(),
+            static_cast<uint32_t>(srcRect.fLeft),
+            static_cast<uint32_t>(srcRect.fTop),
+            static_cast<const DawnTexture*>(dst)->dawnTexture().Get(),
+            static_cast<uint32_t>(dstPoint.fX),
+            static_cast<uint32_t>(dstPoint.fY),
+            static_cast<uint32_t>(mipLevel),
+            static_cast<uint32_t>(srcRect.width()),
+            static_cast<uint32_t>(srcRect.height()));
     return true;
 }
 
-bool DawnCommandBuffer::onSynchronizeBufferToCpu(const Buffer*, bool*) {
-    return true;
-}
+bool DawnCommandBuffer::onSynchronizeBufferToCpu(const Buffer*, bool*) { return true; }
 
 bool DawnCommandBuffer::onClearBuffer(const Buffer* buffer, size_t offset, size_t size) {
-    SkASSERT(!fActiveRenderPassEncoder);
-    SkASSERT(!fActiveComputePassEncoder);
-    auto& wgpuBuffer = static_cast<const DawnBuffer*>(buffer)->dawnBuffer();
-    fCommandEncoder.ClearBuffer(wgpuBuffer, offset, size);
+    SkASSERT(!fActiveRenderPassEncoder && !fActiveComputePassEncoder);
+    fCommandEncoder.ClearBuffer(static_cast<const DawnBuffer*>(buffer)->dawnBuffer(), offset, size);
     return true;
 }
 

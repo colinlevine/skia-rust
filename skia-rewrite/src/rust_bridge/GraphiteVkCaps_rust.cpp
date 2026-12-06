@@ -5,23 +5,14 @@
  * found in the LICENSE file.
  */
 
-// Phase 4B Module P4.25 C++/Rust FFI bridge (Graphite Vulkan Caps, Utils, TextureInfo,
-// BackendTexture, BackendSemaphore):
-// Replaces 5 C++ files under `src/gpu/graphite/vk/`:
-//   VulkanCaps.cpp
-//   VulkanGraphiteUtils.cpp
-//   VulkanTextureInfo.cpp
-//   VulkanBackendTexture.cpp
-//   VulkanBackendSemaphore.cpp
+// Thin C++ bridge for Graphite Vulkan Caps, Utils, TextureInfo, BackendTexture,
+// BackendSemaphore with direct `VulkanInterface::fFunctions` execution in Rust.
 
 #include "include/core/SkContext.h"
 #include "include/core/SkSpan.h"
-#include "include/core/SkStream.h"
 #include "include/core/SkString.h"
-#include "include/core/SkTextureCompressionType.h"
 #include "include/gpu/GpuTypes.h"
 #include "include/gpu/MutableTextureState.h"
-#include "include/gpu/ShaderErrorHandler.h"
 #include "include/gpu/graphite/BackendSemaphore.h"
 #include "include/gpu/graphite/Context.h"
 #include "include/gpu/graphite/ContextOptions.h"
@@ -32,9 +23,7 @@
 #include "include/gpu/vk/VulkanExtensions.h"
 #include "include/gpu/vk/VulkanMutableTextureState.h"
 #include "include/gpu/vk/VulkanTypes.h"
-#include "include/private/SkAttributes.h"
 #include "include/private/SkLog.h"
-#include "include/private/SkMath.h"
 #include "include/private/SkTArray.h"
 #include "include/private/gpu/vk/SkiaVulkan.h"
 #include "src/core/SkContextPriv.h"
@@ -44,16 +33,13 @@
 #include "src/gpu/graphite/BackendTexturePriv.h"
 #include "src/gpu/graphite/ComputePipelineDesc.h"
 #include "src/gpu/graphite/ContextPriv.h"
-#include "src/gpu/graphite/ContextUtils.h"
 #include "src/gpu/graphite/GraphicsPipelineDesc.h"
 #include "src/gpu/graphite/GraphiteResourceKey.h"
 #include "src/gpu/graphite/RenderPassDesc.h"
 #include "src/gpu/graphite/RendererProvider.h"
-#include "src/gpu/graphite/RuntimeEffectDictionary.h"
 #include "src/gpu/graphite/TextureFormat.h"
 #include "src/gpu/graphite/TextureInfoPriv.h"
 #include "src/gpu/graphite/vk/VulkanCaps.h"
-#include "src/gpu/graphite/vk/VulkanGraphicsPipeline.h"
 #include "src/gpu/graphite/vk/VulkanGraphiteUtils.h"
 #include "src/gpu/graphite/vk/VulkanQueueManager.h"
 #include "src/gpu/graphite/vk/VulkanRenderPass.h"
@@ -62,8 +48,9 @@
 #include "src/gpu/graphite/vk/VulkanSharedContext.h"
 #include "src/gpu/graphite/vk/VulkanYcbcrConversion.h"
 #include "src/gpu/vk/VulkanUtilsPriv.h"
-#include "src/sksl/SkSLProgramSettings.h"
 #include "src/sksl/SkSLUtil.h"
+#include "src/rust_bridge/gen/skia_rs_gpu_vk_shared.h"
+#include "src/rust_bridge/gen/skia_rs_graphite_vk_core.h"
 
 #ifdef SK_BUILD_FOR_ANDROID
 #include <sys/system_properties.h>
@@ -72,365 +59,39 @@
 #include <algorithm>
 #include <cstdint>
 #include <string>
-
-// ============================================================================
-// ABI static_asserts & Rust FFI Declarations
-// ============================================================================
-
-static_assert(static_cast<uint8_t>(skgpu::graphite::TextureFormat::kUnsupported) == 0);
-static_assert(static_cast<uint8_t>(skgpu::graphite::TextureFormat::kRGBA8) == 19);
-static_assert(static_cast<uint8_t>(skgpu::graphite::TextureFormat::kExternal) == 46);
-static_assert(static_cast<uint8_t>(skgpu::graphite::TextureFormat::kD32F_S8) == 51);
-static_assert(static_cast<uint8_t>(skgpu::graphite::LoadOp::kLoad) == 0);
-static_assert(static_cast<uint8_t>(skgpu::graphite::LoadOp::kClear) == 1);
-static_assert(static_cast<uint8_t>(skgpu::graphite::LoadOp::kDiscard) == 2);
-static_assert(static_cast<uint8_t>(skgpu::graphite::StoreOp::kStore) == 0);
-static_assert(static_cast<uint8_t>(skgpu::graphite::StoreOp::kDiscard) == 1);
-static_assert(static_cast<uint8_t>(skgpu::graphite::DescriptorType::kUniformBuffer) == 0);
-static_assert(static_cast<uint8_t>(skgpu::graphite::DescriptorType::kStorageTexture) == 8);
-static_assert(static_cast<uint8_t>(skgpu::graphite::Tiling::kOptimal) == 0);
-static_assert(static_cast<uint8_t>(skgpu::graphite::Tiling::kLinear) == 1);
-static_assert(static_cast<uint32_t>(skgpu::BackendApi::kVulkan) == 2);
-static_assert(static_cast<uint8_t>(skgpu::graphite::DstReadStrategy::kReadFromInput) == 3);
-static_assert(static_cast<uint8_t>(skgpu::graphite::Caps::BlendEquationSupport::kBasic) == 0);
-static_assert(static_cast<uint8_t>(skgpu::graphite::Caps::BlendEquationSupport::kAdvancedNoncoherent) == 1);
-static_assert(static_cast<uint8_t>(skgpu::graphite::Caps::BlendEquationSupport::kAdvancedCoherent) == 2);
-static_assert(static_cast<uint8_t>(skgpu::graphite::Caps::AttachmentSizePolicy::kExact) == 0);
-static_assert(static_cast<uint8_t>(skgpu::graphite::Caps::AttachmentSizePolicy::kApprox) == 1);
+#include <type_traits>
 
 namespace {
 
-struct RsAttachmentDescInfo {
-    uint8_t format;
-    uint8_t load_op;
-    uint8_t store_op;
-    uint8_t sample_count;
+template <typename H> inline uint64_t vk_to_u64(H h) {
+    if constexpr (std::is_pointer_v<H>) { return reinterpret_cast<uintptr_t>(h); }
+    else { return static_cast<uint64_t>(h); }
+}
+template <typename H> inline H u64_to_vk(uint64_t v) {
+    if constexpr (std::is_pointer_v<H>) { return reinterpret_cast<H>(static_cast<uintptr_t>(v)); }
+    else { return static_cast<H>(v); }
+}
+
+bool vk_check_result_cb(void* ctx, int32_t res, const char* op, bool logOnErr) {
+    auto* sc = static_cast<const skgpu::graphite::VulkanSharedContext*>(ctx);
+    VkResult vkRes = static_cast<VkResult>(res);
+    if (logOnErr) {
+        SkASSERT(VK_SUCCESS == vkRes || VK_ERROR_DEVICE_LOST == vkRes);
+        VULKAN_LOG_IF_NOT_SUCCESS(sc, vkRes, "%s", op ? op : "");
+    }
+    return sc->checkVkResult(vkRes);
+}
+
+struct GrVkCtx {
+    SkiaRsVkDeviceCtx c;
+    explicit GrVkCtx(const skgpu::graphite::VulkanSharedContext* sc)
+            : c{&sc->interface()->fFunctions, sc->device(),
+                const_cast<skgpu::graphite::VulkanSharedContext*>(sc), vk_check_result_cb} {}
+    operator const SkiaRsVkDeviceCtx*() const { return &c; }
 };
 
-struct RsRenderPassCoreDesc {
-    RsAttachmentDescInfo color;
-    RsAttachmentDescInfo resolve;
-    RsAttachmentDescInfo depth_stencil;
-    uint8_t sample_count;
-    uint16_t write_swizzle_key;
-    uint8_t dst_read_strategy;
-};
-
-struct RsYcbcrConversionInfo {
-    uint32_t format;
-    uint64_t external_format;
-    uint32_t model;
-    uint32_t range;
-    uint32_t x_chroma_offset;
-    uint32_t y_chroma_offset;
-    uint32_t chroma_filter;
-    uint32_t force_explicit_reconstruction;
-    uint32_t component_r;
-    uint32_t component_g;
-    uint32_t component_b;
-    uint32_t component_a;
-    bool sampler_filter_must_match_chroma_filter;
-    bool supports_linear_filter;
-};
-
-struct RsImmutableSamplerInfoData {
-    uint32_t non_format_ycbcr_conversion_info;
-    uint64_t format;
-};
-
-struct RsVulkanTextureInfoData {
-    uint8_t sample_count;
-    bool mipmapped;
-    uint32_t flags;
-    uint32_t format;
-    uint32_t image_tiling;
-    uint32_t image_usage_flags;
-    uint32_t sharing_mode;
-    uint32_t aspect_mask;
-    RsYcbcrConversionInfo ycbcr;
-};
-
-struct RsImageMemoryBarrierPlan {
-    bool needed;
-    uint32_t src_access_mask;
-    uint32_t dst_access_mask;
-    uint32_t old_layout;
-    uint32_t new_layout;
-    uint32_t src_queue_family_index;
-    uint32_t dst_queue_family_index;
-    uint32_t aspect_mask;
-    uint32_t base_mip_level;
-    uint32_t level_count;
-    uint32_t base_array_layer;
-    uint32_t layer_count;
-};
-
-struct RsDescriptorDataInput {
-    uint8_t descriptor_type;
-    uint8_t pipeline_stage_flags;
-    uint32_t count;
-    int32_t binding_index;
-};
-
-struct RsDescriptorLayoutBindingPlan {
-    uint32_t binding;
-    uint32_t descriptor_type;
-    uint32_t descriptor_count;
-    uint32_t stage_flags;
-    uint32_t source_index;
-};
-
-struct RsEnabledFeaturesData {
-    bool dual_src_blend;
-    bool occlusion_query_precise;
-    bool protected_memory;
-    bool sampler_ycbcr_conversion;
-    bool device_fault;
-    bool advanced_blend_modes;
-    bool coherent_advanced_blend_modes;
-    bool rasterization_order_color_attachment_access;
-    bool extended_dynamic_state;
-    bool extended_dynamic_state_2;
-    bool vertex_input_dynamic_state;
-    bool graphics_pipeline_library;
-    bool multisampled_render_to_single_sampled;
-    bool host_image_copy;
-    bool frame_boundary;
-    bool pipeline_creation_cache_control;
-    bool pipeline_protected_access;
-    bool subgroup_size_control;
-    bool shader_maximal_reconvergence;
-    bool format_rgba10x6_without_ycbcr_sampler;
-};
-
-struct RsPhysicalDeviceCapsInput {
-    uint32_t vendor_id;
-    uint32_t device_id;
-    uint32_t raw_driver_version;
-    uint32_t driver_id;
-    uint32_t max_image_dimension_2d;
-    uint64_t min_uniform_buffer_offset_alignment;
-    uint64_t min_storage_buffer_offset_alignment;
-    uint64_t optimal_buffer_copy_row_pitch_alignment;
-    uint32_t max_vertex_output_components;
-    uint32_t max_fragment_input_components;
-    uint32_t max_vertex_input_attributes;
-    uint32_t max_uniform_buffer_range;
-    uint32_t max_storage_buffer_range;
-    uint32_t max_draw_indirect_count;
-    float timestamp_period;
-    bool timestamp_compute_and_graphics;
-    bool gpl_fast_linking;
-    bool hic_identical_memory_type_requirements;
-    bool hic_has_shader_read_only_dst_layout;
-    uint32_t subgroup_supported_stages;
-    uint32_t subgroup_supported_operations;
-    bool has_ahb_extensions;
-    bool is_protected_context;
-    bool disable_driver_correctness_workarounds;
-    bool is_unix;
-    bool is_windows;
-    bool is_android;
-    int32_t android_api_version;
-};
-
-struct RsVulkanCapsInitOutput {
-    bool protected_support;
-    int32_t max_texture_size;
-    size_t required_uniform_buffer_alignment;
-    size_t required_storage_buffer_alignment;
-    size_t required_transfer_buffer_alignment;
-    size_t texture_data_row_bytes_alignment;
-    int32_t max_varyings;
-    bool ndc_y_axis_points_down;
-    bool storage_buffer_support;
-    bool compute_support;
-    bool storage_buffer_support_for_compute;
-    bool supports_ahb_images;
-    uint8_t blend_eq_support;
-    uint32_t supported_gpu_stats;
-    bool use_basic_dynamic_state;
-    bool use_vertex_input_dynamic_state;
-    bool use_pipeline_libraries;
-    uint8_t attachment_size_policy;
-    bool msaa_render_to_single_sampled_support;
-    bool supports_host_image_copy;
-    bool avoid_msaa;
-
-    int32_t combined_uniform_buffer_binding;
-    int32_t storage_buffer_binding;
-    int32_t uniforms_set_idx;
-    int32_t texture_sampler_set_idx;
-    int32_t input_attachment_set_idx;
-    int32_t max_storage_buffer_bytes;
-
-    bool shader_adv_blend_eq_automatic;
-    bool shader_force_std430_array_layout;
-    bool shader_cannot_use_relaxed_precision_on_image_sample;
-    bool shader_dual_source_blending_support;
-    bool shader_subgroup_support;
-    bool shader_subgroup_maximal_reconvergence;
-
-    uint32_t max_vertex_attributes;
-    uint64_t max_uniform_buffer_range;
-    uint64_t max_storage_buffer_range;
-    bool supports_memoryless_attachments;
-    bool supports_ycbcr_conversion;
-    bool should_always_use_dedicated_image_memory;
-    bool gpu_only_buffers_more_performant;
-    bool should_persistently_map_cpu_to_gpu_buffers;
-    bool supports_device_fault_info;
-    bool supports_rasterization_order_color_attachment_access;
-    bool is_input_attachment_read_coherent;
-    bool supports_frame_boundary;
-    bool supports_pipeline_creation_cache_control;
-    bool supports_pipeline_protected_access;
-    bool occlusion_query_precise;
-    bool must_load_full_image_for_msaa;
-    bool sleep_after_lost_device_wait;
-    bool must_leak_descriptor_pool_on_error;
-    uint32_t shader_read_only_layout_src_stage_mask;
-    float timestamp_period;
-};
-
-struct RsTextureSupportQueryPlan {
-    uint32_t vk_format;
-    bool needs_host_copy_query;
-    bool needs_sample_count_query;
-    uint32_t render_usage_flags;
-};
-
-struct RsSampleCountsFilterResult {
-    uint8_t sample_counts;
-    bool msrtss_inconsistent;
-    bool failed;
-};
-
-struct RsFormatSupportPair {
-    uint8_t usage;
-    uint8_t sample_counts;
-};
-
-struct RsTextureUsageAndTiling {
-    uint8_t usage;
-    uint8_t tiling;
-};
-
-struct RsExtractedGraphicsDescs {
-    bool valid;
-    uint32_t render_step_id;
-    uint32_t paint_params_id;
-    RsRenderPassCoreDesc render_pass;
-};
-
-struct RsTextureResourceKeyWords {
-    uint16_t count;
-    uint32_t words[8];
-};
-
-extern "C" {
-uint8_t skia_rs_graphite_vk_core_vk_format_to_texture_format(uint32_t vk_format);
-uint32_t skia_rs_graphite_vk_core_texture_format_to_vk_format(uint8_t format);
-uint32_t skia_rs_graphite_vk_core_get_vk_image_aspect_flags(uint8_t format);
-uint32_t skia_rs_graphite_vk_core_ds_type_to_vk_ds(uint8_t ds_type);
-uint32_t skia_rs_graphite_vk_core_pipeline_stage_to_vk_shader_stage(uint8_t stage_flags);
-uint32_t skia_rs_graphite_vk_core_pipeline_stage_to_vk_pipeline_stage(uint8_t stage_flags);
-uint32_t skia_rs_graphite_vk_core_image_layout_to_src_stage(
-        uint32_t layout, uint32_t shader_read_only_src_stage_mask);
-uint32_t skia_rs_graphite_vk_core_image_layout_to_src_access(uint32_t layout, uint32_t usage_flags);
-void skia_rs_graphite_vk_core_plan_image_memory_barrier(uint32_t shared_context_queue_index,
-                                                       uint32_t sharing_mode,
-                                                       uint32_t image_usage_flags,
-                                                       uint32_t aspect_mask,
-                                                       uint32_t current_layout,
-                                                       uint32_t current_queue_index,
-                                                       uint32_t new_layout,
-                                                       uint32_t dst_access_mask,
-                                                       uint32_t new_queue_family_index,
-                                                       RsImageMemoryBarrierPlan* out_plan);
-bool skia_rs_graphite_vk_core_rp_will_load_msaa_from_resolve(const RsRenderPassCoreDesc* desc);
-bool skia_rs_graphite_vk_core_rp_will_implicitly_load_msaa(const RsRenderPassCoreDesc* desc);
-void skia_rs_graphite_vk_core_make_pipeline_compatible_rp(const RsRenderPassCoreDesc* desc,
-                                                          RsRenderPassCoreDesc* out_desc);
-size_t skia_rs_graphite_vk_core_plan_descriptor_set_layout_bindings(
-        const RsDescriptorDataInput* descriptors,
-        size_t count,
-        RsDescriptorLayoutBindingPlan* out_plans,
-        size_t out_cap);
-
-uint8_t skia_rs_graphite_vk_core_texture_info_view_format(const RsVulkanTextureInfoData* info);
-bool skia_rs_graphite_vk_core_texture_info_is_compatible(const RsVulkanTextureInfoData* lhs,
-                                                         const RsVulkanTextureInfoData* rhs,
-                                                         bool require_exact);
-size_t skia_rs_graphite_vk_core_texture_info_to_backend_string(const RsVulkanTextureInfoData* info,
-                                                               uint8_t* out_buf,
-                                                               size_t out_cap);
-bool skia_rs_graphite_vk_core_is_valid_vulkan_backend(bool is_valid, uint32_t backend_api);
-bool skia_rs_graphite_vk_core_backend_texture_handles_equal(uint64_t lhs_image, uint64_t rhs_image);
-
-uint32_t skia_rs_graphite_vk_core_fallback_driver_id(uint32_t vendor_id, bool is_windows);
-void skia_rs_graphite_vk_core_compute_caps_init(const RsPhysicalDeviceCapsInput* input,
-                                                const RsEnabledFeaturesData* features,
-                                                const uint32_t* memory_type_flags,
-                                                size_t memory_type_count,
-                                                RsVulkanCapsInitOutput* out);
-bool skia_rs_graphite_vk_core_is_format_disabled_in_table(uint8_t format,
-                                                          bool protected_support,
-                                                          uint32_t vendor_id,
-                                                          bool format_rgba10x6_without_ycbcr);
-void skia_rs_graphite_vk_core_plan_texture_support_queries(uint8_t format,
-                                                           uint8_t tiling,
-                                                           uint32_t feature_flags,
-                                                           bool supports_host_image_copy,
-                                                           RsTextureSupportQueryPlan* out_plan);
-void skia_rs_graphite_vk_core_filter_supported_sample_counts(int32_t base_result,
-                                                             uint32_t raw_sample_counts,
-                                                             bool avoid_msaa,
-                                                             bool msrtss_support,
-                                                             bool msrtss_query_performed,
-                                                             int32_t msrtss_result,
-                                                             uint32_t msrtss_sample_counts,
-                                                             RsSampleCountsFilterResult* out);
-void skia_rs_graphite_vk_core_compute_texture_support(uint8_t format,
-                                                      uint8_t tiling,
-                                                      uint32_t feature_flags,
-                                                      uint8_t queried_optimal_sample_counts,
-                                                      bool queried_efficient_host_copy,
-                                                      bool msrtss_support,
-                                                      RsFormatSupportPair* out);
-void skia_rs_graphite_vk_core_get_texture_usage(const RsVulkanTextureInfoData* vk_info,
-                                                bool msrtss_support,
-                                                RsTextureUsageAndTiling* out);
-void skia_rs_graphite_vk_core_build_default_texture_info(uint8_t usage,
-                                                         uint8_t format,
-                                                         uint8_t sample_count,
-                                                         bool mipmapped,
-                                                         bool is_protected,
-                                                         bool discardable,
-                                                         bool supports_memoryless_attachments,
-                                                         RsVulkanTextureInfoData* out);
-uint8_t skia_rs_graphite_vk_core_get_dst_read_strategy();
-void skia_rs_graphite_vk_core_get_immutable_sampler_info(const RsVulkanTextureInfoData* vk_info,
-                                                         RsImmutableSamplerInfoData* out);
-void skia_rs_graphite_vk_core_encode_graphics_pipeline_key(
-        uint32_t render_step_id,
-        uint32_t paint_params_id,
-        const RsRenderPassCoreDesc* render_pass_desc,
-        uint32_t* out_words);
-void skia_rs_graphite_vk_core_decode_graphics_pipeline_key(const uint32_t* raw_words,
-                                                           uint8_t dst_read_strategy,
-                                                           bool avoid_msaa,
-                                                           bool avoid_depth_mode,
-                                                           RsExtractedGraphicsDescs* out);
-void skia_rs_graphite_vk_core_build_texture_resource_key(int32_t width,
-                                                         int32_t height,
-                                                         const RsVulkanTextureInfoData* vk_info,
-                                                         RsTextureResourceKeyWords* out);
-}  // extern "C"
-
-RsYcbcrConversionInfo to_rs_ycbcr(const skgpu::VulkanYcbcrConversionInfo& info) {
-    return RsYcbcrConversionInfo{
-            static_cast<uint32_t>(info.format()),
+YcbcrConversionInfo to_rs_ycbcr(const skgpu::VulkanYcbcrConversionInfo& info) {
+    return {static_cast<uint32_t>(info.format()),
             info.externalFormat(),
             static_cast<uint32_t>(info.model()),
             static_cast<uint32_t>(info.range()),
@@ -443,13 +104,11 @@ RsYcbcrConversionInfo to_rs_ycbcr(const skgpu::VulkanYcbcrConversionInfo& info) 
             static_cast<uint32_t>(info.components().b),
             static_cast<uint32_t>(info.components().a),
             info.samplerFilterMustMatchChromaFilter(),
-            info.supportsLinearFilter(),
-    };
+            info.supportsLinearFilter()};
 }
 
-RsVulkanTextureInfoData to_rs_tex_info(const skgpu::graphite::VulkanTextureInfo& info) {
-    return RsVulkanTextureInfoData{
-            static_cast<uint8_t>(info.fSampleCount),
+VulkanTextureInfoData to_rs_tex_info(const skgpu::graphite::VulkanTextureInfo& info) {
+    return {static_cast<uint8_t>(info.fSampleCount),
             info.fMipmapped == skgpu::Mipmapped::kYes,
             static_cast<uint32_t>(info.fFlags),
             static_cast<uint32_t>(info.fFormat),
@@ -457,53 +116,52 @@ RsVulkanTextureInfoData to_rs_tex_info(const skgpu::graphite::VulkanTextureInfo&
             static_cast<uint32_t>(info.fImageUsageFlags),
             static_cast<uint32_t>(info.fSharingMode),
             static_cast<uint32_t>(info.fAspectMask),
-            to_rs_ycbcr(info.fYcbcrConversionInfo),
-    };
+            to_rs_ycbcr(info.fYcbcrConversionInfo)};
 }
 
-RsAttachmentDescInfo to_rs_attachment(const skgpu::graphite::AttachmentDesc& a) {
-    return RsAttachmentDescInfo{
-            static_cast<uint8_t>(a.fFormat),
-            static_cast<uint8_t>(a.fLoadOp),
-            static_cast<uint8_t>(a.fStoreOp),
-            static_cast<uint8_t>(a.fSampleCount),
-    };
+AttachmentDescInfo to_rs_att(const skgpu::graphite::AttachmentDesc& a) {
+    return {static_cast<uint8_t>(a.fFormat), static_cast<uint8_t>(a.fLoadOp),
+            static_cast<uint8_t>(a.fStoreOp), static_cast<uint8_t>(a.fSampleCount)};
 }
 
-skgpu::graphite::AttachmentDesc from_rs_attachment(const RsAttachmentDescInfo& a) {
-    return skgpu::graphite::AttachmentDesc{
-            static_cast<skgpu::graphite::TextureFormat>(a.format),
+skgpu::graphite::AttachmentDesc from_rs_att(const AttachmentDescInfo& a) {
+    return {static_cast<skgpu::graphite::TextureFormat>(a.format),
             static_cast<skgpu::graphite::LoadOp>(a.load_op),
             static_cast<skgpu::graphite::StoreOp>(a.store_op),
-            static_cast<skgpu::graphite::SampleCount>(a.sample_count),
-    };
+            static_cast<skgpu::graphite::SampleCount>(a.sample_count)};
 }
 
-RsRenderPassCoreDesc to_rs_rp(const skgpu::graphite::RenderPassDesc& rp) {
-    return RsRenderPassCoreDesc{
-            to_rs_attachment(rp.fColorAttachment),
-            to_rs_attachment(rp.fColorResolveAttachment),
-            to_rs_attachment(rp.fDepthStencilAttachment),
-            static_cast<uint8_t>(rp.fSampleCount),
-            rp.fWriteSwizzle.asKey(),
-            static_cast<uint8_t>(rp.fDstReadStrategy),
-    };
-}
-
-void apply_rs_rp(const RsRenderPassCoreDesc& src, skgpu::graphite::RenderPassDesc* dst) {
-    *dst = {};
-    dst->fColorAttachment = from_rs_attachment(src.color);
-    dst->fColorResolveAttachment = from_rs_attachment(src.resolve);
-    dst->fDepthStencilAttachment = from_rs_attachment(src.depth_stencil);
-    dst->fSampleCount = static_cast<skgpu::graphite::SampleCount>(src.sample_count);
-    dst->fWriteSwizzle = skgpu::SwizzleCtorAccessor::Make(src.write_swizzle_key);
-    dst->fDstReadStrategy = static_cast<skgpu::graphite::DstReadStrategy>(src.dst_read_strategy);
+RenderPassCoreDesc to_rs_rp(const skgpu::graphite::RenderPassDesc& rp) {
+    return {to_rs_att(rp.fColorAttachment), to_rs_att(rp.fColorResolveAttachment),
+            to_rs_att(rp.fDepthStencilAttachment), static_cast<uint8_t>(rp.fSampleCount),
+            rp.fWriteSwizzle.asKey(), static_cast<uint8_t>(rp.fDstReadStrategy)};
 }
 
 skgpu::UniqueKey::Domain get_vk_pipeline_domain() {
-    static const skgpu::UniqueKey::Domain kVulkanGraphicsPipelineDomain =
-            skgpu::UniqueKey::GenerateDomain();
-    return kVulkanGraphicsPipelineDomain;
+    static const skgpu::UniqueKey::Domain kDomain = skgpu::UniqueKey::GenerateDomain();
+    return kDomain;
+}
+
+template <typename EnabledFeaturesT>
+EnabledFeaturesData to_rs_features(const EnabledFeaturesT& f) {
+    return {f.fDualSrcBlend, f.fOcclusionQueryPrecise, f.fProtectedMemory,
+            f.fSamplerYcbcrConversion, f.fDeviceFault, f.fAdvancedBlendModes,
+            f.fCoherentAdvancedBlendModes, f.fRasterizationOrderColorAttachmentAccess,
+            f.fExtendedDynamicState, f.fExtendedDynamicState2, f.fVertexInputDynamicState,
+            f.fGraphicsPipelineLibrary, f.fMultisampledRenderToSingleSampled, f.fHostImageCopy,
+            f.fFrameBoundary, f.fPipelineCreationCacheControl, f.fPipelineProtectedAccess,
+            f.fSubgroupSizeControl, f.fShaderMaximalReconvergence,
+            f.fFormatRGBA10x6WithoutYCbCrSampler};
+}
+
+int get_android_api_version() {
+#if defined(SK_BUILD_FOR_ANDROID)
+    char str[PROP_VALUE_MAX];
+    int len = __system_property_get("ro.build.version.sdk", str);
+    return len == 0 ? 0 : atoi(str);
+#else
+    return 0;
+#endif
 }
 
 }  // namespace
@@ -518,9 +176,7 @@ std::unique_ptr<SkContext> MakeGraphite(const skgpu::VulkanBackendContext& vkCon
                                         const SkContextOptions& contextOptions,
                                         const skgpu::graphite::ContextOptions& graphiteOptions) {
     auto context = skgpu::graphite::ContextFactory::MakeVulkan(vkContext, graphiteOptions);
-    if (!context) {
-        return nullptr;
-    }
+    if (!context) { return nullptr; }
     return SkContextCtorAccessor::MakeContext(
             contextOptions, skgpu::graphite::ContextPriv::AsGPUContext(std::move(context)));
 }
@@ -532,16 +188,10 @@ namespace skgpu::graphite::ContextFactory {
 std::unique_ptr<Context> MakeVulkan(const VulkanBackendContext& backendContext,
                                     const ContextOptions& options) {
     sk_sp<SharedContext> sharedContext = VulkanSharedContext::Make(backendContext, options);
-    if (!sharedContext) {
-        return nullptr;
-    }
-
+    if (!sharedContext) { return nullptr; }
     std::unique_ptr<QueueManager> queueManager(
             new VulkanQueueManager(backendContext.fQueue, sharedContext.get()));
-    if (!queueManager) {
-        return nullptr;
-    }
-
+    if (!queueManager) { return nullptr; }
     return ContextCtorAccessor::MakeContext(
             std::move(sharedContext), std::move(queueManager), options);
 }
@@ -556,26 +206,15 @@ namespace skgpu::graphite {
 
 VkShaderModule CreateVulkanShaderModule(const VulkanSharedContext* context,
                                         const SkSL::NativeShader& spirv,
-                                        VkShaderStageFlagBits stage) {
+                                        VkShaderStageFlagBits) {
     TRACE_EVENT0("skia.shaders", "InstallVkShaderModule");
-    VkShaderModuleCreateInfo moduleCreateInfo = {};
-    moduleCreateInfo.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
-    moduleCreateInfo.codeSize = spirv.fBinary.size() * sizeof(uint32_t);
-    moduleCreateInfo.pCode = spirv.fBinary.data();
-
-    VkShaderModule shaderModule;
-    VkResult result;
-    VULKAN_CALL_RESULT(context,
-                       result,
-                       CreateShaderModule(context->device(),
-                                          &moduleCreateInfo,
-                                          nullptr,
-                                          &shaderModule));
-    if (result != VK_SUCCESS) {
+    uint64_t mod = 0;
+    if (!skia_rs_graphite_vk_core_create_shader_module(
+                GrVkCtx(context), spirv.fBinary.data(), spirv.fBinary.size(), &mod)) {
         SKIA_LOG_E("Failed to create VkShaderModule");
         return VK_NULL_HANDLE;
     }
-    return shaderModule;
+    return u64_to_vk<VkShaderModule>(mod);
 }
 
 std::optional<VkImageMemoryBarrier> CreateVulkanImageMemoryBarrier(
@@ -587,11 +226,7 @@ std::optional<VkImageMemoryBarrier> CreateVulkanImageMemoryBarrier(
         VkImageLayout newLayout,
         VkAccessFlags dstAccessMask,
         uint32_t newQueueFamilyIndex) {
-    SkASSERT(newLayout == currentLayout ||
-             (VK_IMAGE_LAYOUT_UNDEFINED != newLayout &&
-              VK_IMAGE_LAYOUT_PREINITIALIZED != newLayout));
-
-    RsImageMemoryBarrierPlan plan{};
+    ImageMemoryBarrierPlan plan{};
     skia_rs_graphite_vk_core_plan_image_memory_barrier(
             sharedContext.queueIndex(),
             static_cast<uint32_t>(textureInfo.fSharingMode),
@@ -603,34 +238,20 @@ std::optional<VkImageMemoryBarrier> CreateVulkanImageMemoryBarrier(
             static_cast<uint32_t>(dstAccessMask),
             newQueueFamilyIndex,
             &plan);
-
-    if (!plan.needed) {
-        return std::nullopt;
-    }
-
+    if (!plan.needed) { return std::nullopt; }
     return VkImageMemoryBarrier{
-            VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
-            nullptr,
-            plan.src_access_mask,
-            plan.dst_access_mask,
-            static_cast<VkImageLayout>(plan.old_layout),
-            static_cast<VkImageLayout>(plan.new_layout),
-            plan.src_queue_family_index,
-            plan.dst_queue_family_index,
-            image,
-            {plan.aspect_mask,
-             plan.base_mip_level,
-             plan.level_count,
-             plan.base_array_layer,
-             plan.layer_count},
-    };
+            VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, nullptr, plan.src_access_mask,
+            plan.dst_access_mask, static_cast<VkImageLayout>(plan.old_layout),
+            static_cast<VkImageLayout>(plan.new_layout), plan.src_queue_family_index,
+            plan.dst_queue_family_index, image,
+            {plan.aspect_mask, plan.base_mip_level, plan.level_count,
+             plan.base_array_layer, plan.layer_count}};
 }
 
 VkPipelineStageFlags VkImageLayoutToPipelineSrcStageFlags(const VkImageLayout layout,
                                                           const VulkanCaps& caps) {
     return skia_rs_graphite_vk_core_image_layout_to_src_stage(
-            static_cast<uint32_t>(layout),
-            static_cast<uint32_t>(caps.shaderReadOnlySrcStageMask()));
+            static_cast<uint32_t>(layout), static_cast<uint32_t>(caps.shaderReadOnlySrcStageMask()));
 }
 
 VkAccessFlags VkImageLayoutToSrcAccessMask(const VkImageLayout layout,
@@ -642,55 +263,26 @@ VkAccessFlags VkImageLayoutToSrcAccessMask(const VkImageLayout layout,
 void DescriptorDataToVkDescSetLayout(const VulkanSharedContext* ctxt,
                                      const SkSpan<const DescriptorData>& requestedDescriptors,
                                      VkDescriptorSetLayout* outLayout) {
-    constexpr int32_t kInlineCount = 16;
-    skia_private::STArray<kInlineCount, RsDescriptorDataInput> inputs;
+    constexpr int32_t kInline = 16;
+    skia_private::STArray<kInline, DescriptorDataInput> inputs;
+    skia_private::STArray<kInline, uint64_t> immSamplers;
     inputs.reserve_exact(requestedDescriptors.size());
+    immSamplers.reserve_exact(requestedDescriptors.size());
     for (const DescriptorData& d : requestedDescriptors) {
-        inputs.push_back(RsDescriptorDataInput{
-                static_cast<uint8_t>(d.fType),
-                static_cast<uint8_t>(d.fPipelineStageFlags.value()),
-                d.fCount,
-                d.fBindingIndex,
-        });
+        inputs.push_back({static_cast<uint8_t>(d.fType),
+                          static_cast<uint8_t>(d.fPipelineStageFlags.value()),
+                          d.fCount, d.fBindingIndex});
+        immSamplers.push_back(d.fImmutableSampler
+                ? vk_to_u64(static_cast<const VulkanSampler*>(d.fImmutableSampler)->vkSampler())
+                : 0);
     }
-
-    skia_private::STArray<kInlineCount, RsDescriptorLayoutBindingPlan> plans;
-    plans.resize_back(requestedDescriptors.size());
-    size_t numBindings = skia_rs_graphite_vk_core_plan_descriptor_set_layout_bindings(
-            inputs.data(), inputs.size(), plans.data(), plans.size());
-
-    skia_private::STArray<kInlineCount, VkDescriptorSetLayoutBinding> bindingLayouts;
-    bindingLayouts.reserve_exact(numBindings);
-    for (size_t i = 0; i < numBindings; ++i) {
-        const RsDescriptorLayoutBindingPlan& p = plans[i];
-        const DescriptorData& currDescriptor = requestedDescriptors[p.source_index];
-        VkDescriptorSetLayoutBinding& layoutBinding = bindingLayouts.push_back();
-        layoutBinding = {};
-        layoutBinding.binding = p.binding;
-        layoutBinding.descriptorType = static_cast<VkDescriptorType>(p.descriptor_type);
-        layoutBinding.descriptorCount = p.descriptor_count;
-        layoutBinding.stageFlags = static_cast<VkShaderStageFlags>(p.stage_flags);
-        layoutBinding.pImmutableSamplers =
-                currDescriptor.fImmutableSampler
-                        ? static_cast<const VulkanSampler*>(currDescriptor.fImmutableSampler)
-                                  ->constVkSamplerPtr()
-                        : nullptr;
-    }
-
-    VkDescriptorSetLayoutCreateInfo layoutCreateInfo = {};
-    layoutCreateInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-    layoutCreateInfo.bindingCount = bindingLayouts.size();
-    layoutCreateInfo.pBindings = bindingLayouts.data();
-
-    VkResult result;
-    VULKAN_CALL_RESULT(
-            ctxt,
-            result,
-            CreateDescriptorSetLayout(ctxt->device(), &layoutCreateInfo, nullptr, outLayout));
-    if (result != VK_SUCCESS) {
+    uint64_t rawLayout = 0;
+    if (!skia_rs_graphite_vk_core_create_descriptor_set_layout(
+                GrVkCtx(ctxt), inputs.data(), immSamplers.data(), inputs.size(), &rawLayout)) {
         SkDebugf("Failed to create VkDescriptorSetLayout\n");
-        outLayout = VK_NULL_HANDLE;
+        return;
     }
+    *outLayout = u64_to_vk<VkDescriptorSetLayout>(rawLayout);
 }
 
 VkDescriptorType DsTypeEnumToVkDs(DescriptorType type) {
@@ -728,36 +320,31 @@ VkPipelineStageFlags PipelineStageFlagsToVkPipelineStageFlags(
 }
 
 bool RenderPassDescWillLoadMSAAFromResolve(const RenderPassDesc& renderPassDesc) {
-    RsRenderPassCoreDesc rp = to_rs_rp(renderPassDesc);
+    RenderPassCoreDesc rp = to_rs_rp(renderPassDesc);
     return skia_rs_graphite_vk_core_rp_will_load_msaa_from_resolve(&rp);
 }
 
 bool RenderPassDescWillImplicitlyLoadMSAA(const RenderPassDesc& renderPassDesc) {
-    SkASSERT(renderPassDesc.fColorAttachment.fFormat != TextureFormat::kUnsupported);
-    SkASSERT(renderPassDesc.fColorAttachment.fSampleCount > SampleCount::k1 ||
-             renderPassDesc.fColorResolveAttachment.fFormat == TextureFormat::kUnsupported);
-    RsRenderPassCoreDesc rp = to_rs_rp(renderPassDesc);
+    RenderPassCoreDesc rp = to_rs_rp(renderPassDesc);
     return skia_rs_graphite_vk_core_rp_will_implicitly_load_msaa(&rp);
 }
 
 RenderPassDesc MakePipelineCompatibleRenderPass(const RenderPassDesc& renderPassDesc) {
-    RsRenderPassCoreDesc in = to_rs_rp(renderPassDesc);
-    RsRenderPassCoreDesc out{};
+    RenderPassCoreDesc in = to_rs_rp(renderPassDesc), out{};
     skia_rs_graphite_vk_core_make_pipeline_compatible_rp(&in, &out);
-
     RenderPassDesc compatible = renderPassDesc;
-    compatible.fColorAttachment = from_rs_attachment(out.color);
-    compatible.fColorResolveAttachment = from_rs_attachment(out.resolve);
-    compatible.fDepthStencilAttachment = from_rs_attachment(out.depth_stencil);
+    compatible.fColorAttachment = from_rs_att(out.color);
+    compatible.fColorResolveAttachment = from_rs_att(out.resolve);
+    compatible.fDepthStencilAttachment = from_rs_att(out.depth_stencil);
     return compatible;
 }
 
 // ============================================================================
-// VulkanTextureInfo (`VulkanTextureInfo.cpp`)
+// VulkanTextureInfo / BackendSemaphore / BackendTexture
 // ============================================================================
 
 SkString VulkanTextureInfo::toBackendString() const {
-    RsVulkanTextureInfoData rsInfo = to_rs_tex_info(*this);
+    VulkanTextureInfoData rsInfo = to_rs_tex_info(*this);
     size_t len = skia_rs_graphite_vk_core_texture_info_to_backend_string(&rsInfo, nullptr, 0);
     SkString out(len);
     if (len > 0) {
@@ -768,210 +355,131 @@ SkString VulkanTextureInfo::toBackendString() const {
 }
 
 TextureFormat VulkanTextureInfo::viewFormat() const {
-    RsVulkanTextureInfoData rsInfo = to_rs_tex_info(*this);
-    return static_cast<TextureFormat>(
-            skia_rs_graphite_vk_core_texture_info_view_format(&rsInfo));
+    VulkanTextureInfoData rsInfo = to_rs_tex_info(*this);
+    return static_cast<TextureFormat>(skia_rs_graphite_vk_core_texture_info_view_format(&rsInfo));
 }
 
 bool VulkanTextureInfo::isCompatible(const TextureInfo& that, bool requireExact) const {
-    const auto& vt = TextureInfoPriv::Get<VulkanTextureInfo>(that);
-    RsVulkanTextureInfoData lhs = to_rs_tex_info(*this);
-    RsVulkanTextureInfoData rhs = to_rs_tex_info(vt);
+    VulkanTextureInfoData lhs = to_rs_tex_info(*this);
+    VulkanTextureInfoData rhs = to_rs_tex_info(TextureInfoPriv::Get<VulkanTextureInfo>(that));
     return skia_rs_graphite_vk_core_texture_info_is_compatible(&lhs, &rhs, requireExact);
 }
 
 namespace TextureInfos {
-
-TextureInfo MakeVulkan(const VulkanTextureInfo& vkInfo) {
-    return TextureInfoPriv::Make(vkInfo);
-}
-
+TextureInfo MakeVulkan(const VulkanTextureInfo& vkInfo) { return TextureInfoPriv::Make(vkInfo); }
 bool GetVulkanTextureInfo(const TextureInfo& info, VulkanTextureInfo* out) {
     return TextureInfoPriv::Copy(info, out);
 }
-
 }  // namespace TextureInfos
-
-// ============================================================================
-// VulkanBackendSemaphore (`VulkanBackendSemaphore.cpp`)
-// ============================================================================
 
 class VulkanBackendSemaphoreData final : public BackendSemaphoreData {
 public:
     VulkanBackendSemaphoreData(VkSemaphore sem) : fVkSemaphore(sem) {}
-
 #if defined(SK_DEBUG)
     skgpu::BackendApi type() const override { return skgpu::BackendApi::kVulkan; }
 #endif
-
     VkSemaphore semaphore() const { return fVkSemaphore; }
-
 private:
     VkSemaphore fVkSemaphore;
-
-    void copyTo(AnyBackendSemaphoreData& dstData) const override {
-        dstData.emplace<VulkanBackendSemaphoreData>(fVkSemaphore);
+    void copyTo(AnyBackendSemaphoreData& dst) const override {
+        dst.emplace<VulkanBackendSemaphoreData>(fVkSemaphore);
     }
 };
 
-static const VulkanBackendSemaphoreData* get_and_cast_sem_data(const BackendSemaphore& sem) {
-    auto data = BackendSemaphorePriv::GetData(sem);
-    SkASSERT(!data || data->type() == skgpu::BackendApi::kVulkan);
-    return static_cast<const VulkanBackendSemaphoreData*>(data);
-}
-
 namespace BackendSemaphores {
-
 BackendSemaphore MakeVulkan(VkSemaphore sem) {
     return BackendSemaphorePriv::Make(skgpu::BackendApi::kVulkan, VulkanBackendSemaphoreData(sem));
 }
-
 VkSemaphore GetVkSemaphore(const BackendSemaphore& sem) {
     if (!skia_rs_graphite_vk_core_is_valid_vulkan_backend(
                 sem.isValid(), static_cast<uint32_t>(sem.backend()))) {
         return VK_NULL_HANDLE;
     }
-    const VulkanBackendSemaphoreData* vkData = get_and_cast_sem_data(sem);
-    SkASSERT(vkData);
-    return vkData->semaphore();
+    return static_cast<const VulkanBackendSemaphoreData*>(BackendSemaphorePriv::GetData(sem))
+            ->semaphore();
 }
-
 }  // namespace BackendSemaphores
-
-// ============================================================================
-// VulkanBackendTexture (`VulkanBackendTexture.cpp`)
-// ============================================================================
 
 class VulkanBackendTextureData final : public BackendTextureData {
 public:
-    VulkanBackendTextureData(VulkanAlloc alloc,
-                             sk_sp<skgpu::MutableTextureState> mts,
-                             VkImage vImg)
-            : fMemoryAlloc(alloc), fMutableState(mts), fVkImage(vImg) {}
-
+    VulkanBackendTextureData(VulkanAlloc alloc, sk_sp<skgpu::MutableTextureState> mts, VkImage img)
+            : fMemoryAlloc(alloc), fMutableState(mts), fVkImage(img) {}
 #if defined(SK_DEBUG)
     skgpu::BackendApi type() const override { return skgpu::BackendApi::kVulkan; }
 #endif
-
     VkImage image() const { return fVkImage; }
     VulkanAlloc memoryAllocator() const { return fMemoryAlloc; }
     sk_sp<skgpu::MutableTextureState> mutableState() const { return fMutableState; }
-
 private:
     VulkanAlloc fMemoryAlloc;
     sk_sp<skgpu::MutableTextureState> fMutableState;
     VkImage fVkImage;
-
-    void copyTo(AnyBackendTextureData& dstData) const override {
-        dstData.emplace<VulkanBackendTextureData>(fMemoryAlloc, fMutableState, fVkImage);
+    void copyTo(AnyBackendTextureData& dst) const override {
+        dst.emplace<VulkanBackendTextureData>(fMemoryAlloc, fMutableState, fVkImage);
     }
-
     bool equal(const BackendTextureData* that) const override {
-        SkASSERT(!that || that->type() == skgpu::BackendApi::kVulkan);
-        if (auto otherVk = static_cast<const VulkanBackendTextureData*>(that)) {
+        if (auto* o = static_cast<const VulkanBackendTextureData*>(that)) {
             return skia_rs_graphite_vk_core_backend_texture_handles_equal(
-                    reinterpret_cast<uint64_t>(fVkImage),
-                    reinterpret_cast<uint64_t>(otherVk->fVkImage));
+                    vk_to_u64(fVkImage), vk_to_u64(o->fVkImage));
         }
         return false;
     }
 };
 
-static const VulkanBackendTextureData* get_and_cast_tex_data(const BackendTexture& tex) {
-    auto data = BackendTexturePriv::GetData(tex);
-    SkASSERT(!data || data->type() == skgpu::BackendApi::kVulkan);
-    return static_cast<const VulkanBackendTextureData*>(data);
-}
-
-static VulkanBackendTextureData* get_and_cast_tex_data(BackendTexture* tex) {
-    auto data = BackendTexturePriv::GetData(tex);
-    SkASSERT(!data || data->type() == skgpu::BackendApi::kVulkan);
-    return static_cast<VulkanBackendTextureData*>(data);
+static const VulkanBackendTextureData* cast_tex_data(const BackendTexture& tex) {
+    return static_cast<const VulkanBackendTextureData*>(BackendTexturePriv::GetData(tex));
 }
 
 namespace BackendTextures {
-
 BackendTexture MakeVulkan(SkISize dimensions,
                           const VulkanTextureInfo& info,
                           VkImageLayout layout,
                           uint32_t queueFamilyIndex,
                           VkImage image,
-                          VulkanAlloc vulkanMemoryAllocation) {
+                          VulkanAlloc alloc) {
     return BackendTexturePriv::Make(
             dimensions,
             TextureInfos::MakeVulkan(info),
             VulkanBackendTextureData(
-                    vulkanMemoryAllocation,
+                    alloc,
                     sk_make_sp<skgpu::MutableTextureState>(
                             skgpu::MutableTextureStates::MakeVulkan(layout, queueFamilyIndex)),
                     image));
 }
 
-VkImage GetVkImage(const BackendTexture& tex) {
-    if (!skia_rs_graphite_vk_core_is_valid_vulkan_backend(
-                tex.isValid(), static_cast<uint32_t>(tex.backend()))) {
-        return VK_NULL_HANDLE;
-    }
-    const VulkanBackendTextureData* vkData = get_and_cast_tex_data(tex);
-    SkASSERT(vkData);
-    return vkData->image();
+static bool valid_vk(const BackendTexture& t) {
+    return skia_rs_graphite_vk_core_is_valid_vulkan_backend(
+            t.isValid(), static_cast<uint32_t>(t.backend()));
 }
-
-VkImageLayout GetVkImageLayout(const BackendTexture& tex) {
-    if (!skia_rs_graphite_vk_core_is_valid_vulkan_backend(
-                tex.isValid(), static_cast<uint32_t>(tex.backend()))) {
-        return VK_IMAGE_LAYOUT_UNDEFINED;
-    }
-    const VulkanBackendTextureData* vkData = get_and_cast_tex_data(tex);
-    SkASSERT(vkData);
-    return skgpu::MutableTextureStates::GetVkImageLayout(vkData->mutableState().get());
+VkImage GetVkImage(const BackendTexture& t) {
+    return valid_vk(t) ? cast_tex_data(t)->image() : VK_NULL_HANDLE;
 }
-
-uint32_t GetVkQueueFamilyIndex(const BackendTexture& tex) {
-    if (!skia_rs_graphite_vk_core_is_valid_vulkan_backend(
-                tex.isValid(), static_cast<uint32_t>(tex.backend()))) {
-        return 0;
-    }
-    const VulkanBackendTextureData* vkData = get_and_cast_tex_data(tex);
-    SkASSERT(vkData);
-    return skgpu::MutableTextureStates::GetVkQueueFamilyIndex(vkData->mutableState().get());
+VkImageLayout GetVkImageLayout(const BackendTexture& t) {
+    return valid_vk(t) ? skgpu::MutableTextureStates::GetVkImageLayout(
+                                 cast_tex_data(t)->mutableState().get())
+                       : VK_IMAGE_LAYOUT_UNDEFINED;
 }
-
-VulkanAlloc GetMemoryAlloc(const BackendTexture& tex) {
-    if (!skia_rs_graphite_vk_core_is_valid_vulkan_backend(
-                tex.isValid(), static_cast<uint32_t>(tex.backend()))) {
-        return {};
-    }
-    const VulkanBackendTextureData* vkData = get_and_cast_tex_data(tex);
-    SkASSERT(vkData);
-    return vkData->memoryAllocator();
+uint32_t GetVkQueueFamilyIndex(const BackendTexture& t) {
+    return valid_vk(t) ? skgpu::MutableTextureStates::GetVkQueueFamilyIndex(
+                                 cast_tex_data(t)->mutableState().get())
+                       : 0;
 }
-
-sk_sp<skgpu::MutableTextureState> GetMutableState(const BackendTexture& tex) {
-    if (!skia_rs_graphite_vk_core_is_valid_vulkan_backend(
-                tex.isValid(), static_cast<uint32_t>(tex.backend()))) {
-        return {};
-    }
-    const VulkanBackendTextureData* vkData = get_and_cast_tex_data(tex);
-    SkASSERT(vkData);
-    return vkData->mutableState();
+VulkanAlloc GetMemoryAlloc(const BackendTexture& t) {
+    return valid_vk(t) ? cast_tex_data(t)->memoryAllocator() : VulkanAlloc{};
 }
-
-void SetMutableState(BackendTexture* tex, const skgpu::MutableTextureState& newState) {
-    SkASSERT(tex);
-    if (!skia_rs_graphite_vk_core_is_valid_vulkan_backend(
-                tex->isValid(), static_cast<uint32_t>(tex->backend()))) {
-        return;
-    }
-    VulkanBackendTextureData* vkData = get_and_cast_tex_data(tex);
-    SkASSERT(vkData);
-    vkData->mutableState()->set(newState);
+sk_sp<skgpu::MutableTextureState> GetMutableState(const BackendTexture& t) {
+    return valid_vk(t) ? cast_tex_data(t)->mutableState() : sk_sp<skgpu::MutableTextureState>{};
 }
-
+void SetMutableState(BackendTexture* t, const skgpu::MutableTextureState& newState) {
+    if (t && valid_vk(*t)) {
+        static_cast<VulkanBackendTextureData*>(BackendTexturePriv::GetData(t))
+                ->mutableState()->set(newState);
+    }
+}
 }  // namespace BackendTextures
 
 // ============================================================================
-// VulkanCaps (`VulkanCaps.cpp`)
+// VulkanCaps
 // ============================================================================
 
 VulkanCaps::VulkanCaps(const ContextOptions& contextOptions,
@@ -982,52 +490,11 @@ VulkanCaps::VulkanCaps(const ContextOptions& contextOptions,
                        const skgpu::VulkanExtensions* extensions,
                        Protected isProtected)
         : Caps() {
-    this->init(contextOptions,
-               vkInterface,
-               physDev,
-               physicalDeviceVersion,
-               features,
-               extensions,
-               isProtected);
+    this->init(contextOptions, vkInterface, physDev, physicalDeviceVersion,
+               features, extensions, isProtected);
 }
 
 VulkanCaps::~VulkanCaps() {}
-
-template <typename EnabledFeaturesT>
-static RsEnabledFeaturesData to_rs_features(const EnabledFeaturesT& f) {
-    return RsEnabledFeaturesData{
-            f.fDualSrcBlend,
-            f.fOcclusionQueryPrecise,
-            f.fProtectedMemory,
-            f.fSamplerYcbcrConversion,
-            f.fDeviceFault,
-            f.fAdvancedBlendModes,
-            f.fCoherentAdvancedBlendModes,
-            f.fRasterizationOrderColorAttachmentAccess,
-            f.fExtendedDynamicState,
-            f.fExtendedDynamicState2,
-            f.fVertexInputDynamicState,
-            f.fGraphicsPipelineLibrary,
-            f.fMultisampledRenderToSingleSampled,
-            f.fHostImageCopy,
-            f.fFrameBoundary,
-            f.fPipelineCreationCacheControl,
-            f.fPipelineProtectedAccess,
-            f.fSubgroupSizeControl,
-            f.fShaderMaximalReconvergence,
-            f.fFormatRGBA10x6WithoutYCbCrSampler,
-    };
-}
-
-static int get_android_api_version() {
-    int androidAPIVersion = 0;
-#if defined(SK_BUILD_FOR_ANDROID)
-    char androidAPIVersionStr[PROP_VALUE_MAX];
-    int strLength = __system_property_get("ro.build.version.sdk", androidAPIVersionStr);
-    androidAPIVersion = (strLength == 0) ? 0 : atoi(androidAPIVersionStr);
-#endif
-    return androidAPIVersion;
-}
 
 void VulkanCaps::init(const ContextOptions& contextOptions,
                       const skgpu::VulkanInterface* vkInterface,
@@ -1038,37 +505,26 @@ void VulkanCaps::init(const ContextOptions& contextOptions,
                       Protected isProtected) {
     const EnabledFeatures enabledFeatures =
             this->getEnabledFeatures(features, physicalDeviceVersion);
-
     PhysicalDeviceProperties deviceProperties;
-    this->getProperties(vkInterface,
-                        physDev,
-                        physicalDeviceVersion,
-                        extensions,
-                        enabledFeatures,
-                        &deviceProperties);
-
-    const VkPhysicalDeviceLimits& deviceLimits = deviceProperties.fBase.properties.limits;
+    this->getProperties(vkInterface, physDev, physicalDeviceVersion,
+                        extensions, enabledFeatures, &deviceProperties);
+    const VkPhysicalDeviceLimits& limits = deviceProperties.fBase.properties.limits;
 
 #if defined(GPU_TEST_UTILS)
     this->setDeviceName(deviceProperties.fBase.properties.deviceName);
 #endif
 
+    fPhysicalDeviceMemoryProperties2 = {};
     fPhysicalDeviceMemoryProperties2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2;
-    fPhysicalDeviceMemoryProperties2.pNext = nullptr;
     VULKAN_CALL(vkInterface,
                 GetPhysicalDeviceMemoryProperties2(physDev, &fPhysicalDeviceMemoryProperties2));
 
-    static_assert(VulkanResourceProvider::kIntrinsicConstantSize < 128);
-    SkASSERT(deviceLimits.maxComputeWorkGroupInvocations > 0);
-    SkASSERT(deviceLimits.maxPerStageDescriptorStorageBuffers > 0);
-
-    VkPhysicalDeviceMemoryProperties deviceMemoryProperties;
-    VULKAN_CALL(vkInterface, GetPhysicalDeviceMemoryProperties(physDev, &deviceMemoryProperties));
+    VkPhysicalDeviceMemoryProperties memProps;
+    VULKAN_CALL(vkInterface, GetPhysicalDeviceMemoryProperties(physDev, &memProps));
     uint32_t memTypeFlags[VK_MAX_MEMORY_TYPES] = {};
-    const uint32_t memTypeCount =
-            std::min<uint32_t>(deviceMemoryProperties.memoryTypeCount, VK_MAX_MEMORY_TYPES);
+    const uint32_t memTypeCount = std::min<uint32_t>(memProps.memoryTypeCount, VK_MAX_MEMORY_TYPES);
     for (uint32_t i = 0; i < memTypeCount; ++i) {
-        memTypeFlags[i] = SK_UNSAFE_TODO(deviceMemoryProperties.memoryTypes[i].propertyFlags);
+        memTypeFlags[i] = SK_UNSAFE_TODO(memProps.memoryTypes[i].propertyFlags);
     }
 
     uint32_t queueFamilyCount = 0;
@@ -1086,126 +542,122 @@ void VulkanCaps::init(const ContextOptions& contextOptions,
         }
     }
 
-    bool hasAhbExtensions = false;
+    bool hasAhb = false;
 #ifdef SK_BUILD_FOR_ANDROID
-    if (extensions->hasExtension(
-                VK_ANDROID_EXTERNAL_MEMORY_ANDROID_HARDWARE_BUFFER_EXTENSION_NAME, 2) &&
-        extensions->hasExtension(VK_EXT_QUEUE_FAMILY_FOREIGN_EXTENSION_NAME, 1)) {
-        hasAhbExtensions = true;
-    }
+    hasAhb = extensions->hasExtension(
+                     VK_ANDROID_EXTERNAL_MEMORY_ANDROID_HARDWARE_BUFFER_EXTENSION_NAME, 2) &&
+             extensions->hasExtension(VK_EXT_QUEUE_FAMILY_FOREIGN_EXTENSION_NAME, 1);
 #endif
 
-    RsPhysicalDeviceCapsInput rsInput{};
-    rsInput.vendor_id = deviceProperties.fBase.properties.vendorID;
-    rsInput.device_id = deviceProperties.fBase.properties.deviceID;
-    rsInput.raw_driver_version = deviceProperties.fBase.properties.driverVersion;
-    rsInput.driver_id = static_cast<uint32_t>(deviceProperties.fDriver.driverID);
-    rsInput.max_image_dimension_2d = deviceLimits.maxImageDimension2D;
-    rsInput.min_uniform_buffer_offset_alignment = deviceLimits.minUniformBufferOffsetAlignment;
-    rsInput.min_storage_buffer_offset_alignment = deviceLimits.minStorageBufferOffsetAlignment;
-    rsInput.optimal_buffer_copy_row_pitch_alignment =
-            deviceLimits.optimalBufferCopyRowPitchAlignment;
-    rsInput.max_vertex_output_components = deviceLimits.maxVertexOutputComponents;
-    rsInput.max_fragment_input_components = deviceLimits.maxFragmentInputComponents;
-    rsInput.max_vertex_input_attributes = deviceLimits.maxVertexInputAttributes;
-    rsInput.max_uniform_buffer_range = deviceLimits.maxUniformBufferRange;
-    rsInput.max_storage_buffer_range = deviceLimits.maxStorageBufferRange;
-    rsInput.max_draw_indirect_count = deviceLimits.maxDrawIndirectCount;
-    rsInput.timestamp_period = deviceLimits.timestampPeriod;
-    rsInput.timestamp_compute_and_graphics = deviceLimits.timestampComputeAndGraphics != 0;
-    rsInput.gpl_fast_linking = deviceProperties.fGpl.graphicsPipelineLibraryFastLinking != 0;
-    rsInput.hic_identical_memory_type_requirements =
+    PhysicalDeviceCapsInput rsIn{};
+    rsIn.vendor_id = deviceProperties.fBase.properties.vendorID;
+    rsIn.device_id = deviceProperties.fBase.properties.deviceID;
+    rsIn.raw_driver_version = deviceProperties.fBase.properties.driverVersion;
+    rsIn.driver_id = static_cast<uint32_t>(deviceProperties.fDriver.driverID);
+    rsIn.max_image_dimension_2d = limits.maxImageDimension2D;
+    rsIn.min_uniform_buffer_offset_alignment = limits.minUniformBufferOffsetAlignment;
+    rsIn.min_storage_buffer_offset_alignment = limits.minStorageBufferOffsetAlignment;
+    rsIn.optimal_buffer_copy_row_pitch_alignment = limits.optimalBufferCopyRowPitchAlignment;
+    rsIn.max_vertex_output_components = limits.maxVertexOutputComponents;
+    rsIn.max_fragment_input_components = limits.maxFragmentInputComponents;
+    rsIn.max_vertex_input_attributes = limits.maxVertexInputAttributes;
+    rsIn.max_uniform_buffer_range = limits.maxUniformBufferRange;
+    rsIn.max_storage_buffer_range = limits.maxStorageBufferRange;
+    rsIn.max_draw_indirect_count = limits.maxDrawIndirectCount;
+    rsIn.timestamp_period = limits.timestampPeriod;
+    rsIn.timestamp_compute_and_graphics = limits.timestampComputeAndGraphics != 0;
+    rsIn.gpl_fast_linking = deviceProperties.fGpl.graphicsPipelineLibraryFastLinking != 0;
+    rsIn.hic_identical_memory_type_requirements =
             deviceProperties.fHic.identicalMemoryTypeRequirements != 0;
-    rsInput.hic_has_shader_read_only_dst_layout = deviceProperties.fHicHasShaderReadOnlyDstLayout;
-    rsInput.subgroup_supported_stages = deviceProperties.fSubgroup.supportedStages;
-    rsInput.subgroup_supported_operations = deviceProperties.fSubgroup.supportedOperations;
-    rsInput.has_ahb_extensions = hasAhbExtensions;
-    rsInput.is_protected_context = (isProtected == Protected::kYes);
-    rsInput.disable_driver_correctness_workarounds =
+    rsIn.hic_has_shader_read_only_dst_layout = deviceProperties.fHicHasShaderReadOnlyDstLayout;
+    rsIn.subgroup_supported_stages = deviceProperties.fSubgroup.supportedStages;
+    rsIn.subgroup_supported_operations = deviceProperties.fSubgroup.supportedOperations;
+    rsIn.has_ahb_extensions = hasAhb;
+    rsIn.is_protected_context = (isProtected == Protected::kYes);
+    rsIn.disable_driver_correctness_workarounds =
             contextOptions.fDisableDriverCorrectnessWorkarounds;
 #ifdef SK_BUILD_FOR_UNIX
-    rsInput.is_unix = true;
+    rsIn.is_unix = true;
 #endif
 #ifdef SK_BUILD_FOR_WIN
-    rsInput.is_windows = true;
+    rsIn.is_windows = true;
 #endif
 #ifdef SK_BUILD_FOR_ANDROID
-    rsInput.is_android = true;
+    rsIn.is_android = true;
 #endif
-    rsInput.android_api_version = get_android_api_version();
+    rsIn.android_api_version = get_android_api_version();
 
-    RsEnabledFeaturesData rsFeatures = to_rs_features(enabledFeatures);
-    RsVulkanCapsInitOutput rsOut{};
-    skia_rs_graphite_vk_core_compute_caps_init(
-            &rsInput, &rsFeatures, memTypeFlags, memTypeCount, &rsOut);
+    EnabledFeaturesData rsFeat = to_rs_features(enabledFeatures);
+    VulkanCapsInitOutput out{};
+    skia_rs_graphite_vk_core_compute_caps_init(&rsIn, &rsFeat, memTypeFlags, memTypeCount, &out);
 
-    fProtectedSupport = rsOut.protected_support;
-    fMaxTextureSize = rsOut.max_texture_size;
-    fRequiredUniformBufferAlignment = rsOut.required_uniform_buffer_alignment;
-    fRequiredStorageBufferAlignment = rsOut.required_storage_buffer_alignment;
-    fRequiredTransferBufferAlignment = rsOut.required_transfer_buffer_alignment;
-    fTextureDataRowBytesAlignment = rsOut.texture_data_row_bytes_alignment;
-    fMaxVaryings = rsOut.max_varyings;
-    fNDCYAxisPointsDown = rsOut.ndc_y_axis_points_down;
+    fProtectedSupport = out.protected_support;
+    fMaxTextureSize = out.max_texture_size;
+    fRequiredUniformBufferAlignment = out.required_uniform_buffer_alignment;
+    fRequiredStorageBufferAlignment = out.required_storage_buffer_alignment;
+    fRequiredTransferBufferAlignment = out.required_transfer_buffer_alignment;
+    fTextureDataRowBytesAlignment = out.texture_data_row_bytes_alignment;
+    fMaxVaryings = out.max_varyings;
+    fNDCYAxisPointsDown = out.ndc_y_axis_points_down;
 
     fResourceBindingReqs.fBackendApi = BackendApi::kVulkan;
     fResourceBindingReqs.fStorageBufferLayout = Layout::kStd430;
     fResourceBindingReqs.fUniformBufferLayout = Layout::kStd140;
     fResourceBindingReqs.fSeparateTextureAndSamplerBinding = false;
     fResourceBindingReqs.fUsePushConstantsForIntrinsicConstants = true;
-    fResourceBindingReqs.fCombinedUniformBufferBinding = rsOut.combined_uniform_buffer_binding;
-    fResourceBindingReqs.fStorageBufferBinding = rsOut.storage_buffer_binding;
-    fResourceBindingReqs.fUniformsSetIdx = rsOut.uniforms_set_idx;
-    fResourceBindingReqs.fTextureSamplerSetIdx = rsOut.texture_sampler_set_idx;
-    fResourceBindingReqs.fInputAttachmentSetIdx = rsOut.input_attachment_set_idx;
-    fResourceBindingReqs.fMaxStorageBufferBytes = rsOut.max_storage_buffer_bytes;
+    fResourceBindingReqs.fCombinedUniformBufferBinding = out.combined_uniform_buffer_binding;
+    fResourceBindingReqs.fStorageBufferBinding = out.storage_buffer_binding;
+    fResourceBindingReqs.fUniformsSetIdx = out.uniforms_set_idx;
+    fResourceBindingReqs.fTextureSamplerSetIdx = out.texture_sampler_set_idx;
+    fResourceBindingReqs.fInputAttachmentSetIdx = out.input_attachment_set_idx;
+    fResourceBindingReqs.fMaxStorageBufferBytes = out.max_storage_buffer_bytes;
 
-    fStorageBufferSupport = rsOut.storage_buffer_support;
-    fComputeSupport = rsOut.compute_support;
-    fStorageBufferSupportForCompute = rsOut.storage_buffer_support_for_compute;
-    fSupportsAHardwareBufferImages = rsOut.supports_ahb_images;
-    fBlendEqSupport = static_cast<BlendEquationSupport>(rsOut.blend_eq_support);
-    if (rsOut.shader_adv_blend_eq_automatic) {
+    fStorageBufferSupport = out.storage_buffer_support;
+    fComputeSupport = out.compute_support;
+    fStorageBufferSupportForCompute = out.storage_buffer_support_for_compute;
+    fSupportsAHardwareBufferImages = out.supports_ahb_images;
+    fBlendEqSupport = static_cast<BlendEquationSupport>(out.blend_eq_support);
+    if (out.shader_adv_blend_eq_automatic) {
         fShaderCaps->fAdvBlendEqInteraction =
                 SkSL::ShaderCaps::AdvBlendEqInteraction::kAutomatic_AdvBlendEqInteraction;
     }
-    fSupportedGpuStats = static_cast<GpuStatsFlags>(rsOut.supported_gpu_stats);
-    fUseBasicDynamicState = rsOut.use_basic_dynamic_state;
-    fUseVertexInputDynamicState = rsOut.use_vertex_input_dynamic_state;
-    fUsePipelineLibraries = rsOut.use_pipeline_libraries;
-    fAttachmentSizePolicy = static_cast<AttachmentSizePolicy>(rsOut.attachment_size_policy);
-    fMSAARenderToSingleSampledSupport = rsOut.msaa_render_to_single_sampled_support;
-    fSupportsHostImageCopy = rsOut.supports_host_image_copy;
-    fAvoidMSAA = rsOut.avoid_msaa;
+    fSupportedGpuStats = static_cast<GpuStatsFlags>(out.supported_gpu_stats);
+    fUseBasicDynamicState = out.use_basic_dynamic_state;
+    fUseVertexInputDynamicState = out.use_vertex_input_dynamic_state;
+    fUsePipelineLibraries = out.use_pipeline_libraries;
+    fAttachmentSizePolicy = static_cast<AttachmentSizePolicy>(out.attachment_size_policy);
+    fMSAARenderToSingleSampledSupport = out.msaa_render_to_single_sampled_support;
+    fSupportsHostImageCopy = out.supports_host_image_copy;
+    fAvoidMSAA = out.avoid_msaa;
 
-    fShaderCaps->fForceStd430ArrayLayout = rsOut.shader_force_std430_array_layout;
+    fShaderCaps->fForceStd430ArrayLayout = out.shader_force_std430_array_layout;
     fShaderCaps->fCannotUseRelaxedPrecisionOnImageSample =
-            rsOut.shader_cannot_use_relaxed_precision_on_image_sample;
-    fShaderCaps->fDualSourceBlendingSupport = rsOut.shader_dual_source_blending_support;
-    fShaderCaps->fSubgroupSupport = rsOut.shader_subgroup_support;
-    fShaderCaps->fSubgroupMaximalReconvergence = rsOut.shader_subgroup_maximal_reconvergence;
+            out.shader_cannot_use_relaxed_precision_on_image_sample;
+    fShaderCaps->fDualSourceBlendingSupport = out.shader_dual_source_blending_support;
+    fShaderCaps->fSubgroupSupport = out.shader_subgroup_support;
+    fShaderCaps->fSubgroupMaximalReconvergence = out.shader_subgroup_maximal_reconvergence;
 
-    fMaxVertexAttributes = rsOut.max_vertex_attributes;
-    fMaxUniformBufferRange = rsOut.max_uniform_buffer_range;
-    fMaxStorageBufferRange = rsOut.max_storage_buffer_range;
-    fSupportsMemorylessAttachments = rsOut.supports_memoryless_attachments;
-    fSupportsYcbcrConversion = rsOut.supports_ycbcr_conversion;
-    fShouldAlwaysUseDedicatedImageMemory = rsOut.should_always_use_dedicated_image_memory;
-    fGpuOnlyBuffersMorePerformant = rsOut.gpu_only_buffers_more_performant;
-    fShouldPersistentlyMapCpuToGpuBuffers = rsOut.should_persistently_map_cpu_to_gpu_buffers;
-    fSupportsDeviceFaultInfo = rsOut.supports_device_fault_info;
+    fMaxVertexAttributes = out.max_vertex_attributes;
+    fMaxUniformBufferRange = out.max_uniform_buffer_range;
+    fMaxStorageBufferRange = out.max_storage_buffer_range;
+    fSupportsMemorylessAttachments = out.supports_memoryless_attachments;
+    fSupportsYcbcrConversion = out.supports_ycbcr_conversion;
+    fShouldAlwaysUseDedicatedImageMemory = out.should_always_use_dedicated_image_memory;
+    fGpuOnlyBuffersMorePerformant = out.gpu_only_buffers_more_performant;
+    fShouldPersistentlyMapCpuToGpuBuffers = out.should_persistently_map_cpu_to_gpu_buffers;
+    fSupportsDeviceFaultInfo = out.supports_device_fault_info;
     fSupportsRasterizationOrderColorAttachmentAccess =
-            rsOut.supports_rasterization_order_color_attachment_access;
-    fIsInputAttachmentReadCoherent = rsOut.is_input_attachment_read_coherent;
-    fSupportsFrameBoundary = rsOut.supports_frame_boundary;
-    fSupportsPipelineCreationCacheControl = rsOut.supports_pipeline_creation_cache_control;
-    fSupportsPipelineProtectedAccess = rsOut.supports_pipeline_protected_access;
-    fOcclusionQueryPrecise = rsOut.occlusion_query_precise;
-    fMustLoadFullImageForMSAA = rsOut.must_load_full_image_for_msaa;
-    fSleepAfterLostDeviceWait = rsOut.sleep_after_lost_device_wait;
-    fMustLeakDescriptorPoolOnError = rsOut.must_leak_descriptor_pool_on_error;
-    fShaderReadOnlyLayoutSrcStageMask = rsOut.shader_read_only_layout_src_stage_mask;
-    fTimestampPeriod = rsOut.timestamp_period;
+            out.supports_rasterization_order_color_attachment_access;
+    fIsInputAttachmentReadCoherent = out.is_input_attachment_read_coherent;
+    fSupportsFrameBoundary = out.supports_frame_boundary;
+    fSupportsPipelineCreationCacheControl = out.supports_pipeline_creation_cache_control;
+    fSupportsPipelineProtectedAccess = out.supports_pipeline_protected_access;
+    fOcclusionQueryPrecise = out.occlusion_query_precise;
+    fMustLoadFullImageForMSAA = out.must_load_full_image_for_msaa;
+    fSleepAfterLostDeviceWait = out.sleep_after_lost_device_wait;
+    fMustLeakDescriptorPoolOnError = out.must_leak_descriptor_pool_on_error;
+    fShaderReadOnlyLayoutSrcStageMask = out.shader_read_only_layout_src_stage_mask;
+    fTimestampPeriod = out.timestamp_period;
 
     this->initFormatTable(vkInterface, physDev, deviceProperties.fBase.properties, enabledFeatures);
     this->finishInitialization(contextOptions);
@@ -1213,159 +665,30 @@ void VulkanCaps::init(const ContextOptions& contextOptions,
 
 VulkanCaps::EnabledFeatures VulkanCaps::getEnabledFeatures(
         const VkPhysicalDeviceFeatures2* features, uint32_t physicalDeviceVersion) {
-    EnabledFeatures enabled;
-    if (features) {
-        enabled.fDualSrcBlend = features->features.dualSrcBlend;
-        enabled.fOcclusionQueryPrecise = features->features.occlusionQueryPrecise;
-
-        if (physicalDeviceVersion >= VK_API_VERSION_1_3) {
-            enabled.fExtendedDynamicState = true;
-            enabled.fExtendedDynamicState2 = true;
-        }
-
-        const VkBaseInStructure* pNext = static_cast<const VkBaseInStructure*>(features->pNext);
-        while (pNext) {
-            switch (pNext->sType) {
-                case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES: {
-                    const auto* feature =
-                            reinterpret_cast<const VkPhysicalDeviceVulkan11Features*>(pNext);
-                    enabled.fSamplerYcbcrConversion = feature->samplerYcbcrConversion;
-                    break;
-                }
-                case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES: {
-                    const auto* feature =
-                            reinterpret_cast<const VkPhysicalDeviceVulkan13Features*>(pNext);
-                    enabled.fPipelineCreationCacheControl = feature->pipelineCreationCacheControl;
-                    enabled.fSubgroupSizeControl = feature->subgroupSizeControl;
-                    break;
-                }
-                case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_4_FEATURES: {
-                    const auto* feature =
-                            reinterpret_cast<const VkPhysicalDeviceVulkan14Features*>(pNext);
-                    enabled.fHostImageCopy = feature->hostImageCopy;
-                    enabled.fPipelineProtectedAccess = feature->pipelineProtectedAccess;
-                    break;
-                }
-                case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_CREATION_CACHE_CONTROL_FEATURES: {
-                    const auto* feature = reinterpret_cast<
-                            const VkPhysicalDevicePipelineCreationCacheControlFeatures*>(pNext);
-                    enabled.fPipelineCreationCacheControl = feature->pipelineCreationCacheControl;
-                    break;
-                }
-                case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_SIZE_CONTROL_FEATURES: {
-                    const auto* feature =
-                            reinterpret_cast<const VkPhysicalDeviceSubgroupSizeControlFeatures*>(
-                                    pNext);
-                    enabled.fSubgroupSizeControl = feature->subgroupSizeControl;
-                    break;
-                }
-                case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_MAXIMAL_RECONVERGENCE_FEATURES_KHR: {
-                    const auto* feature = reinterpret_cast<
-                            const VkPhysicalDeviceShaderMaximalReconvergenceFeaturesKHR*>(pNext);
-                    enabled.fShaderMaximalReconvergence = feature->shaderMaximalReconvergence;
-                    break;
-                }
-                case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SAMPLER_YCBCR_CONVERSION_FEATURES: {
-                    const auto* feature =
-                            reinterpret_cast<const VkPhysicalDeviceSamplerYcbcrConversionFeatures*>(
-                                    pNext);
-                    enabled.fSamplerYcbcrConversion = feature->samplerYcbcrConversion;
-                    break;
-                }
-                case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FAULT_FEATURES_EXT: {
-                    const auto* feature =
-                            reinterpret_cast<const VkPhysicalDeviceFaultFeaturesEXT*>(pNext);
-                    enabled.fDeviceFault = feature->deviceFault;
-                    break;
-                }
-                case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BLEND_OPERATION_ADVANCED_FEATURES_EXT: {
-                    const auto* feature = reinterpret_cast<
-                            const VkPhysicalDeviceBlendOperationAdvancedFeaturesEXT*>(pNext);
-                    enabled.fAdvancedBlendModes = true;
-                    enabled.fCoherentAdvancedBlendModes =
-                            feature->advancedBlendCoherentOperations == VK_TRUE;
-                    break;
-                }
-                case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RASTERIZATION_ORDER_ATTACHMENT_ACCESS_FEATURES_EXT: {
-                    const auto* feature = reinterpret_cast<
-                            const VkPhysicalDeviceRasterizationOrderAttachmentAccessFeaturesEXT*>(
-                            pNext);
-                    enabled.fRasterizationOrderColorAttachmentAccess =
-                            feature->rasterizationOrderColorAttachmentAccess;
-                    break;
-                }
-                case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_FEATURES_EXT: {
-                    const auto* feature = reinterpret_cast<
-                            const VkPhysicalDeviceExtendedDynamicStateFeaturesEXT*>(pNext);
-                    enabled.fExtendedDynamicState = feature->extendedDynamicState;
-                    break;
-                }
-                case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_2_FEATURES_EXT: {
-                    const auto* feature = reinterpret_cast<
-                            const VkPhysicalDeviceExtendedDynamicState2FeaturesEXT*>(pNext);
-                    enabled.fExtendedDynamicState2 = feature->extendedDynamicState2;
-                    break;
-                }
-                case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VERTEX_INPUT_DYNAMIC_STATE_FEATURES_EXT: {
-                    const auto* feature = reinterpret_cast<
-                            const VkPhysicalDeviceVertexInputDynamicStateFeaturesEXT*>(pNext);
-                    enabled.fVertexInputDynamicState = feature->vertexInputDynamicState;
-                    break;
-                }
-                case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_GRAPHICS_PIPELINE_LIBRARY_FEATURES_EXT: {
-                    const auto* feature = reinterpret_cast<
-                            const VkPhysicalDeviceGraphicsPipelineLibraryFeaturesEXT*>(pNext);
-                    enabled.fGraphicsPipelineLibrary = feature->graphicsPipelineLibrary;
-                    break;
-                }
-                case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MULTISAMPLED_RENDER_TO_SINGLE_SAMPLED_FEATURES_EXT: {
-                    const auto* feature = reinterpret_cast<
-                            const VkPhysicalDeviceMultisampledRenderToSingleSampledFeaturesEXT*>(
-                            pNext);
-                    enabled.fMultisampledRenderToSingleSampled =
-                            feature->multisampledRenderToSingleSampled;
-                    break;
-                }
-                case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_HOST_IMAGE_COPY_FEATURES: {
-                    const auto* feature =
-                            reinterpret_cast<const VkPhysicalDeviceHostImageCopyFeatures*>(pNext);
-                    enabled.fHostImageCopy = feature->hostImageCopy;
-                    break;
-                }
-                case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FRAME_BOUNDARY_FEATURES_EXT: {
-                    const auto* feature =
-                            reinterpret_cast<const VkPhysicalDeviceFrameBoundaryFeaturesEXT*>(
-                                    pNext);
-                    enabled.fFrameBoundary = feature->frameBoundary;
-                    break;
-                }
-                case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RGBA10X6_FORMATS_FEATURES_EXT: {
-                    const auto* feature =
-                            reinterpret_cast<const VkPhysicalDeviceRGBA10X6FormatsFeaturesEXT*>(
-                                    pNext);
-                    enabled.fFormatRGBA10x6WithoutYCbCrSampler =
-                            feature->formatRgba10x6WithoutYCbCrSampler;
-                    break;
-                }
-                case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROTECTED_MEMORY_FEATURES: {
-                    const auto* feature =
-                            reinterpret_cast<const VkPhysicalDeviceProtectedMemoryFeatures*>(pNext);
-                    enabled.fProtectedMemory = feature->protectedMemory;
-                    break;
-                }
-                case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_PROTECTED_ACCESS_FEATURES_EXT: {
-                    const auto* feature = reinterpret_cast<
-                            const VkPhysicalDevicePipelineProtectedAccessFeaturesEXT*>(pNext);
-                    enabled.fPipelineProtectedAccess = feature->pipelineProtectedAccess;
-                    break;
-                }
-                default:
-                    break;
-            }
-            pNext = pNext->pNext;
-        }
-    }
-    return enabled;
+    EnabledFeaturesData rs{};
+    skia_rs_graphite_vk_core_parse_enabled_features(features, physicalDeviceVersion, &rs);
+    EnabledFeatures e;
+    e.fDualSrcBlend = rs.dual_src_blend;
+    e.fOcclusionQueryPrecise = rs.occlusion_query_precise;
+    e.fProtectedMemory = rs.protected_memory;
+    e.fSamplerYcbcrConversion = rs.sampler_ycbcr_conversion;
+    e.fDeviceFault = rs.device_fault;
+    e.fAdvancedBlendModes = rs.advanced_blend_modes;
+    e.fCoherentAdvancedBlendModes = rs.coherent_advanced_blend_modes;
+    e.fRasterizationOrderColorAttachmentAccess = rs.rasterization_order_color_attachment_access;
+    e.fExtendedDynamicState = rs.extended_dynamic_state;
+    e.fExtendedDynamicState2 = rs.extended_dynamic_state_2;
+    e.fVertexInputDynamicState = rs.vertex_input_dynamic_state;
+    e.fGraphicsPipelineLibrary = rs.graphics_pipeline_library;
+    e.fMultisampledRenderToSingleSampled = rs.multisampled_render_to_single_sampled;
+    e.fHostImageCopy = rs.host_image_copy;
+    e.fFrameBoundary = rs.frame_boundary;
+    e.fPipelineCreationCacheControl = rs.pipeline_creation_cache_control;
+    e.fPipelineProtectedAccess = rs.pipeline_protected_access;
+    e.fSubgroupSizeControl = rs.subgroup_size_control;
+    e.fShaderMaximalReconvergence = rs.shader_maximal_reconvergence;
+    e.fFormatRGBA10x6WithoutYCbCrSampler = rs.format_rgba10x6_without_ycbcr_sampler;
+    return e;
 }
 
 void VulkanCaps::getProperties(const skgpu::VulkanInterface* vkInterface,
@@ -1376,116 +699,79 @@ void VulkanCaps::getProperties(const skgpu::VulkanInterface* vkInterface,
                                PhysicalDeviceProperties* props) {
     props->fBase = {};
     props->fBase.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
-
     props->fDriver = {};
     props->fDriver.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES;
-
     props->fGpl = {};
     props->fGpl.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_GRAPHICS_PIPELINE_LIBRARY_PROPERTIES_EXT;
-
     props->fHic = {};
     props->fHic.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_HOST_IMAGE_COPY_PROPERTIES;
-
-    constexpr uint32_t kHicCopyDstLayoutMax = 50;
-    VkImageLayout hicCopyDstLayoutStorage[kHicCopyDstLayoutMax] = {};
-    props->fHic.copyDstLayoutCount = kHicCopyDstLayoutMax;
-    props->fHic.pCopyDstLayouts = hicCopyDstLayoutStorage;
-
+    VkImageLayout hicDstLayouts[50] = {};
+    props->fHic.copyDstLayoutCount = 50;
+    props->fHic.pCopyDstLayouts = hicDstLayouts;
     props->fSubgroup = {};
     props->fSubgroup.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_PROPERTIES;
     AddToPNextChain(&props->fBase, &props->fSubgroup);
 
-    const bool hasDriverProperties =
-            physicalDeviceVersion >= VK_API_VERSION_1_2 ||
-            extensions->hasExtension(VK_KHR_DRIVER_PROPERTIES_EXTENSION_NAME, 1);
-    if (hasDriverProperties) {
+    if (physicalDeviceVersion >= VK_API_VERSION_1_2 ||
+        extensions->hasExtension(VK_KHR_DRIVER_PROPERTIES_EXTENSION_NAME, 1)) {
         AddToPNextChain(&props->fBase, &props->fDriver);
-    } else {
-        SKIA_LOG_W("VK_KHR_driver_properties is not enabled, driver workarounds cannot "
-                   "be correctly applied");
     }
-
-    if (features.fGraphicsPipelineLibrary) {
-        AddToPNextChain(&props->fBase, &props->fGpl);
-    }
-
-    if (features.fHostImageCopy) {
-        AddToPNextChain(&props->fBase, &props->fHic);
-    }
+    if (features.fGraphicsPipelineLibrary) { AddToPNextChain(&props->fBase, &props->fGpl); }
+    if (features.fHostImageCopy) { AddToPNextChain(&props->fBase, &props->fHic); }
 
     VULKAN_CALL(vkInterface, GetPhysicalDeviceProperties2(physDev, &props->fBase));
 
     if (features.fHostImageCopy) {
-        SkSpan<const VkImageLayout> dstLayouts(props->fHic.pCopyDstLayouts,
-                                               props->fHic.copyDstLayoutCount);
+        SkSpan<const VkImageLayout> dsts(props->fHic.pCopyDstLayouts, props->fHic.copyDstLayoutCount);
         props->fHicHasShaderReadOnlyDstLayout =
-                std::find(dstLayouts.begin(),
-                          dstLayouts.end(),
-                          VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) != dstLayouts.end();
+                std::find(dsts.begin(), dsts.end(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) !=
+                dsts.end();
     }
-
     if (props->fDriver.driverID == 0) {
-        bool isWindows = false;
+        bool isWin = false;
 #ifdef SK_BUILD_FOR_WIN
-        isWindows = true;
+        isWin = true;
 #endif
         props->fDriver.driverID = static_cast<VkDriverId>(
-                skia_rs_graphite_vk_core_fallback_driver_id(props->fBase.properties.vendorID,
-                                                            isWindows));
+                skia_rs_graphite_vk_core_fallback_driver_id(
+                        props->fBase.properties.vendorID, isWin));
     }
 }
 
 void VulkanCaps::applyDriverCorrectnessWorkarounds(const PhysicalDeviceProperties& properties) {
-    RsPhysicalDeviceCapsInput rsInput{};
-    rsInput.vendor_id = properties.fBase.properties.vendorID;
-    rsInput.device_id = properties.fBase.properties.deviceID;
-    rsInput.raw_driver_version = properties.fBase.properties.driverVersion;
-    rsInput.driver_id = static_cast<uint32_t>(properties.fDriver.driverID);
-    rsInput.max_draw_indirect_count = properties.fBase.properties.limits.maxDrawIndirectCount;
+    PhysicalDeviceCapsInput rsIn{};
+    rsIn.vendor_id = properties.fBase.properties.vendorID;
+    rsIn.device_id = properties.fBase.properties.deviceID;
+    rsIn.raw_driver_version = properties.fBase.properties.driverVersion;
+    rsIn.driver_id = static_cast<uint32_t>(properties.fDriver.driverID);
+    rsIn.max_draw_indirect_count = properties.fBase.properties.limits.maxDrawIndirectCount;
 #ifdef SK_BUILD_FOR_WIN
-    rsInput.is_windows = true;
+    rsIn.is_windows = true;
 #endif
 #ifdef SK_BUILD_FOR_ANDROID
-    rsInput.is_android = true;
+    rsIn.is_android = true;
 #endif
-    rsInput.android_api_version = get_android_api_version();
+    rsIn.android_api_version = get_android_api_version();
 
-    RsEnabledFeaturesData rsFeat{};
+    EnabledFeaturesData rsFeat{};
     rsFeat.extended_dynamic_state = fUseBasicDynamicState;
     rsFeat.extended_dynamic_state_2 = fUseBasicDynamicState;
     rsFeat.vertex_input_dynamic_state = fUseVertexInputDynamicState;
     rsFeat.multisampled_render_to_single_sampled = fMSAARenderToSingleSampledSupport;
 
-    RsVulkanCapsInitOutput rsOut{};
-    skia_rs_graphite_vk_core_compute_caps_init(&rsInput, &rsFeat, nullptr, 0, &rsOut);
-
-    if (rsOut.should_always_use_dedicated_image_memory) {
-        fShouldAlwaysUseDedicatedImageMemory = true;
-    }
-    if (rsOut.sleep_after_lost_device_wait) {
-        fSleepAfterLostDeviceWait = true;
-    }
-    if (rsOut.must_load_full_image_for_msaa) {
-        fMustLoadFullImageForMSAA = true;
-    }
-    if (rsOut.attachment_size_policy == static_cast<uint8_t>(AttachmentSizePolicy::kExact)) {
+    VulkanCapsInitOutput out{};
+    skia_rs_graphite_vk_core_compute_caps_init(&rsIn, &rsFeat, nullptr, 0, &out);
+    if (out.should_always_use_dedicated_image_memory) { fShouldAlwaysUseDedicatedImageMemory = true; }
+    if (out.sleep_after_lost_device_wait) { fSleepAfterLostDeviceWait = true; }
+    if (out.must_load_full_image_for_msaa) { fMustLoadFullImageForMSAA = true; }
+    if (out.attachment_size_policy == static_cast<uint8_t>(AttachmentSizePolicy::kExact)) {
         fAttachmentSizePolicy = AttachmentSizePolicy::kExact;
     }
-    if (rsOut.avoid_msaa) {
-        fAvoidMSAA = true;
-    }
-    if (!rsOut.use_basic_dynamic_state) {
-        fUseBasicDynamicState = false;
-    }
-    if (!rsOut.use_vertex_input_dynamic_state) {
-        fUseVertexInputDynamicState = false;
-    }
-    if (!rsOut.msaa_render_to_single_sampled_support) {
-        fMSAARenderToSingleSampledSupport = false;
-    }
-    if (rsOut.must_leak_descriptor_pool_on_error) {
-        fMustLeakDescriptorPoolOnError = true;
-    }
+    if (out.avoid_msaa) { fAvoidMSAA = true; }
+    if (!out.use_basic_dynamic_state) { fUseBasicDynamicState = false; }
+    if (!out.use_vertex_input_dynamic_state) { fUseVertexInputDynamicState = false; }
+    if (!out.msaa_render_to_single_sampled_support) { fMSAARenderToSingleSampledSupport = false; }
+    if (out.must_leak_descriptor_pool_on_error) { fMustLeakDescriptorPoolOnError = true; }
 #if defined(SK_BUILD_FOR_ANDROID)
     if (properties.fBase.properties.vendorID == skgpu::kImagination_VkVendor) {
         fShaderCaps->fSubgroupMaximalReconvergence = false;
@@ -1496,54 +782,40 @@ void VulkanCaps::applyDriverCorrectnessWorkarounds(const PhysicalDevicePropertie
 void VulkanCaps::initShaderCaps(const EnabledFeatures enabledFeatures,
                                 const uint32_t vendorID,
                                 const VkPhysicalDeviceSubgroupProperties& subgroupProperties) {
-    RsPhysicalDeviceCapsInput rsInput{};
-    rsInput.vendor_id = vendorID;
-    rsInput.subgroup_supported_stages = subgroupProperties.supportedStages;
-    rsInput.subgroup_supported_operations = subgroupProperties.supportedOperations;
-    rsInput.disable_driver_correctness_workarounds = true;
-    RsEnabledFeaturesData rsFeatures = to_rs_features(enabledFeatures);
-    RsVulkanCapsInitOutput rsOut{};
-    skia_rs_graphite_vk_core_compute_caps_init(&rsInput, &rsFeatures, nullptr, 0, &rsOut);
-
+    PhysicalDeviceCapsInput rsIn{};
+    rsIn.vendor_id = vendorID;
+    rsIn.subgroup_supported_stages = subgroupProperties.supportedStages;
+    rsIn.subgroup_supported_operations = subgroupProperties.supportedOperations;
+    rsIn.disable_driver_correctness_workarounds = true;
+    EnabledFeaturesData rsFeat = to_rs_features(enabledFeatures);
+    VulkanCapsInitOutput out{};
+    skia_rs_graphite_vk_core_compute_caps_init(&rsIn, &rsFeat, nullptr, 0, &out);
     fShaderCaps->fForceStd430ArrayLayout =
             fStorageBufferSupport && fResourceBindingReqs.fStorageBufferLayout == Layout::kStd430;
     fShaderCaps->fCannotUseRelaxedPrecisionOnImageSample =
-            rsOut.shader_cannot_use_relaxed_precision_on_image_sample;
-    fShaderCaps->fDualSourceBlendingSupport = rsOut.shader_dual_source_blending_support;
-    fShaderCaps->fSubgroupSupport = rsOut.shader_subgroup_support;
-    fShaderCaps->fSubgroupMaximalReconvergence = rsOut.shader_subgroup_maximal_reconvergence;
+            out.shader_cannot_use_relaxed_precision_on_image_sample;
+    fShaderCaps->fDualSourceBlendingSupport = out.shader_dual_source_blending_support;
+    fShaderCaps->fSubgroupSupport = out.shader_subgroup_support;
+    fShaderCaps->fSubgroupMaximalReconvergence = out.shader_subgroup_maximal_reconvergence;
 }
 
 void VulkanCaps::initFormatTable(const skgpu::VulkanInterface* interface,
                                  VkPhysicalDevice physDev,
                                  const VkPhysicalDeviceProperties& properties,
                                  const EnabledFeatures& enabledFeatures) {
+    FormatSupportPair opt[kTextureFormatCount]{}, lin[kTextureFormatCount]{};
+    skia_rs_graphite_vk_core_init_format_table(
+            &interface->fFunctions, physDev, this->protectedSupport(), properties.vendorID,
+            enabledFeatures.fFormatRGBA10x6WithoutYCbCrSampler, this->supportsHostImageCopy(),
+            this->avoidMSAA(), this->msaaRenderToSingleSampledSupport(),
+            opt, lin, kTextureFormatCount);
     for (int i = 0; i < kTextureFormatCount; ++i) {
-        SkASSERT(!SkToBool(fFormatSupport[0][i].first) && !SkToBool(fFormatSupport[0][i].second));
-        SkASSERT(!SkToBool(fFormatSupport[1][i].first) && !SkToBool(fFormatSupport[1][i].second));
-
-        TextureFormat format = static_cast<TextureFormat>(i);
-        if (skia_rs_graphite_vk_core_is_format_disabled_in_table(
-                    static_cast<uint8_t>(format),
-                    this->protectedSupport(),
-                    properties.vendorID,
-                    enabledFeatures.fFormatRGBA10x6WithoutYCbCrSampler)) {
-            continue;
-        }
-
-        VkFormatProperties formatProperties;
-        if (format == TextureFormat::kExternal) {
-            formatProperties = {0, VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT, 0};
-        } else {
-            VULKAN_CALL(interface,
-                        GetPhysicalDeviceFormatProperties(
-                                physDev, TextureFormatToVkFormat(format), &formatProperties));
-        }
-
-        for (Tiling tiling : {Tiling::kOptimal, Tiling::kLinear}) {
-            fFormatSupport[(int)tiling][i] =
-                    this->getTextureSupport(interface, physDev, format, tiling, formatProperties);
-        }
+        fFormatSupport[(int)Tiling::kOptimal][i] = {
+                static_cast<TextureUsage>(opt[i].usage),
+                static_cast<SampleCount>(opt[i].sample_counts)};
+        fFormatSupport[(int)Tiling::kLinear][i] = {
+                static_cast<TextureUsage>(lin[i].usage),
+                static_cast<SampleCount>(lin[i].sample_counts)};
     }
 }
 
@@ -1553,49 +825,19 @@ std::pair<SkEnumBitMask<TextureUsage>, SkEnumBitMask<SampleCount>> VulkanCaps::g
         TextureFormat format,
         Tiling tiling,
         const VkFormatProperties& props) const {
-    VkFormatFeatureFlags featureFlags =
-            tiling == Tiling::kOptimal ? props.optimalTilingFeatures : props.linearTilingFeatures;
-
-    RsTextureSupportQueryPlan qplan{};
-    skia_rs_graphite_vk_core_plan_texture_support_queries(static_cast<uint8_t>(format),
-                                                          static_cast<uint8_t>(tiling),
-                                                          static_cast<uint32_t>(featureFlags),
-                                                          this->supportsHostImageCopy(),
-                                                          &qplan);
-
-    bool efficientHostCopy = false;
-    if (qplan.needs_host_copy_query) {
-        efficientHostCopy = this->isEfficientWithHostCopy(
-                interface, physDev, static_cast<VkFormat>(qplan.vk_format));
-    }
-
-    uint8_t optimalSamples = 0;
-    if (qplan.needs_sample_count_query) {
-        optimalSamples = static_cast<uint8_t>(
-                this->getSupportedSampleCounts(interface,
-                                               physDev,
-                                               static_cast<VkFormat>(qplan.vk_format),
-                                               qplan.render_usage_flags)
-                        .value());
-    }
-
-    RsFormatSupportPair pair{};
-    skia_rs_graphite_vk_core_compute_texture_support(static_cast<uint8_t>(format),
-                                                     static_cast<uint8_t>(tiling),
-                                                     static_cast<uint32_t>(featureFlags),
-                                                     optimalSamples,
-                                                     efficientHostCopy,
-                                                     this->msaaRenderToSingleSampledSupport(),
-                                                     &pair);
-
+    FormatSupportPair pair{};
+    skia_rs_graphite_vk_core_get_texture_support(
+            &interface->fFunctions, physDev, static_cast<uint8_t>(format),
+            static_cast<uint8_t>(tiling), props.optimalTilingFeatures, props.linearTilingFeatures,
+            this->supportsHostImageCopy(), this->avoidMSAA(),
+            this->msaaRenderToSingleSampledSupport(), &pair);
     return {static_cast<TextureUsage>(pair.usage), static_cast<SampleCount>(pair.sample_counts)};
 }
 
 std::pair<SkEnumBitMask<TextureUsage>, Tiling> VulkanCaps::getTextureUsage(
         const TextureInfo& info) const {
-    const auto& vkInfo = TextureInfoPriv::Get<VulkanTextureInfo>(info);
-    RsVulkanTextureInfoData rsInfo = to_rs_tex_info(vkInfo);
-    RsTextureUsageAndTiling out{};
+    VulkanTextureInfoData rsInfo = to_rs_tex_info(TextureInfoPriv::Get<VulkanTextureInfo>(info));
+    TextureUsageAndTiling out{};
     skia_rs_graphite_vk_core_get_texture_usage(
             &rsInfo, this->msaaRenderToSingleSampledSupport(), &out);
     return {static_cast<TextureUsage>(out.usage), static_cast<Tiling>(out.tiling)};
@@ -1607,17 +849,12 @@ TextureInfo VulkanCaps::onGetDefaultTextureInfo(SkEnumBitMask<TextureUsage> usag
                                                 Mipmapped mipmapped,
                                                 Protected isProtected,
                                                 Discardable discardable) const {
-    RsVulkanTextureInfoData rsOut{};
+    VulkanTextureInfoData rsOut{};
     skia_rs_graphite_vk_core_build_default_texture_info(
-            static_cast<uint8_t>(usage.value()),
-            static_cast<uint8_t>(format),
-            static_cast<uint8_t>(sampleCount),
-            mipmapped == Mipmapped::kYes,
-            isProtected == Protected::kYes,
-            discardable == Discardable::kYes,
-            fSupportsMemorylessAttachments,
-            &rsOut);
-
+            static_cast<uint8_t>(usage.value()), static_cast<uint8_t>(format),
+            static_cast<uint8_t>(sampleCount), mipmapped == Mipmapped::kYes,
+            isProtected == Protected::kYes, discardable == Discardable::kYes,
+            fSupportsMemorylessAttachments, &rsOut);
     VulkanTextureInfo info;
     info.fSampleCount = static_cast<SampleCount>(rsOut.sample_count);
     info.fMipmapped = rsOut.mipmapped ? Mipmapped::kYes : Mipmapped::kNo;
@@ -1635,175 +872,64 @@ SkEnumBitMask<SampleCount> VulkanCaps::getSupportedSampleCounts(
         VkPhysicalDevice physDev,
         VkFormat format,
         VkImageUsageFlags usage) const {
-    VkImageFormatProperties properties{};
-    VkResult baseResult;
-    VULKAN_CALL_RESULT_NOCHECK(interface,
-                               baseResult,
-                               GetPhysicalDeviceImageFormatProperties(physDev,
-                                                                      format,
-                                                                      VK_IMAGE_TYPE_2D,
-                                                                      VK_IMAGE_TILING_OPTIMAL,
-                                                                      usage,
-                                                                      0,
-                                                                      &properties));
-    if (baseResult != VK_SUCCESS) {
-        SKIA_LOG_W("Vulkan call GetPhysicalDeviceImageFormatProperties failed: %d", baseResult);
-        return {};
-    }
-
-    uint32_t rawSampleCounts = properties.sampleCounts;
-    bool msrtssQueryPerformed = false;
-    VkResult msrtssResult = VK_SUCCESS;
-    uint32_t msrtssSampleCounts = VK_SAMPLE_COUNT_1_BIT;
-
-    RsSampleCountsFilterResult pre{};
-    skia_rs_graphite_vk_core_filter_supported_sample_counts(
-            static_cast<int32_t>(baseResult),
-            rawSampleCounts,
-            this->avoidMSAA(),
-            this->msaaRenderToSingleSampledSupport(),
-            false,
-            VK_SUCCESS,
-            0,
-            &pre);
-
-    if (this->msaaRenderToSingleSampledSupport() && pre.sample_counts > VK_SAMPLE_COUNT_1_BIT) {
-        msrtssQueryPerformed = true;
-        VkImageFormatProperties msrtssProps{};
-        msrtssProps.sampleCounts = VK_SAMPLE_COUNT_1_BIT;
-        VULKAN_CALL_RESULT_NOCHECK(
-                interface,
-                msrtssResult,
-                GetPhysicalDeviceImageFormatProperties(
-                        physDev,
-                        format,
-                        VK_IMAGE_TYPE_2D,
-                        VK_IMAGE_TILING_OPTIMAL,
-                        usage,
-                        VK_IMAGE_CREATE_MULTISAMPLED_RENDER_TO_SINGLE_SAMPLED_BIT_EXT,
-                        &msrtssProps));
-        msrtssSampleCounts = msrtssProps.sampleCounts;
-        if (msrtssResult != VK_SUCCESS && msrtssResult != VK_ERROR_FORMAT_NOT_SUPPORTED) {
-            SKIA_LOG_W("Vulkan call GetPhysicalDeviceImageFormatProperties failed for msaa: %d",
-                       msrtssResult);
-            return {};
-        }
-    }
-
-    RsSampleCountsFilterResult finalRes{};
-    skia_rs_graphite_vk_core_filter_supported_sample_counts(
-            static_cast<int32_t>(baseResult),
-            rawSampleCounts,
-            this->avoidMSAA(),
-            this->msaaRenderToSingleSampledSupport(),
-            msrtssQueryPerformed,
-            static_cast<int32_t>(msrtssResult),
-            msrtssSampleCounts,
-            &finalRes);
-    if (finalRes.failed) {
-        return {};
-    }
-    if (finalRes.msrtss_inconsistent) {
-        SKIA_LOG_W("Inconsistent MSAA rendering support in the presence of "
-                   "VK_EXT_multisampled_render_to_single_sampled (Supported MSAA bits: %#X vs "
-                   "with MSRTSS: %#X)",
-                   pre.sample_counts,
-                   msrtssResult == VK_ERROR_FORMAT_NOT_SUPPORTED ? 0 : msrtssSampleCounts);
-    }
-
-    return static_cast<SampleCount>(finalRes.sample_counts);
+    return static_cast<SampleCount>(skia_rs_graphite_vk_core_get_supported_sample_counts(
+            &interface->fFunctions, physDev, static_cast<uint32_t>(format),
+            static_cast<uint32_t>(usage), this->avoidMSAA(),
+            this->msaaRenderToSingleSampledSupport()));
 }
 
 bool VulkanCaps::isEfficientWithHostCopy(const skgpu::VulkanInterface* interface,
                                          VkPhysicalDevice physDev,
                                          VkFormat format) const {
-    if (!this->supportsHostImageCopy() || format == VK_FORMAT_UNDEFINED) {
-        return false;
-    }
-
-    VkHostImageCopyDevicePerformanceQuery perfQuery = {};
-    perfQuery.sType = VK_STRUCTURE_TYPE_HOST_IMAGE_COPY_DEVICE_PERFORMANCE_QUERY_EXT;
-
-    VkPhysicalDeviceImageFormatInfo2 imageFormatInfo = {};
-    imageFormatInfo.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_FORMAT_INFO_2;
-    imageFormatInfo.format = format;
-    imageFormatInfo.type = VK_IMAGE_TYPE_2D;
-    imageFormatInfo.tiling = VK_IMAGE_TILING_OPTIMAL;
-    imageFormatInfo.usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
-                            VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_HOST_TRANSFER_BIT;
-    imageFormatInfo.flags = 0;
-
-    VkImageFormatProperties2 imageFormatProperties2 = {};
-    imageFormatProperties2.sType = VK_STRUCTURE_TYPE_IMAGE_FORMAT_PROPERTIES_2;
-    imageFormatProperties2.pNext = &perfQuery;
-
-    bool isEfficient = false;
-    if (VULKAN_CALL(interface,
-                    GetPhysicalDeviceImageFormatProperties2(
-                            physDev, &imageFormatInfo, &imageFormatProperties2)) == VK_SUCCESS) {
-        isEfficient = perfQuery.identicalMemoryLayout;
-    }
-    return isEfficient;
+    return skia_rs_graphite_vk_core_is_efficient_with_host_copy(
+            &interface->fFunctions, physDev, static_cast<uint32_t>(format),
+            this->supportsHostImageCopy());
 }
 
 UniqueKey VulkanCaps::makeGraphicsPipelineKey(const GraphicsPipelineDesc& pipelineDesc,
                                               const RenderPassDesc& renderPassDesc) const {
-    RsRenderPassCoreDesc rp = to_rs_rp(renderPassDesc);
+    RenderPassCoreDesc rp = to_rs_rp(renderPassDesc);
     uint32_t words[4] = {};
     skia_rs_graphite_vk_core_encode_graphics_pipeline_key(
             static_cast<uint32_t>(pipelineDesc.renderStepID()),
-            pipelineDesc.paintParamsID().asUInt(),
-            &rp,
-            words);
-
+            pipelineDesc.paintParamsID().asUInt(), &rp, words);
     UniqueKey pipelineKey;
-    {
-        UniqueKey::Builder builder(&pipelineKey, get_vk_pipeline_domain(), 4, "GraphicsPipeline");
-        for (int i = 0; i < 4; ++i) {
-            builder[i] = words[i];
-        }
-        builder.finish();
-    }
+    UniqueKey::Builder builder(&pipelineKey, get_vk_pipeline_domain(), 4, "GraphicsPipeline");
+    for (int i = 0; i < 4; ++i) { builder[i] = words[i]; }
+    builder.finish();
     return pipelineKey;
 }
 
 bool VulkanCaps::extractGraphicsDescs(const UniqueKey& key,
                                       GraphicsPipelineDesc* pipelineDesc,
                                       RenderPassDesc* renderPassDesc,
-                                      const RendererProvider* rendererProvider) const {
-    SkASSERT(key.domain() == get_vk_pipeline_domain());
-    SkASSERT(key.dataSize() == 4 * 4);
-
-    RsExtractedGraphicsDescs extracted{};
+                                      const RendererProvider*) const {
+    ExtractedGraphicsDescs ex{};
     skia_rs_graphite_vk_core_decode_graphics_pipeline_key(
-            key.data(),
-            static_cast<uint8_t>(this->getDstReadStrategy()),
-            this->avoidMSAA(),
-            this->avoidDepthMode(),
-            &extracted);
-
-    SkASSERT(RenderStep::IsValidRenderStepID(extracted.render_step_id));
+            key.data(), static_cast<uint8_t>(this->getDstReadStrategy()),
+            this->avoidMSAA(), this->avoidDepthMode(), &ex);
     *pipelineDesc = GraphicsPipelineDesc(
-            static_cast<RenderStep::RenderStepID>(extracted.render_step_id),
-            UniquePaintParamsID(extracted.paint_params_id));
-
-    if (!extracted.valid) {
-        *renderPassDesc = {};
-        return false;
-    }
-
-    apply_rs_rp(extracted.render_pass, renderPassDesc);
+            static_cast<RenderStep::RenderStepID>(ex.render_step_id),
+            UniquePaintParamsID(ex.paint_params_id));
+    if (!ex.valid) { *renderPassDesc = {}; return false; }
+    *renderPassDesc = {};
+    renderPassDesc->fColorAttachment = from_rs_att(ex.render_pass.color);
+    renderPassDesc->fColorResolveAttachment = from_rs_att(ex.render_pass.resolve);
+    renderPassDesc->fDepthStencilAttachment = from_rs_att(ex.render_pass.depth_stencil);
+    renderPassDesc->fSampleCount = static_cast<SampleCount>(ex.render_pass.sample_count);
+    renderPassDesc->fWriteSwizzle =
+            skgpu::SwizzleCtorAccessor::Make(ex.render_pass.write_swizzle_key);
+    renderPassDesc->fDstReadStrategy =
+            static_cast<DstReadStrategy>(ex.render_pass.dst_read_strategy);
     return true;
 }
 
 UniqueKey VulkanCaps::makeComputePipelineKey(const ComputePipelineDesc& pipelineDesc) const {
     UniqueKey pipelineKey;
-    {
-        static const skgpu::UniqueKey::Domain kComputePipelineDomain = UniqueKey::GenerateDomain();
-        UniqueKey::Builder builder(&pipelineKey, kComputePipelineDomain, 1, "ComputePipeline");
-        builder[0] = pipelineDesc.computeStep()->uniqueID();
-        builder.finish();
-    }
+    static const skgpu::UniqueKey::Domain kDomain = UniqueKey::GenerateDomain();
+    UniqueKey::Builder builder(&pipelineKey, kDomain, 1, "ComputePipeline");
+    builder[0] = pipelineDesc.computeStep()->uniqueID();
+    builder.finish();
     return pipelineKey;
 }
 
@@ -1811,37 +937,24 @@ void VulkanCaps::buildKeyForTexture(SkISize dimensions,
                                     const TextureInfo& info,
                                     ResourceType type,
                                     GraphiteResourceKey* key) const {
-    SkASSERT(!dimensions.isEmpty());
-    const auto& vkInfo = TextureInfoPriv::Get<VulkanTextureInfo>(info);
-    static_assert(VK_FORMAT_MAX_ENUM == 0x7FFFFFFF);
-    SkASSERT(vkInfo.fFormat != VK_FORMAT_UNDEFINED || vkInfo.fYcbcrConversionInfo.isValid());
-
-    RsVulkanTextureInfoData rsInfo = to_rs_tex_info(vkInfo);
-    RsTextureResourceKeyWords encoded{};
+    VulkanTextureInfoData rsInfo = to_rs_tex_info(TextureInfoPriv::Get<VulkanTextureInfo>(info));
+    VkTextureResourceKeyWords encoded{};
     skia_rs_graphite_vk_core_build_texture_resource_key(
             dimensions.width(), dimensions.height(), &rsInfo, &encoded);
-
     GraphiteResourceKey::Builder builder(key, type, encoded.count);
-    for (uint16_t i = 0; i < encoded.count; ++i) {
-        builder[i] = encoded.words[i];
-    }
+    for (uint16_t i = 0; i < encoded.count; ++i) { builder[i] = encoded.words[i]; }
 }
 
 DstReadStrategy VulkanCaps::getDstReadStrategy() const {
-    SkASSERT(!this->shaderCaps()->fFBFetchSupport);
     return static_cast<DstReadStrategy>(skia_rs_graphite_vk_core_get_dst_read_strategy());
 }
 
 ImmutableSamplerInfo VulkanCaps::getImmutableSamplerInfo(const TextureInfo& textureInfo) const {
-    const auto& vkInfo = TextureInfoPriv::Get<VulkanTextureInfo>(textureInfo);
-    RsVulkanTextureInfoData rsInfo = to_rs_tex_info(vkInfo);
-    RsImmutableSamplerInfoData out{};
+    VulkanTextureInfoData rsInfo =
+            to_rs_tex_info(TextureInfoPriv::Get<VulkanTextureInfo>(textureInfo));
+    ImmutableSamplerInfoData out{};
     skia_rs_graphite_vk_core_get_immutable_sampler_info(&rsInfo, &out);
-
-    ImmutableSamplerInfo info;
-    info.fNonFormatYcbcrConversionInfo = out.non_format_ycbcr_conversion_info;
-    info.fFormat = out.format;
-    return info;
+    return {out.non_format_ycbcr_conversion_info, out.format};
 }
 
 std::string VulkanCaps::toString(const ImmutableSamplerInfo& immutableSamplerInfo) const {

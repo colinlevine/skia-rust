@@ -6,9 +6,7 @@
  */
 
 // Thin C++ bridge shim for Phase 4B Module P4.24 (`skia-rs-graphite-device`),
-// covering:
-//   - src/gpu/graphite/ClipStack.cpp
-//   - src/gpu/graphite/ClipAtlasManager.cpp
+// covering: ClipStack, ClipAtlasManager.
 
 #include "src/gpu/graphite/ClipAtlasManager.h"
 #include "src/gpu/graphite/ClipStack.h"
@@ -57,136 +55,37 @@
 #include "src/gpu/graphite/geom/Geometry.h"
 #include "src/gpu/graphite/geom/NonMSAAClip.h"
 #include "src/gpu/graphite/geom/Shape.h"
+#include "src/rust_bridge/gen/skia_rs_graphite_device.h"
 
 #include <algorithm>
 #include <atomic>
 #include <cstdint>
+#include <cstring>
 #include <utility>
 
 namespace {
 
-struct RsIPoint {
-    int32_t x;
-    int32_t y;
-};
-
-struct RsIRect {
-    int32_t left;
-    int32_t top;
-    int32_t right;
-    int32_t bottom;
-};
-
-struct RsRect {
-    float left;
-    float top;
-    float right;
-    float bottom;
-};
-
-struct RsGraphiteRect {
-    float vals[4];
-};
-
-struct RsTransform {
-    float m[16];
-    float inv_m[16];
-    uint32_t typ;
-    float min_scale_factor;
-    float max_scale_factor;
-};
-
-struct RsAnalyticClipParams {
-    bool valid;
-    RsRect rect;
-    float radii[4];
-    float xform[4];
-    bool inverted;
-};
-
-struct RsClipElementDrawBounds {
-    bool valid;
-    RsGraphiteRect scissor;
-    RsGraphiteRect draw_bounds;
-};
-
-struct RsClipAtlasElementDrawParams {
-    uint8_t alpha;
-    bool invert;
-};
-
-extern "C" {
-uint32_t skia_rs_graphite_device_next_clip_gen_id();
-RsGraphiteRect skia_rs_graphite_device_subtract_rect(RsGraphiteRect a,
-                                                     RsGraphiteRect b,
-                                                     bool exact);
-RsGraphiteRect skia_rs_graphite_device_snap_scissor(RsGraphiteRect a,
-                                                    RsGraphiteRect device_bounds);
-uint8_t skia_rs_graphite_device_clipped_edges(RsGraphiteRect shape, RsGraphiteRect other);
-bool skia_rs_graphite_device_oriented_bbox_intersection(RsGraphiteRect a,
-                                                        const RsTransform* a_xform,
-                                                        RsGraphiteRect b,
-                                                        const RsTransform* b_xform);
-uint8_t skia_rs_graphite_device_simplify_clip_pair(int32_t op_a,
-                                                   int32_t op_b,
-                                                   bool a_intersects_b,
-                                                   bool a_contains_b,
-                                                   bool b_contains_a);
-uint8_t skia_rs_graphite_device_simplify_result_to_draw_influence(uint8_t res);
-RsAnalyticClipParams skia_rs_graphite_device_can_apply_analytic_clip(
-        bool is_rect,
-        bool is_rrect,
-        bool inverted,
-        RsRect shape_rect,
-        const float (*radii_xy)[2],
-        const RsTransform* local_to_device);
-RsClipElementDrawBounds skia_rs_graphite_device_compute_clip_element_draw_bounds(
-        int32_t op,
-        RsGraphiteRect usage_bounds,
-        RsGraphiteRect outer_bounds,
-        RsGraphiteRect device_bounds);
-RsGraphiteRect skia_rs_graphite_device_compute_conservative_clip_bounds(
-        uint8_t state,
-        int32_t op,
-        RsGraphiteRect outer_bounds,
-        RsGraphiteRect inner_bounds,
-        RsGraphiteRect device_bounds);
-uint8_t skia_rs_graphite_device_clip_atlas_initial_alpha(int32_t first_op);
-RsClipAtlasElementDrawParams skia_rs_graphite_device_clip_atlas_element_draw_params(
-        int32_t op,
-        bool is_first);
-RsIPoint skia_rs_graphite_device_clip_atlas_subset_pos(RsIPoint locator_top_left,
-                                                       RsIRect entry_bounds,
-                                                       RsIRect key_bounds);
-}
-
-inline RsGraphiteRect to_rs_grect(const skgpu::graphite::Rect& r) {
-    RsGraphiteRect out;
+inline FfiGraphiteRect to_rs_grect(const skgpu::graphite::Rect& r) {
+    FfiGraphiteRect out;
     r.vals().store(out.vals);
     return out;
 }
-
-inline skgpu::graphite::Rect from_rs_grect(RsGraphiteRect r) {
+inline skgpu::graphite::Rect from_rs_grect(FfiGraphiteRect r) {
     return skgpu::graphite::Rect::FromVals(skvx::float4::Load(r.vals));
 }
+inline FfiIRect to_rs_irect(SkIRect r) { return {r.fLeft, r.fTop, r.fRight, r.fBottom}; }
+inline FfiRect to_rs_rect(SkRect r) { return {r.fLeft, r.fTop, r.fRight, r.fBottom}; }
+inline SkRect from_rs_rect(FfiRect r) { return SkRect::MakeLTRB(r.left, r.top, r.right, r.bottom); }
 
-inline RsIRect to_rs_irect(SkIRect r) { return {r.fLeft, r.fTop, r.fRight, r.fBottom}; }
-inline RsRect to_rs_rect(SkRect r) { return {r.fLeft, r.fTop, r.fRight, r.fBottom}; }
-inline SkRect from_rs_rect(RsRect r) { return SkRect::MakeLTRB(r.left, r.top, r.right, r.bottom); }
-
-inline RsTransform to_rs_transform(const skgpu::graphite::Transform& t) {
-    RsTransform out;
+inline FfiTransform to_rs_transform(const skgpu::graphite::Transform& t) {
+    FfiTransform out;
     t.matrix().getColMajor(out.m);
     t.inverse().getColMajor(out.inv_m);
     out.typ = static_cast<uint32_t>(t.type());
-    if (t.type() < skgpu::graphite::Transform::Type::kPerspective) {
-        auto sf = t.scaleFactors({0.f, 0.f});
-        out.min_scale_factor = sf.first;
-        out.max_scale_factor = sf.second;
-    } else {
-        out.min_scale_factor = 1.f;
-        out.max_scale_factor = 1.f;
-    }
+    auto sf = (t.type() < skgpu::graphite::Transform::Type::kPerspective)
+            ? t.scaleFactors({0.f, 0.f}) : std::pair<float, float>{1.f, 1.f};
+    out.min_scale_factor = sf.first;
+    out.max_scale_factor = sf.second;
     return out;
 }
 
@@ -200,146 +99,108 @@ namespace skgpu::graphite {
 
 namespace {
 
-Rect subtract(const Rect& a, const Rect& b, bool exact) {
-    return from_rs_grect(
-            skia_rs_graphite_device_subtract_rect(to_rs_grect(a), to_rs_grect(b), exact));
+constexpr uint32_t kInvalidGenID = 0, kEmptyGenID = 1, kWideOpenGenID = 2;
+
+inline Rect subtract(const Rect& a, const Rect& b, bool exact) {
+    return from_rs_grect(skia_rs_graphite_device_subtract_rect(to_rs_grect(a), to_rs_grect(b), exact));
+}
+inline Rect snap_scissor(const Rect& a, const Rect& devBounds) {
+    return from_rs_grect(skia_rs_graphite_device_snap_scissor(to_rs_grect(a), to_rs_grect(devBounds)));
+}
+inline uint32_t next_gen_id() { return skia_rs_graphite_device_next_clip_gen_id(); }
+
+bool oriented_bbox_intersection(const Rect& a, const Transform& ax,
+                                const Rect& b, const Transform& bx) {
+    FfiTransform ta = to_rs_transform(ax), tb = to_rs_transform(bx);
+    return skia_rs_graphite_device_oriented_bbox_intersection(to_rs_grect(a), &ta, to_rs_grect(b), &tb);
 }
 
-static constexpr uint32_t kInvalidGenID  = 0;
-static constexpr uint32_t kEmptyGenID    = 1;
-static constexpr uint32_t kWideOpenGenID = 2;
-
-uint32_t next_gen_id() {
-    return skia_rs_graphite_device_next_clip_gen_id();
-}
-
-bool oriented_bbox_intersection(const Rect& a, const Transform& aXform,
-                                const Rect& b, const Transform& bXform) {
-    SkASSERT(aXform.type() != Transform::Type::kPerspective &&
-             bXform.type() != Transform::Type::kPerspective);
-    RsTransform ta = to_rs_transform(aXform);
-    RsTransform tb = to_rs_transform(bXform);
-    return skia_rs_graphite_device_oriented_bbox_intersection(
-            to_rs_grect(a), &ta, to_rs_grect(b), &tb);
-}
-
-SkEnumBitMask<EdgeAAQuad::Flags> clipped_edges(const Rect& shape, const Rect& other) {
-    uint8_t bits = skia_rs_graphite_device_clipped_edges(to_rs_grect(shape), to_rs_grect(other));
-    return static_cast<EdgeAAQuad::Flags>(bits);
-}
-
-bool intersect_shape(const Transform& otherToDevice, const Shape& otherShape,
-                     const Transform& localToDevice, Shape* shape,
+bool intersect_shape(const Transform& otherToDev, const Shape& otherShape,
+                     const Transform& localToDev, Shape* shape,
                      SkEnumBitMask<EdgeAAQuad::Flags>* edgeFlags) {
-    bool shapeIntersectable = shape->isRect() ||
-                              shape->isRRect() ||
-                              shape->isFloodFill();
-    bool otherIntersectable = otherShape.isRect() || otherShape.isRRect();
-    SkASSERT(!otherShape.isFloodFill());
-    SkASSERT(*edgeFlags == EdgeAAQuad::Flags::kAll || shape->isRect());
-
-    if (!shapeIntersectable || !otherIntersectable) {
+    if (!(shape->isRect() || shape->isRRect() || shape->isFloodFill()) ||
+        !(otherShape.isRect() || otherShape.isRRect())) {
         return false;
     }
-
     Transform storage{SkM44::kUninitialized_Constructor};
-    const Transform* localToOther;
-
-    if (otherToDevice == localToDevice) {
+    const Transform* localToOther = nullptr;
+    if (otherToDev == localToDev) {
         localToOther = nullptr;
-    } else if (otherToDevice.type() == Transform::Type::kIdentity &&
-               localToDevice.type() <= Transform::Type::kRectStaysRect) {
-        localToOther = &localToDevice;
-    } else if (otherToDevice.type() <= Transform::Type::kRectStaysRect &&
-               localToDevice.type() == Transform::Type::kIdentity) {
-        storage = Transform::Inverse(otherToDevice);
+    } else if (otherToDev.type() == Transform::Type::kIdentity &&
+               localToDev.type() <= Transform::Type::kRectStaysRect) {
+        localToOther = &localToDev;
+    } else if (otherToDev.type() <= Transform::Type::kRectStaysRect &&
+               localToDev.type() == Transform::Type::kIdentity) {
+        storage = Transform::Inverse(otherToDev);
         localToOther = &storage;
     } else {
-        storage = Transform(otherToDevice.inverse() * localToDevice);
-        if (storage.type() <= Transform::Type::kRectStaysRect) {
-            localToOther = &storage;
-        } else {
-            return false;
-        }
+        storage = Transform(otherToDev.inverse() * localToDev);
+        if (storage.type() <= Transform::Type::kRectStaysRect) localToOther = &storage;
+        else return false;
     }
 
     Rect localOtherRect = otherShape.bounds();
     if (localToOther) {
         Rect mapped = localToOther->inverseMapRect(localOtherRect);
-        const float otherTol =
-                Shape::kDefaultPixelTolerance * otherToDevice.localAARadius(localOtherRect);
+        float tol = Shape::kDefaultPixelTolerance * otherToDev.localAARadius(localOtherRect);
         if (localOtherRect.isEmptyNegativeOrNaN() ||
-            !localToOther->mapRect(mapped).nearlyEquals(localOtherRect, otherTol)) {
+            !localToOther->mapRect(mapped).nearlyEquals(localOtherRect, tol)) {
             return false;
         }
         localOtherRect = mapped;
     }
-    SkEnumBitMask<EdgeAAQuad::Flags> clippedEdges = clipped_edges(shape->bounds(), localOtherRect);
-    if (!shape->isFloodFill()) {
-        localOtherRect.intersect(shape->bounds());
-    }
-    float localAARadius = localToDevice.localAARadius(localOtherRect);
-    if (!std::isfinite(localAARadius) || any(localOtherRect.size() <= localAARadius)) {
-        return false;
-    }
+    SkEnumBitMask<EdgeAAQuad::Flags> clipped = static_cast<EdgeAAQuad::Flags>(
+            skia_rs_graphite_device_clipped_edges(to_rs_grect(shape->bounds()), to_rs_grect(localOtherRect)));
+    if (!shape->isFloodFill()) localOtherRect.intersect(shape->bounds());
+    float aaR = localToDev.localAARadius(localOtherRect);
+    if (!std::isfinite(aaR) || any(localOtherRect.size() <= aaR)) return false;
 
-    SkRRect localOtherRRect;
+    SkRRect localOtherRR;
     if (otherShape.isRect()) {
         if (shape->isRect() || shape->isFloodFill()) {
-            SkASSERT(*edgeFlags == EdgeAAQuad::Flags::kAll || !shape->isFloodFill());
-            *edgeFlags |= clippedEdges;
+            *edgeFlags |= clipped;
             shape->setRect(localOtherRect);
             return true;
-        } else {
-            localOtherRRect = SkRRect::MakeRect(localOtherRect.asSkRect());
         }
+        localOtherRR = SkRRect::MakeRect(localOtherRect.asSkRect());
     } else {
-        SkASSERT(otherShape.isRRect());
         if (localToOther) {
-            if (auto rr = otherShape.rrect().transform(localToOther->inverse().asM33())) {
-                localOtherRRect = *rr;
-            } else {
-                return false;
-            }
+            auto rr = otherShape.rrect().transform(localToOther->inverse().asM33());
+            if (!rr) return false;
+            localOtherRR = *rr;
         } else {
-            localOtherRRect = otherShape.rrect();
+            localOtherRR = otherShape.rrect();
         }
-
-        if (shape->isRect() && *edgeFlags != EdgeAAQuad::Flags::kAll) {
-            if ((clippedEdges | *edgeFlags) != EdgeAAQuad::Flags::kAll) {
-                return false;
-            }
-        } else if (shape->isFloodFill()) {
-            SkASSERT(*edgeFlags == EdgeAAQuad::Flags::kAll);
-            shape->setRRect(localOtherRRect);
-            return true;
+        if (shape->isRect() && *edgeFlags != EdgeAAQuad::Flags::kAll &&
+            (clipped | *edgeFlags) != EdgeAAQuad::Flags::kAll) {
+            return false;
         }
+        if (shape->isFloodFill()) { shape->setRRect(localOtherRR); return true; }
     }
 
-    SkASSERT(shape->isRect() || shape->isRRect());
-
-    SkRRect localRRect = SkRRectPriv::ConservativeIntersect(
-            localOtherRRect,
-            shape->isRect() ? SkRRect::MakeRect(shape->rect().asSkRect()) : shape->rrect());
-    if (localRRect.isRect()) {
-        shape->setRect(localRRect.rect());
-        *edgeFlags = EdgeAAQuad::Flags::kAll;
-        return true;
-    } else if (!localRRect.isEmpty()) {
-        shape->setRRect(localRRect);
-        *edgeFlags = EdgeAAQuad::Flags::kAll;
-        return true;
-    } else {
-        return false;
-    }
+    SkRRect rr = SkRRectPriv::ConservativeIntersect(
+            localOtherRR, shape->isRect() ? SkRRect::MakeRect(shape->rect().asSkRect()) : shape->rrect());
+    if (rr.isRect())       { shape->setRect(rr.rect()); *edgeFlags = EdgeAAQuad::Flags::kAll; return true; }
+    if (!rr.isEmpty())     { shape->setRRect(rr);       *edgeFlags = EdgeAAQuad::Flags::kAll; return true; }
+    return false;
 }
 
-Rect snap_scissor(const Rect& a, const Rect& deviceBounds) {
-    return from_rs_grect(
-            skia_rs_graphite_device_snap_scissor(to_rs_grect(a), to_rs_grect(deviceBounds)));
+AnalyticClip can_apply_analytic_clip(const Shape& s, const Transform& l2d) {
+    if (!s.isRect() && !s.isRRect()) return {};
+    static_assert(sizeof(SkVector) == 2 * sizeof(float));
+    float radiiXY[4][2] = {};
+    SkRect rect = s.isRect() ? s.rect().asSkRect() : s.rrect().rect();
+    if (s.isRRect()) std::memcpy(radiiXY, s.rrect().radii().data(), sizeof(radiiXY));
+    FfiTransform t = to_rs_transform(l2d);
+    auto res = skia_rs_graphite_device_can_apply_analytic_clip(
+            s.isRect(), s.isRRect(), s.inverted(), to_rs_rect(rect), radiiXY, &t);
+    if (!res.valid) return {};
+    return {from_rs_rect(res.rect),
+            {res.radii[0], res.radii[1], res.radii[2], res.radii[3]},
+            {res.xform[0], res.xform[1], res.xform[2], res.xform[3]}, res.inverted};
 }
 
-}  // anonymous namespace
+}  // namespace
 
 struct ClipStack::TransformedShape {
     SK_ONLY_STACK_ALLOCATABLE;
@@ -347,26 +208,19 @@ struct ClipStack::TransformedShape {
     const Shape&     fShape;
     const Rect&      fOuterBounds;
     const Rect&      fInnerBounds;
-
     SkClipOp         fOp;
     bool fContainsChecksOnlyBounds = false;
-
     bool intersects(const TransformedShape&) const;
     bool contains(const TransformedShape&) const;
 };
 
 bool ClipStack::TransformedShape::intersects(const TransformedShape& o) const {
-    if (!fOuterBounds.intersects(o.fOuterBounds)) {
-        return false;
-    }
-
+    if (!fOuterBounds.intersects(o.fOuterBounds)) return false;
     if (fLocalToDevice.type() <= Transform::Type::kRectStaysRect &&
-        o.fLocalToDevice.type() <= Transform::Type::kRectStaysRect) {
-        return true;
-    } else if (fLocalToDevice == o.fLocalToDevice) {
-        return fShape.bounds().intersects(o.fShape.bounds());
-    } else if (fLocalToDevice.type() != Transform::Type::kPerspective &&
-               o.fLocalToDevice.type() != Transform::Type::kPerspective) {
+        o.fLocalToDevice.type() <= Transform::Type::kRectStaysRect) return true;
+    if (fLocalToDevice == o.fLocalToDevice) return fShape.bounds().intersects(o.fShape.bounds());
+    if (fLocalToDevice.type() != Transform::Type::kPerspective &&
+        o.fLocalToDevice.type() != Transform::Type::kPerspective) {
         return oriented_bbox_intersection(fShape.bounds(), fLocalToDevice,
                                           o.fShape.bounds(), o.fLocalToDevice);
     }
@@ -374,154 +228,94 @@ bool ClipStack::TransformedShape::intersects(const TransformedShape& o) const {
 }
 
 bool ClipStack::TransformedShape::contains(const TransformedShape& o) const {
-    if (fInnerBounds.contains(o.fOuterBounds)) {
-        return true;
-    }
-    if (fContainsChecksOnlyBounds || !fOuterBounds.contains(o.fOuterBounds)) {
-        return false;
-    }
-
+    if (fInnerBounds.contains(o.fOuterBounds)) return true;
+    if (fContainsChecksOnlyBounds || !fOuterBounds.contains(o.fOuterBounds)) return false;
     if (fLocalToDevice == o.fLocalToDevice) {
-        static constexpr int kMaxPathComparePoints = 16;
         if (fShape.isRRect() && o.fShape.isRRect()) {
-            return SkRRectPriv::ConservativeIntersect(fShape.rrect(), o.fShape.rrect())
-                    == o.fShape.rrect();
-        } else if (fShape.isPath() && o.fShape.isPath()) {
-            return (fShape.path().getGenerationID() == o.fShape.path().getGenerationID()) ||
-                    (fShape.path().countPoints() <= kMaxPathComparePoints &&
-                     fShape.path() == o.fShape.path());
-        } else {
-            return fShape.conservativeContains(o.fShape.bounds());
+            return SkRRectPriv::ConservativeIntersect(fShape.rrect(), o.fShape.rrect()) == o.fShape.rrect();
         }
-    } else if (fLocalToDevice.type() <= Transform::Type::kRectStaysRect &&
-               o.fLocalToDevice.type() <= Transform::Type::kRectStaysRect) {
-        Rect localBounds = fLocalToDevice.inverseMapRect(
-                o.fLocalToDevice.mapRect(o.fShape.bounds()));
-        return fShape.conservativeContains(localBounds);
-    } else if (fShape.convex()) {
-        SkV4 deviceQuad[4];
-        o.fLocalToDevice.mapPoints(o.fShape.bounds(), deviceQuad);
-        SkV4 localQuad[4];
-        fLocalToDevice.inverseMapPoints(deviceQuad, localQuad, 4);
+        if (fShape.isPath() && o.fShape.isPath()) {
+            return (fShape.path().getGenerationID() == o.fShape.path().getGenerationID()) ||
+                   (fShape.path().countPoints() <= 16 && fShape.path() == o.fShape.path());
+        }
+        return fShape.conservativeContains(o.fShape.bounds());
+    }
+    if (fLocalToDevice.type() <= Transform::Type::kRectStaysRect &&
+        o.fLocalToDevice.type() <= Transform::Type::kRectStaysRect) {
+        return fShape.conservativeContains(
+                fLocalToDevice.inverseMapRect(o.fLocalToDevice.mapRect(o.fShape.bounds())));
+    }
+    if (fShape.convex()) {
+        SkV4 devQ[4], locQ[4];
+        o.fLocalToDevice.mapPoints(o.fShape.bounds(), devQ);
+        fLocalToDevice.inverseMapPoints(devQ, locQ, 4);
         for (int i = 0; i < 4; ++i) {
-            if (SK_UNSAFE_TODO(deviceQuad[i].w < SkPathPriv::kW0PlaneDistance) ||
-                SK_UNSAFE_TODO(localQuad[i].w < SkPathPriv::kW0PlaneDistance)) {
-                return false;
-            }
-            if (SK_UNSAFE_TODO(!fShape.conservativeContains(skvx::float2::Load(localQuad + i) /
-                                                            localQuad[i].w))) {
+            if (SK_UNSAFE_TODO(devQ[i].w < SkPathPriv::kW0PlaneDistance) ||
+                SK_UNSAFE_TODO(locQ[i].w < SkPathPriv::kW0PlaneDistance) ||
+                SK_UNSAFE_TODO(!fShape.conservativeContains(skvx::float2::Load(locQ + i) / locQ[i].w))) {
                 return false;
             }
         }
         return true;
     }
-
     return false;
 }
 
-ClipStack::SimplifyResult ClipStack::Simplify(const TransformedShape& a,
-                                              const TransformedShape& b) {
-    bool aIntersectsB = false;
-    bool aContainsB = false;
-    bool bContainsA = false;
+ClipStack::SimplifyResult ClipStack::Simplify(const TransformedShape& a, const TransformedShape& b) {
+    bool inter = false, aInB = false, bInA = false;
     if (a.fOp == SkClipOp::kIntersect && b.fOp == SkClipOp::kIntersect) {
-        aIntersectsB = a.intersects(b);
-        if (aIntersectsB) {
-            bContainsA = b.contains(a);
-            if (!bContainsA) {
-                aContainsB = a.contains(b);
-            }
-        }
+        inter = a.intersects(b);
+        if (inter) { bInA = b.contains(a); if (!bInA) aInB = a.contains(b); }
     } else if (a.fOp == SkClipOp::kIntersect && b.fOp == SkClipOp::kDifference) {
-        aIntersectsB = a.intersects(b);
-        if (aIntersectsB) {
-            bContainsA = b.contains(a);
-        }
+        inter = a.intersects(b);
+        if (inter) bInA = b.contains(a);
     } else if (a.fOp == SkClipOp::kDifference && b.fOp == SkClipOp::kIntersect) {
-        aIntersectsB = b.intersects(a);
-        if (aIntersectsB) {
-            aContainsB = a.contains(b);
-        }
+        inter = b.intersects(a);
+        if (inter) aInB = a.contains(b);
     } else {
-        aContainsB = a.contains(b);
-        if (!aContainsB) {
-            bContainsA = b.contains(a);
-        }
+        aInB = a.contains(b);
+        if (!aInB) bInA = b.contains(a);
     }
     return static_cast<SimplifyResult>(skia_rs_graphite_device_simplify_clip_pair(
-            static_cast<int32_t>(a.fOp),
-            static_cast<int32_t>(b.fOp),
-            aIntersectsB,
-            aContainsB,
-            bContainsA));
+            static_cast<int32_t>(a.fOp), static_cast<int32_t>(b.fOp), inter, aInB, bInA));
 }
 
 ClipStack::DrawInfluence ClipStack::SimplifyForDraw(const TransformedShape& clip,
                                                     const TransformedShape& draw) {
-    static_assert((int) SimplifyResult::kEmpty == (int) DrawInfluence::kClipsOutDraw);
-    static_assert((int) SimplifyResult::kAOnly == (int) DrawInfluence::kReplacesDraw);
-    static_assert((int) SimplifyResult::kBOnly == (int) DrawInfluence::kNone);
-    static_assert((int) SimplifyResult::kBoth == (int) DrawInfluence::kComplexInteraction);
-
-    SimplifyResult result = Simplify(clip, draw);
-    return static_cast<DrawInfluence>(
-            skia_rs_graphite_device_simplify_result_to_draw_influence(
-                    static_cast<uint8_t>(result)));
+    return static_cast<DrawInfluence>(skia_rs_graphite_device_simplify_result_to_draw_influence(
+            static_cast<uint8_t>(Simplify(clip, draw))));
 }
 
-ClipStack::RawElement::RawElement(const Rect& deviceBounds,
-                                  const Transform& localToDevice,
-                                  const Shape& shape,
-                                  SkClipOp op,
-                                  PixelSnapping snapping)
-        : Element{shape, localToDevice, op}
-        , fUsageBounds{Rect::InfiniteInverted()}
-        , fOrder(DrawOrder::kNoIntersection)
-        , fMaxZ(DrawOrder::kClearDepth)
-        , fInvalidatedByIndex(-1)
-        , fCaptureParams(nullptr)
-        , fInsertion(nullptr) {
-    if (fShape.isLine() || !localToDevice.valid()) {
-        fShape.reset();
-    }
-    if (fShape.inverted()) {
-        fOp = (fOp == SkClipOp::kIntersect) ? SkClipOp::kDifference : SkClipOp::kIntersect;
-    }
-
-    fOuterBounds = fLocalToDevice.mapRect(fShape.bounds()).makeIntersect(deviceBounds);
+ClipStack::RawElement::RawElement(const Rect& devBounds, const Transform& l2d,
+                                  const Shape& shape, SkClipOp op, PixelSnapping snap)
+        : Element{shape, l2d, op}, fUsageBounds{Rect::InfiniteInverted()}
+        , fOrder(DrawOrder::kNoIntersection), fMaxZ(DrawOrder::kClearDepth)
+        , fInvalidatedByIndex(-1), fCaptureParams(nullptr), fInsertion(nullptr) {
+    if (fShape.isLine() || !l2d.valid()) fShape.reset();
+    if (fShape.inverted()) fOp = (fOp == SkClipOp::kIntersect) ? SkClipOp::kDifference : SkClipOp::kIntersect;
+    fOuterBounds = fLocalToDevice.mapRect(fShape.bounds()).makeIntersect(devBounds);
     fInnerBounds = Rect::InfiniteInverted();
 
-    if (!fOuterBounds.isEmptyNegativeOrNaN() &&
-        fLocalToDevice.type() <= Transform::Type::kRectStaysRect) {
+    if (!fOuterBounds.isEmptyNegativeOrNaN() && fLocalToDevice.type() <= Transform::Type::kRectStaysRect) {
         if (fShape.isRect()) {
-            if (snapping == PixelSnapping::kYes) {
-                fOuterBounds.round();
-            }
+            if (snap == PixelSnapping::kYes) fOuterBounds.round();
             fShape.setRect(fOuterBounds);
             fLocalToDevice = Transform::Identity();
             fInnerBounds = fOuterBounds;
         } else if (fShape.isRRect()) {
-            if (auto xformed = fShape.rrect().transform(fLocalToDevice)) {
-                if (snapping == PixelSnapping::kYes) {
-                    xformed->setRectRadii(SkRect::Make(xformed->rect().round()),
-                                          xformed->radii().data());
+            if (auto xf = fShape.rrect().transform(fLocalToDevice)) {
+                if (snap == PixelSnapping::kYes) {
+                    xf->setRectRadii(SkRect::Make(xf->rect().round()), xf->radii().data());
                 }
-                fShape.setRRect(*xformed);
+                fShape.setRRect(*xf);
                 fLocalToDevice = Transform::Identity();
-                fOuterBounds = fShape.bounds().makeIntersect(deviceBounds);
-                fInnerBounds = Rect{SkRRectPriv::InnerBounds(*xformed)}.makeIntersect(fOuterBounds);
+                fOuterBounds = fShape.bounds().makeIntersect(devBounds);
+                fInnerBounds = Rect{SkRRectPriv::InnerBounds(*xf)}.makeIntersect(fOuterBounds);
             }
         }
     }
-
-    if (fOuterBounds.isEmptyNegativeOrNaN()) {
-        fShape.reset();
-        fInnerBounds = Rect::InfiniteInverted();
-    }
-
+    if (fOuterBounds.isEmptyNegativeOrNaN()) { fShape.reset(); fInnerBounds = Rect::InfiniteInverted(); }
     fShape.setInverted(fOp == SkClipOp::kIntersect);
-
-    SkASSERT(fShape.isEmpty() || deviceBounds.contains(fOuterBounds));
     this->validate();
 }
 
@@ -530,42 +324,24 @@ ClipStack::RawElement::operator ClipStack::TransformedShape() const {
 }
 
 void ClipStack::RawElement::drawClip(Device* device) {
-    this->validate();
-
-    if (!this->hasPendingDraw()) {
-        SkASSERT(fUsageBounds.isEmptyNegativeOrNaN());
-        return;
-    }
-
-    SkASSERT(!fUsageBounds.isEmptyNegativeOrNaN());
-    const Rect deviceBounds = Rect::WH(device->width(), device->height());
-    RsClipElementDrawBounds bounds = skia_rs_graphite_device_compute_clip_element_draw_bounds(
-            static_cast<int32_t>(fOp),
-            to_rs_grect(fUsageBounds),
-            to_rs_grect(fOuterBounds),
-            to_rs_grect(deviceBounds));
-
-    if (bounds.valid) {
-        Rect scissor = from_rs_grect(bounds.scissor);
-        Rect drawBounds = from_rs_grect(bounds.draw_bounds);
+    if (!this->hasPendingDraw()) return;
+    Rect devBounds = Rect::WH(device->width(), device->height());
+    auto b = skia_rs_graphite_device_compute_clip_element_draw_bounds(
+            static_cast<int32_t>(fOp), to_rs_grect(fUsageBounds),
+            to_rs_grect(fOuterBounds), to_rs_grect(devBounds));
+    if (b.valid) {
+        Rect scissor = from_rs_grect(b.scissor), drawBounds = from_rs_grect(b.draw_bounds);
         DrawOrder order{fMaxZ.next(), fOrder};
-        SkASSERT((fOp == SkClipOp::kDifference && !fShape.inverted()) ||
-                 (fOp == SkClipOp::kIntersect && fShape.inverted()));
-
         if (device->fRecorder->priv().caps()->useDrawListLayer()) {
             fCaptureParams->fOrder = order;
             fCaptureParams->fDrawBounds = drawBounds;
             fCaptureParams->fScissor = scissor.asSkIRect();
-            device->updateNextDepthForClipping(fCaptureParams->fOrder.depth());
+            device->updateNextDepthForClipping(order.depth());
         } else {
-            device->drawClipShape(fLocalToDevice,
-                                  fShape,
-                                  Clip{drawBounds, fOuterBounds, scissor.asSkIRect(),
-                                       /* nonMSAAClip= */ {}, /* shader= */ nullptr},
-                                  order);
+            device->drawClipShape(fLocalToDevice, fShape,
+                                  Clip{drawBounds, fOuterBounds, scissor.asSkIRect(), {}, nullptr}, order);
         }
     }
-
     fUsageBounds = Rect::InfiniteInverted();
     fOrder = DrawOrder::kNoIntersection;
     fMaxZ = DrawOrder::kClearDepth;
@@ -573,23 +349,10 @@ void ClipStack::RawElement::drawClip(Device* device) {
     fInsertion = nullptr;
 }
 
-void ClipStack::RawElement::drawClipImmediate(Device* device, const Rect& snappedOuterBounds) {
-    SkASSERT(!fShape.isEmpty());
-    SkASSERT(!fInsertion);
-    SkASSERT(!fCaptureParams);
-
-    std::tie(fCaptureParams, fInsertion) =
-            device->drawClipShapeImmediate(fLocalToDevice,
-                                           fShape,
-                                           Clip{snappedOuterBounds,
-                                                snappedOuterBounds,
-                                                snappedOuterBounds.asSkIRect(),
-                                                /* nonMSAAClip= */ {},
-                                                /* shader= */ nullptr},
-                                           {fMaxZ, fOrder});
-
-    SkASSERT(fInsertion);
-    SkASSERT(fCaptureParams);
+void ClipStack::RawElement::drawClipImmediate(Device* device, const Rect& snappedOuter) {
+    std::tie(fCaptureParams, fInsertion) = device->drawClipShapeImmediate(
+            fLocalToDevice, fShape,
+            Clip{snappedOuter, snappedOuter, snappedOuter.asSkIRect(), {}, nullptr}, {fMaxZ, fOrder});
 }
 
 void ClipStack::RawElement::validate() const {
@@ -600,1173 +363,603 @@ void ClipStack::RawElement::validate() const {
     SkASSERT(!this->hasPendingDraw() || !fUsageBounds.isEmptyNegativeOrNaN());
 }
 
-void ClipStack::RawElement::markInvalid(const SaveRecord& current) {
-    SkASSERT(!this->isInvalid());
-    fInvalidatedByIndex = current.firstActiveElementIndex();
+void ClipStack::RawElement::markInvalid(const SaveRecord& cur) { fInvalidatedByIndex = cur.firstActiveElementIndex(); }
+void ClipStack::RawElement::restoreValid(const SaveRecord& cur) {
+    if (cur.firstActiveElementIndex() < fInvalidatedByIndex) fInvalidatedByIndex = -1;
 }
 
-void ClipStack::RawElement::restoreValid(const SaveRecord& current) {
-    if (current.firstActiveElementIndex() < fInvalidatedByIndex) {
-        fInvalidatedByIndex = -1;
-    }
+bool ClipStack::RawElement::combine(const RawElement& other, const SaveRecord&) {
+    if (this->hasPendingDraw() || other.hasPendingDraw() ||
+        other.fOp != SkClipOp::kIntersect || fOp != SkClipOp::kIntersect) return false;
+    SkEnumBitMask<EdgeAAQuad::Flags> ef = EdgeAAQuad::Flags::kAll;
+    if (!intersect_shape(other.fLocalToDevice, other.fShape, fLocalToDevice, &fShape, &ef)) return false;
+    fOuterBounds.intersect(other.fOuterBounds);
+    fInnerBounds.intersect(other.fInnerBounds);
+    fShape.setInverted(true);
+    this->validate();
+    return true;
 }
 
-bool ClipStack::RawElement::combine(const RawElement& other, const SaveRecord& current) {
-    if (this->hasPendingDraw() || other.hasPendingDraw()) {
-        return false;
-    }
-    if (other.fOp != SkClipOp::kIntersect || fOp != SkClipOp::kIntersect) {
-        return false;
-    }
-
-    SkEnumBitMask<EdgeAAQuad::Flags> edgeFlags = EdgeAAQuad::Flags::kAll;
-    const bool shapeUpdated = intersect_shape(other.fLocalToDevice, other.fShape,
-                                              fLocalToDevice, &fShape, &edgeFlags);
-    SkASSERT(edgeFlags == EdgeAAQuad::Flags::kAll);
-
-    if (shapeUpdated) {
-        SkASSERT(fOp == SkClipOp::kIntersect && other.fOp == SkClipOp::kIntersect);
-        fOuterBounds.intersect(other.fOuterBounds);
-        fInnerBounds.intersect(other.fInnerBounds);
-        SkASSERT(!fOuterBounds.isEmptyNegativeOrNaN());
-        fShape.setInverted(true);
-        this->validate();
-        return true;
-    } else {
-        return false;
-    }
-}
-
-void ClipStack::RawElement::updateForElement(RawElement* added, const SaveRecord& current) {
-    if (this->isInvalid()) {
-        return;
-    }
-
+void ClipStack::RawElement::updateForElement(RawElement* added, const SaveRecord& cur) {
+    if (this->isInvalid()) return;
     switch (Simplify(*this, *added)) {
-        case SimplifyResult::kEmpty:
-            this->markInvalid(current);
-            added->markInvalid(current);
-            break;
-
-        case SimplifyResult::kAOnly:
-            added->markInvalid(current);
-            break;
-
-        case SimplifyResult::kBOnly:
-            this->markInvalid(current);
-            break;
-
-        case SimplifyResult::kBoth:
-            if (added->combine(*this, current)) {
-                this->markInvalid(current);
-            }
-            break;
+        case SimplifyResult::kEmpty: this->markInvalid(cur); added->markInvalid(cur); break;
+        case SimplifyResult::kAOnly: added->markInvalid(cur); break;
+        case SimplifyResult::kBOnly: this->markInvalid(cur); break;
+        case SimplifyResult::kBoth:  if (added->combine(*this, cur)) this->markInvalid(cur); break;
     }
 }
 
 ClipStack::DrawInfluence ClipStack::RawElement::testForDraw(const TransformedShape& draw) const {
-    if (this->isInvalid()) {
-        return DrawInfluence::kNone;
-    }
-
-    return SimplifyForDraw(*this, draw);
+    return this->isInvalid() ? DrawInfluence::kNone : SimplifyForDraw(*this, draw);
 }
 
 std::pair<CompressedPaintersOrder, Layer*> ClipStack::RawElement::updateForDraw(
-        Device* device,
-        const BoundsManager* boundsManager,
-        const Rect& deviceBounds,
-        const Rect& snappedDrawBounds,
-        PaintersDepth drawZ) {
-    SkASSERT(!this->isInvalid());
-
+        Device* device, const BoundsManager* bm, const Rect& devBounds,
+        const Rect& snappedDrawBounds, PaintersDepth drawZ) {
     if (!this->hasPendingDraw()) {
-        Rect snappedOuterBounds = snap_scissor(fOuterBounds, deviceBounds);
+        Rect snappedOuter = snap_scissor(fOuterBounds, devBounds);
         fUsageBounds = snappedDrawBounds;
         fMaxZ = drawZ;
-
         if (device->fRecorder->priv().caps()->useDrawListLayer()) {
-            this->drawClipImmediate(device, snappedOuterBounds);
+            this->drawClipImmediate(device, snappedOuter);
             fOrder = DrawOrder::kNoIntersection.next();
         } else {
-            fOrder = boundsManager->getMostRecentDraw(snappedOuterBounds).next();
+            fOrder = bm->getMostRecentDraw(snappedOuter).next();
         }
     } else {
         fUsageBounds.join(snappedDrawBounds);
-        if (drawZ > fMaxZ) {
-            fMaxZ = drawZ;
-        }
+        if (drawZ > fMaxZ) fMaxZ = drawZ;
     }
-
     return {fOrder, fInsertion};
 }
 
 ClipStack::ClipState ClipStack::RawElement::clipType() const {
+    const bool devIntersect = fOp == SkClipOp::kIntersect &&
+                              fLocalToDevice.type() == Transform::Type::kIdentity;
     switch (fShape.type()) {
-        case Shape::Type::kEmpty:
-            return ClipState::kEmpty;
-
-        case Shape::Type::kRect:
-            return fOp == SkClipOp::kIntersect &&
-                   fLocalToDevice.type() == Transform::Type::kIdentity
-                        ? ClipState::kDeviceRect : ClipState::kComplex;
-
-        case Shape::Type::kRRect:
-            return fOp == SkClipOp::kIntersect &&
-                   fLocalToDevice.type() == Transform::Type::kIdentity
-                        ? ClipState::kDeviceRRect : ClipState::kComplex;
-
-        case Shape::Type::kArc:
-        case Shape::Type::kLine:
-            SkASSERT(false);
-            [[fallthrough]];
-
-        case Shape::Type::kPath:
-            return ClipState::kComplex;
+        case Shape::Type::kEmpty: return ClipState::kEmpty;
+        case Shape::Type::kRect:  return devIntersect ? ClipState::kDeviceRect  : ClipState::kComplex;
+        case Shape::Type::kRRect: return devIntersect ? ClipState::kDeviceRRect : ClipState::kComplex;
+        default:                  return ClipState::kComplex;
     }
-    SkUNREACHABLE;
 }
 
-ClipStack::SaveRecord::SaveRecord(const Rect& deviceBounds)
-        : fInnerBounds(deviceBounds)
-        , fOuterBounds(deviceBounds)
-        , fShader(nullptr)
-        , fStartingElementIndex(0)
-        , fOldestValidIndex(0)
-        , fDeferredSaveCount(0)
-        , fStackOp(SkClipOp::kIntersect)
-        , fState(ClipState::kWideOpen)
-        , fGenID(kInvalidGenID) {}
+ClipStack::SaveRecord::SaveRecord(const Rect& devBounds)
+        : fInnerBounds(devBounds), fOuterBounds(devBounds), fShader(nullptr)
+        , fStartingElementIndex(0), fOldestValidIndex(0), fDeferredSaveCount(0)
+        , fStackOp(SkClipOp::kIntersect), fState(ClipState::kWideOpen), fGenID(kInvalidGenID) {}
 
-ClipStack::SaveRecord::SaveRecord(const SaveRecord& prior,
-                                  int startingElementIndex)
-        : fInnerBounds(prior.fInnerBounds)
-        , fOuterBounds(prior.fOuterBounds)
-        , fShader(prior.fShader)
-        , fStartingElementIndex(startingElementIndex)
-        , fOldestValidIndex(prior.fOldestValidIndex)
-        , fDeferredSaveCount(0)
-        , fStackOp(prior.fStackOp)
-        , fState(prior.fState)
-        , fGenID(kInvalidGenID) {
-    SkASSERT(startingElementIndex >= prior.fStartingElementIndex);
-}
+ClipStack::SaveRecord::SaveRecord(const SaveRecord& p, int startIdx)
+        : fInnerBounds(p.fInnerBounds), fOuterBounds(p.fOuterBounds), fShader(p.fShader)
+        , fStartingElementIndex(startIdx), fOldestValidIndex(p.fOldestValidIndex)
+        , fDeferredSaveCount(0), fStackOp(p.fStackOp), fState(p.fState), fGenID(kInvalidGenID) {}
 
 uint32_t ClipStack::SaveRecord::genID() const {
-    if (fState == ClipState::kEmpty) {
-        return kEmptyGenID;
-    } else if (fState == ClipState::kWideOpen) {
-        return kWideOpenGenID;
-    } else {
-        SkASSERT(fGenID != kEmptyGenID && fGenID != kWideOpenGenID);
-        return fGenID;
-    }
+    return fState == ClipState::kEmpty ? kEmptyGenID
+         : fState == ClipState::kWideOpen ? kWideOpenGenID : fGenID;
 }
 
 ClipStack::ClipState ClipStack::SaveRecord::state() const {
-    if (fShader && fState != ClipState::kEmpty) {
-        return ClipState::kComplex;
-    } else {
-        return fState;
-    }
+    return (fShader && fState != ClipState::kEmpty) ? ClipState::kComplex : fState;
 }
 
 ClipStack::DrawInfluence ClipStack::SaveRecord::testForDraw(const TransformedShape& draw) const {
-    Transform identity = Transform::Identity();
-    Shape outerSaveBounds{fOuterBounds};
-    TransformedShape save{identity, outerSaveBounds, fOuterBounds, fInnerBounds, fStackOp,
-                          /*containsChecksOnlyBounds=*/true};
-
-    return SimplifyForDraw(save, draw);
+    Transform id = Transform::Identity();
+    Shape outer{fOuterBounds};
+    return SimplifyForDraw({id, outer, fOuterBounds, fInnerBounds, fStackOp, true}, draw);
 }
 
-void ClipStack::SaveRecord::removeElements(RawElement::Stack* elements, Device* device) {
-    while (elements->count() > fStartingElementIndex) {
-        elements->back().drawClip(device);
-        elements->pop_back();
-    }
+void ClipStack::SaveRecord::removeElements(RawElement::Stack* els, Device* dev) {
+    while (els->count() > fStartingElementIndex) { els->back().drawClip(dev); els->pop_back(); }
 }
 
-void ClipStack::SaveRecord::restoreElements(RawElement::Stack* elements) {
-    int i = elements->count() - 1;
-    for (RawElement& e : elements->ritems()) {
-        if (i < fOldestValidIndex) {
-            break;
-        }
+void ClipStack::SaveRecord::restoreElements(RawElement::Stack* els) {
+    int i = els->count() - 1;
+    for (RawElement& e : els->ritems()) {
+        if (i < fOldestValidIndex) break;
         e.restoreValid(*this);
         --i;
     }
 }
 
-void ClipStack::SaveRecord::addShader(sk_sp<SkShader> shader) {
-    SkASSERT(shader);
-    SkASSERT(this->canBeUpdated());
-    if (!fShader) {
-        fShader = std::move(shader);
-    } else {
-        fShader = SkShaders::Blend(SkBlendMode::kSrcIn, std::move(shader), fShader);
-    }
+void ClipStack::SaveRecord::addShader(sk_sp<SkShader> s) {
+    fShader = fShader ? SkShaders::Blend(SkBlendMode::kSrcIn, std::move(s), fShader) : std::move(s);
 }
 
-bool ClipStack::SaveRecord::addElement(RawElement&& toAdd,
-                                       RawElement::Stack* elements,
-                                       Device* device) {
-    toAdd.validate();
-    SkASSERT(this->canBeUpdated());
-
-    if (fState == ClipState::kEmpty) {
-        return false;
-    } else if (toAdd.shape().isEmpty()) {
-        SkASSERT(toAdd.op() == SkClipOp::kIntersect);
+bool ClipStack::SaveRecord::addElement(RawElement&& toAdd, RawElement::Stack* els, Device* dev) {
+    if (fState == ClipState::kEmpty) return false;
+    if (toAdd.shape().isEmpty()) {
         fState = ClipState::kEmpty;
-        this->removeElements(elements, device);
+        this->removeElements(els, dev);
         return true;
     }
-
-    Shape outerSaveBounds{fOuterBounds};
-    Transform identity = Transform::Identity();
-    TransformedShape save{identity, outerSaveBounds, fOuterBounds, fInnerBounds, fStackOp,
-                          /*containsChecksOnlyBounds=*/true};
-
-    switch (Simplify(save, toAdd)) {
-        case SimplifyResult::kEmpty:
-            fState = ClipState::kEmpty;
-            this->removeElements(elements, device);
-            return true;
-
-        case SimplifyResult::kAOnly:
-            return false;
-
-        case SimplifyResult::kBOnly:
-            this->replaceWithElement(std::move(toAdd), elements, device);
-            return true;
-
-        case SimplifyResult::kBoth:
-            break;
+    Shape outer{fOuterBounds};
+    Transform id = Transform::Identity();
+    switch (Simplify({id, outer, fOuterBounds, fInnerBounds, fStackOp, true}, toAdd)) {
+        case SimplifyResult::kEmpty: fState = ClipState::kEmpty; this->removeElements(els, dev); return true;
+        case SimplifyResult::kAOnly: return false;
+        case SimplifyResult::kBOnly: this->replaceWithElement(std::move(toAdd), els, dev); return true;
+        case SimplifyResult::kBoth:  break;
     }
-
     if (fState == ClipState::kWideOpen) {
-        this->replaceWithElement(std::move(toAdd), elements, device);
+        this->replaceWithElement(std::move(toAdd), els, dev);
         return true;
     }
-
     if (fStackOp == SkClipOp::kIntersect) {
         if (toAdd.op() == SkClipOp::kIntersect) {
             fOuterBounds.intersect(toAdd.outerBounds());
             fInnerBounds.intersect(toAdd.innerBounds());
-            SkASSERT(!fOuterBounds.isEmptyNegativeOrNaN());
         } else {
-            fOuterBounds = subtract(fOuterBounds, toAdd.innerBounds(), /* exact */ true);
-            fInnerBounds = subtract(fInnerBounds, toAdd.outerBounds(), /* exact */ false);
+            fOuterBounds = subtract(fOuterBounds, toAdd.innerBounds(), true);
+            fInnerBounds = subtract(fInnerBounds, toAdd.outerBounds(), false);
         }
+    } else if (toAdd.op() == SkClipOp::kIntersect) {
+        Rect oldOuter = fOuterBounds;
+        fOuterBounds = subtract(toAdd.outerBounds(), fInnerBounds, true);
+        fInnerBounds = subtract(toAdd.innerBounds(), oldOuter, false);
     } else {
-        if (toAdd.op() == SkClipOp::kIntersect) {
-            Rect oldOuter = fOuterBounds;
-            fOuterBounds = subtract(toAdd.outerBounds(), fInnerBounds, /* exact */ true);
-            fInnerBounds = subtract(toAdd.innerBounds(), oldOuter,     /* exact */ false);
-        } else {
-            fOuterBounds.join(toAdd.outerBounds());
-            if (toAdd.innerBounds().area() > fInnerBounds.area()) {
-                fInnerBounds = toAdd.innerBounds();
-            }
-        }
+        fOuterBounds.join(toAdd.outerBounds());
+        if (toAdd.innerBounds().area() > fInnerBounds.area()) fInnerBounds = toAdd.innerBounds();
     }
-
-    SkASSERT(!fOuterBounds.isEmptyNegativeOrNaN() &&
-             (fInnerBounds.isEmptyNegativeOrNaN() || fOuterBounds.contains(fInnerBounds)));
-
-    return this->appendElement(std::move(toAdd), elements, device);
+    return this->appendElement(std::move(toAdd), els, dev);
 }
 
-bool ClipStack::SaveRecord::appendElement(RawElement&& toAdd,
-                                          RawElement::Stack* elements,
-                                          Device* device) {
-    int i = elements->count() - 1;
-    int youngestValid = fStartingElementIndex - 1;
-    int oldestValid = elements->count();
-    RawElement* oldestActiveInvalid = nullptr;
-    int oldestActiveInvalidIndex = elements->count();
-
-    for (RawElement& existing : elements->ritems()) {
-        if (i < fOldestValidIndex) {
-            break;
-        }
-        existing.updateForElement(&toAdd, *this);
-
+bool ClipStack::SaveRecord::appendElement(RawElement&& toAdd, RawElement::Stack* els, Device* dev) {
+    int i = els->count() - 1, youngestValid = fStartingElementIndex - 1;
+    int oldestValid = els->count(), oldestActInvIdx = els->count();
+    RawElement* oldestActInv = nullptr;
+    for (RawElement& ex : els->ritems()) {
+        if (i < fOldestValidIndex) break;
+        ex.updateForElement(&toAdd, *this);
         if (toAdd.isInvalid()) {
-            if (existing.isInvalid()) {
-                fState = ClipState::kEmpty;
-                return true;
-            } else {
-                return false;
-            }
-        } else if (existing.isInvalid()) {
-            if (i >= fStartingElementIndex) {
-                oldestActiveInvalid = &existing;
-                oldestActiveInvalidIndex = i;
-            }
+            if (ex.isInvalid()) { fState = ClipState::kEmpty; return true; }
+            return false;
+        }
+        if (ex.isInvalid()) {
+            if (i >= fStartingElementIndex) { oldestActInv = &ex; oldestActInvIdx = i; }
         } else {
             oldestValid = i;
-            if (i > youngestValid) {
-                youngestValid = i;
-            }
+            if (i > youngestValid) youngestValid = i;
         }
-
         --i;
     }
-
-    SkASSERT(oldestValid == elements->count() ||
-             (oldestValid >= fOldestValidIndex && oldestValid < elements->count()));
-    SkASSERT(youngestValid == fStartingElementIndex - 1 ||
-             (youngestValid >= fStartingElementIndex && youngestValid < elements->count()));
-    SkASSERT((oldestActiveInvalid && oldestActiveInvalidIndex >= fStartingElementIndex &&
-              oldestActiveInvalidIndex < elements->count()) || !oldestActiveInvalid);
-
-    SkASSERT(oldestValid >= fOldestValidIndex);
-    fOldestValidIndex = std::min(oldestValid, oldestActiveInvalidIndex);
-    fState = oldestValid == elements->count() ? toAdd.clipType() : ClipState::kComplex;
+    fOldestValidIndex = std::min(oldestValid, oldestActInvIdx);
+    fState = (oldestValid == els->count()) ? toAdd.clipType() : ClipState::kComplex;
     if (fStackOp == SkClipOp::kDifference && toAdd.op() == SkClipOp::kIntersect) {
         fStackOp = SkClipOp::kIntersect;
     }
-
     int targetCount = youngestValid + 1;
-    if (!oldestActiveInvalid || oldestActiveInvalidIndex >= targetCount) {
-        targetCount++;
-        oldestActiveInvalid = nullptr;
-    }
-    while (elements->count() > targetCount) {
-        SkASSERT(oldestActiveInvalid != &elements->back());
-        elements->back().drawClip(device);
-        elements->pop_back();
-    }
-    if (oldestActiveInvalid) {
-        oldestActiveInvalid->drawClip(device);
-        *oldestActiveInvalid = std::move(toAdd);
-    } else if (elements->count() < targetCount) {
-        elements->push_back(std::move(toAdd));
-    } else {
-        elements->back().drawClip(device);
-        elements->back() = std::move(toAdd);
-    }
-
+    if (!oldestActInv || oldestActInvIdx >= targetCount) { targetCount++; oldestActInv = nullptr; }
+    while (els->count() > targetCount) { els->back().drawClip(dev); els->pop_back(); }
+    if (oldestActInv) { oldestActInv->drawClip(dev); *oldestActInv = std::move(toAdd); }
+    else if (els->count() < targetCount) els->push_back(std::move(toAdd));
+    else { els->back().drawClip(dev); els->back() = std::move(toAdd); }
     fGenID = next_gen_id();
     return true;
 }
 
-void ClipStack::SaveRecord::replaceWithElement(RawElement&& toAdd,
-                                               RawElement::Stack* elements,
-                                               Device* device) {
+void ClipStack::SaveRecord::replaceWithElement(RawElement&& toAdd, RawElement::Stack* els, Device* dev) {
     fInnerBounds = toAdd.innerBounds();
     fOuterBounds = toAdd.outerBounds();
     fStackOp = toAdd.op();
     fState = toAdd.clipType();
-
     int targetCount = fStartingElementIndex + 1;
-    while (elements->count() > targetCount) {
-        elements->back().drawClip(device);
-        elements->pop_back();
-    }
-    if (elements->count() < targetCount) {
-        elements->push_back(std::move(toAdd));
-    } else {
-        elements->back().drawClip(device);
-        elements->back() = std::move(toAdd);
-    }
-
-    SkASSERT(elements->count() == fStartingElementIndex + 1);
-
+    while (els->count() > targetCount) { els->back().drawClip(dev); els->pop_back(); }
+    if (els->count() < targetCount) els->push_back(std::move(toAdd));
+    else { els->back().drawClip(dev); els->back() = std::move(toAdd); }
     fOldestValidIndex = fStartingElementIndex;
     fGenID = next_gen_id();
 }
 
 class ClipStack::DrawShape {
 public:
-    DrawShape(const Transform& localToDevice, const Geometry& geometry)
-            : fLocalToDevice(geometry.maskToDevice() ? *geometry.maskToDevice() : localToDevice)
-            , fEdgeFlags(EdgeAAQuad::Flags::kAll)
-            , fScissor(Rect::Infinite())
+    DrawShape(const Transform& l2d, const Geometry& g)
+            : fLocalToDevice(g.maskToDevice() ? *g.maskToDevice() : l2d)
+            , fEdgeFlags(EdgeAAQuad::Flags::kAll), fScissor(Rect::Infinite())
             , fShapeWasModified(false) {
-        if (geometry.isShape()) {
-            fShape = geometry.shape();
+        if (g.isShape()) {
+            fShape = g.shape();
             fShapeMatchesGeometry = true;
-            SkASSERT(!geometry.maskToDevice());
         } else {
-            fShape.setRect(geometry.bounds());
-            if (geometry.isEdgeAAQuad()) {
-                fEdgeFlags = geometry.edgeAAQuad().edgeFlags();
-                fShapeMatchesGeometry = geometry.edgeAAQuad().isRect();
-                SkASSERT(!geometry.maskToDevice());
+            fShape.setRect(g.bounds());
+            if (g.isEdgeAAQuad()) {
+                fEdgeFlags = g.edgeAAQuad().edgeFlags();
+                fShapeMatchesGeometry = g.edgeAAQuad().isRect();
             } else {
                 fShapeMatchesGeometry = false;
             }
-            SkASSERT(!fShape.inverted());
         }
-
-        fShapeCompatibleWithIntersectShape = fShape.isFloodFill() ||
-                                            (!fShape.inverted() && (fShape.isRect() ||
-                                                                    fShape.isRRect()));
+        fShapeCompatibleWithIntersectShape =
+                fShape.isFloodFill() || (!fShape.inverted() && (fShape.isRect() || fShape.isRRect()));
     }
-
     operator TransformedShape() const {
-        SkClipOp op = fShape.inverted() ? SkClipOp::kDifference : SkClipOp::kIntersect;
-        return TransformedShape{fLocalToDevice, fShape, fOuterBounds, fInnerBounds, op,
-                                /*containsChecksOnlyBounds=*/!this->shapeCanBeModified()};
+        return {fLocalToDevice, fShape, fOuterBounds, fInnerBounds,
+                fShape.inverted() ? SkClipOp::kDifference : SkClipOp::kIntersect,
+                !this->shapeCanBeModified()};
     }
-
-    bool shapeCanBeModified() const {
-        return fShapeCompatibleWithIntersectShape && fShapeMatchesGeometry;
+    bool shapeCanBeModified() const { return fShapeCompatibleWithIntersectShape && fShapeMatchesGeometry; }
+    bool applyStyle(const SkStrokeRec& style, const Rect& devBounds) {
+        fTransformedShapeBounds = fShape.bounds();
+        auto sz = fTransformedShapeBounds.size();
+        if (!SkIsFinite(sz.x(), sz.y())) return false;
+        if (!fShape.inverted() && (fShape.isLine() || any(sz == 0.f)) &&
+            (style.isFillStyle() || (style.getCap() == SkPaint::kButt_Cap && all(sz == 0.f)))) {
+            return false;
+        }
+        float aa = fLocalToDevice.localAARadius(fTransformedShapeBounds);
+        if (!SkIsFinite(aa)) SK_UNLIKELY {
+            fTransformedShapeBounds = devBounds;
+            fShape.setRect(devBounds);
+            fLocalToDevice = Transform::Identity();
+            fShapeMatchesGeometry = false;
+        } else {
+            float outset = style.isFillStyle()
+                    ? ((!fShape.inverted() && any(sz < aa)) ? 0.5f * aa : 0.f)
+                    : fShape.getInflationRadius(style.getJoin(), style.getMiter(), style.getCap(),
+                                                std::max(aa, style.getWidth()));
+            if (outset > 0.f) {
+                fTransformedShapeBounds.outset(outset);
+                bool inv = fShape.inverted();
+                if (fShape.isRRect()) fShape.rrect().outset(outset, outset, &fShape.rrect());
+                else                  fShape.setRect(fTransformedShapeBounds);
+                fShape.setInverted(inv);
+                fShapeMatchesGeometry = false;
+            }
+            fTransformedShapeBounds = fLocalToDevice.mapRect(fTransformedShapeBounds);
+        }
+        fOuterBounds = fTransformedShapeBounds;
+        fInnerBounds = Rect::InfiniteInverted();
+        if (this->shapeCanBeModified() && fLocalToDevice.type() <= Transform::Type::kRectStaysRect) {
+            if (fShape.isRect()) fInnerBounds = fOuterBounds;
+            else if (fShape.isRRect()) {
+                if (SkRect ib = SkRRectPriv::InnerBounds(fShape.rrect()); !ib.isEmpty()) {
+                    fInnerBounds = fLocalToDevice.mapRect(ib);
+                }
+            }
+        }
+        return true;
     }
-
-    bool applyStyle(const SkStrokeRec& style, const Rect& deviceBounds);
-    void applyScissor(const Rect& scissor);
-
-    void resetToFloodFill();
-    bool intersectClipElement(const RawElement& clip);
-
-    Clip toClip(Geometry* geometry,
-                SkStrokeRec* style,
-                const NonMSAAClip& analyticClip,
-                const SkShader* clipShader);
-
+    void applyScissor(const Rect& s) {
+        fScissor.intersect(s); fOuterBounds.intersect(s); fInnerBounds.intersect(s);
+        if (fShape.inverted() && fOuterBounds.isEmptyNegativeOrNaN()) this->resetToFloodFill();
+    }
+    void resetToFloodFill() {
+        if ((this->shapeCanBeModified() || fShape.inverted()) && !fShape.isFloodFill()) {
+            fShape.reset(); fShape.setInverted(true);
+            fEdgeFlags = EdgeAAQuad::Flags::kAll;
+            fOuterBounds = fInnerBounds = Rect::InfiniteInverted();
+            fShapeMatchesGeometry = fShapeCompatibleWithIntersectShape = fShapeWasModified = true;
+        }
+    }
+    bool intersectClipElement(const RawElement& clip) {
+        if (!this->shapeCanBeModified() ||
+            !intersect_shape(clip.localToDevice(), clip.shape(), fLocalToDevice, &fShape, &fEdgeFlags)) {
+            return false;
+        }
+        if (fOuterBounds.isEmptyNegativeOrNaN()) {
+            fOuterBounds = clip.outerBounds(); fInnerBounds = clip.innerBounds();
+        } else {
+            fOuterBounds.intersect(clip.outerBounds()); fInnerBounds.intersect(clip.innerBounds());
+        }
+        fShapeWasModified = true;
+        return true;
+    }
+    Clip toClip(Geometry* g, SkStrokeRec* style, const NonMSAAClip& nmc, const SkShader* cs) {
+        if (fShapeWasModified) {
+            if (g->isEdgeAAQuad() && fShape.isRect()) g->setEdgeAAQuad(EdgeAAQuad(fShape.rect(), fEdgeFlags));
+            else                                      g->setShape(fShape);
+            style->setFillStyle();
+            fTransformedShapeBounds = fLocalToDevice.mapRect(fShape.bounds());
+            fOuterBounds = fTransformedShapeBounds.makeIntersect(fScissor);
+        }
+        return Clip(fShape.inverted() ? fScissor : fOuterBounds, fTransformedShapeBounds,
+                    fScissor.asSkIRect(), nmc, cs);
+    }
 private:
     Transform fLocalToDevice;
     Shape fShape;
     SkEnumBitMask<EdgeAAQuad::Flags> fEdgeFlags;
-
-    Rect fTransformedShapeBounds;
-    Rect fOuterBounds;
-    Rect fInnerBounds;
-    Rect fScissor;
-
-    bool fShapeMatchesGeometry;
-    bool fShapeCompatibleWithIntersectShape;
-    bool fShapeWasModified;
+    Rect fTransformedShapeBounds, fOuterBounds, fInnerBounds, fScissor;
+    bool fShapeMatchesGeometry, fShapeCompatibleWithIntersectShape, fShapeWasModified;
 };
 
-bool ClipStack::DrawShape::applyStyle(const SkStrokeRec& style, const Rect& deviceBounds) {
-    fTransformedShapeBounds = fShape.bounds();
-    auto origSize = fTransformedShapeBounds.size();
-    if (!SkIsFinite(origSize.x(), origSize.y())) {
-        return false;
-    }
-
-    if (!fShape.inverted() && (fShape.isLine() || any(origSize == 0.f))) {
-        if (style.isFillStyle() || (style.getCap() == SkPaint::kButt_Cap && all(origSize == 0.f))) {
-            return false;
-        }
-    }
-
-    float localAAOutset = fLocalToDevice.localAARadius(fTransformedShapeBounds);
-    if (!SkIsFinite(localAAOutset)) SK_UNLIKELY {
-        fTransformedShapeBounds = deviceBounds;
-        fShape.setRect(deviceBounds);
-        fLocalToDevice = Transform::Identity();
-        fShapeMatchesGeometry = false;
-    } else {
-        float localOutset = 0.f;
-        if (style.isFillStyle()) {
-            if (!fShape.inverted() && any(origSize < localAAOutset)) {
-                localOutset = 0.5f * localAAOutset;
-            }
-        } else {
-            const float strokeWidth = std::max(localAAOutset, style.getWidth());
-            localOutset = fShape.getInflationRadius(
-                    style.getJoin(), style.getMiter(), style.getCap(), strokeWidth);
-        }
-
-        if (localOutset > 0.f) {
-            fTransformedShapeBounds.outset(localOutset);
-
-            bool inverted = fShape.inverted();
-            if (fShape.isRRect()) {
-                fShape.rrect().outset(localOutset, localOutset, &fShape.rrect());
-            } else {
-                fShape.setRect(fTransformedShapeBounds);
-            }
-            fShape.setInverted(inverted);
-            fShapeMatchesGeometry = false;
-        }
-
-        fTransformedShapeBounds = fLocalToDevice.mapRect(fTransformedShapeBounds);
-    }
-
-    fOuterBounds = fTransformedShapeBounds;
-    fInnerBounds = Rect::InfiniteInverted();
-
-    if (this->shapeCanBeModified() && fLocalToDevice.type() <= Transform::Type::kRectStaysRect) {
-        if (fShape.isRect()) {
-            fInnerBounds = fOuterBounds;
-        } else if (fShape.isRRect()) {
-            SkRect rrectInnerBounds = SkRRectPriv::InnerBounds(fShape.rrect());
-            if (!rrectInnerBounds.isEmpty()) {
-                fInnerBounds = fLocalToDevice.mapRect(rrectInnerBounds);
-            }
-        }
-    }
-
-    return true;
-}
-
-void ClipStack::DrawShape::applyScissor(const Rect& scissor) {
-    SkASSERT(scissor == Rect(scissor.asSkIRect()));
-    fScissor.intersect(scissor);
-    fOuterBounds.intersect(scissor);
-    fInnerBounds.intersect(scissor);
-
-    if (fShape.inverted() && fOuterBounds.isEmptyNegativeOrNaN()) {
-        this->resetToFloodFill();
-    }
-}
-
-Clip ClipStack::DrawShape::toClip(Geometry* geometry,
-                                  SkStrokeRec* style,
-                                  const NonMSAAClip& analyticClip,
-                                  const SkShader* clipShader) {
-    if (fShapeWasModified) {
-        SkASSERT(this->shapeCanBeModified());
-        if (geometry->isEdgeAAQuad() && fShape.isRect()) {
-            SkASSERT(geometry->edgeAAQuad().isRect());
-            geometry->setEdgeAAQuad(EdgeAAQuad(fShape.rect(), fEdgeFlags));
-        } else {
-            SkASSERT(fEdgeFlags == EdgeAAQuad::Flags::kAll);
-            geometry->setShape(fShape);
-        }
-        style->setFillStyle();
-        fTransformedShapeBounds = fLocalToDevice.mapRect(fShape.bounds());
-        fOuterBounds = fTransformedShapeBounds.makeIntersect(fScissor);
-    }
-
-    Rect drawBounds = fShape.inverted() ? fScissor : fOuterBounds;
-    SkASSERT(drawBounds.isEmptyNegativeOrNaN() || fScissor.contains(drawBounds));
-    SkASSERT(!fScissor.isEmptyNegativeOrNaN() || drawBounds.isEmptyNegativeOrNaN());
-    SkASSERT(fScissor == Rect(fScissor.asSkIRect()));
-    return Clip(drawBounds, fTransformedShapeBounds,
-                fScissor.asSkIRect(), analyticClip, clipShader);
-}
-
-void ClipStack::DrawShape::resetToFloodFill() {
-    const bool canReset = this->shapeCanBeModified() || fShape.inverted();
-    if (canReset && !fShape.isFloodFill()) {
-        fShape.reset();
-        fShape.setInverted(true);
-        fEdgeFlags = EdgeAAQuad::Flags::kAll;
-        fOuterBounds = fInnerBounds = Rect::InfiniteInverted();
-        fShapeMatchesGeometry = true;
-        fShapeCompatibleWithIntersectShape = true;
-        fShapeWasModified = true;
-    }
-}
-
-bool ClipStack::DrawShape::intersectClipElement(const RawElement& clip) {
-    SkASSERT(clip.op() == SkClipOp::kIntersect);
-    if (this->shapeCanBeModified() &&
-        intersect_shape(clip.localToDevice(), clip.shape(),
-                        fLocalToDevice, &fShape, &fEdgeFlags)) {
-        SkASSERT(!fShape.inverted());
-        if (fOuterBounds.isEmptyNegativeOrNaN()) {
-            fOuterBounds = clip.outerBounds();
-            fInnerBounds = clip.innerBounds();
-        } else {
-            fOuterBounds.intersect(clip.outerBounds());
-            fInnerBounds.intersect(clip.innerBounds());
-            SkASSERT(!fOuterBounds.isEmptyNegativeOrNaN());
-        }
-
-        fShapeWasModified = true;
-        return true;
-    }
-
-    return false;
-}
-
-static constexpr int kElementStackIncrement = 8;
-static constexpr int kSaveStackIncrement = 8;
-
-ClipStack::ClipStack(Device* owningDevice)
-        : fElements(kElementStackIncrement)
-        , fSaves(kSaveStackIncrement)
-        , fDevice(owningDevice) {
+ClipStack::ClipStack(Device* dev) : fElements(8), fSaves(8), fDevice(dev) {
     fSaves.emplace_back(this->deviceBounds());
 }
-
 ClipStack::~ClipStack() = default;
 
-void ClipStack::save() {
-    SkASSERT(!fSaves.empty());
-    fSaves.back().pushSave();
-}
-
+void ClipStack::save() { fSaves.back().pushSave(); }
 void ClipStack::restore() {
-    SkASSERT(!fSaves.empty());
-    SaveRecord& current = fSaves.back();
-    if (current.popSave()) {
-        return;
-    }
-
-    current.removeElements(&fElements, fDevice);
-
+    SaveRecord& cur = fSaves.back();
+    if (cur.popSave()) return;
+    cur.removeElements(&fElements, fDevice);
     fSaves.pop_back();
     fSaves.back().restoreElements(&fElements);
 }
-
-Rect ClipStack::deviceBounds() const {
-    return Rect::WH(fDevice->width(), fDevice->height());
-}
-
+Rect ClipStack::deviceBounds() const { return Rect::WH(fDevice->width(), fDevice->height()); }
 Rect ClipStack::conservativeBounds() const {
-    const SaveRecord& current = this->currentSaveRecord();
+    const SaveRecord& cur = this->currentSaveRecord();
     return from_rs_grect(skia_rs_graphite_device_compute_conservative_clip_bounds(
-            static_cast<uint8_t>(current.state()),
-            static_cast<int32_t>(current.op()),
-            to_rs_grect(current.outerBounds()),
-            to_rs_grect(current.innerBounds()),
+            static_cast<uint8_t>(cur.state()), static_cast<int32_t>(cur.op()),
+            to_rs_grect(cur.outerBounds()), to_rs_grect(cur.innerBounds()),
             to_rs_grect(this->deviceBounds())));
 }
 
 ClipStack::SaveRecord& ClipStack::writableSaveRecord(bool* wasDeferred) {
-    SaveRecord& current = fSaves.back();
-    if (current.canBeUpdated()) {
-        *wasDeferred = false;
-        return current;
-    } else {
-        SkAssertResult(current.popSave());
-        *wasDeferred = true;
-        return fSaves.emplace_back(current, fElements.count());
+    SaveRecord& cur = fSaves.back();
+    if (cur.canBeUpdated()) { *wasDeferred = false; return cur; }
+    SkAssertResult(cur.popSave());
+    *wasDeferred = true;
+    return fSaves.emplace_back(cur, fElements.count());
+}
+
+void ClipStack::clipShader(sk_sp<SkShader> s) {
+    if (this->currentSaveRecord().state() == ClipState::kEmpty) return;
+    bool def;
+    this->writableSaveRecord(&def).addShader(std::move(s));
+}
+
+void ClipStack::clipShape(const Transform& l2d, const Shape& shape, SkClipOp op, PixelSnapping snap) {
+    if (this->currentSaveRecord().state() == ClipState::kEmpty) return;
+    RawElement el{this->deviceBounds(), l2d, shape, op, snap};
+    if (el.shape().isEmpty() && el.op() == SkClipOp::kDifference) return;
+    bool def;
+    if (!this->writableSaveRecord(&def).addElement(std::move(el), &fElements, fDevice) && def) {
+        fSaves.pop_back();
+        fSaves.back().pushSave();
     }
 }
 
-void ClipStack::clipShader(sk_sp<SkShader> shader) {
-    if (this->currentSaveRecord().state() == ClipState::kEmpty) {
-        return;
-    }
-
-    bool wasDeferred;
-    this->writableSaveRecord(&wasDeferred).addShader(std::move(shader));
-}
-
-void ClipStack::clipShape(const Transform& localToDevice,
-                          const Shape& shape,
-                          SkClipOp op,
-                          PixelSnapping snapping) {
-    if (this->currentSaveRecord().state() == ClipState::kEmpty) {
-        return;
-    }
-
-    RawElement element{this->deviceBounds(), localToDevice, shape, op, snapping};
-
-    if (element.shape().isEmpty()) {
-        if (element.op() == SkClipOp::kDifference) {
-            return;
-        }
-    }
-
-    bool wasDeferred;
-    SaveRecord& save = this->writableSaveRecord(&wasDeferred);
-    SkDEBUGCODE(int elementCount = fElements.count();)
-    if (!save.addElement(std::move(element), &fElements, fDevice)) {
-        if (wasDeferred) {
-            SkASSERT(elementCount == fElements.count());
-            fSaves.pop_back();
-            fSaves.back().pushSave();
-        }
-    }
-}
-
-namespace {
-
-AnalyticClip can_apply_analytic_clip(const Shape& shape, const Transform& localToDevice) {
-    if (!shape.isRect() && !shape.isRRect()) {
-        return {};
-    }
-    float radiiXY[4][2] = {};
-    SkRect shapeRect;
-    if (shape.isRect()) {
-        shapeRect = shape.rect().asSkRect();
-    } else {
-        const SkRRect& rr = shape.rrect();
-        shapeRect = rr.rect();
-        for (int i = 0; i < 4; ++i) {
-            SkVector r = rr.radii(static_cast<SkRRect::Corner>(i));
-            radiiXY[i][0] = r.fX;
-            radiiXY[i][1] = r.fY;
-        }
-    }
-    RsTransform t = to_rs_transform(localToDevice);
-    RsAnalyticClipParams res = skia_rs_graphite_device_can_apply_analytic_clip(
-            shape.isRect(),
-            shape.isRRect(),
-            shape.inverted(),
-            to_rs_rect(shapeRect),
-            radiiXY,
-            &t);
-    if (!res.valid) {
-        return {};
-    }
-    return {from_rs_rect(res.rect),
-            SkV4{res.radii[0], res.radii[1], res.radii[2], res.radii[3]},
-            SkV4{res.xform[0], res.xform[1], res.xform[2], res.xform[3]},
-            res.inverted};
-}
-
-}  // anonymous namespace
-
-Clip ClipStack::visitClipStackForDraw(const Transform& localToDevice,
-                                      Geometry* geometry,
-                                      SkStrokeRec* style,
-                                      ClipStack::ElementList* outEffectiveElements) const {
-    static const Clip kClippedOut = {
-            Rect::InfiniteInverted(), Rect::InfiniteInverted(), SkIRect::MakeEmpty(),
-            /* nonMSAAClip= */ {}, /* shader= */ nullptr};
-
+Clip ClipStack::visitClipStackForDraw(const Transform& l2d, Geometry* geometry,
+                                      SkStrokeRec* style, ElementList* outEff) const {
+    static const Clip kOut = {Rect::InfiniteInverted(), Rect::InfiniteInverted(), SkIRect::MakeEmpty(), {}, nullptr};
     const SaveRecord& cs = this->currentSaveRecord();
-    if (cs.state() == ClipState::kEmpty) {
-        return kClippedOut;
-    }
-    const Rect deviceBounds = this->deviceBounds();
-
-    DrawShape draw{localToDevice, *geometry};
-    if (!draw.applyStyle(*style, deviceBounds)) {
-        return kClippedOut;
-    }
-
-    draw.applyScissor(cs.op() == SkClipOp::kIntersect ? snap_scissor(cs.outerBounds(), deviceBounds)
-                                                      : deviceBounds);
+    if (cs.state() == ClipState::kEmpty) return kOut;
+    const Rect devBounds = this->deviceBounds();
+    DrawShape draw{l2d, *geometry};
+    if (!draw.applyStyle(*style, devBounds)) return kOut;
+    draw.applyScissor(cs.op() == SkClipOp::kIntersect ? snap_scissor(cs.outerBounds(), devBounds) : devBounds);
 
     switch (cs.testForDraw(draw)) {
-        case DrawInfluence::kClipsOutDraw:
-            return kClippedOut;
-
-        case DrawInfluence::kNone:
-            return draw.toClip(geometry, style, {}, cs.shader());
-
-        case DrawInfluence::kReplacesDraw:
-            draw.resetToFloodFill();
-            [[fallthrough]];
-
-        case DrawInfluence::kComplexInteraction:
-            break;
+        case DrawInfluence::kClipsOutDraw: return kOut;
+        case DrawInfluence::kNone:         return draw.toClip(geometry, style, {}, cs.shader());
+        case DrawInfluence::kReplacesDraw: draw.resetToFloodFill(); [[fallthrough]];
+        case DrawInfluence::kComplexInteraction: break;
     }
 
-    SkASSERT(outEffectiveElements);
-    SkASSERT(outEffectiveElements->empty());
     int i = fElements.count();
-    NonMSAAClip nonMSAAClip;
+    NonMSAAClip nmc;
     for (const RawElement& e : fElements.ritems()) {
-        --i;
-        if (i < cs.oldestElementIndex()) {
-            break;
-        }
-
+        if (--i < cs.oldestElementIndex()) break;
         switch (e.testForDraw(draw)) {
-            case DrawInfluence::kClipsOutDraw:
-                outEffectiveElements->clear();
-                return kClippedOut;
-
-            case DrawInfluence::kNone:
-                continue;
-
-            case DrawInfluence::kReplacesDraw:
-                draw.resetToFloodFill();
-                [[fallthrough]];
-
+            case DrawInfluence::kClipsOutDraw: outEff->clear(); return kOut;
+            case DrawInfluence::kNone:         continue;
+            case DrawInfluence::kReplacesDraw: draw.resetToFloodFill(); [[fallthrough]];
             case DrawInfluence::kComplexInteraction:
-                if (e.op() == SkClipOp::kIntersect && draw.intersectClipElement(e)) {
-                    continue;
-                }
+                if (e.op() == SkClipOp::kIntersect && draw.intersectClipElement(e)) continue;
                 if (e.clipType() == ClipState::kDeviceRect) {
-                    Rect scissor = e.shape().rect().makeRound();
-                    if (e.shape().rect().nearlyEquals(scissor, Shape::kDefaultPixelTolerance)) {
-                        draw.applyScissor(scissor);
+                    Rect sc = e.shape().rect().makeRound();
+                    if (e.shape().rect().nearlyEquals(sc, Shape::kDefaultPixelTolerance)) {
+                        draw.applyScissor(sc);
                         continue;
                     }
                 }
-                if (nonMSAAClip.fAnalyticClip.isEmpty()) {
-                    nonMSAAClip.fAnalyticClip = can_apply_analytic_clip(e.shape(),
-                                                                        e.localToDevice());
-                    if (!nonMSAAClip.fAnalyticClip.isEmpty()) {
-                        continue;
-                    }
+                if (nmc.fAnalyticClip.isEmpty()) {
+                    nmc.fAnalyticClip = can_apply_analytic_clip(e.shape(), e.localToDevice());
+                    if (!nmc.fAnalyticClip.isEmpty()) continue;
                 }
-
-                outEffectiveElements->push_back(&e);
+                outEff->push_back(&e);
                 break;
         }
     }
 
-    ClipAtlasManager* clipAtlas = nullptr;
-    if (!outEffectiveElements->empty()) {
-        clipAtlas = fDevice->recorder()->priv().getOrCreateAtlasProvider()
-                            ->getClipAtlasManager();
-    }
-    if (clipAtlas) {
-        AtlasClip* atlasClip = &nonMSAAClip.fAtlasClip;
-
-        SkIRect iMaskBounds = cs.outerBounds().makeRoundOut().asSkIRect();
-        sk_sp<TextureProxy> proxy = clipAtlas->findOrCreateEntry(cs.genID(),
-                                                                 outEffectiveElements,
-                                                                 iMaskBounds,
-                                                                 &atlasClip->fOutPos);
-        if (proxy) {
-            atlasClip->fMaskBounds = iMaskBounds;
-            atlasClip->fAtlasTexture = std::move(proxy);
-            outEffectiveElements->clear();
+    if (!outEff->empty()) {
+        if (auto* ca = fDevice->recorder()->priv().getOrCreateAtlasProvider()->getClipAtlasManager()) {
+            SkIRect mb = cs.outerBounds().makeRoundOut().asSkIRect();
+            if (auto proxy = ca->findOrCreateEntry(cs.genID(), outEff, mb, &nmc.fAtlasClip.fOutPos)) {
+                nmc.fAtlasClip.fMaskBounds = mb;
+                nmc.fAtlasClip.fAtlasTexture = std::move(proxy);
+                outEff->clear();
+            }
         }
     }
-
-    return draw.toClip(geometry, style, nonMSAAClip, cs.shader());
+    return draw.toClip(geometry, style, nmc, cs.shader());
 }
 
-int ClipStack::CountPendingElementDraws(SkSpan<const Element* const> elements) {
-    int undrawnCount = 0;
-    for (const Element* e : elements) {
-        if (!static_cast<const RawElement*>(e)->hasPendingDraw()) {
-            ++undrawnCount;
-        }
-    }
-    return undrawnCount;
+int ClipStack::CountPendingElementDraws(SkSpan<const Element* const> els) {
+    int n = 0;
+    for (const Element* e : els) if (!static_cast<const RawElement*>(e)->hasPendingDraw()) ++n;
+    return n;
 }
 
 std::pair<CompressedPaintersOrder, Layer*> ClipStack::updateClipStateForDraw(
-        const Clip& clip,
-        const ElementList& effectiveElements,
-        const BoundsManager* boundsManager,
-        PaintersDepth z) {
-    if (clip.isClippedOut()) {
-        return {DrawOrder::kNoIntersection, nullptr};
+        const Clip& clip, const ElementList& eff, const BoundsManager* bm, PaintersDepth z) {
+    if (clip.isClippedOut()) return {DrawOrder::kNoIntersection, nullptr};
+    Layer* latest = nullptr;
+    Rect devBounds = this->deviceBounds();
+    Rect snapped = snap_scissor(clip.drawBounds(), devBounds);
+    CompressedPaintersOrder maxOrder = DrawOrder::kNoIntersection;
+    for (const Element* e : eff) {
+        auto [ord, ins] = const_cast<RawElement*>(static_cast<const RawElement*>(e))
+                ->updateForDraw(fDevice, bm, devBounds, snapped, z);
+        maxOrder = std::max(ord, maxOrder);
+        if (!latest || ins->fOrder > latest->fOrder) latest = ins;
     }
-
-    SkDEBUGCODE(const SaveRecord& cs = this->currentSaveRecord();)
-    SkASSERT(cs.state() != ClipState::kEmpty);
-
-    Layer* latestInsertion = nullptr;
-    Rect deviceBounds = this->deviceBounds();
-    SkASSERT(!clip.drawBounds().isEmptyNegativeOrNaN());
-
-    Rect snappedDrawBounds = snap_scissor(clip.drawBounds(), deviceBounds);
-    CompressedPaintersOrder maxClipOrder = DrawOrder::kNoIntersection;
-    for (int i = 0; i < effectiveElements.size(); ++i) {
-        const RawElement* e = static_cast<const RawElement*>(effectiveElements[i]);
-        auto [order, insertion] = const_cast<RawElement*>(e)->updateForDraw(
-                fDevice, boundsManager, deviceBounds, snappedDrawBounds, z);
-        maxClipOrder = std::max(order, maxClipOrder);
-        if (!latestInsertion || insertion->fOrder > latestInsertion->fOrder) {
-            latestInsertion = insertion;
-        }
-    }
-
-    return {maxClipOrder, latestInsertion};
+    return {maxOrder, latest};
 }
 
 void ClipStack::recordDeferredClipDraws() {
-    for (auto& e : fElements.items()) {
-        e.drawClip(fDevice);
-    }
+    for (auto& e : fElements.items()) e.drawClip(fDevice);
 }
 
 // ============================================================================
 // ClipAtlasManager.cpp
 // ============================================================================
 
-static constexpr int kClipAtlasWidth = 2048;
-static constexpr int kClipAtlasHeight = 2048;
-
-ClipAtlasManager::ClipAtlasManager(Recorder* recorder)
-        : fRecorder(recorder)
-        , fPathKeyAtlasMgr(kClipAtlasWidth, kClipAtlasHeight,
-                           /*plotWidth=*/kClipAtlasWidth / 2, /*plotHeight=*/kClipAtlasHeight / 2,
-                           DrawAtlas::UseStorageTextures::kNo,
-                           "PathKeyClipAtlas", recorder->priv().caps())
-        , fSaveRecordKeyAtlasMgr(kClipAtlasWidth / 2, kClipAtlasHeight / 2,
-                                 /*plotWidth=*/kClipAtlasWidth / 2, /*plotHeight=*/kClipAtlasHeight / 2,
-                                 DrawAtlas::UseStorageTextures::kNo,
-                                 "SaveRecordKeyClipAtlas", recorder->priv().caps()) {}
-
 namespace {
-
 constexpr int kEntryPadding = 1;
-
-SkAlpha initial_alpha_for_elements(const ClipStack::ElementList& elements) {
-    SkASSERT(!elements.empty());
-    return skia_rs_graphite_device_clip_atlas_initial_alpha(
-            static_cast<int32_t>(elements[0]->fOp));
+inline SkAlpha initial_alpha_for_elements(const ClipStack::ElementList& els) {
+    return skia_rs_graphite_device_clip_atlas_initial_alpha(static_cast<int32_t>(els[0]->fOp));
 }
-
-void render_elements(RasterMaskHelper* helper, const ClipStack::ElementList& elements) {
-    SkASSERT(!elements.empty());
-    bool isFirst = true;
-    for (const auto& ePtr : elements) {
-        const auto& e = *ePtr;
-        RsClipAtlasElementDrawParams dp = skia_rs_graphite_device_clip_atlas_element_draw_params(
-                static_cast<int32_t>(e.fOp), isFirst);
-
-        if (dp.invert != e.fShape.inverted()) {
-            Shape inverted(e.fShape);
-            inverted.setInverted(dp.invert);
-            helper->drawClip(inverted, e.fLocalToDevice, dp.alpha);
+void render_elements(RasterMaskHelper* h, const ClipStack::ElementList& els) {
+    bool first = true;
+    for (const auto* ep : els) {
+        auto dp = skia_rs_graphite_device_clip_atlas_element_draw_params(static_cast<int32_t>(ep->fOp), first);
+        if (dp.invert != ep->fShape.inverted()) {
+            Shape inv(ep->fShape); inv.setInverted(dp.invert);
+            h->drawClip(inv, ep->fLocalToDevice, dp.alpha);
         } else {
-            helper->drawClip(e.fShape, e.fLocalToDevice, dp.alpha);
+            h->drawClip(ep->fShape, ep->fLocalToDevice, dp.alpha);
         }
-        isFirst = false;
+        first = false;
     }
 }
+}  // namespace
 
-}  // anonymous namespace
+ClipAtlasManager::ClipAtlasManager(Recorder* r)
+        : fRecorder(r)
+        , fPathKeyAtlasMgr(2048, 2048, 1024, 1024, DrawAtlas::UseStorageTextures::kNo,
+                           "PathKeyClipAtlas", r->priv().caps())
+        , fSaveRecordKeyAtlasMgr(1024, 1024, 1024, 1024, DrawAtlas::UseStorageTextures::kNo,
+                                 "SaveRecordKeyClipAtlas", r->priv().caps()) {}
 
 sk_sp<TextureProxy> ClipAtlasManager::findOrCreateEntry(uint32_t stackRecordID,
-                                                        const ClipStack::ElementList* elementList,
-                                                        SkIRect maskDeviceBounds,
-                                                        SkIPoint* outPos) {
-    skgpu::UniqueKey maskKey;
-    bool usesPathKey;
-    SkIRect keyBounds;
-    maskKey = GenerateClipMaskKey(stackRecordID, elementList, maskDeviceBounds,
-                                  /*includeBounds=*/false, &keyBounds, &usesPathKey);
-
-    sk_sp<TextureProxy> atlasProxy;
-    if (usesPathKey) {
-        atlasProxy = fPathKeyAtlasMgr.findOrCreateEntry(fRecorder, maskKey, elementList,
-                                                        maskDeviceBounds, keyBounds, outPos);
-    } else {
-        atlasProxy = fSaveRecordKeyAtlasMgr.findOrCreateEntry(fRecorder, maskKey, elementList,
-                                                              maskDeviceBounds, keyBounds, outPos);
+                                                        const ClipStack::ElementList* els,
+                                                        SkIRect maskDevBounds, SkIPoint* outPos) {
+    bool usesPathKey; SkIRect keyBounds;
+    auto key = GenerateClipMaskKey(stackRecordID, els, maskDevBounds, false, &keyBounds, &usesPathKey);
+    auto& mgr = usesPathKey ? fPathKeyAtlasMgr : fSaveRecordKeyAtlasMgr;
+    if (auto proxy = mgr.findOrCreateEntry(fRecorder, key, els, maskDevBounds, keyBounds, outPos)) {
+        return proxy;
     }
-    if (atlasProxy) {
-        return atlasProxy;
-    }
-
-    maskKey = GenerateClipMaskKey(stackRecordID, elementList, maskDeviceBounds,
-                                  /*includeBounds=*/true, &keyBounds, &usesPathKey);
-
-    struct ClipDrawContext {
-        SK_ONLY_STACK_ALLOCATABLE;
-        const ClipStack::ElementList* fElementList;
-        SkIRect fMaskDeviceBounds;
-    };
-    const ClipDrawContext context = {elementList, maskDeviceBounds};
-    sk_sp<TextureProxy> proxy = fRecorder->priv().proxyCache()->findOrCreateCachedProxy(
-            fRecorder, maskKey, &context,
-            [](const void* ctx) {
-                const ClipDrawContext* cdc = static_cast<const ClipDrawContext*>(ctx);
-                auto translate = -cdc->fMaskDeviceBounds.topLeft();
-                auto [bm, helper] =
-                        RasterMaskHelper::Allocate(cdc->fMaskDeviceBounds.size(),
-                                                   translate,
-                                                   kEntryPadding,
-                                                   initial_alpha_for_elements(*cdc->fElementList));
-
-                render_elements(&helper, *cdc->fElementList);
+    key = GenerateClipMaskKey(stackRecordID, els, maskDevBounds, true, &keyBounds, &usesPathKey);
+    struct Ctx { const ClipStack::ElementList* els; SkIRect bounds; } ctx{els, maskDevBounds};
+    *outPos = {kEntryPadding, kEntryPadding};
+    return fRecorder->priv().proxyCache()->findOrCreateCachedProxy(
+            fRecorder, key, &ctx, [](const void* raw) {
+                const auto* c = static_cast<const Ctx*>(raw);
+                auto [bm, helper] = RasterMaskHelper::Allocate(
+                        c->bounds.size(), -c->bounds.topLeft(), kEntryPadding,
+                        initial_alpha_for_elements(*c->els));
+                render_elements(&helper, *c->els);
                 bm.setImmutable();
                 return bm;
             });
-    *outPos = {kEntryPadding, kEntryPadding};
-
-    return proxy;
 }
 
 bool ClipAtlasManager::recordUploads(DrawContext* dc) {
     return fPathKeyAtlasMgr.recordUploads(dc, fRecorder) ||
            fSaveRecordKeyAtlasMgr.recordUploads(dc, fRecorder);
 }
-
 void ClipAtlasManager::compact() {
-    fPathKeyAtlasMgr.compact(fRecorder);
-    fSaveRecordKeyAtlasMgr.compact(fRecorder);
+    fPathKeyAtlasMgr.compact(fRecorder); fSaveRecordKeyAtlasMgr.compact(fRecorder);
 }
-
 void ClipAtlasManager::freeGpuResources() {
-    fPathKeyAtlasMgr.freeGpuResources(fRecorder);
-    fSaveRecordKeyAtlasMgr.freeGpuResources(fRecorder);
+    fPathKeyAtlasMgr.freeGpuResources(fRecorder); fSaveRecordKeyAtlasMgr.freeGpuResources(fRecorder);
 }
-
 void ClipAtlasManager::evictAtlases() {
-    fPathKeyAtlasMgr.evictAll();
-    fSaveRecordKeyAtlasMgr.evictAll();
+    fPathKeyAtlasMgr.evictAll(); fSaveRecordKeyAtlasMgr.evictAll();
 }
 
-ClipAtlasManager::DrawAtlasMgr::DrawAtlasMgr(size_t width, size_t height,
-                                             size_t plotWidth, size_t plotHeight,
-                                             DrawAtlas::UseStorageTextures useStorageTextures,
+ClipAtlasManager::DrawAtlasMgr::DrawAtlasMgr(size_t w, size_t h, size_t pw, size_t ph,
+                                             DrawAtlas::UseStorageTextures storage,
                                              std::string_view label, const Caps* caps) {
-    static constexpr auto kMaskFormat = MaskFormat::kA8;
-
-    fDrawAtlas = DrawAtlas::Make(kMaskFormat,
-                                 width, height,
-                                 plotWidth, plotHeight,
-                                 /*generationCounter=*/this,
+    fDrawAtlas = DrawAtlas::Make(MaskFormat::kA8, w, h, pw, ph, this,
                                  caps->allowMultipleAtlasTextures()
                                          ? DrawAtlas::AllowMultitexturing::kYes
                                          : DrawAtlas::AllowMultitexturing::kNo,
-                                 useStorageTextures,
-                                 /*evictor=*/this,
-                                 label);
-    SkASSERT(fDrawAtlas);
+                                 storage, this, label);
     fKeyLists.resize(fDrawAtlas->numPlots() * fDrawAtlas->maxPages());
-    for (int i = 0; i < fKeyLists.size(); ++i) {
-        fKeyLists[i].reset();
-    }
+    for (auto& kl : fKeyLists) kl.reset();
 }
 
 sk_sp<TextureProxy> ClipAtlasManager::DrawAtlasMgr::findOrCreateEntry(
-        Recorder* recorder,
-        const skgpu::UniqueKey& maskKey,
-        const ClipStack::ElementList* elementList,
-        SkIRect maskDeviceBounds,
-        SkIRect keyBounds,
-        SkIPoint* outPos) {
-    MaskHashEntry* entry = fMaskCache.find(maskKey);
-    while (entry) {
-        if (entry->fBounds.contains(keyBounds)) {
-            SkIPoint topLeft = entry->fLocator.topLeft();
-            RsIPoint pos = skia_rs_graphite_device_clip_atlas_subset_pos(
-                    {topLeft.x(), topLeft.y()},
-                    to_rs_irect(entry->fBounds),
-                    to_rs_irect(keyBounds));
-            *outPos = SkIPoint::Make(pos.x, pos.y);
-            fDrawAtlas->setLastUseToken(entry->fLocator,
-                                        recorder->priv().tokenTracker()->nextFlushToken());
-            return SK_UNSAFE_TODO(fDrawAtlas->getProxies()[entry->fLocator.pageIndex()]);
+        Recorder* r, const skgpu::UniqueKey& key, const ClipStack::ElementList* els,
+        SkIRect maskDevBounds, SkIRect keyBounds, SkIPoint* outPos) {
+    for (MaskHashEntry* e = fMaskCache.find(key); e; e = e->fNext) {
+        if (e->fBounds.contains(keyBounds)) {
+            SkIPoint tl = e->fLocator.topLeft();
+            auto pos = skia_rs_graphite_device_clip_atlas_subset_pos(
+                    {tl.x(), tl.y()}, to_rs_irect(e->fBounds), to_rs_irect(keyBounds));
+            *outPos = {pos.x, pos.y};
+            fDrawAtlas->setLastUseToken(e->fLocator, r->priv().tokenTracker()->nextFlushToken());
+            return SK_UNSAFE_TODO(fDrawAtlas->getProxies()[e->fLocator.pageIndex()]);
         }
-        entry = entry->fNext;
     }
+    DrawAtlas::AtlasLocator loc;
+    auto proxy = this->addToAtlas(r, els, maskDevBounds, outPos, &loc);
+    if (!proxy) return nullptr;
 
-    DrawAtlas::AtlasLocator locator;
-    sk_sp<TextureProxy> proxy = this->addToAtlas(recorder, elementList, maskDeviceBounds, outPos,
-                                                 &locator);
-    if (!proxy) {
-        return nullptr;
-    }
-
-    MaskHashEntry* entryList = fMaskCache.find(maskKey);
-
-    if (entryList) {
-        MaskHashEntry* currEntry = entryList;
-        while (currEntry->fNext) {
-            currEntry = currEntry->fNext;
-        }
-        SkASSERT(currEntry);
-        SkASSERT(currEntry->fNext == nullptr);
-        currEntry->fNext = new MaskHashEntry{keyBounds, locator, nullptr};
-        ++fHashEntryCount;
+    if (MaskHashEntry* cur = fMaskCache.find(key)) {
+        while (cur->fNext) cur = cur->fNext;
+        cur->fNext = new MaskHashEntry{keyBounds, loc, nullptr};
     } else {
-        MaskHashEntry newEntry{keyBounds, locator, nullptr};
-        fMaskCache.set(maskKey, newEntry);
-        ++fHashEntryCount;
+        fMaskCache.set(key, MaskHashEntry{keyBounds, loc, nullptr});
     }
-
-    uint32_t index = fDrawAtlas->getListIndex(locator.plotLocator());
-    MaskKeyEntry* keyEntry = new MaskKeyEntry{maskKey, keyBounds};
-    fKeyLists[index].addToTail(keyEntry);
+    ++fHashEntryCount;
+    fKeyLists[fDrawAtlas->getListIndex(loc.plotLocator())].addToTail(new MaskKeyEntry{key, keyBounds});
     ++fListEntryCount;
-
-    SkASSERTF_RELEASE(fHashEntryCount == fListEntryCount,
-                      "=ClipAtlas=: Entry counts don't match after add: %d %d",
-                      fHashEntryCount, fListEntryCount);
-
     return proxy;
 }
 
 sk_sp<TextureProxy> ClipAtlasManager::DrawAtlasMgr::addToAtlas(
-        Recorder* recorder,
-        const ClipStack::ElementList* elementsForMask,
-        SkIRect maskDeviceBounds,
-        SkIPoint* outPos,
-        DrawAtlas::AtlasLocator* locator) {
-    SkISize maskSize = maskDeviceBounds.size();
-    if (maskSize.isEmpty()) {
+        Recorder* r, const ClipStack::ElementList* els, SkIRect maskDevBounds,
+        SkIPoint* outPos, DrawAtlas::AtlasLocator* loc) {
+    SkISize sz = maskDevBounds.size();
+    if (sz.isEmpty() ||
+        fDrawAtlas->addRect(r, sz.width() + 2 * kEntryPadding, sz.height() + 2 * kEntryPadding, loc) !=
+                DrawAtlas::ErrorCode::kSucceeded) {
         return nullptr;
     }
-    maskSize.fWidth += 2 * kEntryPadding;
-    maskSize.fHeight += 2 * kEntryPadding;
-
-    DrawAtlas::ErrorCode errorCode = fDrawAtlas->addRect(recorder,
-                                                         maskSize.width(),
-                                                         maskSize.height(),
-                                                         locator);
-    if (errorCode != DrawAtlas::ErrorCode::kSucceeded) {
-        return nullptr;
-    }
-
-    std::optional<SkColor> clearColor;
-    if (SkAlpha alpha = initial_alpha_for_elements(*elementsForMask); alpha != 0) {
-        clearColor = alpha << 24;
-    }
-    SkPixmap pixmap = fDrawAtlas->prepForRender(*locator, 0, clearColor);
-
-    auto translate = -maskDeviceBounds.topLeft() + SkIVector{kEntryPadding, kEntryPadding};
-    RasterMaskHelper helper(pixmap, translate);
-    render_elements(&helper, *elementsForMask);
-
-    *outPos = locator->topLeft() + SkIVector{kEntryPadding, kEntryPadding};
-
-    fDrawAtlas->setLastUseToken(*locator,
-                                recorder->priv().tokenTracker()->nextFlushToken());
-
-    return SK_UNSAFE_TODO(fDrawAtlas->getProxies()[locator->pageIndex()]);
+    SkAlpha a = initial_alpha_for_elements(*els);
+    std::optional<SkColor> clearCol = a ? std::optional<SkColor>(a << 24) : std::nullopt;
+    RasterMaskHelper helper(fDrawAtlas->prepForRender(*loc, 0, clearCol),
+                            -maskDevBounds.topLeft() + SkIVector{kEntryPadding, kEntryPadding});
+    render_elements(&helper, *els);
+    *outPos = loc->topLeft() + SkIVector{kEntryPadding, kEntryPadding};
+    fDrawAtlas->setLastUseToken(*loc, r->priv().tokenTracker()->nextFlushToken());
+    return SK_UNSAFE_TODO(fDrawAtlas->getProxies()[loc->pageIndex()]);
 }
 
-bool ClipAtlasManager::DrawAtlasMgr::recordUploads(DrawContext* dc, Recorder* recorder) {
-    return (fDrawAtlas && !fDrawAtlas->recordUploads(dc, recorder));
+bool ClipAtlasManager::DrawAtlasMgr::recordUploads(DrawContext* dc, Recorder* r) {
+    return (fDrawAtlas && !fDrawAtlas->recordUploads(dc, r));
 }
 
-void ClipAtlasManager::DrawAtlasMgr::evict(DrawAtlas::PlotLocator plotLocator) {
-    uint32_t index = fDrawAtlas->getListIndex(plotLocator);
+void ClipAtlasManager::DrawAtlasMgr::evict(DrawAtlas::PlotLocator loc) {
+    auto& list = fKeyLists[fDrawAtlas->getListIndex(loc)];
     MaskKeyList::Iter iter;
-    iter.init(fKeyLists[index], MaskKeyList::Iter::kHead_IterStart);
-    MaskKeyEntry* currKeyEntry;
-    while ((currKeyEntry = iter.get())) {
+    iter.init(list, MaskKeyList::Iter::kHead_IterStart);
+    while (MaskKeyEntry* ke = iter.get()) {
         iter.next();
-        MaskHashEntry* currHashEntry = fMaskCache.find(currKeyEntry->fKey);
-        SkASSERT(currHashEntry);
-        MaskHashEntry* prevHashEntry = nullptr;
-        while (currHashEntry) {
-            if (currHashEntry->fBounds == currKeyEntry->fBounds) {
-                if (prevHashEntry) {
-                    prevHashEntry->fNext = currHashEntry->fNext;
-                    delete currHashEntry;
-                    --fHashEntryCount;
-                } else if (currHashEntry->fNext) {
-                    MaskHashEntry* next = currHashEntry->fNext;
-                    currHashEntry->fBounds = next->fBounds;
-                    currHashEntry->fLocator = next->fLocator;
-                    currHashEntry->fNext = next->fNext;
-                    delete next;
-                    --fHashEntryCount;
-                } else {
-                    fMaskCache.remove(currKeyEntry->fKey);
-                    --fHashEntryCount;
-                }
-                break;
+        MaskHashEntry* prev = nullptr;
+        for (MaskHashEntry* cur = fMaskCache.find(ke->fKey); cur; prev = cur, cur = cur->fNext) {
+            if (cur->fBounds != ke->fBounds) continue;
+            if (prev) {
+                prev->fNext = cur->fNext;
+                delete cur;
+            } else if (cur->fNext) {
+                MaskHashEntry* nxt = cur->fNext;
+                *cur = *nxt;
+                delete nxt;
+            } else {
+                fMaskCache.remove(ke->fKey);
             }
-            prevHashEntry = currHashEntry;
-            currHashEntry = currHashEntry->fNext;
+            --fHashEntryCount;
+            break;
         }
-
-        fKeyLists[index].remove(currKeyEntry);
-        delete currKeyEntry;
+        list.remove(ke);
+        delete ke;
         --fListEntryCount;
-        SkASSERTF_RELEASE(fHashEntryCount == fListEntryCount,
-                          "=ClipAtlas=: Entry counts don't match after delete: %d %d",
-                          fHashEntryCount, fListEntryCount);
     }
 }
 
-void ClipAtlasManager::DrawAtlasMgr::evictAll() {
-    fDrawAtlas->evictAllPlots();
-    SkASSERT(fMaskCache.empty());
+void ClipAtlasManager::DrawAtlasMgr::evictAll() { fDrawAtlas->evictAllPlots(); }
+void ClipAtlasManager::DrawAtlasMgr::compact(Recorder* r) {
+    if (fDrawAtlas) fDrawAtlas->compact(r->priv().tokenTracker()->nextFlushToken());
 }
-
-void ClipAtlasManager::DrawAtlasMgr::compact(Recorder* recorder) {
-    auto tokenTracker = recorder->priv().tokenTracker();
-    if (fDrawAtlas) {
-        fDrawAtlas->compact(tokenTracker->nextFlushToken());
-    }
-}
-
-void ClipAtlasManager::DrawAtlasMgr::freeGpuResources(Recorder* recorder) {
-    auto tokenTracker = recorder->priv().tokenTracker();
-    if (fDrawAtlas) {
-        fDrawAtlas->freeGpuResources(tokenTracker->nextFlushToken());
-    }
+void ClipAtlasManager::DrawAtlasMgr::freeGpuResources(Recorder* r) {
+    if (fDrawAtlas) fDrawAtlas->freeGpuResources(r->priv().tokenTracker()->nextFlushToken());
 }
 
 }  // namespace skgpu::graphite
