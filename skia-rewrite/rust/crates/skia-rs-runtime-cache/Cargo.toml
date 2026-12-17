@@ -1,0 +1,9 @@
+[package]
+name = "skia-rs-runtime-cache"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+skia-rs-runtime-alloc = { path = "../skia-rs-runtime-alloc" }
+skia-rs-runtime-sync = { path = "../skia-rs-runtime-sync" }

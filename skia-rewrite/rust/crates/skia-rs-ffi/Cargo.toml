@@ -106,3 +106,14 @@ skia-rs-paragraph-layout = { path = "../skia-rs-paragraph-layout" }
 skia-rs-svg-filters = { path = "../skia-rs-svg-filters" }
 skia-rs-skottie-effects = { path = "../skia-rs-skottie-effects" }
 skia-rs-editor = { path = "../skia-rs-editor" }
+skia-rs-runtime-os = { path = "../skia-rs-runtime-os" }
+skia-rs-runtime-alloc = { path = "../skia-rs-runtime-alloc" }
+skia-rs-runtime-sync = { path = "../skia-rs-runtime-sync" }
+skia-rs-sfnt = { path = "../skia-rs-sfnt" }
+skia-rs-utils = { path = "../skia-rs-utils" }
+skia-rs-runtime-cache = { path = "../skia-rs-runtime-cache" }
+skia-rs-capture-android = { path = "../skia-rs-capture-android" }
+skia-rs-raster-opts-lowp = { path = "../skia-rs-raster-opts-lowp" }
+skia-rs-freetype = { path = "../skia-rs-freetype" }
+skia-rs-fontmgr-linux = { path = "../skia-rs-fontmgr-linux" }
+skia-rs-raster-opts-highp = { path = "../skia-rs-raster-opts-highp" }

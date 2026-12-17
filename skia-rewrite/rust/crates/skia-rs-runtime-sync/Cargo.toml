@@ -1,0 +1,5 @@
+[package]
+name = "skia-rs-runtime-sync"
+version.workspace = true
+edition.workspace = true
+license.workspace = true

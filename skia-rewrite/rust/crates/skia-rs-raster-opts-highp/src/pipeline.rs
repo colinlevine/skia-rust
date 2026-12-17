@@ -1,0 +1,2582 @@
+//! 8-wide chunked safe Rust executor for Skia's complete `highp` (`f32`) `SkRasterPipeline`
+//! engine + SkRP bytecode VM (`src/opts/SkRasterPipeline_opts.h`).
+
+use crate::blend;
+use crate::math::{
+    abs_f, alpha_coverage_from_rgb_coverage, apply_sign, approx_powf, bicubic_wts, clamp_01_f,
+    compute_gather_indices, compute_perlin_vector, cond_mask, cos_f, css_hsl_to_srgb_scalar,
+    eval_gamma, eval_hlginvish, eval_hlgish, eval_parametric, eval_pqish, floor_f, fract_f,
+    from_10101010_xr, from_1010102, from_1010102_xr, from_10x6, from_1616, from_16161616,
+    from_4444, from_565, from_88, from_8888, from_byte, from_half, from_short, inv_f, iround_i32,
+    lerp_f, mad, max_f, min_f, nmad, sin_f, sqrt_f, strip_sign, to_half, to_unorm, to_unorm_simple,
+    trunc_u32, two_f, SK_FLOAT_PI,
+};
+use crate::memory::HighpMemory;
+use crate::ops::{HighpStage, MipmapField, SamplerField, TileParams, HIGHP_N, SLOT_BYTES};
+use crate::skrp_vm;
+
+pub const SEED_IOTA: [f32; HIGHP_N] = [0.5, 1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5];
+
+/// The 8 8-lane `f32` pixel registers plus current SkSL `base` pointer ID carried through a chunk.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct HighpRegs {
+    pub r: [f32; HIGHP_N],
+    pub g: [f32; HIGHP_N],
+    pub b: [f32; HIGHP_N],
+    pub a: [f32; HIGHP_N],
+    pub dr: [f32; HIGHP_N],
+    pub dg: [f32; HIGHP_N],
+    pub db: [f32; HIGHP_N],
+    pub da: [f32; HIGHP_N],
+    pub base_id: usize,
+}
+
+/// Execute a compiled `highp` pipeline over the 2D rectangle `[x0, xlimit) x [y0, ylimit)`.
+pub fn run_pipeline<M: HighpMemory>(
+    x0: usize,
+    y0: usize,
+    xlimit: usize,
+    ylimit: usize,
+    stages: &[HighpStage],
+    mem: &mut M,
+) {
+    if x0 >= xlimit || y0 >= ylimit || stages.is_empty() {
+        return;
+    }
+
+    for dy in y0..ylimit {
+        let mut dx = x0;
+        while dx + HIGHP_N <= xlimit {
+            let mut regs = HighpRegs::default();
+            run_chunk(dx, dy, HIGHP_N, stages, mem, &mut regs);
+            dx += HIGHP_N;
+        }
+        let tail = xlimit - dx;
+        if tail > 0 {
+            mem.set_tail(tail as u8);
+            let mut regs = HighpRegs::default();
+            run_chunk(dx, dy, tail, stages, mem, &mut regs);
+            mem.set_tail(0xFF);
+        }
+    }
+}
+
+/// Execute `stages` (including SkSL branches/loops) for a single chunk of `count` (`1..=8`)
+/// pixels starting at `(dx, dy)`.
+#[inline]
+pub fn run_chunk<M: HighpMemory>(
+    dx: usize,
+    dy: usize,
+    count: usize,
+    stages: &[HighpStage],
+    mem: &mut M,
+    regs: &mut HighpRegs,
+) {
+    let len = stages.len();
+    let mut pc = 0usize;
+    while pc < len {
+        let delta = exec_stage(stages[pc], dx, dy, count, mem, regs);
+        pc = pc.wrapping_add_signed(delta);
+    }
+}
+
+#[inline(always)]
+fn exclusive_repeat(v: f32, tp: TileParams) -> f32 {
+    nmad(floor_f(v * tp.inv_scale), tp.scale, v)
+}
+
+#[inline(always)]
+fn exclusive_mirror(v: f32, tp: TileParams) -> f32 {
+    let limit = tp.scale;
+    let inv_limit = tp.inv_scale;
+    let u = nmad(floor_f(v * inv_limit * 0.5), 2.0 * limit, v);
+    let s = floor_f(u * inv_limit);
+    let m = nmad(2.0 * s, u - limit, u);
+    let bias_in_ulps = trunc_u32(s);
+    f32::from_bits(
+        m.to_bits()
+            .wrapping_add((tp.mirror_bias_dir as u32).wrapping_mul(bias_in_ulps)),
+    )
+}
+
+#[inline(always)]
+fn save_xy<M: HighpMemory>(mem: &mut M, sampler_id: usize, r: &[f32; HIGHP_N], g: &[f32; HIGHP_N]) {
+    let mut fx = [0.0f32; HIGHP_N];
+    let mut fy = [0.0f32; HIGHP_N];
+    for i in 0..HIGHP_N {
+        fx[i] = fract_f(r[i] + 0.5);
+        fy[i] = fract_f(g[i] + 0.5);
+    }
+    mem.sampler_store(sampler_id, SamplerField::X, *r);
+    mem.sampler_store(sampler_id, SamplerField::Y, *g);
+    mem.sampler_store(sampler_id, SamplerField::Fx, fx);
+    mem.sampler_store(sampler_id, SamplerField::Fy, fy);
+}
+
+#[inline(always)]
+fn bilinear_x<M: HighpMemory>(
+    mem: &mut M,
+    sampler_id: usize,
+    scale_sign: i32,
+    r: &mut [f32; HIGHP_N],
+) {
+    let x = mem.sampler_load(sampler_id, SamplerField::X);
+    let fx = mem.sampler_load(sampler_id, SamplerField::Fx);
+    let delta = (scale_sign as f32) * 0.5;
+    let mut sx = [0.0f32; HIGHP_N];
+    for i in 0..HIGHP_N {
+        r[i] = x[i] + delta;
+        sx[i] = if scale_sign < 0 { 1.0 - fx[i] } else { fx[i] };
+    }
+    mem.sampler_store(sampler_id, SamplerField::ScaleX, sx);
+}
+
+#[inline(always)]
+fn bilinear_y<M: HighpMemory>(
+    mem: &mut M,
+    sampler_id: usize,
+    scale_sign: i32,
+    g: &mut [f32; HIGHP_N],
+) {
+    let y = mem.sampler_load(sampler_id, SamplerField::Y);
+    let fy = mem.sampler_load(sampler_id, SamplerField::Fy);
+    let delta = (scale_sign as f32) * 0.5;
+    let mut sy = [0.0f32; HIGHP_N];
+    for i in 0..HIGHP_N {
+        g[i] = y[i] + delta;
+        sy[i] = if scale_sign < 0 { 1.0 - fy[i] } else { fy[i] };
+    }
+    mem.sampler_store(sampler_id, SamplerField::ScaleY, sy);
+}
+
+#[inline(always)]
+fn bicubic_x<M: HighpMemory>(
+    mem: &mut M,
+    sampler_id: usize,
+    k_scale: i32,
+    w_field: SamplerField,
+    r: &mut [f32; HIGHP_N],
+) {
+    let x = mem.sampler_load(sampler_id, SamplerField::X);
+    let delta = (k_scale as f32) * 0.5;
+    for i in 0..HIGHP_N {
+        r[i] = x[i] + delta;
+    }
+    let sx = mem.sampler_load(sampler_id, w_field);
+    mem.sampler_store(sampler_id, SamplerField::ScaleX, sx);
+}
+
+#[inline(always)]
+fn bicubic_y<M: HighpMemory>(
+    mem: &mut M,
+    sampler_id: usize,
+    k_scale: i32,
+    w_field: SamplerField,
+    g: &mut [f32; HIGHP_N],
+) {
+    let y = mem.sampler_load(sampler_id, SamplerField::Y);
+    let delta = (k_scale as f32) * 0.5;
+    for i in 0..HIGHP_N {
+        g[i] = y[i] + delta;
+    }
+    let sy = mem.sampler_load(sampler_id, w_field);
+    mem.sampler_store(sampler_id, SamplerField::ScaleY, sy);
+}
+
+#[inline(always)]
+fn gradient_lookup<M: HighpMemory>(
+    mem: &M,
+    grad_id: usize,
+    idx: &[u32; HIGHP_N],
+    t: &[f32; HIGHP_N],
+    regs: &mut HighpRegs,
+) {
+    for i in 0..HIGHP_N {
+        let (f, b) = mem.gradient_factor_bias(grad_id, idx[i] as usize);
+        let ti = t[i];
+        regs.r[i] = mad(ti, f[0], b[0]);
+        regs.g[i] = mad(ti, f[1], b[1]);
+        regs.b[i] = mad(ti, f[2], b[2]);
+        regs.a[i] = mad(ti, f[3], b[3]);
+    }
+}
+
+#[inline(always)]
+fn highp_fixed_point<M: HighpMemory>(
+    mem: &mut M,
+    mem_id: usize,
+    dx: usize,
+    dy: usize,
+    count: usize,
+    lane: &[f32; HIGHP_N],
+) {
+    let mut px = [0u32; HIGHP_N];
+    for i in 0..HIGHP_N {
+        let al = abs_f(lane[i]);
+        let r2 = trunc_u32(al / 256.0) & 0xFF;
+        let g2 = trunc_u32(al) & 0xFF;
+        let b2 = trunc_u32(al * 256.0) & 0xFF;
+        let a2 = to_unorm_simple(lane[i] * -256.0 * 256.0, 255);
+        px[i] = r2 | (g2 << 8) | (b2 << 16) | (a2 << 24);
+    }
+    mem.store_u32(mem_id, dx, dy, count, &px);
+}
+
+#[inline(always)]
+fn exec_stage<M: HighpMemory>(
+    stage: HighpStage,
+    dx: usize,
+    dy: usize,
+    count: usize,
+    mem: &mut M,
+    regs: &mut HighpRegs,
+) -> isize {
+    match stage {
+        // ====================================================================
+        // Register moves / clamps / premul / color setup
+        // ====================================================================
+        HighpStage::MoveSrcDst => {
+            regs.dr = regs.r;
+            regs.dg = regs.g;
+            regs.db = regs.b;
+            regs.da = regs.a;
+        }
+        HighpStage::MoveDstSrc => {
+            regs.r = regs.dr;
+            regs.g = regs.dg;
+            regs.b = regs.db;
+            regs.a = regs.da;
+        }
+        HighpStage::SwapSrcDst => {
+            core::mem::swap(&mut regs.r, &mut regs.dr);
+            core::mem::swap(&mut regs.g, &mut regs.dg);
+            core::mem::swap(&mut regs.b, &mut regs.db);
+            core::mem::swap(&mut regs.a, &mut regs.da);
+        }
+        HighpStage::Clamp01 => {
+            for i in 0..HIGHP_N {
+                regs.r[i] = clamp_01_f(regs.r[i]);
+                regs.g[i] = clamp_01_f(regs.g[i]);
+                regs.b[i] = clamp_01_f(regs.b[i]);
+                regs.a[i] = clamp_01_f(regs.a[i]);
+            }
+        }
+        HighpStage::ClampA01 => {
+            for i in 0..HIGHP_N {
+                regs.a[i] = clamp_01_f(regs.a[i]);
+            }
+        }
+        HighpStage::ClampGamut => {
+            for i in 0..HIGHP_N {
+                let a = min_f(max_f(regs.a[i], 0.0), 1.0);
+                regs.a[i] = a;
+                regs.r[i] = min_f(max_f(regs.r[i], 0.0), a);
+                regs.g[i] = min_f(max_f(regs.g[i], 0.0), a);
+                regs.b[i] = min_f(max_f(regs.b[i], 0.0), a);
+            }
+        }
+        HighpStage::Premul => {
+            for i in 0..HIGHP_N {
+                let a = regs.a[i];
+                regs.r[i] *= a;
+                regs.g[i] *= a;
+                regs.b[i] *= a;
+            }
+        }
+        HighpStage::PremulDst => {
+            for i in 0..HIGHP_N {
+                let da = regs.da[i];
+                regs.dr[i] *= da;
+                regs.dg[i] *= da;
+                regs.db[i] *= da;
+            }
+        }
+        HighpStage::Unpremul => {
+            for i in 0..HIGHP_N {
+                let inv_a = 1.0 / regs.a[i];
+                let scale = if inv_a < f32::INFINITY { inv_a } else { 0.0 };
+                regs.r[i] *= scale;
+                regs.g[i] *= scale;
+                regs.b[i] *= scale;
+            }
+        }
+        HighpStage::UnpremulPolar => {
+            for i in 0..HIGHP_N {
+                let inv_a = 1.0 / regs.a[i];
+                let scale = if inv_a < f32::INFINITY { inv_a } else { 0.0 };
+                regs.g[i] *= scale;
+                regs.b[i] *= scale;
+            }
+        }
+        HighpStage::ForceOpaque => {
+            regs.a = [1.0; HIGHP_N];
+        }
+        HighpStage::ForceOpaqueDst => {
+            regs.da = [1.0; HIGHP_N];
+        }
+        HighpStage::SetRgb(rgb) => {
+            regs.r = [rgb[0]; HIGHP_N];
+            regs.g = [rgb[1]; HIGHP_N];
+            regs.b = [rgb[2]; HIGHP_N];
+        }
+        HighpStage::SwapRb => {
+            core::mem::swap(&mut regs.r, &mut regs.b);
+        }
+        HighpStage::SwapRbDst => {
+            core::mem::swap(&mut regs.dr, &mut regs.db);
+        }
+        HighpStage::BlackColor => {
+            regs.r = [0.0; HIGHP_N];
+            regs.g = [0.0; HIGHP_N];
+            regs.b = [0.0; HIGHP_N];
+            regs.a = [1.0; HIGHP_N];
+        }
+        HighpStage::WhiteColor => {
+            regs.r = [1.0; HIGHP_N];
+            regs.g = [1.0; HIGHP_N];
+            regs.b = [1.0; HIGHP_N];
+            regs.a = [1.0; HIGHP_N];
+        }
+        HighpStage::UniformColor(rgba) => {
+            regs.r = [rgba[0]; HIGHP_N];
+            regs.g = [rgba[1]; HIGHP_N];
+            regs.b = [rgba[2]; HIGHP_N];
+            regs.a = [rgba[3]; HIGHP_N];
+        }
+        HighpStage::UniformColorDst(rgba) => {
+            regs.dr = [rgba[0]; HIGHP_N];
+            regs.dg = [rgba[1]; HIGHP_N];
+            regs.db = [rgba[2]; HIGHP_N];
+            regs.da = [rgba[3]; HIGHP_N];
+        }
+        HighpStage::SeedShader => {
+            let fdx = (dx as i32) as f32;
+            let fdy = (dy as i32) as f32 + 0.5;
+            for i in 0..HIGHP_N {
+                regs.r[i] = fdx + SEED_IOTA[i];
+                regs.g[i] = fdy;
+            }
+            regs.b = [1.0; HIGHP_N];
+            regs.a = [0.0; HIGHP_N];
+        }
+        HighpStage::Dither(rate) => {
+            let y0 = dy as u32;
+            for i in 0..HIGHP_N {
+                let x = (dx as u32).wrapping_add(i as u32);
+                let y = y0 ^ x;
+                let m = ((y & 1) << 5)
+                    | ((x & 1) << 4)
+                    | ((y & 2) << 2)
+                    | ((x & 2) << 1)
+                    | ((y & 4) >> 1)
+                    | ((x & 4) >> 2);
+                let d = mad(m as f32, 2.0 / 128.0, -63.0 / 128.0);
+                let a = regs.a[i];
+                regs.r[i] = max_f(0.0, min_f(mad(d, rate, regs.r[i]), a));
+                regs.g[i] = max_f(0.0, min_f(mad(d, rate, regs.g[i]), a));
+                regs.b[i] = max_f(0.0, min_f(mad(d, rate, regs.b[i]), a));
+            }
+        }
+
+        // ====================================================================
+        // Pixel format loads / stores / gathers
+        // ====================================================================
+        HighpStage::LoadA8 { mem_id } => {
+            let mut px = [0u8; HIGHP_N];
+            mem.load_u8(mem_id, dx, dy, count, &mut px);
+            regs.r = [0.0; HIGHP_N];
+            regs.g = [0.0; HIGHP_N];
+            regs.b = [0.0; HIGHP_N];
+            for i in 0..HIGHP_N {
+                regs.a[i] = from_byte(px[i]);
+            }
+        }
+        HighpStage::LoadA8Dst { mem_id } => {
+            let mut px = [0u8; HIGHP_N];
+            mem.load_u8(mem_id, dx, dy, count, &mut px);
+            regs.dr = [0.0; HIGHP_N];
+            regs.dg = [0.0; HIGHP_N];
+            regs.db = [0.0; HIGHP_N];
+            for i in 0..HIGHP_N {
+                regs.da[i] = from_byte(px[i]);
+            }
+        }
+        HighpStage::GatherA8 { gather_id } => {
+            let desc = mem.gather_desc(gather_id);
+            let ix = compute_gather_indices(&desc, &regs.r, &regs.g, count);
+            let mut px = [0u8; HIGHP_N];
+            mem.gather_u8(gather_id, &ix, count, &mut px);
+            regs.r = [0.0; HIGHP_N];
+            regs.g = [0.0; HIGHP_N];
+            regs.b = [0.0; HIGHP_N];
+            for i in 0..HIGHP_N {
+                regs.a[i] = from_byte(px[i]);
+            }
+        }
+        HighpStage::StoreA8 { mem_id } => {
+            let mut px = [0u8; HIGHP_N];
+            for i in 0..HIGHP_N {
+                px[i] = to_unorm_simple(regs.a[i], 255) as u8;
+            }
+            mem.store_u8(mem_id, dx, dy, count, &px);
+        }
+        HighpStage::StoreR8 { mem_id } => {
+            let mut px = [0u8; HIGHP_N];
+            for i in 0..HIGHP_N {
+                px[i] = to_unorm_simple(regs.r[i], 255) as u8;
+            }
+            mem.store_u8(mem_id, dx, dy, count, &px);
+        }
+
+        HighpStage::Load565 { mem_id } => {
+            let mut px = [0u16; HIGHP_N];
+            mem.load_u16(mem_id, dx, dy, count, &mut px);
+            for i in 0..HIGHP_N {
+                let (r, g, b) = from_565(px[i]);
+                regs.r[i] = r;
+                regs.g[i] = g;
+                regs.b[i] = b;
+            }
+            regs.a = [1.0; HIGHP_N];
+        }
+        HighpStage::Load565Dst { mem_id } => {
+            let mut px = [0u16; HIGHP_N];
+            mem.load_u16(mem_id, dx, dy, count, &mut px);
+            for i in 0..HIGHP_N {
+                let (r, g, b) = from_565(px[i]);
+                regs.dr[i] = r;
+                regs.dg[i] = g;
+                regs.db[i] = b;
+            }
+            regs.da = [1.0; HIGHP_N];
+        }
+        HighpStage::Gather565 { gather_id } => {
+            let desc = mem.gather_desc(gather_id);
+            let ix = compute_gather_indices(&desc, &regs.r, &regs.g, count);
+            let mut px = [0u16; HIGHP_N];
+            mem.gather_u16(gather_id, &ix, count, &mut px);
+            for i in 0..HIGHP_N {
+                let (r, g, b) = from_565(px[i]);
+                regs.r[i] = r;
+                regs.g[i] = g;
+                regs.b[i] = b;
+            }
+            regs.a = [1.0; HIGHP_N];
+        }
+        HighpStage::Store565 { mem_id } => {
+            let mut px = [0u16; HIGHP_N];
+            for i in 0..HIGHP_N {
+                px[i] = ((to_unorm_simple(regs.r[i], 31) << 11)
+                    | (to_unorm_simple(regs.g[i], 63) << 5)
+                    | to_unorm_simple(regs.b[i], 31)) as u16;
+            }
+            mem.store_u16(mem_id, dx, dy, count, &px);
+        }
+
+        HighpStage::Load4444 { mem_id } => {
+            let mut px = [0u16; HIGHP_N];
+            mem.load_u16(mem_id, dx, dy, count, &mut px);
+            for i in 0..HIGHP_N {
+                let (r, g, b, a) = from_4444(px[i]);
+                regs.r[i] = r;
+                regs.g[i] = g;
+                regs.b[i] = b;
+                regs.a[i] = a;
+            }
+        }
+        HighpStage::Load4444Dst { mem_id } => {
+            let mut px = [0u16; HIGHP_N];
+            mem.load_u16(mem_id, dx, dy, count, &mut px);
+            for i in 0..HIGHP_N {
+                let (r, g, b, a) = from_4444(px[i]);
+                regs.dr[i] = r;
+                regs.dg[i] = g;
+                regs.db[i] = b;
+                regs.da[i] = a;
+            }
+        }
+        HighpStage::Gather4444 { gather_id } => {
+            let desc = mem.gather_desc(gather_id);
+            let ix = compute_gather_indices(&desc, &regs.r, &regs.g, count);
+            let mut px = [0u16; HIGHP_N];
+            mem.gather_u16(gather_id, &ix, count, &mut px);
+            for i in 0..HIGHP_N {
+                let (r, g, b, a) = from_4444(px[i]);
+                regs.r[i] = r;
+                regs.g[i] = g;
+                regs.b[i] = b;
+                regs.a[i] = a;
+            }
+        }
+        HighpStage::Store4444 { mem_id } => {
+            let mut px = [0u16; HIGHP_N];
+            for i in 0..HIGHP_N {
+                px[i] = ((to_unorm_simple(regs.r[i], 15) << 12)
+                    | (to_unorm_simple(regs.g[i], 15) << 8)
+                    | (to_unorm_simple(regs.b[i], 15) << 4)
+                    | to_unorm_simple(regs.a[i], 15)) as u16;
+            }
+            mem.store_u16(mem_id, dx, dy, count, &px);
+        }
+
+        HighpStage::Load8888 { mem_id } => {
+            let mut px = [0u32; HIGHP_N];
+            mem.load_u32(mem_id, dx, dy, count, &mut px);
+            for i in 0..HIGHP_N {
+                let (r, g, b, a) = from_8888(px[i]);
+                regs.r[i] = r;
+                regs.g[i] = g;
+                regs.b[i] = b;
+                regs.a[i] = a;
+            }
+        }
+        HighpStage::Load8888Dst { mem_id } => {
+            let mut px = [0u32; HIGHP_N];
+            mem.load_u32(mem_id, dx, dy, count, &mut px);
+            for i in 0..HIGHP_N {
+                let (r, g, b, a) = from_8888(px[i]);
+                regs.dr[i] = r;
+                regs.dg[i] = g;
+                regs.db[i] = b;
+                regs.da[i] = a;
+            }
+        }
+        HighpStage::Gather8888 { gather_id } => {
+            let desc = mem.gather_desc(gather_id);
+            let ix = compute_gather_indices(&desc, &regs.r, &regs.g, count);
+            let mut px = [0u32; HIGHP_N];
+            mem.gather_u32(gather_id, &ix, count, &mut px);
+            for i in 0..HIGHP_N {
+                let (r, g, b, a) = from_8888(px[i]);
+                regs.r[i] = r;
+                regs.g[i] = g;
+                regs.b[i] = b;
+                regs.a[i] = a;
+            }
+        }
+        HighpStage::Store8888 { mem_id } => {
+            let mut px = [0u32; HIGHP_N];
+            for i in 0..HIGHP_N {
+                px[i] = to_unorm_simple(regs.r[i], 255)
+                    | (to_unorm_simple(regs.g[i], 255) << 8)
+                    | (to_unorm_simple(regs.b[i], 255) << 16)
+                    | (to_unorm_simple(regs.a[i], 255) << 24);
+            }
+            mem.store_u32(mem_id, dx, dy, count, &px);
+        }
+
+        HighpStage::LoadRg88 { mem_id } => {
+            let mut px = [0u16; HIGHP_N];
+            mem.load_u16(mem_id, dx, dy, count, &mut px);
+            for i in 0..HIGHP_N {
+                let (r, g) = from_88(px[i]);
+                regs.r[i] = r;
+                regs.g[i] = g;
+            }
+            regs.b = [0.0; HIGHP_N];
+            regs.a = [1.0; HIGHP_N];
+        }
+        HighpStage::LoadRg88Dst { mem_id } => {
+            let mut px = [0u16; HIGHP_N];
+            mem.load_u16(mem_id, dx, dy, count, &mut px);
+            for i in 0..HIGHP_N {
+                let (r, g) = from_88(px[i]);
+                regs.dr[i] = r;
+                regs.dg[i] = g;
+            }
+            regs.db = [0.0; HIGHP_N];
+            regs.da = [1.0; HIGHP_N];
+        }
+        HighpStage::GatherRg88 { gather_id } => {
+            let desc = mem.gather_desc(gather_id);
+            let ix = compute_gather_indices(&desc, &regs.r, &regs.g, count);
+            let mut px = [0u16; HIGHP_N];
+            mem.gather_u16(gather_id, &ix, count, &mut px);
+            for i in 0..HIGHP_N {
+                let (r, g) = from_88(px[i]);
+                regs.r[i] = r;
+                regs.g[i] = g;
+            }
+            regs.b = [0.0; HIGHP_N];
+            regs.a = [1.0; HIGHP_N];
+        }
+        HighpStage::StoreRg88 { mem_id } => {
+            let mut px = [0u16; HIGHP_N];
+            for i in 0..HIGHP_N {
+                px[i] = (to_unorm_simple(regs.r[i], 255)
+                    | (to_unorm_simple(regs.g[i], 255) << 8)) as u16;
+            }
+            mem.store_u16(mem_id, dx, dy, count, &px);
+        }
+
+        HighpStage::LoadA16 { mem_id } => {
+            let mut px = [0u16; HIGHP_N];
+            mem.load_u16(mem_id, dx, dy, count, &mut px);
+            regs.r = [0.0; HIGHP_N];
+            regs.g = [0.0; HIGHP_N];
+            regs.b = [0.0; HIGHP_N];
+            for i in 0..HIGHP_N {
+                regs.a[i] = from_short(px[i]);
+            }
+        }
+        HighpStage::LoadA16Dst { mem_id } => {
+            let mut px = [0u16; HIGHP_N];
+            mem.load_u16(mem_id, dx, dy, count, &mut px);
+            regs.dr = [0.0; HIGHP_N];
+            regs.dg = [0.0; HIGHP_N];
+            regs.db = [0.0; HIGHP_N];
+            for i in 0..HIGHP_N {
+                regs.da[i] = from_short(px[i]);
+            }
+        }
+        HighpStage::GatherA16 { gather_id } => {
+            let desc = mem.gather_desc(gather_id);
+            let ix = compute_gather_indices(&desc, &regs.r, &regs.g, count);
+            let mut px = [0u16; HIGHP_N];
+            mem.gather_u16(gather_id, &ix, count, &mut px);
+            regs.r = [0.0; HIGHP_N];
+            regs.g = [0.0; HIGHP_N];
+            regs.b = [0.0; HIGHP_N];
+            for i in 0..HIGHP_N {
+                regs.a[i] = from_short(px[i]);
+            }
+        }
+        HighpStage::StoreA16 { mem_id } => {
+            let mut px = [0u16; HIGHP_N];
+            for i in 0..HIGHP_N {
+                px[i] = to_unorm_simple(regs.a[i], 65535) as u16;
+            }
+            mem.store_u16(mem_id, dx, dy, count, &px);
+        }
+
+        HighpStage::LoadR16 { mem_id } => {
+            let mut px = [0u16; HIGHP_N];
+            mem.load_u16(mem_id, dx, dy, count, &mut px);
+            for i in 0..HIGHP_N {
+                regs.r[i] = from_short(px[i]);
+            }
+            regs.g = [0.0; HIGHP_N];
+            regs.b = [0.0; HIGHP_N];
+            regs.a = [1.0; HIGHP_N];
+        }
+        HighpStage::LoadR16Dst { mem_id } => {
+            let mut px = [0u16; HIGHP_N];
+            mem.load_u16(mem_id, dx, dy, count, &mut px);
+            for i in 0..HIGHP_N {
+                regs.dr[i] = from_short(px[i]);
+            }
+            regs.dg = [0.0; HIGHP_N];
+            regs.db = [0.0; HIGHP_N];
+            regs.da = [1.0; HIGHP_N];
+        }
+        HighpStage::GatherR16 { gather_id } => {
+            let desc = mem.gather_desc(gather_id);
+            let ix = compute_gather_indices(&desc, &regs.r, &regs.g, count);
+            let mut px = [0u16; HIGHP_N];
+            mem.gather_u16(gather_id, &ix, count, &mut px);
+            for i in 0..HIGHP_N {
+                regs.r[i] = from_short(px[i]);
+            }
+            regs.g = [0.0; HIGHP_N];
+            regs.b = [0.0; HIGHP_N];
+            regs.a = [1.0; HIGHP_N];
+        }
+        HighpStage::StoreR16 { mem_id } => {
+            let mut px = [0u16; HIGHP_N];
+            for i in 0..HIGHP_N {
+                px[i] = to_unorm_simple(regs.r[i], 65535) as u16;
+            }
+            mem.store_u16(mem_id, dx, dy, count, &px);
+        }
+
+        HighpStage::LoadRg1616 { mem_id } => {
+            let mut px = [0u32; HIGHP_N];
+            mem.load_u32(mem_id, dx, dy, count, &mut px);
+            for i in 0..HIGHP_N {
+                let (r, g) = from_1616(px[i]);
+                regs.r[i] = r;
+                regs.g[i] = g;
+            }
+            regs.b = [0.0; HIGHP_N];
+            regs.a = [1.0; HIGHP_N];
+        }
+        HighpStage::LoadRg1616Dst { mem_id } => {
+            let mut px = [0u32; HIGHP_N];
+            mem.load_u32(mem_id, dx, dy, count, &mut px);
+            for i in 0..HIGHP_N {
+                let (r, g) = from_1616(px[i]);
+                regs.dr[i] = r;
+                regs.dg[i] = g;
+            }
+            regs.db = [0.0; HIGHP_N];
+            regs.da = [1.0; HIGHP_N];
+        }
+        HighpStage::GatherRg1616 { gather_id } => {
+            let desc = mem.gather_desc(gather_id);
+            let ix = compute_gather_indices(&desc, &regs.r, &regs.g, count);
+            let mut px = [0u32; HIGHP_N];
+            mem.gather_u32(gather_id, &ix, count, &mut px);
+            for i in 0..HIGHP_N {
+                let (r, g) = from_1616(px[i]);
+                regs.r[i] = r;
+                regs.g[i] = g;
+            }
+            regs.b = [0.0; HIGHP_N];
+            regs.a = [1.0; HIGHP_N];
+        }
+        HighpStage::StoreRg1616 { mem_id } => {
+            let mut px = [0u32; HIGHP_N];
+            for i in 0..HIGHP_N {
+                px[i] = to_unorm_simple(regs.r[i], 65535)
+                    | (to_unorm_simple(regs.g[i], 65535) << 16);
+            }
+            mem.store_u32(mem_id, dx, dy, count, &px);
+        }
+
+        HighpStage::Load16161616 { mem_id } => {
+            let mut px = [0u64; HIGHP_N];
+            mem.load_u64(mem_id, dx, dy, count, &mut px);
+            for i in 0..HIGHP_N {
+                let (r, g, b, a) = from_16161616(px[i]);
+                regs.r[i] = r;
+                regs.g[i] = g;
+                regs.b[i] = b;
+                regs.a[i] = a;
+            }
+        }
+        HighpStage::Load16161616Dst { mem_id } => {
+            let mut px = [0u64; HIGHP_N];
+            mem.load_u64(mem_id, dx, dy, count, &mut px);
+            for i in 0..HIGHP_N {
+                let (r, g, b, a) = from_16161616(px[i]);
+                regs.dr[i] = r;
+                regs.dg[i] = g;
+                regs.db[i] = b;
+                regs.da[i] = a;
+            }
+        }
+        HighpStage::Gather16161616 { gather_id } => {
+            let desc = mem.gather_desc(gather_id);
+            let ix = compute_gather_indices(&desc, &regs.r, &regs.g, count);
+            let mut px = [0u64; HIGHP_N];
+            mem.gather_u64(gather_id, &ix, count, &mut px);
+            for i in 0..HIGHP_N {
+                let (r, g, b, a) = from_16161616(px[i]);
+                regs.r[i] = r;
+                regs.g[i] = g;
+                regs.b[i] = b;
+                regs.a[i] = a;
+            }
+        }
+        HighpStage::Store16161616 { mem_id } => {
+            let mut rr = [0u16; HIGHP_N];
+            let mut gg = [0u16; HIGHP_N];
+            let mut bb = [0u16; HIGHP_N];
+            let mut aa = [0u16; HIGHP_N];
+            for i in 0..HIGHP_N {
+                rr[i] = to_unorm_simple(regs.r[i], 65535) as u16;
+                gg[i] = to_unorm_simple(regs.g[i], 65535) as u16;
+                bb[i] = to_unorm_simple(regs.b[i], 65535) as u16;
+                aa[i] = to_unorm_simple(regs.a[i], 65535) as u16;
+            }
+            mem.store_u16x4(mem_id, dx, dy, count, &rr, &gg, &bb, &aa);
+        }
+
+        HighpStage::Load10x6 { mem_id } => {
+            let mut px = [0u64; HIGHP_N];
+            mem.load_u64(mem_id, dx, dy, count, &mut px);
+            for i in 0..HIGHP_N {
+                let (r, g, b, a) = from_10x6(px[i]);
+                regs.r[i] = r;
+                regs.g[i] = g;
+                regs.b[i] = b;
+                regs.a[i] = a;
+            }
+        }
+        HighpStage::Load10x6Dst { mem_id } => {
+            let mut px = [0u64; HIGHP_N];
+            mem.load_u64(mem_id, dx, dy, count, &mut px);
+            for i in 0..HIGHP_N {
+                let (r, g, b, a) = from_10x6(px[i]);
+                regs.dr[i] = r;
+                regs.dg[i] = g;
+                regs.db[i] = b;
+                regs.da[i] = a;
+            }
+        }
+        HighpStage::Gather10x6 { gather_id } => {
+            let desc = mem.gather_desc(gather_id);
+            let ix = compute_gather_indices(&desc, &regs.r, &regs.g, count);
+            let mut px = [0u64; HIGHP_N];
+            mem.gather_u64(gather_id, &ix, count, &mut px);
+            for i in 0..HIGHP_N {
+                let (r, g, b, a) = from_10x6(px[i]);
+                regs.r[i] = r;
+                regs.g[i] = g;
+                regs.b[i] = b;
+                regs.a[i] = a;
+            }
+        }
+        HighpStage::Store10x6 { mem_id } => {
+            let mut rr = [0u16; HIGHP_N];
+            let mut gg = [0u16; HIGHP_N];
+            let mut bb = [0u16; HIGHP_N];
+            let mut aa = [0u16; HIGHP_N];
+            for i in 0..HIGHP_N {
+                rr[i] = (to_unorm_simple(regs.r[i], 1023) as u16) << 6;
+                gg[i] = (to_unorm_simple(regs.g[i], 1023) as u16) << 6;
+                bb[i] = (to_unorm_simple(regs.b[i], 1023) as u16) << 6;
+                aa[i] = (to_unorm_simple(regs.a[i], 1023) as u16) << 6;
+            }
+            mem.store_u16x4(mem_id, dx, dy, count, &rr, &gg, &bb, &aa);
+        }
+
+        HighpStage::Load1010102 { mem_id } => {
+            let mut px = [0u32; HIGHP_N];
+            mem.load_u32(mem_id, dx, dy, count, &mut px);
+            for i in 0..HIGHP_N {
+                let (r, g, b, a) = from_1010102(px[i]);
+                regs.r[i] = r;
+                regs.g[i] = g;
+                regs.b[i] = b;
+                regs.a[i] = a;
+            }
+        }
+        HighpStage::Load1010102Dst { mem_id } => {
+            let mut px = [0u32; HIGHP_N];
+            mem.load_u32(mem_id, dx, dy, count, &mut px);
+            for i in 0..HIGHP_N {
+                let (r, g, b, a) = from_1010102(px[i]);
+                regs.dr[i] = r;
+                regs.dg[i] = g;
+                regs.db[i] = b;
+                regs.da[i] = a;
+            }
+        }
+        HighpStage::Gather1010102 { gather_id } => {
+            let desc = mem.gather_desc(gather_id);
+            let ix = compute_gather_indices(&desc, &regs.r, &regs.g, count);
+            let mut px = [0u32; HIGHP_N];
+            mem.gather_u32(gather_id, &ix, count, &mut px);
+            for i in 0..HIGHP_N {
+                let (r, g, b, a) = from_1010102(px[i]);
+                regs.r[i] = r;
+                regs.g[i] = g;
+                regs.b[i] = b;
+                regs.a[i] = a;
+            }
+        }
+        HighpStage::Store1010102 { mem_id } => {
+            let mut px = [0u32; HIGHP_N];
+            for i in 0..HIGHP_N {
+                px[i] = to_unorm_simple(regs.r[i], 1023)
+                    | (to_unorm_simple(regs.g[i], 1023) << 10)
+                    | (to_unorm_simple(regs.b[i], 1023) << 20)
+                    | (to_unorm_simple(regs.a[i], 3) << 30);
+            }
+            mem.store_u32(mem_id, dx, dy, count, &px);
+        }
+
+        HighpStage::Load1010102Xr { mem_id } => {
+            let mut px = [0u32; HIGHP_N];
+            mem.load_u32(mem_id, dx, dy, count, &mut px);
+            for i in 0..HIGHP_N {
+                let (r, g, b, a) = from_1010102_xr(px[i]);
+                regs.r[i] = r;
+                regs.g[i] = g;
+                regs.b[i] = b;
+                regs.a[i] = a;
+            }
+        }
+        HighpStage::Load1010102XrDst { mem_id } => {
+            let mut px = [0u32; HIGHP_N];
+            mem.load_u32(mem_id, dx, dy, count, &mut px);
+            for i in 0..HIGHP_N {
+                let (r, g, b, a) = from_1010102_xr(px[i]);
+                regs.dr[i] = r;
+                regs.dg[i] = g;
+                regs.db[i] = b;
+                regs.da[i] = a;
+            }
+        }
+        HighpStage::Gather1010102Xr { gather_id } => {
+            let desc = mem.gather_desc(gather_id);
+            let ix = compute_gather_indices(&desc, &regs.r, &regs.g, count);
+            let mut px = [0u32; HIGHP_N];
+            mem.gather_u32(gather_id, &ix, count, &mut px);
+            for i in 0..HIGHP_N {
+                let (r, g, b, a) = from_1010102_xr(px[i]);
+                regs.r[i] = r;
+                regs.g[i] = g;
+                regs.b[i] = b;
+                regs.a[i] = a;
+            }
+        }
+        HighpStage::Store1010102Xr { mem_id } => {
+            let mut px = [0u32; HIGHP_N];
+            for i in 0..HIGHP_N {
+                px[i] = to_unorm(regs.r[i], 510.0, 384.0, 1023)
+                    | (to_unorm(regs.g[i], 510.0, 384.0, 1023) << 10)
+                    | (to_unorm(regs.b[i], 510.0, 384.0, 1023) << 20)
+                    | (to_unorm_simple(regs.a[i], 3) << 30);
+            }
+            mem.store_u32(mem_id, dx, dy, count, &px);
+        }
+
+        HighpStage::Load10101010Xr { mem_id } => {
+            let mut px = [0u64; HIGHP_N];
+            mem.load_u64(mem_id, dx, dy, count, &mut px);
+            for i in 0..HIGHP_N {
+                let (r, g, b, a) = from_10101010_xr(px[i]);
+                regs.r[i] = r;
+                regs.g[i] = g;
+                regs.b[i] = b;
+                regs.a[i] = a;
+            }
+        }
+        HighpStage::Load10101010XrDst { mem_id } => {
+            let mut px = [0u64; HIGHP_N];
+            mem.load_u64(mem_id, dx, dy, count, &mut px);
+            for i in 0..HIGHP_N {
+                let (r, g, b, a) = from_10101010_xr(px[i]);
+                regs.dr[i] = r;
+                regs.dg[i] = g;
+                regs.db[i] = b;
+                regs.da[i] = a;
+            }
+        }
+        HighpStage::Gather10101010Xr { gather_id } => {
+            let desc = mem.gather_desc(gather_id);
+            let ix = compute_gather_indices(&desc, &regs.r, &regs.g, count);
+            let mut px = [0u64; HIGHP_N];
+            mem.gather_u64(gather_id, &ix, count, &mut px);
+            for i in 0..HIGHP_N {
+                let (r, g, b, a) = from_10101010_xr(px[i]);
+                regs.r[i] = r;
+                regs.g[i] = g;
+                regs.b[i] = b;
+                regs.a[i] = a;
+            }
+        }
+        HighpStage::Store10101010Xr { mem_id } => {
+            let mut rr = [0u16; HIGHP_N];
+            let mut gg = [0u16; HIGHP_N];
+            let mut bb = [0u16; HIGHP_N];
+            let mut aa = [0u16; HIGHP_N];
+            for i in 0..HIGHP_N {
+                rr[i] = (to_unorm(regs.r[i], 510.0, 384.0, 1023) as u16) << 6;
+                gg[i] = (to_unorm(regs.g[i], 510.0, 384.0, 1023) as u16) << 6;
+                bb[i] = (to_unorm(regs.b[i], 510.0, 384.0, 1023) as u16) << 6;
+                aa[i] = (to_unorm(regs.a[i], 510.0, 384.0, 1023) as u16) << 6;
+            }
+            mem.store_u16x4(mem_id, dx, dy, count, &rr, &gg, &bb, &aa);
+        }
+
+        HighpStage::LoadF16 { mem_id } => {
+            let mut rr = [0u16; HIGHP_N];
+            let mut gg = [0u16; HIGHP_N];
+            let mut bb = [0u16; HIGHP_N];
+            let mut aa = [0u16; HIGHP_N];
+            mem.load_u16x4(mem_id, dx, dy, count, &mut rr, &mut gg, &mut bb, &mut aa);
+            for i in 0..HIGHP_N {
+                regs.r[i] = from_half(rr[i]);
+                regs.g[i] = from_half(gg[i]);
+                regs.b[i] = from_half(bb[i]);
+                regs.a[i] = from_half(aa[i]);
+            }
+        }
+        HighpStage::LoadF16Dst { mem_id } => {
+            let mut rr = [0u16; HIGHP_N];
+            let mut gg = [0u16; HIGHP_N];
+            let mut bb = [0u16; HIGHP_N];
+            let mut aa = [0u16; HIGHP_N];
+            mem.load_u16x4(mem_id, dx, dy, count, &mut rr, &mut gg, &mut bb, &mut aa);
+            for i in 0..HIGHP_N {
+                regs.dr[i] = from_half(rr[i]);
+                regs.dg[i] = from_half(gg[i]);
+                regs.db[i] = from_half(bb[i]);
+                regs.da[i] = from_half(aa[i]);
+            }
+        }
+        HighpStage::GatherF16 { gather_id } => {
+            let desc = mem.gather_desc(gather_id);
+            let ix = compute_gather_indices(&desc, &regs.r, &regs.g, count);
+            let mut px = [0u64; HIGHP_N];
+            mem.gather_u64(gather_id, &ix, count, &mut px);
+            for i in 0..HIGHP_N {
+                let v = px[i];
+                regs.r[i] = from_half((v & 0xFFFF) as u16);
+                regs.g[i] = from_half(((v >> 16) & 0xFFFF) as u16);
+                regs.b[i] = from_half(((v >> 32) & 0xFFFF) as u16);
+                regs.a[i] = from_half(((v >> 48) & 0xFFFF) as u16);
+            }
+        }
+        HighpStage::StoreF16 { mem_id } => {
+            let mut rr = [0u16; HIGHP_N];
+            let mut gg = [0u16; HIGHP_N];
+            let mut bb = [0u16; HIGHP_N];
+            let mut aa = [0u16; HIGHP_N];
+            for i in 0..HIGHP_N {
+                rr[i] = to_half(regs.r[i]);
+                gg[i] = to_half(regs.g[i]);
+                bb[i] = to_half(regs.b[i]);
+                aa[i] = to_half(regs.a[i]);
+            }
+            mem.store_u16x4(mem_id, dx, dy, count, &rr, &gg, &bb, &aa);
+        }
+
+        HighpStage::LoadAf16 { mem_id } => {
+            let mut aa = [0u16; HIGHP_N];
+            mem.load_u16(mem_id, dx, dy, count, &mut aa);
+            regs.r = [0.0; HIGHP_N];
+            regs.g = [0.0; HIGHP_N];
+            regs.b = [0.0; HIGHP_N];
+            for i in 0..HIGHP_N {
+                regs.a[i] = from_half(aa[i]);
+            }
+        }
+        HighpStage::LoadAf16Dst { mem_id } => {
+            let mut aa = [0u16; HIGHP_N];
+            mem.load_u16(mem_id, dx, dy, count, &mut aa);
+            regs.dr = [0.0; HIGHP_N];
+            regs.dg = [0.0; HIGHP_N];
+            regs.db = [0.0; HIGHP_N];
+            for i in 0..HIGHP_N {
+                regs.da[i] = from_half(aa[i]);
+            }
+        }
+        HighpStage::GatherAf16 { gather_id } => {
+            let desc = mem.gather_desc(gather_id);
+            let ix = compute_gather_indices(&desc, &regs.r, &regs.g, count);
+            let mut aa = [0u16; HIGHP_N];
+            mem.gather_u16(gather_id, &ix, count, &mut aa);
+            regs.r = [0.0; HIGHP_N];
+            regs.g = [0.0; HIGHP_N];
+            regs.b = [0.0; HIGHP_N];
+            for i in 0..HIGHP_N {
+                regs.a[i] = from_half(aa[i]);
+            }
+        }
+        HighpStage::StoreAf16 { mem_id } => {
+            let mut aa = [0u16; HIGHP_N];
+            for i in 0..HIGHP_N {
+                aa[i] = to_half(regs.a[i]);
+            }
+            mem.store_u16(mem_id, dx, dy, count, &aa);
+        }
+
+        HighpStage::LoadRf16 { mem_id } => {
+            let mut rr = [0u16; HIGHP_N];
+            mem.load_u16(mem_id, dx, dy, count, &mut rr);
+            for i in 0..HIGHP_N {
+                regs.r[i] = from_half(rr[i]);
+            }
+            regs.g = [0.0; HIGHP_N];
+            regs.b = [0.0; HIGHP_N];
+            regs.a = [1.0; HIGHP_N];
+        }
+        HighpStage::LoadRf16Dst { mem_id } => {
+            let mut rr = [0u16; HIGHP_N];
+            mem.load_u16(mem_id, dx, dy, count, &mut rr);
+            for i in 0..HIGHP_N {
+                regs.dr[i] = from_half(rr[i]);
+            }
+            regs.dg = [0.0; HIGHP_N];
+            regs.db = [0.0; HIGHP_N];
+            regs.da = [1.0; HIGHP_N];
+        }
+        HighpStage::GatherRf16 { gather_id } => {
+            let desc = mem.gather_desc(gather_id);
+            let ix = compute_gather_indices(&desc, &regs.r, &regs.g, count);
+            let mut rr = [0u16; HIGHP_N];
+            mem.gather_u16(gather_id, &ix, count, &mut rr);
+            for i in 0..HIGHP_N {
+                regs.r[i] = from_half(rr[i]);
+            }
+            regs.g = [0.0; HIGHP_N];
+            regs.b = [0.0; HIGHP_N];
+            regs.a = [1.0; HIGHP_N];
+        }
+        HighpStage::StoreRf16 { mem_id } => {
+            let mut rr = [0u16; HIGHP_N];
+            for i in 0..HIGHP_N {
+                rr[i] = to_half(regs.r[i]);
+            }
+            mem.store_u16(mem_id, dx, dy, count, &rr);
+        }
+
+        HighpStage::LoadRgf16 { mem_id } => {
+            let mut rr = [0u16; HIGHP_N];
+            let mut gg = [0u16; HIGHP_N];
+            mem.load_u16x2(mem_id, dx, dy, count, &mut rr, &mut gg);
+            for i in 0..HIGHP_N {
+                regs.r[i] = from_half(rr[i]);
+                regs.g[i] = from_half(gg[i]);
+            }
+            regs.b = [0.0; HIGHP_N];
+            regs.a = [1.0; HIGHP_N];
+        }
+        HighpStage::LoadRgf16Dst { mem_id } => {
+            let mut rr = [0u16; HIGHP_N];
+            let mut gg = [0u16; HIGHP_N];
+            mem.load_u16x2(mem_id, dx, dy, count, &mut rr, &mut gg);
+            for i in 0..HIGHP_N {
+                regs.dr[i] = from_half(rr[i]);
+                regs.dg[i] = from_half(gg[i]);
+            }
+            regs.db = [0.0; HIGHP_N];
+            regs.da = [1.0; HIGHP_N];
+        }
+        HighpStage::GatherRgf16 { gather_id } => {
+            let desc = mem.gather_desc(gather_id);
+            let ix = compute_gather_indices(&desc, &regs.r, &regs.g, count);
+            let mut px = [0u32; HIGHP_N];
+            mem.gather_u32(gather_id, &ix, count, &mut px);
+            for i in 0..HIGHP_N {
+                regs.r[i] = from_half((px[i] & 0xFFFF) as u16);
+                regs.g[i] = from_half((px[i] >> 16) as u16);
+            }
+            regs.b = [0.0; HIGHP_N];
+            regs.a = [1.0; HIGHP_N];
+        }
+        HighpStage::StoreRgf16 { mem_id } => {
+            let mut rr = [0u16; HIGHP_N];
+            let mut gg = [0u16; HIGHP_N];
+            for i in 0..HIGHP_N {
+                rr[i] = to_half(regs.r[i]);
+                gg[i] = to_half(regs.g[i]);
+            }
+            mem.store_u16x2(mem_id, dx, dy, count, &rr, &gg);
+        }
+
+        HighpStage::LoadF32 { mem_id } => {
+            mem.load_f32x4(
+                mem_id,
+                dx,
+                dy,
+                count,
+                &mut regs.r,
+                &mut regs.g,
+                &mut regs.b,
+                &mut regs.a,
+            );
+        }
+        HighpStage::LoadF32Dst { mem_id } => {
+            mem.load_f32x4(
+                mem_id,
+                dx,
+                dy,
+                count,
+                &mut regs.dr,
+                &mut regs.dg,
+                &mut regs.db,
+                &mut regs.da,
+            );
+        }
+        HighpStage::GatherF32 { gather_id } => {
+            let desc = mem.gather_desc(gather_id);
+            let ix = compute_gather_indices(&desc, &regs.r, &regs.g, count);
+            mem.gather_f32x4(
+                gather_id,
+                &ix,
+                count,
+                &mut regs.r,
+                &mut regs.g,
+                &mut regs.b,
+                &mut regs.a,
+            );
+        }
+        HighpStage::StoreF32 { mem_id } => {
+            mem.store_f32x4(mem_id, dx, dy, count, &regs.r, &regs.g, &regs.b, &regs.a);
+        }
+
+        // ====================================================================
+        // Channel swizzles & luminance
+        // ====================================================================
+        HighpStage::AlphaToGray => {
+            regs.r = regs.a;
+            regs.g = regs.a;
+            regs.b = regs.a;
+            regs.a = [1.0; HIGHP_N];
+        }
+        HighpStage::AlphaToGrayDst => {
+            regs.dr = regs.da;
+            regs.dg = regs.da;
+            regs.db = regs.da;
+            regs.da = [1.0; HIGHP_N];
+        }
+        HighpStage::AlphaToRed => {
+            regs.r = regs.a;
+            regs.a = [1.0; HIGHP_N];
+        }
+        HighpStage::AlphaToRedDst => {
+            regs.dr = regs.da;
+            regs.da = [1.0; HIGHP_N];
+        }
+        HighpStage::Bt709LuminanceOrLumaToAlpha => {
+            for i in 0..HIGHP_N {
+                regs.a[i] = mad(regs.b[i], 0.0722, mad(regs.g[i], 0.7152, regs.r[i] * 0.2126));
+            }
+            regs.r = [0.0; HIGHP_N];
+            regs.g = [0.0; HIGHP_N];
+            regs.b = [0.0; HIGHP_N];
+        }
+        HighpStage::Bt709LuminanceOrLumaToRgb => {
+            for i in 0..HIGHP_N {
+                let l = mad(regs.b[i], 0.0722, mad(regs.g[i], 0.7152, regs.r[i] * 0.2126));
+                regs.r[i] = l;
+                regs.g[i] = l;
+                regs.b[i] = l;
+            }
+        }
+        HighpStage::GaussAToRgba => {
+            const C4: f32 = -2.26661229133605957031_f32;
+            const C3: f32 = 2.89795351028442382812_f32;
+            const C2: f32 = 0.21345567703247070312_f32;
+            const C1: f32 = 0.15489584207534790039_f32;
+            const C0: f32 = 0.00030726194381713867_f32;
+            for i in 0..HIGHP_N {
+                let a = regs.a[i];
+                let v = mad(a, mad(a, mad(a, mad(a, C4, C3), C2), C1), C0);
+                regs.r[i] = v;
+                regs.g[i] = v;
+                regs.b[i] = v;
+                regs.a[i] = v;
+            }
+        }
+        HighpStage::Swizzle(swiz) => {
+            let ir = regs.r;
+            let ig = regs.g;
+            let ib = regs.b;
+            let ia = regs.a;
+            let mut out = [ir, ig, ib, ia];
+            for ch in 0..4 {
+                match swiz[ch] {
+                    b'r' => out[ch] = ir,
+                    b'g' => out[ch] = ig,
+                    b'b' => out[ch] = ib,
+                    b'a' => out[ch] = ia,
+                    b'0' => out[ch] = [0.0; HIGHP_N],
+                    b'1' => out[ch] = [1.0; HIGHP_N],
+                    _ => {}
+                }
+            }
+            regs.r = out[0];
+            regs.g = out[1];
+            regs.b = out[2];
+            regs.a = out[3];
+        }
+
+        // ====================================================================
+        // Fused & separable image sampling + mipmaps
+        // ====================================================================
+        HighpStage::BilerpClamp8888 { gather_id } => {
+            let desc = mem.gather_desc(gather_id);
+            let cx = regs.r;
+            let cy = regs.g;
+            let mut fx = [0.0f32; HIGHP_N];
+            let mut fy = [0.0f32; HIGHP_N];
+            for i in 0..HIGHP_N {
+                fx[i] = fract_f(cx[i] + 0.5);
+                fy[i] = fract_f(cy[i] + 0.5);
+            }
+            regs.r = [0.0; HIGHP_N];
+            regs.g = [0.0; HIGHP_N];
+            regs.b = [0.0; HIGHP_N];
+            regs.a = [0.0; HIGHP_N];
+
+            for &py in &[-0.5f32, 0.5f32] {
+                for &px in &[-0.5f32, 0.5f32] {
+                    let mut x = [0.0f32; HIGHP_N];
+                    let mut y = [0.0f32; HIGHP_N];
+                    for i in 0..HIGHP_N {
+                        x[i] = cx[i] + px;
+                        y[i] = cy[i] + py;
+                    }
+                    let ix = compute_gather_indices(&desc, &x, &y, count);
+                    let mut raw = [0u32; HIGHP_N];
+                    mem.gather_u32(gather_id, &ix, count, &mut raw);
+                    for i in 0..HIGHP_N {
+                        let (sr, sg, sb, sa) = from_8888(raw[i]);
+                        let sx = if px > 0.0 { fx[i] } else { 1.0 - fx[i] };
+                        let sy = if py > 0.0 { fy[i] } else { 1.0 - fy[i] };
+                        let area = sx * sy;
+                        regs.r[i] = mad(sr, area, regs.r[i]);
+                        regs.g[i] = mad(sg, area, regs.g[i]);
+                        regs.b[i] = mad(sb, area, regs.b[i]);
+                        regs.a[i] = mad(sa, area, regs.a[i]);
+                    }
+                }
+            }
+        }
+        HighpStage::BicubicClamp8888 { gather_id } => {
+            let desc = mem.gather_desc(gather_id);
+            let cx = regs.r;
+            let cy = regs.g;
+            let w = desc.weights;
+            let mut scalex = [[0.0f32; HIGHP_N]; 4];
+            let mut scaley = [[0.0f32; HIGHP_N]; 4];
+            for i in 0..HIGHP_N {
+                let fx = fract_f(cx[i] + 0.5);
+                let fy = fract_f(cy[i] + 0.5);
+                scalex[0][i] = bicubic_wts(fx, w[0], w[4], w[8], w[12]);
+                scalex[1][i] = bicubic_wts(fx, w[1], w[5], w[9], w[13]);
+                scalex[2][i] = bicubic_wts(fx, w[2], w[6], w[10], w[14]);
+                scalex[3][i] = bicubic_wts(fx, w[3], w[7], w[11], w[15]);
+                scaley[0][i] = bicubic_wts(fy, w[0], w[4], w[8], w[12]);
+                scaley[1][i] = bicubic_wts(fy, w[1], w[5], w[9], w[13]);
+                scaley[2][i] = bicubic_wts(fy, w[2], w[6], w[10], w[14]);
+                scaley[3][i] = bicubic_wts(fy, w[3], w[7], w[11], w[15]);
+            }
+            regs.r = [0.0; HIGHP_N];
+            regs.g = [0.0; HIGHP_N];
+            regs.b = [0.0; HIGHP_N];
+            regs.a = [0.0; HIGHP_N];
+
+            let mut sample_y = [0.0f32; HIGHP_N];
+            for i in 0..HIGHP_N {
+                sample_y[i] = cy[i] - 1.5;
+            }
+            for yy in 0..4 {
+                let mut sample_x = [0.0f32; HIGHP_N];
+                for i in 0..HIGHP_N {
+                    sample_x[i] = cx[i] - 1.5;
+                }
+                for xx in 0..4 {
+                    let ix = compute_gather_indices(&desc, &sample_x, &sample_y, count);
+                    let mut raw = [0u32; HIGHP_N];
+                    mem.gather_u32(gather_id, &ix, count, &mut raw);
+                    for i in 0..HIGHP_N {
+                        let scale = scalex[xx][i] * scaley[yy][i];
+                        let (sr, sg, sb, sa) = from_8888(raw[i]);
+                        regs.r[i] = mad(scale, sr, regs.r[i]);
+                        regs.g[i] = mad(scale, sg, regs.g[i]);
+                        regs.b[i] = mad(scale, sb, regs.b[i]);
+                        regs.a[i] = mad(scale, sa, regs.a[i]);
+                        sample_x[i] += 1.0;
+                    }
+                }
+                for i in 0..HIGHP_N {
+                    sample_y[i] += 1.0;
+                }
+            }
+        }
+
+        HighpStage::BilinearSetup { sampler_id } => {
+            save_xy(mem, sampler_id, &regs.r, &regs.g);
+            regs.dr = [0.0; HIGHP_N];
+            regs.dg = [0.0; HIGHP_N];
+            regs.db = [0.0; HIGHP_N];
+            regs.da = [0.0; HIGHP_N];
+        }
+        HighpStage::BilinearNx { sampler_id } => bilinear_x(mem, sampler_id, -1, &mut regs.r),
+        HighpStage::BilinearPx { sampler_id } => bilinear_x(mem, sampler_id, 1, &mut regs.r),
+        HighpStage::BilinearNy { sampler_id } => bilinear_y(mem, sampler_id, -1, &mut regs.g),
+        HighpStage::BilinearPy { sampler_id } => bilinear_y(mem, sampler_id, 1, &mut regs.g),
+
+        HighpStage::BicubicSetup { sampler_id } => {
+            save_xy(mem, sampler_id, &regs.r, &regs.g);
+            let w = mem.sampler_weights(sampler_id);
+            let fx = mem.sampler_load(sampler_id, SamplerField::Fx);
+            let fy = mem.sampler_load(sampler_id, SamplerField::Fy);
+            let mut wx = [[0.0f32; HIGHP_N]; 4];
+            let mut wy = [[0.0f32; HIGHP_N]; 4];
+            for i in 0..HIGHP_N {
+                wx[0][i] = bicubic_wts(fx[i], w[0], w[4], w[8], w[12]);
+                wx[1][i] = bicubic_wts(fx[i], w[1], w[5], w[9], w[13]);
+                wx[2][i] = bicubic_wts(fx[i], w[2], w[6], w[10], w[14]);
+                wx[3][i] = bicubic_wts(fx[i], w[3], w[7], w[11], w[15]);
+                wy[0][i] = bicubic_wts(fy[i], w[0], w[4], w[8], w[12]);
+                wy[1][i] = bicubic_wts(fy[i], w[1], w[5], w[9], w[13]);
+                wy[2][i] = bicubic_wts(fy[i], w[2], w[6], w[10], w[14]);
+                wy[3][i] = bicubic_wts(fy[i], w[3], w[7], w[11], w[15]);
+            }
+            mem.sampler_store(sampler_id, SamplerField::Wx0, wx[0]);
+            mem.sampler_store(sampler_id, SamplerField::Wx1, wx[1]);
+            mem.sampler_store(sampler_id, SamplerField::Wx2, wx[2]);
+            mem.sampler_store(sampler_id, SamplerField::Wx3, wx[3]);
+            mem.sampler_store(sampler_id, SamplerField::Wy0, wy[0]);
+            mem.sampler_store(sampler_id, SamplerField::Wy1, wy[1]);
+            mem.sampler_store(sampler_id, SamplerField::Wy2, wy[2]);
+            mem.sampler_store(sampler_id, SamplerField::Wy3, wy[3]);
+            regs.dr = [0.0; HIGHP_N];
+            regs.dg = [0.0; HIGHP_N];
+            regs.db = [0.0; HIGHP_N];
+            regs.da = [0.0; HIGHP_N];
+        }
+        HighpStage::BicubicN3x { sampler_id } => {
+            bicubic_x(mem, sampler_id, -3, SamplerField::Wx0, &mut regs.r);
+        }
+        HighpStage::BicubicN1x { sampler_id } => {
+            bicubic_x(mem, sampler_id, -1, SamplerField::Wx1, &mut regs.r);
+        }
+        HighpStage::BicubicP1x { sampler_id } => {
+            bicubic_x(mem, sampler_id, 1, SamplerField::Wx2, &mut regs.r);
+        }
+        HighpStage::BicubicP3x { sampler_id } => {
+            bicubic_x(mem, sampler_id, 3, SamplerField::Wx3, &mut regs.r);
+        }
+        HighpStage::BicubicN3y { sampler_id } => {
+            bicubic_y(mem, sampler_id, -3, SamplerField::Wy0, &mut regs.g);
+        }
+        HighpStage::BicubicN1y { sampler_id } => {
+            bicubic_y(mem, sampler_id, -1, SamplerField::Wy1, &mut regs.g);
+        }
+        HighpStage::BicubicP1y { sampler_id } => {
+            bicubic_y(mem, sampler_id, 1, SamplerField::Wy2, &mut regs.g);
+        }
+        HighpStage::BicubicP3y { sampler_id } => {
+            bicubic_y(mem, sampler_id, 3, SamplerField::Wy3, &mut regs.g);
+        }
+        HighpStage::Accumulate { sampler_id } => {
+            let sx = mem.sampler_load(sampler_id, SamplerField::ScaleX);
+            let sy = mem.sampler_load(sampler_id, SamplerField::ScaleY);
+            for i in 0..HIGHP_N {
+                let scale = sx[i] * sy[i];
+                regs.dr[i] = mad(scale, regs.r[i], regs.dr[i]);
+                regs.dg[i] = mad(scale, regs.g[i], regs.dg[i]);
+                regs.db[i] = mad(scale, regs.b[i], regs.db[i]);
+                regs.da[i] = mad(scale, regs.a[i], regs.da[i]);
+            }
+        }
+
+        HighpStage::MipmapLinearInit { mipmap_id } => {
+            mem.mipmap_store(mipmap_id, MipmapField::X, regs.r);
+            mem.mipmap_store(mipmap_id, MipmapField::Y, regs.g);
+        }
+        HighpStage::MipmapLinearUpdate { mipmap_id } => {
+            mem.mipmap_store(mipmap_id, MipmapField::R, regs.r);
+            mem.mipmap_store(mipmap_id, MipmapField::G, regs.g);
+            mem.mipmap_store(mipmap_id, MipmapField::B, regs.b);
+            mem.mipmap_store(mipmap_id, MipmapField::A, regs.a);
+            let x = mem.mipmap_load(mipmap_id, MipmapField::X);
+            let y = mem.mipmap_load(mipmap_id, MipmapField::Y);
+            let (sx, sy, _) = mem.mipmap_params(mipmap_id);
+            for i in 0..HIGHP_N {
+                regs.r[i] = x[i] * sx;
+                regs.g[i] = y[i] * sy;
+            }
+        }
+        HighpStage::MipmapLinearFinish { mipmap_id } => {
+            let br = mem.mipmap_load(mipmap_id, MipmapField::R);
+            let bg = mem.mipmap_load(mipmap_id, MipmapField::G);
+            let bb = mem.mipmap_load(mipmap_id, MipmapField::B);
+            let ba = mem.mipmap_load(mipmap_id, MipmapField::A);
+            let (_, _, w) = mem.mipmap_params(mipmap_id);
+            for i in 0..HIGHP_N {
+                regs.r[i] = lerp_f(br[i], regs.r[i], w);
+                regs.g[i] = lerp_f(bg[i], regs.g[i], w);
+                regs.b[i] = lerp_f(bb[i], regs.b[i], w);
+                regs.a[i] = lerp_f(ba[i], regs.a[i], w);
+            }
+        }
+
+        // ====================================================================
+        // Register scratch load / store
+        // ====================================================================
+        HighpStage::LoadSrc { ptr_id } => {
+            regs.r = mem.load_slot_f32(ptr_id, 0);
+            regs.g = mem.load_slot_f32(ptr_id, SLOT_BYTES);
+            regs.b = mem.load_slot_f32(ptr_id, 2 * SLOT_BYTES);
+            regs.a = mem.load_slot_f32(ptr_id, 3 * SLOT_BYTES);
+        }
+        HighpStage::StoreSrc { ptr_id } => {
+            mem.store_slot_f32(ptr_id, 0, regs.r);
+            mem.store_slot_f32(ptr_id, SLOT_BYTES, regs.g);
+            mem.store_slot_f32(ptr_id, 2 * SLOT_BYTES, regs.b);
+            mem.store_slot_f32(ptr_id, 3 * SLOT_BYTES, regs.a);
+        }
+        HighpStage::StoreSrcRg { ptr_id } => {
+            mem.store_slot_f32(ptr_id, 0, regs.r);
+            mem.store_slot_f32(ptr_id, SLOT_BYTES, regs.g);
+        }
+        HighpStage::LoadSrcRg { ptr_id } => {
+            regs.r = mem.load_slot_f32(ptr_id, 0);
+            regs.g = mem.load_slot_f32(ptr_id, SLOT_BYTES);
+        }
+        HighpStage::StoreSrcA { ptr_id } => {
+            mem.store_slot_f32(ptr_id, 0, regs.a);
+        }
+        HighpStage::LoadDst { ptr_id } => {
+            regs.dr = mem.load_slot_f32(ptr_id, 0);
+            regs.dg = mem.load_slot_f32(ptr_id, SLOT_BYTES);
+            regs.db = mem.load_slot_f32(ptr_id, 2 * SLOT_BYTES);
+            regs.da = mem.load_slot_f32(ptr_id, 3 * SLOT_BYTES);
+        }
+        HighpStage::StoreDst { ptr_id } => {
+            mem.store_slot_f32(ptr_id, 0, regs.dr);
+            mem.store_slot_f32(ptr_id, SLOT_BYTES, regs.dg);
+            mem.store_slot_f32(ptr_id, 2 * SLOT_BYTES, regs.db);
+            mem.store_slot_f32(ptr_id, 3 * SLOT_BYTES, regs.da);
+        }
+
+        // ====================================================================
+        // Coverage scale / lerp / emboss / byte_tables
+        // ====================================================================
+        HighpStage::Scale1Float(c) => {
+            for i in 0..HIGHP_N {
+                regs.r[i] *= c;
+                regs.g[i] *= c;
+                regs.b[i] *= c;
+                regs.a[i] *= c;
+            }
+        }
+        HighpStage::ScaleU8 { mem_id } => {
+            let mut px = [0u8; HIGHP_N];
+            mem.load_u8(mem_id, dx, dy, count, &mut px);
+            for i in 0..HIGHP_N {
+                let c = from_byte(px[i]);
+                regs.r[i] *= c;
+                regs.g[i] *= c;
+                regs.b[i] *= c;
+                regs.a[i] *= c;
+            }
+        }
+        HighpStage::Scale565 { mem_id } => {
+            let mut px = [0u16; HIGHP_N];
+            mem.load_u16(mem_id, dx, dy, count, &mut px);
+            for i in 0..HIGHP_N {
+                let (cr, cg, cb) = from_565(px[i]);
+                let ca = alpha_coverage_from_rgb_coverage(regs.a[i], regs.da[i], cr, cg, cb);
+                regs.r[i] *= cr;
+                regs.g[i] *= cg;
+                regs.b[i] *= cb;
+                regs.a[i] *= ca;
+            }
+        }
+        HighpStage::ScaleNative { ptr_id } => {
+            let c = mem.load_slot_f32(ptr_id, 0);
+            for i in 0..HIGHP_N {
+                regs.r[i] *= c[i];
+                regs.g[i] *= c[i];
+                regs.b[i] *= c[i];
+                regs.a[i] *= c[i];
+            }
+        }
+        HighpStage::Lerp1Float(c) => {
+            for i in 0..HIGHP_N {
+                regs.r[i] = lerp_f(regs.dr[i], regs.r[i], c);
+                regs.g[i] = lerp_f(regs.dg[i], regs.g[i], c);
+                regs.b[i] = lerp_f(regs.db[i], regs.b[i], c);
+                regs.a[i] = lerp_f(regs.da[i], regs.a[i], c);
+            }
+        }
+        HighpStage::LerpNative { ptr_id } => {
+            let c = mem.load_slot_f32(ptr_id, 0);
+            for i in 0..HIGHP_N {
+                regs.r[i] = lerp_f(regs.dr[i], regs.r[i], c[i]);
+                regs.g[i] = lerp_f(regs.dg[i], regs.g[i], c[i]);
+                regs.b[i] = lerp_f(regs.db[i], regs.b[i], c[i]);
+                regs.a[i] = lerp_f(regs.da[i], regs.a[i], c[i]);
+            }
+        }
+        HighpStage::LerpU8 { mem_id } => {
+            let mut px = [0u8; HIGHP_N];
+            mem.load_u8(mem_id, dx, dy, count, &mut px);
+            for i in 0..HIGHP_N {
+                let c = from_byte(px[i]);
+                regs.r[i] = lerp_f(regs.dr[i], regs.r[i], c);
+                regs.g[i] = lerp_f(regs.dg[i], regs.g[i], c);
+                regs.b[i] = lerp_f(regs.db[i], regs.b[i], c);
+                regs.a[i] = lerp_f(regs.da[i], regs.a[i], c);
+            }
+        }
+        HighpStage::Lerp565 { mem_id } => {
+            let mut px = [0u16; HIGHP_N];
+            mem.load_u16(mem_id, dx, dy, count, &mut px);
+            for i in 0..HIGHP_N {
+                let (cr, cg, cb) = from_565(px[i]);
+                let ca = alpha_coverage_from_rgb_coverage(regs.a[i], regs.da[i], cr, cg, cb);
+                regs.r[i] = lerp_f(regs.dr[i], regs.r[i], cr);
+                regs.g[i] = lerp_f(regs.dg[i], regs.g[i], cg);
+                regs.b[i] = lerp_f(regs.db[i], regs.b[i], cb);
+                regs.a[i] = lerp_f(regs.da[i], regs.a[i], ca);
+            }
+        }
+        HighpStage::Emboss {
+            mul_mem_id,
+            add_mem_id,
+        } => {
+            let mut m = [0u8; HIGHP_N];
+            let mut a = [0u8; HIGHP_N];
+            mem.load_u8(mul_mem_id, dx, dy, count, &mut m);
+            mem.load_u8(add_mem_id, dx, dy, count, &mut a);
+            for i in 0..HIGHP_N {
+                let mul = from_byte(m[i]);
+                let add = from_byte(a[i]);
+                regs.r[i] = mad(regs.r[i], mul, add);
+                regs.g[i] = mad(regs.g[i], mul, add);
+                regs.b[i] = mad(regs.b[i], mul, add);
+            }
+        }
+        HighpStage::ByteTables { table_id } => {
+            for i in 0..HIGHP_N {
+                let ir = to_unorm_simple(regs.r[i], 255);
+                let ig = to_unorm_simple(regs.g[i], 255);
+                let ib = to_unorm_simple(regs.b[i], 255);
+                let ia = to_unorm_simple(regs.a[i], 255);
+                regs.r[i] = from_byte(mem.table_lookup(table_id, 0, ir));
+                regs.g[i] = from_byte(mem.table_lookup(table_id, 1, ig));
+                regs.b[i] = from_byte(mem.table_lookup(table_id, 2, ib));
+                regs.a[i] = from_byte(mem.table_lookup(table_id, 3, ia));
+            }
+        }
+
+        // ====================================================================
+        // Blend modes (all 29) + fused srcover_rgba_8888
+        // ====================================================================
+        HighpStage::Clear => blend::clear(&mut regs.r, &mut regs.g, &mut regs.b, &mut regs.a),
+        HighpStage::SrcATop => blend::srcatop(
+            &mut regs.r, &mut regs.g, &mut regs.b, &mut regs.a,
+            &regs.dr, &regs.dg, &regs.db, &regs.da,
+        ),
+        HighpStage::DstATop => blend::dstatop(
+            &mut regs.r, &mut regs.g, &mut regs.b, &mut regs.a,
+            &regs.dr, &regs.dg, &regs.db, &regs.da,
+        ),
+        HighpStage::SrcIn => blend::srcin(
+            &mut regs.r, &mut regs.g, &mut regs.b, &mut regs.a,
+            &regs.dr, &regs.dg, &regs.db, &regs.da,
+        ),
+        HighpStage::DstIn => blend::dstin(
+            &mut regs.r, &mut regs.g, &mut regs.b, &mut regs.a,
+            &regs.dr, &regs.dg, &regs.db, &regs.da,
+        ),
+        HighpStage::SrcOut => blend::srcout(
+            &mut regs.r, &mut regs.g, &mut regs.b, &mut regs.a,
+            &regs.dr, &regs.dg, &regs.db, &regs.da,
+        ),
+        HighpStage::DstOut => blend::dstout(
+            &mut regs.r, &mut regs.g, &mut regs.b, &mut regs.a,
+            &regs.dr, &regs.dg, &regs.db, &regs.da,
+        ),
+        HighpStage::SrcOver => blend::srcover(
+            &mut regs.r, &mut regs.g, &mut regs.b, &mut regs.a,
+            &regs.dr, &regs.dg, &regs.db, &regs.da,
+        ),
+        HighpStage::DstOver => blend::dstover(
+            &mut regs.r, &mut regs.g, &mut regs.b, &mut regs.a,
+            &regs.dr, &regs.dg, &regs.db, &regs.da,
+        ),
+        HighpStage::Modulate => blend::modulate(
+            &mut regs.r, &mut regs.g, &mut regs.b, &mut regs.a,
+            &regs.dr, &regs.dg, &regs.db, &regs.da,
+        ),
+        HighpStage::Multiply => blend::multiply(
+            &mut regs.r, &mut regs.g, &mut regs.b, &mut regs.a,
+            &regs.dr, &regs.dg, &regs.db, &regs.da,
+        ),
+        HighpStage::Plus => blend::plus(
+            &mut regs.r, &mut regs.g, &mut regs.b, &mut regs.a,
+            &regs.dr, &regs.dg, &regs.db, &regs.da,
+        ),
+        HighpStage::Screen => blend::screen(
+            &mut regs.r, &mut regs.g, &mut regs.b, &mut regs.a,
+            &regs.dr, &regs.dg, &regs.db, &regs.da,
+        ),
+        HighpStage::Xor => blend::xor(
+            &mut regs.r, &mut regs.g, &mut regs.b, &mut regs.a,
+            &regs.dr, &regs.dg, &regs.db, &regs.da,
+        ),
+        HighpStage::Darken => blend::darken(
+            &mut regs.r, &mut regs.g, &mut regs.b, &mut regs.a,
+            &regs.dr, &regs.dg, &regs.db, &regs.da,
+        ),
+        HighpStage::Lighten => blend::lighten(
+            &mut regs.r, &mut regs.g, &mut regs.b, &mut regs.a,
+            &regs.dr, &regs.dg, &regs.db, &regs.da,
+        ),
+        HighpStage::Difference => blend::difference(
+            &mut regs.r, &mut regs.g, &mut regs.b, &mut regs.a,
+            &regs.dr, &regs.dg, &regs.db, &regs.da,
+        ),
+        HighpStage::Exclusion => blend::exclusion(
+            &mut regs.r, &mut regs.g, &mut regs.b, &mut regs.a,
+            &regs.dr, &regs.dg, &regs.db, &regs.da,
+        ),
+        HighpStage::ColorBurn => blend::colorburn(
+            mem, &mut regs.r, &mut regs.g, &mut regs.b, &mut regs.a,
+            &regs.dr, &regs.dg, &regs.db, &regs.da,
+        ),
+        HighpStage::ColorDodge => blend::colordodge(
+            mem, &mut regs.r, &mut regs.g, &mut regs.b, &mut regs.a,
+            &regs.dr, &regs.dg, &regs.db, &regs.da,
+        ),
+        HighpStage::HardLight => blend::hardlight(
+            &mut regs.r, &mut regs.g, &mut regs.b, &mut regs.a,
+            &regs.dr, &regs.dg, &regs.db, &regs.da,
+        ),
+        HighpStage::Overlay => blend::overlay(
+            &mut regs.r, &mut regs.g, &mut regs.b, &mut regs.a,
+            &regs.dr, &regs.dg, &regs.db, &regs.da,
+        ),
+        HighpStage::SoftLight => blend::softlight(
+            &mut regs.r, &mut regs.g, &mut regs.b, &mut regs.a,
+            &regs.dr, &regs.dg, &regs.db, &regs.da,
+        ),
+        HighpStage::Hue => blend::hue(
+            mem, &mut regs.r, &mut regs.g, &mut regs.b, &mut regs.a,
+            &regs.dr, &regs.dg, &regs.db, &regs.da,
+        ),
+        HighpStage::Saturation => blend::saturation(
+            mem, &mut regs.r, &mut regs.g, &mut regs.b, &mut regs.a,
+            &regs.dr, &regs.dg, &regs.db, &regs.da,
+        ),
+        HighpStage::Color => blend::color(
+            mem, &mut regs.r, &mut regs.g, &mut regs.b, &mut regs.a,
+            &regs.dr, &regs.dg, &regs.db, &regs.da,
+        ),
+        HighpStage::Luminosity => blend::luminosity(
+            mem, &mut regs.r, &mut regs.g, &mut regs.b, &mut regs.a,
+            &regs.dr, &regs.dg, &regs.db, &regs.da,
+        ),
+        HighpStage::SrcOverRgba8888 { mem_id } => {
+            let mut dst = [0u32; HIGHP_N];
+            mem.load_u32(mem_id, dx, dy, count, &mut dst);
+            for i in 0..HIGHP_N {
+                let d = dst[i];
+                let dr = (d & 0xFF) as f32;
+                let dg = ((d >> 8) & 0xFF) as f32;
+                let db = ((d >> 16) & 0xFF) as f32;
+                let da = (d >> 24) as f32;
+                regs.dr[i] = dr;
+                regs.dg[i] = dg;
+                regs.db[i] = db;
+                regs.da[i] = da;
+
+                let ia = inv_f(regs.a[i]);
+                let nr = mad(dr, ia, regs.r[i] * 255.0);
+                let ng = mad(dg, ia, regs.g[i] * 255.0);
+                let nb = mad(db, ia, regs.b[i] * 255.0);
+                let na = mad(da, ia, regs.a[i] * 255.0);
+                regs.r[i] = nr;
+                regs.g[i] = ng;
+                regs.b[i] = nb;
+                regs.a[i] = na;
+
+                dst[i] = to_unorm(nr, 1.0, 0.0, 255)
+                    | (to_unorm(ng, 1.0, 0.0, 255) << 8)
+                    | (to_unorm(nb, 1.0, 0.0, 255) << 16)
+                    | (to_unorm(na, 1.0, 0.0, 255) << 24);
+            }
+            mem.store_u32(mem_id, dx, dy, count, &dst);
+        }
+
+        // ====================================================================
+        // Matrices
+        // ====================================================================
+        HighpStage::MatrixTranslate(m) => {
+            for i in 0..HIGHP_N {
+                regs.r[i] += m[0];
+                regs.g[i] += m[1];
+            }
+        }
+        HighpStage::MatrixScaleTranslate(m) => {
+            for i in 0..HIGHP_N {
+                regs.r[i] = mad(regs.r[i], m[0], m[2]);
+                regs.g[i] = mad(regs.g[i], m[1], m[3]);
+            }
+        }
+        HighpStage::Matrix2x3 { mat_id } => {
+            let m = mem.matrix_f32(mat_id);
+            for i in 0..HIGHP_N {
+                let x = regs.r[i];
+                let y = regs.g[i];
+                regs.r[i] = mad(x, m[0], mad(y, m[1], m[2]));
+                regs.g[i] = mad(x, m[3], mad(y, m[4], m[5]));
+            }
+        }
+        HighpStage::Matrix3x3 { mat_id } => {
+            let m = mem.matrix_f32(mat_id);
+            for i in 0..HIGHP_N {
+                let (r, g, b) = (regs.r[i], regs.g[i], regs.b[i]);
+                regs.r[i] = mad(r, m[0], mad(g, m[3], b * m[6]));
+                regs.g[i] = mad(r, m[1], mad(g, m[4], b * m[7]));
+                regs.b[i] = mad(r, m[2], mad(g, m[5], b * m[8]));
+            }
+        }
+        HighpStage::Matrix3x4 { mat_id } => {
+            let m = mem.matrix_f32(mat_id);
+            for i in 0..HIGHP_N {
+                let (r, g, b) = (regs.r[i], regs.g[i], regs.b[i]);
+                regs.r[i] = mad(r, m[0], mad(g, m[3], mad(b, m[6], m[9])));
+                regs.g[i] = mad(r, m[1], mad(g, m[4], mad(b, m[7], m[10])));
+                regs.b[i] = mad(r, m[2], mad(g, m[5], mad(b, m[8], m[11])));
+            }
+        }
+        HighpStage::Matrix4x5 { mat_id } => {
+            let m = mem.matrix_f32(mat_id);
+            for i in 0..HIGHP_N {
+                let (r, g, b, a) = (regs.r[i], regs.g[i], regs.b[i], regs.a[i]);
+                regs.r[i] = mad(r, m[0], mad(g, m[1], mad(b, m[2], mad(a, m[3], m[4]))));
+                regs.g[i] = mad(r, m[5], mad(g, m[6], mad(b, m[7], mad(a, m[8], m[9]))));
+                regs.b[i] = mad(r, m[10], mad(g, m[11], mad(b, m[12], mad(a, m[13], m[14]))));
+                regs.a[i] = mad(r, m[15], mad(g, m[16], mad(b, m[17], mad(a, m[18], m[19]))));
+            }
+        }
+        HighpStage::Matrix4x3 { mat_id } => {
+            let m = mem.matrix_f32(mat_id);
+            for i in 0..HIGHP_N {
+                let x = regs.r[i];
+                let y = regs.g[i];
+                regs.r[i] = mad(x, m[0], mad(y, m[4], m[8]));
+                regs.g[i] = mad(x, m[1], mad(y, m[5], m[9]));
+                regs.b[i] = mad(x, m[2], mad(y, m[6], m[10]));
+                regs.a[i] = mad(x, m[3], mad(y, m[7], m[11]));
+            }
+        }
+        HighpStage::MatrixPerspective { mat_id } => {
+            let m = mem.matrix_f32(mat_id);
+            for i in 0..HIGHP_N {
+                let x = regs.r[i];
+                let y = regs.g[i];
+                let nr = mad(x, m[0], mad(y, m[1], m[2]));
+                let ng = mad(x, m[3], mad(y, m[4], m[5]));
+                let nz = mad(x, m[6], mad(y, m[7], m[8]));
+                let iz = mem.rcp_precise(nz);
+                regs.r[i] = nr * iz;
+                regs.g[i] = ng * iz;
+            }
+        }
+
+        // ====================================================================
+        // Transfer functions & color spaces
+        // ====================================================================
+        HighpStage::Parametric { tf_id } => {
+            let tf = mem.transfer_fn(tf_id);
+            for i in 0..HIGHP_N {
+                regs.r[i] = eval_parametric(&tf, regs.r[i]);
+                regs.g[i] = eval_parametric(&tf, regs.g[i]);
+                regs.b[i] = eval_parametric(&tf, regs.b[i]);
+            }
+        }
+        HighpStage::Gamma(g_val) => {
+            for i in 0..HIGHP_N {
+                regs.r[i] = eval_gamma(g_val, regs.r[i]);
+                regs.g[i] = eval_gamma(g_val, regs.g[i]);
+                regs.b[i] = eval_gamma(g_val, regs.b[i]);
+            }
+        }
+        HighpStage::Pqish { tf_id } => {
+            let tf = mem.transfer_fn(tf_id);
+            for i in 0..HIGHP_N {
+                regs.r[i] = eval_pqish(&tf, regs.r[i]);
+                regs.g[i] = eval_pqish(&tf, regs.g[i]);
+                regs.b[i] = eval_pqish(&tf, regs.b[i]);
+            }
+        }
+        HighpStage::Hlgish { tf_id } => {
+            let tf = mem.transfer_fn(tf_id);
+            for i in 0..HIGHP_N {
+                regs.r[i] = eval_hlgish(&tf, regs.r[i]);
+                regs.g[i] = eval_hlgish(&tf, regs.g[i]);
+                regs.b[i] = eval_hlgish(&tf, regs.b[i]);
+            }
+        }
+        HighpStage::Hlginvish { tf_id } => {
+            let tf = mem.transfer_fn(tf_id);
+            for i in 0..HIGHP_N {
+                regs.r[i] = eval_hlginvish(&tf, regs.r[i]);
+                regs.g[i] = eval_hlginvish(&tf, regs.g[i]);
+                regs.b[i] = eval_hlginvish(&tf, regs.b[i]);
+            }
+        }
+        HighpStage::Ootf(c) => {
+            for i in 0..HIGHP_N {
+                let y = mad(c[2], regs.b[i], mad(c[1], regs.g[i], c[0] * regs.r[i]));
+                let (ay, sign) = strip_sign(y);
+                let scale = apply_sign(approx_powf(ay, c[3]), sign);
+                regs.r[i] *= scale;
+                regs.g[i] *= scale;
+                regs.b[i] *= scale;
+            }
+        }
+        HighpStage::RgbToHsl => {
+            for i in 0..HIGHP_N {
+                let (r, g, b) = (regs.r[i], regs.g[i], regs.b[i]);
+                let mx = max_f(r, max_f(g, b));
+                let mn = min_f(r, min_f(g, b));
+                let d = mx - mn;
+                let d_rcp = 1.0 / d;
+                let h = (1.0 / 6.0)
+                    * if mx == mn {
+                        0.0
+                    } else if mx == r {
+                        mad(g - b, d_rcp, if g < b { 6.0 } else { 0.0 })
+                    } else if mx == g {
+                        mad(b - r, d_rcp, 2.0)
+                    } else {
+                        mad(r - g, d_rcp, 4.0)
+                    };
+                let l = (mx + mn) * 0.5;
+                let s = if mx == mn {
+                    0.0
+                } else {
+                    d / if l > 0.5 { 2.0 - mx - mn } else { mx + mn }
+                };
+                regs.r[i] = h;
+                regs.g[i] = s;
+                regs.b[i] = l;
+            }
+        }
+        HighpStage::HslToRgb => {
+            for i in 0..HIGHP_N {
+                let (h, s, l) = (regs.r[i], regs.g[i], regs.b[i]);
+                let c = (1.0 - abs_f(mad(2.0, l, -1.0))) * s;
+                let hue_to_rgb = |hue: f32| {
+                    let q = clamp_01_f(abs_f(mad(fract_f(hue), 6.0, -3.0)) - 1.0);
+                    mad(q - 0.5, c, l)
+                };
+                regs.r[i] = hue_to_rgb(h + 0.0 / 3.0);
+                regs.g[i] = hue_to_rgb(h + 2.0 / 3.0);
+                regs.b[i] = hue_to_rgb(h + 1.0 / 3.0);
+            }
+        }
+        HighpStage::CssLabToXyz => {
+            const K: f32 = 24389.0 / 27.0;
+            const E: f32 = 216.0 / 24389.0;
+            const D50_0: f32 = 0.3457 / 0.3585;
+            const D50_1: f32 = 1.0;
+            const D50_2: f32 = (1.0 - 0.3457 - 0.3585) / 0.3585;
+            for i in 0..HIGHP_N {
+                let f1 = (regs.r[i] + 16.0) * (1.0 / 116.0);
+                let f0 = mad(regs.g[i], 1.0 / 500.0, f1);
+                let f2 = nmad(regs.b[i], 1.0 / 200.0, f1);
+                let f0c = f0 * f0 * f0;
+                let f1c = f1 * f1 * f1;
+                let f2c = f2 * f2 * f2;
+                let x = if f0c > E { f0c } else { mad(116.0, f0, -16.0) * (1.0 / K) };
+                let y = if regs.r[i] > K * E { f1c } else { regs.r[i] * (1.0 / K) };
+                let z = if f2c > E { f2c } else { mad(116.0, f2, -16.0) * (1.0 / K) };
+                regs.r[i] = x * D50_0;
+                regs.g[i] = y * D50_1;
+                regs.b[i] = z * D50_2;
+            }
+        }
+        HighpStage::CssOklabToLinearSrgb => {
+            for i in 0..HIGHP_N {
+                let (r, g, b) = (regs.r[i], regs.g[i], regs.b[i]);
+                let l_ = mad(0.2158037573, b, mad(0.3963377774, g, r));
+                let m_ = nmad(0.0638541728, b, nmad(0.1055613458, g, r));
+                let s_ = nmad(1.2914855480, b, nmad(0.0894841775, g, r));
+                let l = l_ * l_ * l_;
+                let m = m_ * m_ * m_;
+                let s = s_ * s_ * s_;
+                regs.r[i] = mad(0.2309699292, s, mad(4.0767416621, l, -3.3077115913 * m));
+                regs.g[i] = mad(-0.3413193965, s, mad(-1.2684380046, l, 2.6097574011 * m));
+                regs.b[i] = mad(1.7076147010, s, mad(-0.0041960863, l, -0.7034186147 * m));
+            }
+        }
+        HighpStage::CssOklabGamutMapToLinearSrgb => {
+            for i in 0..HIGHP_N {
+                let v = regs.r[i];
+                let c = v * v * v;
+                regs.r[i] = mad(0.2309699292, c, mad(4.0767416621, c, -3.3077115913 * c));
+                regs.g[i] = mad(-0.3413193965, c, mad(-1.2684380046, c, 2.6097574011 * c));
+                regs.b[i] = mad(1.7076147010, c, mad(-0.0041960863, c, -0.7034186147 * c));
+            }
+        }
+        HighpStage::CssHclToLab => {
+            for i in 0..HIGHP_N {
+                let h = regs.r[i];
+                let c = regs.g[i];
+                let l = regs.b[i];
+                let rad = h * (SK_FLOAT_PI / 180.0);
+                regs.r[i] = l;
+                regs.g[i] = c * cos_f(rad);
+                regs.b[i] = c * sin_f(rad);
+            }
+        }
+        HighpStage::CssHslToSrgb => {
+            for i in 0..HIGHP_N {
+                let (nr, ng, nb) = css_hsl_to_srgb_scalar(regs.r[i], regs.g[i], regs.b[i]);
+                regs.r[i] = nr;
+                regs.g[i] = ng;
+                regs.b[i] = nb;
+            }
+        }
+        HighpStage::CssHwbToSrgb => {
+            for i in 0..HIGHP_N {
+                let h = regs.r[i];
+                let w = regs.g[i] * 0.01;
+                let bk = regs.b[i] * 0.01;
+                let gray = w / (w + bk);
+                let (rr, gg, bb) = css_hsl_to_srgb_scalar(h, 100.0, 50.0);
+                let scale = 1.0 - w - bk;
+                let is_gray = (w + bk) >= 1.0;
+                regs.r[i] = if is_gray { gray } else { mad(rr, scale, w) };
+                regs.g[i] = if is_gray { gray } else { mad(gg, scale, w) };
+                regs.b[i] = if is_gray { gray } else { mad(bb, scale, w) };
+            }
+        }
+
+        // ====================================================================
+        // Tiling, decal & coordinate clamps
+        // ====================================================================
+        HighpStage::RepeatX(tp) => {
+            for i in 0..HIGHP_N {
+                regs.r[i] = exclusive_repeat(regs.r[i], tp);
+            }
+        }
+        HighpStage::RepeatY(tp) => {
+            for i in 0..HIGHP_N {
+                regs.g[i] = exclusive_repeat(regs.g[i], tp);
+            }
+        }
+        HighpStage::MirrorX(tp) => {
+            for i in 0..HIGHP_N {
+                regs.r[i] = exclusive_mirror(regs.r[i], tp);
+            }
+        }
+        HighpStage::MirrorY(tp) => {
+            for i in 0..HIGHP_N {
+                regs.g[i] = exclusive_mirror(regs.g[i], tp);
+            }
+        }
+        HighpStage::ClampX1 => {
+            for i in 0..HIGHP_N {
+                regs.r[i] = clamp_01_f(regs.r[i]);
+            }
+        }
+        HighpStage::RepeatX1 => {
+            for i in 0..HIGHP_N {
+                regs.r[i] = clamp_01_f(regs.r[i] - floor_f(regs.r[i]));
+            }
+        }
+        HighpStage::MirrorX1 => {
+            for i in 0..HIGHP_N {
+                let r = regs.r[i];
+                regs.r[i] = clamp_01_f(abs_f((r - 1.0) - two_f(floor_f((r - 1.0) * 0.5)) - 1.0));
+            }
+        }
+        HighpStage::ClampXAndY {
+            min_x,
+            min_y,
+            max_x,
+            max_y,
+        } => {
+            for i in 0..HIGHP_N {
+                regs.r[i] = min_f(max_x, max_f(min_x, regs.r[i]));
+                regs.g[i] = min_f(max_y, max_f(min_y, regs.g[i]));
+            }
+        }
+        HighpStage::DecalX {
+            mask_ptr_id,
+            limit_x,
+            inclusive_edge_x,
+        } => {
+            let mut mask = [0u32; HIGHP_N];
+            for i in 0..HIGHP_N {
+                let r = regs.r[i];
+                let ok = (0.0 < r && r < limit_x) || r == inclusive_edge_x;
+                mask[i] = cond_mask(ok) as u32;
+            }
+            mem.store_slot(mask_ptr_id, 0, mask);
+        }
+        HighpStage::DecalY {
+            mask_ptr_id,
+            limit_y,
+            inclusive_edge_y,
+        } => {
+            let mut mask = [0u32; HIGHP_N];
+            for i in 0..HIGHP_N {
+                let g = regs.g[i];
+                let ok = (0.0 < g && g < limit_y) || g == inclusive_edge_y;
+                mask[i] = cond_mask(ok) as u32;
+            }
+            mem.store_slot(mask_ptr_id, 0, mask);
+        }
+        HighpStage::DecalXAndY {
+            mask_ptr_id,
+            decal_id,
+        } => {
+            let (w, h, ex, ey) = mem.decal_xy_params(decal_id);
+            let mut mask = [0u32; HIGHP_N];
+            for i in 0..HIGHP_N {
+                let r = regs.r[i];
+                let g = regs.g[i];
+                let ok_x = (0.0 < r && r < w) || r == ex;
+                let ok_y = (0.0 < g && g < h) || g == ey;
+                mask[i] = cond_mask(ok_x && ok_y) as u32;
+            }
+            mem.store_slot(mask_ptr_id, 0, mask);
+        }
+        HighpStage::CheckDecalMask { mask_ptr_id } | HighpStage::ApplyVectorMask { mask_ptr_id } => {
+            let mask = mem.load_slot(mask_ptr_id, 0);
+            for i in 0..HIGHP_N {
+                let m = mask[i];
+                regs.r[i] = f32::from_bits(regs.r[i].to_bits() & m);
+                regs.g[i] = f32::from_bits(regs.g[i].to_bits() & m);
+                regs.b[i] = f32::from_bits(regs.b[i].to_bits() & m);
+                regs.a[i] = f32::from_bits(regs.a[i].to_bits() & m);
+            }
+        }
+
+        // ====================================================================
+        // Gradients, conical & Perlin noise
+        // ====================================================================
+        HighpStage::EvenlySpacedGradient { grad_id } => {
+            let t = regs.r;
+            let stop_count = mem.gradient_stop_count(grad_id);
+            let scale = stop_count.saturating_sub(1) as f32;
+            let mut idx = [0u32; HIGHP_N];
+            for i in 0..HIGHP_N {
+                idx[i] = trunc_u32(t[i] * scale);
+            }
+            gradient_lookup(mem, grad_id, &idx, &t, regs);
+        }
+        HighpStage::Gradient { grad_id } => {
+            let t = regs.r;
+            let stop_count = mem.gradient_stop_count(grad_id);
+            let mut idx = [0u32; HIGHP_N];
+            for stop in 1..stop_count {
+                let thresh = mem.gradient_t(grad_id, stop);
+                for i in 0..HIGHP_N {
+                    if t[i] >= thresh {
+                        idx[i] += 1;
+                    }
+                }
+            }
+            gradient_lookup(mem, grad_id, &idx, &t, regs);
+        }
+        HighpStage::EvenlySpaced2StopGradient { grad2_id } => {
+            let (f, b) = mem.gradient_2stop(grad2_id);
+            for i in 0..HIGHP_N {
+                let t = regs.r[i];
+                regs.r[i] = mad(t, f[0], b[0]);
+                regs.g[i] = mad(t, f[1], b[1]);
+                regs.b[i] = mad(t, f[2], b[2]);
+                regs.a[i] = mad(t, f[3], b[3]);
+            }
+        }
+        HighpStage::XyToUnitAngle => {
+            for i in 0..HIGHP_N {
+                let x = regs.r[i];
+                let y = regs.g[i];
+                let xabs = abs_f(x);
+                let yabs = abs_f(y);
+                let slope = min_f(xabs, yabs) / max_f(xabs, yabs);
+                let s = slope * slope;
+                let mut phi = slope
+                    * mad(
+                        s,
+                        mad(
+                            s,
+                            mad(
+                                s,
+                                -7.0547382347285747528076171875e-3_f32,
+                                2.476101927459239959716796875e-2_f32,
+                            ),
+                            -5.185396969318389892578125e-2_f32,
+                        ),
+                        0.15912117063999176025390625_f32,
+                    );
+                if xabs < yabs {
+                    phi = 0.25 - phi;
+                }
+                if x < 0.0 {
+                    phi = 0.5 - phi;
+                }
+                if y < 0.0 {
+                    phi = 1.0 - phi;
+                }
+                if phi != phi {
+                    phi = 0.0;
+                }
+                regs.r[i] = phi;
+            }
+        }
+        HighpStage::XyToRadius => {
+            for i in 0..HIGHP_N {
+                regs.r[i] = sqrt_f(mad(regs.r[i], regs.r[i], regs.g[i] * regs.g[i]));
+            }
+        }
+        HighpStage::NegateX => {
+            for i in 0..HIGHP_N {
+                regs.r[i] = -regs.r[i];
+            }
+        }
+        HighpStage::XyTo2ptConicalStrip(p0) => {
+            for i in 0..HIGHP_N {
+                let x = regs.r[i];
+                let y = regs.g[i];
+                regs.r[i] = x + sqrt_f(nmad(y, y, p0));
+            }
+        }
+        HighpStage::XyTo2ptConicalFocalOnCircle => {
+            for i in 0..HIGHP_N {
+                let x = regs.r[i];
+                let y = regs.g[i];
+                regs.r[i] = x + (y * y) / x;
+            }
+        }
+        HighpStage::XyTo2ptConicalWellBehaved(p0) => {
+            for i in 0..HIGHP_N {
+                let x = regs.r[i];
+                let y = regs.g[i];
+                regs.r[i] = nmad(x, p0, sqrt_f(mad(x, x, y * y)));
+            }
+        }
+        HighpStage::XyTo2ptConicalGreater(p0) => {
+            for i in 0..HIGHP_N {
+                let x = regs.r[i];
+                let y = regs.g[i];
+                regs.r[i] = nmad(x, p0, sqrt_f(x.mul_add(x, -(y * y))));
+            }
+        }
+        HighpStage::XyTo2ptConicalSmaller(p0) => {
+            for i in 0..HIGHP_N {
+                let x = regs.r[i];
+                let y = regs.g[i];
+                regs.r[i] = nmad(x, p0, -sqrt_f(x.mul_add(x, -(y * y))));
+            }
+        }
+        HighpStage::Alter2ptConicalCompensateFocal(p1) => {
+            for i in 0..HIGHP_N {
+                regs.r[i] += p1;
+            }
+        }
+        HighpStage::Alter2ptConicalUnswap => {
+            for i in 0..HIGHP_N {
+                regs.r[i] = 1.0 - regs.r[i];
+            }
+        }
+        HighpStage::Mask2ptConicalNan { mask_ptr_id } => {
+            let mut mask = [0u32; HIGHP_N];
+            for i in 0..HIGHP_N {
+                let t = regs.r[i];
+                let degen = t != t;
+                regs.r[i] = if degen { 0.0 } else { t };
+                mask[i] = cond_mask(!degen) as u32;
+            }
+            mem.store_slot(mask_ptr_id, 0, mask);
+        }
+        HighpStage::Mask2ptConicalDegenerates { mask_ptr_id } => {
+            let mut mask = [0u32; HIGHP_N];
+            for i in 0..HIGHP_N {
+                let t = regs.r[i];
+                let degen = t <= 0.0 || t != t;
+                regs.r[i] = if degen { 0.0 } else { t };
+                mask[i] = cond_mask(!degen) as u32;
+            }
+            mem.store_slot(mask_ptr_id, 0, mask);
+        }
+        HighpStage::PerlinNoise { perlin_id } => {
+            let params = mem.perlin_params(perlin_id);
+            let mut nvx = [0.0f32; HIGHP_N];
+            let mut nvy = [0.0f32; HIGHP_N];
+            for i in 0..HIGHP_N {
+                nvx[i] = (regs.r[i] + 0.5) * params.base_frequency_x;
+                nvy[i] = (regs.g[i] + 0.5) * params.base_frequency_y;
+            }
+            regs.r = [0.0; HIGHP_N];
+            regs.g = [0.0; HIGHP_N];
+            regs.b = [0.0; HIGHP_N];
+            regs.a = [0.0; HIGHP_N];
+            let mut stitch_x = params.stitch_data_in_x;
+            let mut stitch_y = params.stitch_data_in_y;
+            let mut ratio = 1.0f32;
+
+            for _ in 0..params.num_octaves {
+                for i in 0..HIGHP_N {
+                    let mut fl_x = floor_f(nvx[i]);
+                    let mut fl_y = floor_f(nvy[i]);
+                    let mut ce_x = fl_x + 1.0;
+                    let mut ce_y = fl_y + 1.0;
+                    let fr_x = nvx[i] - fl_x;
+                    let fr_y = nvy[i] - fl_y;
+
+                    if params.stitching {
+                        if fl_x >= stitch_x {
+                            fl_x -= stitch_x;
+                        }
+                        if fl_y >= stitch_y {
+                            fl_y -= stitch_y;
+                        }
+                        if ce_x >= stitch_x {
+                            ce_x -= stitch_x;
+                        }
+                        if ce_y >= stitch_y {
+                            ce_y -= stitch_y;
+                        }
+                    }
+
+                    let lat_x = mem.perlin_lattice(perlin_id, (iround_i32(fl_x) & 0xFF) as u8) as f32;
+                    let lat_y = mem.perlin_lattice(perlin_id, (iround_i32(ce_x) & 0xFF) as u8) as f32;
+                    let b00 = (iround_i32(lat_x + fl_y) & 0xFF) as u8;
+                    let b10 = (iround_i32(lat_y + fl_y) & 0xFF) as u8;
+                    let b01 = (iround_i32(lat_x + ce_y) & 0xFF) as u8;
+                    let b11 = (iround_i32(lat_y + ce_y) & 0xFF) as u8;
+
+                    let smooth_x = fr_x * fr_x * nmad(2.0, fr_x, 3.0);
+                    let smooth_y = fr_y * fr_y * nmad(2.0, fr_y, 3.0);
+
+                    let mut color = [0.0f32; 4];
+                    for ch in 0..4 {
+                        let s00 = mem.perlin_noise_u32(perlin_id, ch, b00);
+                        let s10 = mem.perlin_noise_u32(perlin_id, ch, b10);
+                        let s01 = mem.perlin_noise_u32(perlin_id, ch, b01);
+                        let s11 = mem.perlin_noise_u32(perlin_id, ch, b11);
+
+                        let u0 = compute_perlin_vector(s00, fr_x, fr_y);
+                        let v0 = compute_perlin_vector(s10, fr_x - 1.0, fr_y);
+                        let a_v = lerp_f(u0, v0, smooth_x);
+
+                        let u1 = compute_perlin_vector(s01, fr_x, fr_y - 1.0);
+                        let v1 = compute_perlin_vector(s11, fr_x - 1.0, fr_y - 1.0);
+                        let b_v = lerp_f(u1, v1, smooth_x);
+
+                        let mut c = lerp_f(a_v, b_v, smooth_y);
+                        if !params.is_fractal {
+                            c = abs_f(c);
+                        }
+                        color[ch] = c;
+                    }
+                    regs.r[i] = mad(color[0], ratio, regs.r[i]);
+                    regs.g[i] = mad(color[1], ratio, regs.g[i]);
+                    regs.b[i] = mad(color[2], ratio, regs.b[i]);
+                    regs.a[i] = mad(color[3], ratio, regs.a[i]);
+
+                    nvx[i] *= 2.0;
+                    nvy[i] *= 2.0;
+                }
+                stitch_x *= 2.0;
+                stitch_y *= 2.0;
+                ratio *= 0.5;
+            }
+
+            if params.is_fractal {
+                for i in 0..HIGHP_N {
+                    regs.r[i] = mad(regs.r[i], 0.5, 0.5);
+                    regs.g[i] = mad(regs.g[i], 0.5, 0.5);
+                    regs.b[i] = mad(regs.b[i], 0.5, 0.5);
+                    regs.a[i] = mad(regs.a[i], 0.5, 0.5);
+                }
+            }
+            for i in 0..HIGHP_N {
+                let a_unclamped = regs.a[i];
+                regs.r[i] = clamp_01_f(regs.r[i]) * a_unclamped;
+                regs.g[i] = clamp_01_f(regs.g[i]) * a_unclamped;
+                regs.b[i] = clamp_01_f(regs.b[i]) * a_unclamped;
+                regs.a[i] = clamp_01_f(a_unclamped);
+            }
+        }
+
+        // ====================================================================
+        // Callback & stack management
+        // ====================================================================
+        HighpStage::Callback { cb_id } => {
+            mem.invoke_callback(cb_id, &mut regs.r, &mut regs.g, &mut regs.b, &mut regs.a);
+        }
+        HighpStage::StackCheckpoint | HighpStage::StackRewind => {
+            // Iterative `pc` executor uses O(1) stack natively; keep slots in-place so
+            // relative SkSL branch offsets remain exact.
+        }
+        HighpStage::SetBasePointer { base_id } => {
+            regs.base_id = base_id;
+        }
+
+        // ====================================================================
+        // Visualizer debug stages
+        // ====================================================================
+        HighpStage::DebugR255 { mem_id } => {
+            let mut px = [0u32; HIGHP_N];
+            for i in 0..HIGHP_N {
+                px[i] = to_unorm_simple(regs.r[i], 255) | 0xFF00_0000;
+            }
+            mem.store_u32(mem_id, dx, dy, count, &px);
+        }
+        HighpStage::DebugG255 { mem_id } => {
+            let mut px = [0u32; HIGHP_N];
+            for i in 0..HIGHP_N {
+                px[i] = (to_unorm_simple(regs.g[i], 255) << 8) | 0xFF00_0000;
+            }
+            mem.store_u32(mem_id, dx, dy, count, &px);
+        }
+        HighpStage::DebugB255 { mem_id } => {
+            let mut px = [0u32; HIGHP_N];
+            for i in 0..HIGHP_N {
+                px[i] = (to_unorm_simple(regs.b[i], 255) << 16) | 0xFF00_0000;
+            }
+            mem.store_u32(mem_id, dx, dy, count, &px);
+        }
+        HighpStage::DebugA255 { mem_id } => {
+            let mut px = [0u32; HIGHP_N];
+            for i in 0..HIGHP_N {
+                let p = to_unorm_simple(regs.a[i], 255);
+                px[i] = p | (p << 8) | (p << 16) | (p << 24);
+            }
+            mem.store_u32(mem_id, dx, dy, count, &px);
+        }
+        HighpStage::DebugR { mem_id } | HighpStage::DebugX { mem_id } => {
+            highp_fixed_point(mem, mem_id, dx, dy, count, &regs.r);
+        }
+        HighpStage::DebugG { mem_id } | HighpStage::DebugY { mem_id } => {
+            highp_fixed_point(mem, mem_id, dx, dy, count, &regs.g);
+        }
+        HighpStage::DebugB { mem_id } => {
+            highp_fixed_point(mem, mem_id, dx, dy, count, &regs.b);
+        }
+        HighpStage::DebugA { mem_id } => {
+            highp_fixed_point(mem, mem_id, dx, dy, count, &regs.a);
+        }
+
+        // ====================================================================
+        // SkSL RP VM stages
+        // ====================================================================
+        HighpStage::InitLaneMasks { tail_id } => skrp_vm::init_lane_masks(mem, tail_id, regs),
+        HighpStage::StoreDeviceXy01 { ptr_id } => skrp_vm::store_device_xy01(mem, ptr_id, dx, dy),
+        HighpStage::ExchangeSrc { ptr_id } => skrp_vm::exchange_src(mem, ptr_id, regs),
+        HighpStage::LoadConditionMask { ptr_id } => skrp_vm::load_condition_mask(mem, ptr_id, regs),
+        HighpStage::StoreConditionMask { ptr_id } => {
+            skrp_vm::store_condition_mask(mem, ptr_id, regs);
+        }
+        HighpStage::MergeConditionMask { ptr_id } => {
+            skrp_vm::merge_condition_mask(mem, ptr_id, regs);
+        }
+        HighpStage::MergeInvConditionMask { ptr_id } => {
+            skrp_vm::merge_inv_condition_mask(mem, ptr_id, regs);
+        }
+        HighpStage::LoadLoopMask { ptr_id } => skrp_vm::load_loop_mask(mem, ptr_id, regs),
+        HighpStage::StoreLoopMask { ptr_id } => skrp_vm::store_loop_mask(mem, ptr_id, regs),
+        HighpStage::MaskOffLoopMask => skrp_vm::mask_off_loop_mask(regs),
+        HighpStage::ReenableLoopMask { ptr_id } => skrp_vm::reenable_loop_mask(mem, ptr_id, regs),
+        HighpStage::MergeLoopMask { ptr_id } => skrp_vm::merge_loop_mask(mem, ptr_id, regs),
+        HighpStage::CaseOp {
+            expected_value,
+            offset,
+        } => skrp_vm::case_op(mem, expected_value, offset, regs),
+        HighpStage::ContinueOp { ptr_id } => skrp_vm::continue_op(mem, ptr_id, regs),
+        HighpStage::LoadReturnMask { ptr_id } => skrp_vm::load_return_mask(mem, ptr_id, regs),
+        HighpStage::StoreReturnMask { ptr_id } => skrp_vm::store_return_mask(mem, ptr_id, regs),
+        HighpStage::MaskOffReturnMask => skrp_vm::mask_off_return_mask(regs),
+
+        HighpStage::BranchIfAllLanesActive { offset, tail_id } => {
+            return skrp_vm::branch_if_all_lanes_active(mem, offset, tail_id, regs);
+        }
+        HighpStage::BranchIfAnyLanesActive { offset } => {
+            return skrp_vm::branch_if_any_lanes_active(offset, regs);
+        }
+        HighpStage::BranchIfNoLanesActive { offset } => {
+            return skrp_vm::branch_if_no_lanes_active(offset, regs);
+        }
+        HighpStage::BranchIfNoActiveLanesEq {
+            offset,
+            value,
+            ptr_id,
+        } => {
+            return skrp_vm::branch_if_no_active_lanes_eq(mem, offset, value, ptr_id, regs);
+        }
+        HighpStage::Jump { offset } => return offset as isize,
+
+        HighpStage::CopyUniform {
+            dst_ptr_id,
+            src_ptr_id,
+            count,
+        } => skrp_vm::copy_uniform(mem, dst_ptr_id, src_ptr_id, count),
+        HighpStage::SplatConstant { value, dst, count } => {
+            skrp_vm::splat_constant(mem, regs.base_id, value, dst, count);
+        }
+        HighpStage::CopySlotsMasked { dst, src, count } => {
+            skrp_vm::copy_slots_masked(mem, regs.base_id, dst, src, count, regs);
+        }
+        HighpStage::CopySlotsUnmasked { dst, src, count } => {
+            skrp_vm::copy_slots_unmasked(mem, regs.base_id, dst, src, count);
+        }
+        HighpStage::CopyImmutablesUnmasked { dst, src, count } => {
+            skrp_vm::copy_immutables_unmasked(mem, regs.base_id, dst, src, count);
+        }
+        HighpStage::SwizzleCopyMasked { swiz_id, count } => {
+            skrp_vm::swizzle_copy_masked(mem, swiz_id, count, regs);
+        }
+        HighpStage::SwizzleSlots {
+            dst,
+            offsets,
+            count,
+        } => skrp_vm::swizzle_slots(mem, regs.base_id, dst, offsets, count),
+        HighpStage::Shuffle { shuffle_id } => skrp_vm::shuffle(mem, shuffle_id),
+        HighpStage::CopyFromIndirectUnmasked { indirect_id } => {
+            skrp_vm::copy_from_indirect_unmasked(mem, indirect_id);
+        }
+        HighpStage::CopyFromIndirectUniformUnmasked { indirect_id } => {
+            skrp_vm::copy_from_indirect_uniform_unmasked(mem, indirect_id);
+        }
+        HighpStage::CopyToIndirectMasked { indirect_id } => {
+            skrp_vm::copy_to_indirect_masked(mem, indirect_id, regs);
+        }
+        HighpStage::SwizzleCopyToIndirectMasked { indirect_id } => {
+            skrp_vm::swizzle_copy_to_indirect_masked(mem, indirect_id, regs);
+        }
+
+        HighpStage::UnarySlot {
+            kind,
+            ptr_id,
+            count,
+        } => skrp_vm::exec_unary_slot(mem, kind, ptr_id, count),
+        HighpStage::InverseMat2 { ptr_id } => skrp_vm::inverse_mat2(mem, ptr_id),
+        HighpStage::InverseMat3 { ptr_id } => skrp_vm::inverse_mat3(mem, ptr_id),
+        HighpStage::InverseMat4 { ptr_id } => skrp_vm::inverse_mat4(mem, ptr_id),
+        HighpStage::BinaryAdjacent {
+            kind,
+            ptr_id,
+            count,
+        } => skrp_vm::exec_binary_adjacent(mem, kind, ptr_id, count),
+        HighpStage::BinaryPacked { kind, dst, src } => {
+            skrp_vm::exec_binary_packed(mem, regs.base_id, kind, dst, src);
+        }
+        HighpStage::BinaryImm {
+            kind,
+            value,
+            dst,
+            count,
+        } => skrp_vm::exec_binary_imm(mem, regs.base_id, kind, value, dst, count),
+        HighpStage::TernaryAdjacent {
+            kind,
+            ptr_id,
+            count,
+        } => skrp_vm::exec_ternary_adjacent(mem, kind, ptr_id, count),
+        HighpStage::TernaryPacked { kind, dst, delta } => {
+            skrp_vm::exec_ternary_packed(mem, regs.base_id, kind, dst, delta);
+        }
+        HighpStage::DotFloats { ptr_id, count } => skrp_vm::dot_floats(mem, ptr_id, count),
+        HighpStage::MatrixMultiply {
+            dst,
+            left_cols,
+            left_rows,
+            right_cols,
+            right_rows,
+        } => skrp_vm::matrix_multiply(
+            mem,
+            regs.base_id,
+            dst,
+            left_cols,
+            left_rows,
+            right_cols,
+            right_rows,
+        ),
+        HighpStage::Refract4Floats { ptr_id } => skrp_vm::refract_4_floats(mem, ptr_id),
+
+        HighpStage::TraceLine {
+            mask_ptr_id,
+            hook_id,
+            line_number,
+        } => skrp_vm::trace_line(mem, mask_ptr_id, hook_id, line_number, regs),
+        HighpStage::TraceVar { trace_var_id } => skrp_vm::trace_var(mem, trace_var_id, regs),
+        HighpStage::TraceEnter {
+            mask_ptr_id,
+            hook_id,
+            func_idx,
+        } => skrp_vm::trace_enter(mem, mask_ptr_id, hook_id, func_idx, regs),
+        HighpStage::TraceExit {
+            mask_ptr_id,
+            hook_id,
+            func_idx,
+        } => skrp_vm::trace_exit(mem, mask_ptr_id, hook_id, func_idx, regs),
+        HighpStage::TraceScope {
+            mask_ptr_id,
+            hook_id,
+            delta,
+        } => skrp_vm::trace_scope(mem, mask_ptr_id, hook_id, delta),
+    }
+    1
+}

@@ -36,6 +36,7 @@ struct Args {
     phase4b_only: bool,
     phase5: bool,
     phase5_only: bool,
+    phase6a: bool,
     skip_protected_check: bool,
     match_filter: Option<String>,
 }
@@ -64,6 +65,7 @@ fn parse_args() -> Result<Args, String> {
         phase4b_only: false,
         phase5: false,
         phase5_only: false,
+        phase6a: false,
         skip_protected_check: false,
         match_filter: None,
     };
@@ -137,6 +139,14 @@ fn parse_args() -> Result<Args, String> {
                 args.phase5 = true;
                 args.phase5_only = true;
             }
+            "--phase6a" => {
+                args.phase2 = true;
+                args.phase3 = true;
+                args.phase4a = true;
+                args.phase4b = true;
+                args.phase5 = true;
+                args.phase6a = true;
+            }
             "--skip-protected-check" => {
                 args.skip_protected_check = true;
             }
@@ -149,7 +159,7 @@ fn parse_args() -> Result<Args, String> {
                      [--baseline-json PATH] [--phase2] [--phase2-only] \
                      [--phase2-baseline-json PATH] [--phase3] [--phase3-only] \
                      [--phase3-baseline-tsv PATH] [--phase4a] [--phase4a-only] \
-                     [--phase4b] [--phase4] [--phase5] [--phase5-only] \
+                     [--phase4b] [--phase4] [--phase5] [--phase5-only] [--phase6a] \
                      [--match PATTERN] [--skip-protected-check]"
                 );
                 std::process::exit(0);

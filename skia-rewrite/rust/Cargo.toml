@@ -84,6 +84,17 @@ members = [
     "crates/skia-rs-svg-filters",
     "crates/skia-rs-skottie-effects",
     "crates/skia-rs-editor",
+    "crates/skia-rs-runtime-alloc",
+    "crates/skia-rs-runtime-sync",
+    "crates/skia-rs-runtime-os",
+    "crates/skia-rs-sfnt",
+    "crates/skia-rs-utils",
+    "crates/skia-rs-runtime-cache",
+    "crates/skia-rs-capture-android",
+    "crates/skia-rs-freetype",
+    "crates/skia-rs-raster-opts-lowp",
+    "crates/skia-rs-fontmgr-linux",
+    "crates/skia-rs-raster-opts-highp",
     "crates/skia-rs-ffi",
 ]
 

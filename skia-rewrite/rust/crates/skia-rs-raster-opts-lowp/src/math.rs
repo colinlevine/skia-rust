@@ -1,0 +1,342 @@
+//! Bit-exact `lowp` fixed-point (`u16`), Q15 (`i16`), float (`f32`), and pixel-format
+//! conversion primitives matching `src/opts/SkRasterPipeline_opts.h` (`namespace lowp`).
+
+use crate::ops::{GatherDesc, LOWP_N};
+
+/// Fast division by 255 matching `lowp::div255` in `SkRasterPipeline_opts.h`.
+///
+/// Uses `(v + 255) >> 8` on non-NEON targets (x86_64/SSE2/AVX2/AVX-512/etc.),
+/// and exact rounding on AArch64 NEON (`vrshrq_n_u16(vrsraq_n_u16(v, v, 8), 8)`).
+#[inline(always)]
+pub const fn div255(v: u16) -> u16 {
+    #[cfg(target_arch = "aarch64")]
+    {
+        div255_accurate(v)
+    }
+    #[cfg(not(target_arch = "aarch64"))]
+    {
+        v.wrapping_add(255) >> 8
+    }
+}
+
+/// Exact rounded division by 255 matching `lowp::div255_accurate`:
+/// `((v + 128) + ((v + 128) >> 8)) >> 8`, exact for all `v in 0..=65025`.
+#[inline(always)]
+pub const fn div255_accurate(v: u16) -> u16 {
+    let v = v.wrapping_add(128);
+    v.wrapping_add(v >> 8) >> 8
+}
+
+/// `255 - v` with 16-bit wrapping semantics matching `lowp::inv`.
+#[inline(always)]
+pub const fn inv(v: u16) -> u16 {
+    255u16.wrapping_sub(v)
+}
+
+/// Convert a float in `[0, 1]` to `u16` in `[0, 255]` matching `lowp::from_float`
+/// (fused multiply-add matching Clang AVX2/FMA `vfmadd` contraction).
+#[inline(always)]
+pub fn from_float(f: f32) -> u16 {
+    f.mul_add(255.0f32, 0.5f32) as u16
+}
+
+/// Linear interpolation matching `lowp::lerp`: `div255(from * inv(t) + to * t)`.
+#[inline(always)]
+pub const fn lerp(from: u16, to: u16, t: u16) -> u16 {
+    div255(from.wrapping_mul(inv(t)).wrapping_add(to.wrapping_mul(t)))
+}
+
+/// Q15 rounded multiply matching `lowp::scaled_mult`:
+/// `(a * b + (1 << 14)) >> 15` (bit-exact with x86 `PMULHRSW` / `_mm256_mulhrs_epi16`).
+#[inline(always)]
+pub const fn scaled_mult(a: i16, b: i16) -> i16 {
+    (((a as i32) * (b as i32) + (1 << 14)) >> 15) as i16
+}
+
+/// Signed-to-unsigned wrapping addition matching `lowp::constrained_add`.
+#[inline(always)]
+pub const fn constrained_add(a: i16, b: u16) -> u16 {
+    b.wrapping_add(a as u16)
+}
+
+/// `min(x, y)` matching `lowp::min(F, F) = if_then_else(x < y, x, y)`.
+#[inline(always)]
+pub fn min_f(x: f32, y: f32) -> f32 {
+    if x < y {
+        x
+    } else {
+        y
+    }
+}
+
+/// `max(x, y)` matching `lowp::max(F, F) = if_then_else(x < y, y, x)`.
+#[inline(always)]
+pub fn max_f(x: f32, y: f32) -> f32 {
+    if x < y {
+        y
+    } else {
+        x
+    }
+}
+
+/// Clamp `v` to `[0.0, 1.0]` matching `lowp::clamp_01_`: `min(max(0, v), 1)`.
+/// Maps `NaN` to `0.0`.
+#[inline(always)]
+pub fn clamp_01_f(v: f32) -> f32 {
+    min_f(max_f(0.0f32, v), 1.0f32)
+}
+
+/// Bitwise float absolute value matching `lowp::abs_`.
+#[inline(always)]
+pub fn abs_f(x: f32) -> f32 {
+    f32::from_bits(x.to_bits() & 0x7fff_ffff)
+}
+
+/// Multiply-add matching `lowp::mad(f, m, a)` (fused multiply-add matching
+/// Clang AVX2/FMA `vfmadd` contraction in `SkOpts_ml3.cpp`).
+#[inline(always)]
+pub fn mad(f: f32, m: f32, a: f32) -> f32 {
+    f.mul_add(m, a)
+}
+
+/// Reinterpret two `[u16; 16]` registers as one `[f32; 16]` register (`lowp::join<F>`).
+#[inline(always)]
+pub fn join_f32(lo: &[u16; LOWP_N], hi: &[u16; LOWP_N]) -> [f32; LOWP_N] {
+    let mut out = [0.0f32; LOWP_N];
+    let mut i = 0;
+    while i < 8 {
+        let b0 = lo[2 * i].to_ne_bytes();
+        let b1 = lo[2 * i + 1].to_ne_bytes();
+        out[i] = f32::from_ne_bytes([b0[0], b0[1], b1[0], b1[1]]);
+
+        let c0 = hi[2 * i].to_ne_bytes();
+        let c1 = hi[2 * i + 1].to_ne_bytes();
+        out[8 + i] = f32::from_ne_bytes([c0[0], c0[1], c1[0], c1[1]]);
+        i += 1;
+    }
+    out
+}
+
+/// Reinterpret one `[f32; 16]` register back into two `[u16; 16]` registers (`lowp::split`).
+#[inline(always)]
+pub fn split_f32(v: &[f32; LOWP_N], lo: &mut [u16; LOWP_N], hi: &mut [u16; LOWP_N]) {
+    let mut i = 0;
+    while i < 8 {
+        let b = v[i].to_ne_bytes();
+        lo[2 * i] = u16::from_ne_bytes([b[0], b[1]]);
+        lo[2 * i + 1] = u16::from_ne_bytes([b[2], b[3]]);
+
+        let c = v[8 + i].to_ne_bytes();
+        hi[2 * i] = u16::from_ne_bytes([c[0], c[1]]);
+        hi[2 * i + 1] = u16::from_ne_bytes([c[2], c[3]]);
+        i += 1;
+    }
+}
+
+/// Unpack 16 packed `RGBA_8888` (`0xAABBGGRR`) pixels into `(r, g, b, a)` `[u16; 16]`.
+#[inline(always)]
+pub fn from_8888(
+    rgba: &[u32; LOWP_N],
+    r: &mut [u16; LOWP_N],
+    g: &mut [u16; LOWP_N],
+    b: &mut [u16; LOWP_N],
+    a: &mut [u16; LOWP_N],
+) {
+    for i in 0..LOWP_N {
+        let px = rgba[i];
+        r[i] = (px & 0xFF) as u16;
+        g[i] = ((px >> 8) & 0xFF) as u16;
+        b[i] = ((px >> 16) & 0xFF) as u16;
+        a[i] = (px >> 24) as u16;
+    }
+}
+
+/// Pack `(r, g, b, a)` `[u16; 16]` (clamped to `255`) into `RGBA_8888` (`0xAABBGGRR`).
+#[inline(always)]
+pub fn to_8888(
+    r: &[u16; LOWP_N],
+    g: &[u16; LOWP_N],
+    b: &[u16; LOWP_N],
+    a: &[u16; LOWP_N],
+    out: &mut [u32; LOWP_N],
+) {
+    for i in 0..LOWP_N {
+        let rv = r[i].min(255) as u32;
+        let gv = g[i].min(255) as u32;
+        let bv = b[i].min(255) as u32;
+        let av = a[i].min(255) as u32;
+        out[i] = rv | (gv << 8) | (bv << 16) | (av << 24);
+    }
+}
+
+/// Unpack 16 `RGB_565` pixels (`15|rrrrr gggggg bbbbb|0`) into `(r, g, b)`.
+#[inline(always)]
+pub fn from_565(
+    rgb: &[u16; LOWP_N],
+    r: &mut [u16; LOWP_N],
+    g: &mut [u16; LOWP_N],
+    b: &mut [u16; LOWP_N],
+) {
+    for i in 0..LOWP_N {
+        let px = rgb[i];
+        let r5 = (px >> 11) & 31;
+        let g6 = (px >> 5) & 63;
+        let b5 = px & 31;
+        r[i] = (r5 << 3) | (r5 >> 2);
+        g[i] = (g6 << 2) | (g6 >> 4);
+        b[i] = (b5 << 3) | (b5 >> 2);
+    }
+}
+
+/// Pack `(r, g, b)` into `RGB_565` matching `lowp::store_565_` exact integer rounding.
+#[inline(always)]
+pub fn to_565(
+    r: &[u16; LOWP_N],
+    g: &[u16; LOWP_N],
+    b: &[u16; LOWP_N],
+    out: &mut [u16; LOWP_N],
+) {
+    for i in 0..LOWP_N {
+        let rv = r[i].min(255);
+        let gv = g[i].min(255);
+        let bv = b[i].min(255);
+        let r5 = (rv * 9 + 36) / 74;
+        let g6 = (gv * 21 + 42) / 85;
+        let b5 = (bv * 9 + 36) / 74;
+        out[i] = (r5 << 11) | (g6 << 5) | b5;
+    }
+}
+
+/// Unpack 16 `ARGB_4444` pixels (`15|rrrr gggg bbbb aaaa|0`) into `(r, g, b, a)`.
+#[inline(always)]
+pub fn from_4444(
+    rgba: &[u16; LOWP_N],
+    r: &mut [u16; LOWP_N],
+    g: &mut [u16; LOWP_N],
+    b: &mut [u16; LOWP_N],
+    a: &mut [u16; LOWP_N],
+) {
+    for i in 0..LOWP_N {
+        let px = rgba[i];
+        let r4 = (px >> 12) & 15;
+        let g4 = (px >> 8) & 15;
+        let b4 = (px >> 4) & 15;
+        let a4 = px & 15;
+        r[i] = (r4 << 4) | r4;
+        g[i] = (g4 << 4) | g4;
+        b[i] = (b4 << 4) | b4;
+        a[i] = (a4 << 4) | a4;
+    }
+}
+
+/// Pack `(r, g, b, a)` into `ARGB_4444` matching `lowp::store_4444_`.
+#[inline(always)]
+pub fn to_4444(
+    r: &[u16; LOWP_N],
+    g: &[u16; LOWP_N],
+    b: &[u16; LOWP_N],
+    a: &[u16; LOWP_N],
+    out: &mut [u16; LOWP_N],
+) {
+    for i in 0..LOWP_N {
+        let r4 = (r[i].min(255) + 8) / 17;
+        let g4 = (g[i].min(255) + 8) / 17;
+        let b4 = (b[i].min(255) + 8) / 17;
+        let a4 = (a[i].min(255) + 8) / 17;
+        out[i] = (r4 << 12) | (g4 << 8) | (b4 << 4) | a4;
+    }
+}
+
+/// Unpack 16 `RG_88` pixels (`15|gggggggg rrrrrrrr|0`) into `(r, g)`.
+#[inline(always)]
+pub fn from_88(rg: &[u16; LOWP_N], r: &mut [u16; LOWP_N], g: &mut [u16; LOWP_N]) {
+    for i in 0..LOWP_N {
+        let px = rg[i];
+        r[i] = px & 0xFF;
+        g[i] = px >> 8;
+    }
+}
+
+/// Pack `(r, g)` into `RG_88` matching `lowp::store_88_`.
+#[inline(always)]
+pub fn to_88(r: &[u16; LOWP_N], g: &[u16; LOWP_N], out: &mut [u16; LOWP_N]) {
+    for i in 0..LOWP_N {
+        out[i] = r[i].min(255) | (g[i].min(255) << 8);
+    }
+}
+
+/// Derive alpha coverage from RGB coverage (`lowp::alpha_coverage_from_rgb_coverage`).
+#[inline(always)]
+pub const fn alpha_coverage_from_rgb_coverage(a: u16, da: u16, cr: u16, cg: u16, cb: u16) -> u16 {
+    if a < da {
+        let m = if cg < cb { cg } else { cb };
+        if cr < m {
+            cr
+        } else {
+            m
+        }
+    } else {
+        let m = if cg > cb { cg } else { cb };
+        if cr > m {
+            cr
+        } else {
+            m
+        }
+    }
+}
+
+/// Round floating-point gradient `(R, G, B, A)` to `u16` matching `lowp::round_F_to_U16`.
+#[inline(always)]
+pub fn round_f_to_u16(
+    rf: &[f32; LOWP_N],
+    gf: &[f32; LOWP_N],
+    bf: &[f32; LOWP_N],
+    af: &[f32; LOWP_N],
+    r: &mut [u16; LOWP_N],
+    g: &mut [u16; LOWP_N],
+    b: &mut [u16; LOWP_N],
+    a: &mut [u16; LOWP_N],
+) {
+    for i in 0..LOWP_N {
+        r[i] = from_float(clamp_01_f(rf[i]));
+        g[i] = from_float(clamp_01_f(gf[i]));
+        b[i] = from_float(clamp_01_f(bf[i]));
+        // Upstream assumes alpha is already in [0, 1].
+        a[i] = from_float(af[i]);
+    }
+}
+
+/// Compute clamped linear texel indices for `gather_*` matching `lowp::ix_and_ptr`.
+#[inline(always)]
+pub fn compute_gather_indices(
+    desc: &GatherDesc,
+    x: &[f32; LOWP_N],
+    y: &[f32; LOWP_N],
+    count: usize,
+) -> [u32; LOWP_N] {
+    let z = f32::MIN_POSITIVE;
+    let w = if desc.width > z {
+        f32::from_bits(desc.width.to_bits().wrapping_sub(1))
+    } else {
+        z
+    };
+    let h = if desc.height > z {
+        f32::from_bits(desc.height.to_bits().wrapping_sub(1))
+    } else {
+        z
+    };
+    let round_down = u32::from(desc.round_down_at_integer);
+    let stride = desc.stride as u32;
+
+    let mut ix = [0u32; LOWP_N];
+    for i in 0..count {
+        let cx = min_f(max_f(z, x[i]), w);
+        let cy = min_f(max_f(z, y[i]), h);
+        let rx = f32::from_bits(cx.to_bits().wrapping_sub(round_down));
+        let ry = f32::from_bits(cy.to_bits().wrapping_sub(round_down));
+        let tx = (rx as i32) as u32;
+        let ty = (ry as i32) as u32;
+        ix[i] = ty.wrapping_mul(stride).wrapping_add(tx);
+    }
+    ix
+}

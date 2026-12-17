@@ -1,0 +1,1092 @@
+//! 16-wide chunked safe Rust executor for Skia's `lowp` `SkRasterPipeline` engine.
+//!
+//! Matches `lowp::start_pipeline` and every stage in `src/opts/SkRasterPipeline_opts.h`
+//! lines 5570–7564 bit-for-bit.
+
+use crate::blend;
+use crate::math::{
+    abs_f, alpha_coverage_from_rgb_coverage, clamp_01_f, compute_gather_indices, constrained_add,
+    div255, div255_accurate, from_4444, from_565, from_88, from_8888, from_float, inv, join_f32,
+    lerp, mad, max_f, min_f, round_f_to_u16, scaled_mult, split_f32, to_4444, to_565, to_88,
+    to_8888,
+};
+use crate::memory::LowpMemory;
+use crate::ops::{LowpStage, LOWP_N};
+
+const SEED_IOTA: [f32; LOWP_N] = [
+    0.5, 1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5, 8.5, 9.5, 10.5, 11.5, 12.5, 13.5, 14.5, 15.5,
+];
+
+/// The 8 16-lane `u16` pixel registers carried through a `lowp` pipeline chunk.
+///
+/// Geometry stages (`GG` / `GP`) fuse `(r, g)` into `x: [f32; 16]` and `(b, a)`
+/// into `y: [f32; 16]` via `join_f32` / `split_f32`, identically to upstream
+/// `LOWP_STAGE_GG` / `LOWP_STAGE_GP`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct LowpRegs {
+    pub r: [u16; LOWP_N],
+    pub g: [u16; LOWP_N],
+    pub b: [u16; LOWP_N],
+    pub a: [u16; LOWP_N],
+    pub dr: [u16; LOWP_N],
+    pub dg: [u16; LOWP_N],
+    pub db: [u16; LOWP_N],
+    pub da: [u16; LOWP_N],
+}
+
+/// Execute a compiled `lowp` pipeline over the 2D rectangle `[x0, xlimit) x [y0, ylimit)`.
+pub fn run_pipeline<M: LowpMemory>(
+    x0: usize,
+    y0: usize,
+    xlimit: usize,
+    ylimit: usize,
+    stages: &[LowpStage],
+    mem: &mut M,
+) {
+    if x0 >= xlimit || y0 >= ylimit || stages.is_empty() {
+        return;
+    }
+
+    for dy in y0..ylimit {
+        let mut dx = x0;
+        while dx + LOWP_N <= xlimit {
+            let mut regs = LowpRegs::default();
+            run_chunk(dx, dy, LOWP_N, stages, mem, &mut regs);
+            dx += LOWP_N;
+        }
+        let tail = xlimit - dx;
+        if tail > 0 {
+            mem.set_tail(tail as u8);
+            let mut regs = LowpRegs::default();
+            run_chunk(dx, dy, tail, stages, mem, &mut regs);
+            mem.set_tail(0xFF);
+        }
+    }
+}
+
+/// Execute all `stages` for a single chunk of `count` (`1..=16`) pixels starting at `(dx, dy)`.
+#[inline]
+pub fn run_chunk<M: LowpMemory>(
+    dx: usize,
+    dy: usize,
+    count: usize,
+    stages: &[LowpStage],
+    mem: &mut M,
+    regs: &mut LowpRegs,
+) {
+    for &stage in stages {
+        exec_stage(stage, dx, dy, count, mem, regs);
+    }
+}
+
+#[inline(always)]
+fn exec_stage<M: LowpMemory>(
+    stage: LowpStage,
+    dx: usize,
+    dy: usize,
+    count: usize,
+    mem: &mut M,
+    regs: &mut LowpRegs,
+) {
+    match stage {
+        // ~~~~~~ Register moves / clamps / premul / color setup ~~~~~~
+        LowpStage::MoveSrcDst => {
+            regs.dr = regs.r;
+            regs.dg = regs.g;
+            regs.db = regs.b;
+            regs.da = regs.a;
+        }
+        LowpStage::MoveDstSrc => {
+            regs.r = regs.dr;
+            regs.g = regs.dg;
+            regs.b = regs.db;
+            regs.a = regs.da;
+        }
+        LowpStage::SwapSrcDst => {
+            core::mem::swap(&mut regs.r, &mut regs.dr);
+            core::mem::swap(&mut regs.g, &mut regs.dg);
+            core::mem::swap(&mut regs.b, &mut regs.db);
+            core::mem::swap(&mut regs.a, &mut regs.da);
+        }
+        LowpStage::Clamp01 => {
+            for i in 0..LOWP_N {
+                regs.r[i] = regs.r[i].min(255);
+                regs.g[i] = regs.g[i].min(255);
+                regs.b[i] = regs.b[i].min(255);
+                regs.a[i] = regs.a[i].min(255);
+            }
+        }
+        LowpStage::ClampA01 => {
+            for i in 0..LOWP_N {
+                regs.a[i] = regs.a[i].min(255);
+            }
+        }
+        LowpStage::ClampGamut => {
+            for i in 0..LOWP_N {
+                let a = regs.a[i].min(255);
+                regs.a[i] = a;
+                regs.r[i] = regs.r[i].min(a);
+                regs.g[i] = regs.g[i].min(a);
+                regs.b[i] = regs.b[i].min(a);
+            }
+        }
+        LowpStage::Premul => {
+            for i in 0..LOWP_N {
+                let a = regs.a[i];
+                regs.r[i] = div255_accurate(regs.r[i].wrapping_mul(a));
+                regs.g[i] = div255_accurate(regs.g[i].wrapping_mul(a));
+                regs.b[i] = div255_accurate(regs.b[i].wrapping_mul(a));
+            }
+        }
+        LowpStage::PremulDst => {
+            for i in 0..LOWP_N {
+                let da = regs.da[i];
+                regs.dr[i] = div255_accurate(regs.dr[i].wrapping_mul(da));
+                regs.dg[i] = div255_accurate(regs.dg[i].wrapping_mul(da));
+                regs.db[i] = div255_accurate(regs.db[i].wrapping_mul(da));
+            }
+        }
+        LowpStage::ForceOpaque => {
+            regs.a = [255; LOWP_N];
+        }
+        LowpStage::ForceOpaqueDst => {
+            regs.da = [255; LOWP_N];
+        }
+        LowpStage::SetRgb(rgb) => {
+            regs.r = [from_float(rgb[0]); LOWP_N];
+            regs.g = [from_float(rgb[1]); LOWP_N];
+            regs.b = [from_float(rgb[2]); LOWP_N];
+        }
+        LowpStage::SwapRb => {
+            core::mem::swap(&mut regs.r, &mut regs.b);
+        }
+        LowpStage::SwapRbDst => {
+            core::mem::swap(&mut regs.dr, &mut regs.db);
+        }
+        LowpStage::BlackColor => {
+            regs.r = [0; LOWP_N];
+            regs.g = [0; LOWP_N];
+            regs.b = [0; LOWP_N];
+            regs.a = [255; LOWP_N];
+        }
+        LowpStage::WhiteColor => {
+            regs.r = [255; LOWP_N];
+            regs.g = [255; LOWP_N];
+            regs.b = [255; LOWP_N];
+            regs.a = [255; LOWP_N];
+        }
+        LowpStage::UniformColor(rgba) => {
+            regs.r = [rgba[0]; LOWP_N];
+            regs.g = [rgba[1]; LOWP_N];
+            regs.b = [rgba[2]; LOWP_N];
+            regs.a = [rgba[3]; LOWP_N];
+        }
+        LowpStage::UniformColorDst(rgba) => {
+            regs.dr = [rgba[0]; LOWP_N];
+            regs.dg = [rgba[1]; LOWP_N];
+            regs.db = [rgba[2]; LOWP_N];
+            regs.da = [rgba[3]; LOWP_N];
+        }
+
+        // ~~~~~~ Geometry seed & matrices ~~~~~~
+        LowpStage::SeedShader => {
+            let fdx = (dx as i32) as f32;
+            let fdy = (dy as i32) as f32 + 0.5f32;
+            let mut x = [0.0f32; LOWP_N];
+            for i in 0..LOWP_N {
+                x[i] = fdx + SEED_IOTA[i];
+            }
+            let y = [fdy; LOWP_N];
+            split_f32(&x, &mut regs.r, &mut regs.g);
+            split_f32(&y, &mut regs.b, &mut regs.a);
+        }
+        LowpStage::MatrixTranslate(m) => {
+            let mut x = join_f32(&regs.r, &regs.g);
+            let mut y = join_f32(&regs.b, &regs.a);
+            for i in 0..LOWP_N {
+                x[i] += m[0];
+                y[i] += m[1];
+            }
+            split_f32(&x, &mut regs.r, &mut regs.g);
+            split_f32(&y, &mut regs.b, &mut regs.a);
+        }
+        LowpStage::MatrixScaleTranslate(m) => {
+            let mut x = join_f32(&regs.r, &regs.g);
+            let mut y = join_f32(&regs.b, &regs.a);
+            for i in 0..LOWP_N {
+                x[i] = mad(x[i], m[0], m[2]);
+                y[i] = mad(y[i], m[1], m[3]);
+            }
+            split_f32(&x, &mut regs.r, &mut regs.g);
+            split_f32(&y, &mut regs.b, &mut regs.a);
+        }
+        LowpStage::Matrix2x3(m) => {
+            let x = join_f32(&regs.r, &regs.g);
+            let y = join_f32(&regs.b, &regs.a);
+            let mut nx = [0.0f32; LOWP_N];
+            let mut ny = [0.0f32; LOWP_N];
+            for i in 0..LOWP_N {
+                nx[i] = mad(x[i], m[0], mad(y[i], m[1], m[2]));
+                ny[i] = mad(x[i], m[3], mad(y[i], m[4], m[5]));
+            }
+            split_f32(&nx, &mut regs.r, &mut regs.g);
+            split_f32(&ny, &mut regs.b, &mut regs.a);
+        }
+        LowpStage::MatrixPerspective(m) => {
+            let x = join_f32(&regs.r, &regs.g);
+            let y = join_f32(&regs.b, &regs.a);
+            let mut px = [0.0f32; LOWP_N];
+            let mut py = [0.0f32; LOWP_N];
+            let mut pz = [0.0f32; LOWP_N];
+            for i in 0..LOWP_N {
+                px[i] = mad(x[i], m[0], mad(y[i], m[1], m[2]));
+                py[i] = mad(x[i], m[3], mad(y[i], m[4], m[5]));
+                pz[i] = mad(x[i], m[6], mad(y[i], m[7], m[8]));
+            }
+            let inv_z = mem.rcp_precise(&pz);
+            let mut nx = [0.0f32; LOWP_N];
+            let mut ny = [0.0f32; LOWP_N];
+            for i in 0..LOWP_N {
+                nx[i] = px[i] * inv_z[i];
+                ny[i] = py[i] * inv_z[i];
+            }
+            split_f32(&nx, &mut regs.r, &mut regs.g);
+            split_f32(&ny, &mut regs.b, &mut regs.a);
+        }
+
+        // ~~~~~~ 8-bit / 16-bit / 32-bit loads, stores, gathers ~~~~~~
+        LowpStage::LoadA8 { mem_id } => {
+            regs.r = [0; LOWP_N];
+            regs.g = [0; LOWP_N];
+            regs.b = [0; LOWP_N];
+            mem.load_u8(mem_id, dx, dy, count, &mut regs.a);
+        }
+        LowpStage::LoadA8Dst { mem_id } => {
+            regs.dr = [0; LOWP_N];
+            regs.dg = [0; LOWP_N];
+            regs.db = [0; LOWP_N];
+            mem.load_u8(mem_id, dx, dy, count, &mut regs.da);
+        }
+        LowpStage::StoreA8 { mem_id } => {
+            mem.store_u8(mem_id, dx, dy, count, &regs.a);
+        }
+        LowpStage::GatherA8 { gather_id } => {
+            let x = join_f32(&regs.r, &regs.g);
+            let y = join_f32(&regs.b, &regs.a);
+            let desc = mem.gather_desc(gather_id);
+            let ix = compute_gather_indices(&desc, &x, &y, count);
+            regs.r = [0; LOWP_N];
+            regs.g = [0; LOWP_N];
+            regs.b = [0; LOWP_N];
+            mem.gather_u8(gather_id, &ix, count, &mut regs.a);
+        }
+        LowpStage::StoreR8 { mem_id } => {
+            mem.store_u8(mem_id, dx, dy, count, &regs.r);
+        }
+
+        LowpStage::Load565 { mem_id } => {
+            let mut raw = [0u16; LOWP_N];
+            mem.load_u16(mem_id, dx, dy, count, &mut raw);
+            from_565(&raw, &mut regs.r, &mut regs.g, &mut regs.b);
+            regs.a = [255; LOWP_N];
+        }
+        LowpStage::Load565Dst { mem_id } => {
+            let mut raw = [0u16; LOWP_N];
+            mem.load_u16(mem_id, dx, dy, count, &mut raw);
+            from_565(&raw, &mut regs.dr, &mut regs.dg, &mut regs.db);
+            regs.da = [255; LOWP_N];
+        }
+        LowpStage::Store565 { mem_id } => {
+            let mut raw = [0u16; LOWP_N];
+            to_565(&regs.r, &regs.g, &regs.b, &mut raw);
+            mem.store_u16(mem_id, dx, dy, count, &raw);
+        }
+        LowpStage::Gather565 { gather_id } => {
+            let x = join_f32(&regs.r, &regs.g);
+            let y = join_f32(&regs.b, &regs.a);
+            let desc = mem.gather_desc(gather_id);
+            let ix = compute_gather_indices(&desc, &x, &y, count);
+            let mut raw = [0u16; LOWP_N];
+            mem.gather_u16(gather_id, &ix, count, &mut raw);
+            from_565(&raw, &mut regs.r, &mut regs.g, &mut regs.b);
+            regs.a = [255; LOWP_N];
+        }
+
+        LowpStage::Load4444 { mem_id } => {
+            let mut raw = [0u16; LOWP_N];
+            mem.load_u16(mem_id, dx, dy, count, &mut raw);
+            from_4444(&raw, &mut regs.r, &mut regs.g, &mut regs.b, &mut regs.a);
+        }
+        LowpStage::Load4444Dst { mem_id } => {
+            let mut raw = [0u16; LOWP_N];
+            mem.load_u16(mem_id, dx, dy, count, &mut raw);
+            from_4444(&raw, &mut regs.dr, &mut regs.dg, &mut regs.db, &mut regs.da);
+        }
+        LowpStage::Store4444 { mem_id } => {
+            let mut raw = [0u16; LOWP_N];
+            to_4444(&regs.r, &regs.g, &regs.b, &regs.a, &mut raw);
+            mem.store_u16(mem_id, dx, dy, count, &raw);
+        }
+        LowpStage::Gather4444 { gather_id } => {
+            let x = join_f32(&regs.r, &regs.g);
+            let y = join_f32(&regs.b, &regs.a);
+            let desc = mem.gather_desc(gather_id);
+            let ix = compute_gather_indices(&desc, &x, &y, count);
+            let mut raw = [0u16; LOWP_N];
+            mem.gather_u16(gather_id, &ix, count, &mut raw);
+            from_4444(&raw, &mut regs.r, &mut regs.g, &mut regs.b, &mut regs.a);
+        }
+
+        LowpStage::Load8888 { mem_id } => {
+            let mut raw = [0u32; LOWP_N];
+            mem.load_u32(mem_id, dx, dy, count, &mut raw);
+            from_8888(&raw, &mut regs.r, &mut regs.g, &mut regs.b, &mut regs.a);
+        }
+        LowpStage::Load8888Dst { mem_id } => {
+            let mut raw = [0u32; LOWP_N];
+            mem.load_u32(mem_id, dx, dy, count, &mut raw);
+            from_8888(&raw, &mut regs.dr, &mut regs.dg, &mut regs.db, &mut regs.da);
+        }
+        LowpStage::Store8888 { mem_id } => {
+            let mut raw = [0u32; LOWP_N];
+            to_8888(&regs.r, &regs.g, &regs.b, &regs.a, &mut raw);
+            mem.store_u32(mem_id, dx, dy, count, &raw);
+        }
+        LowpStage::Gather8888 { gather_id } => {
+            let x = join_f32(&regs.r, &regs.g);
+            let y = join_f32(&regs.b, &regs.a);
+            let desc = mem.gather_desc(gather_id);
+            let ix = compute_gather_indices(&desc, &x, &y, count);
+            let mut raw = [0u32; LOWP_N];
+            mem.gather_u32(gather_id, &ix, count, &mut raw);
+            from_8888(&raw, &mut regs.r, &mut regs.g, &mut regs.b, &mut regs.a);
+        }
+
+        LowpStage::LoadRg88 { mem_id } => {
+            let mut raw = [0u16; LOWP_N];
+            mem.load_u16(mem_id, dx, dy, count, &mut raw);
+            from_88(&raw, &mut regs.r, &mut regs.g);
+            regs.b = [0; LOWP_N];
+            regs.a = [255; LOWP_N];
+        }
+        LowpStage::LoadRg88Dst { mem_id } => {
+            let mut raw = [0u16; LOWP_N];
+            mem.load_u16(mem_id, dx, dy, count, &mut raw);
+            from_88(&raw, &mut regs.dr, &mut regs.dg);
+            regs.db = [0; LOWP_N];
+            regs.da = [255; LOWP_N];
+        }
+        LowpStage::StoreRg88 { mem_id } => {
+            let mut raw = [0u16; LOWP_N];
+            to_88(&regs.r, &regs.g, &mut raw);
+            mem.store_u16(mem_id, dx, dy, count, &raw);
+        }
+        LowpStage::GatherRg88 { gather_id } => {
+            let x = join_f32(&regs.r, &regs.g);
+            let y = join_f32(&regs.b, &regs.a);
+            let desc = mem.gather_desc(gather_id);
+            let ix = compute_gather_indices(&desc, &x, &y, count);
+            let mut raw = [0u16; LOWP_N];
+            mem.gather_u16(gather_id, &ix, count, &mut raw);
+            from_88(&raw, &mut regs.r, &mut regs.g);
+            regs.b = [0; LOWP_N];
+            regs.a = [255; LOWP_N];
+        }
+
+        // ~~~~~~ Gray / red / luma conversions ~~~~~~
+        LowpStage::AlphaToGray => {
+            regs.r = regs.a;
+            regs.g = regs.a;
+            regs.b = regs.a;
+            regs.a = [255; LOWP_N];
+        }
+        LowpStage::AlphaToGrayDst => {
+            regs.dr = regs.da;
+            regs.dg = regs.da;
+            regs.db = regs.da;
+            regs.da = [255; LOWP_N];
+        }
+        LowpStage::AlphaToRed => {
+            regs.r = regs.a;
+            regs.a = [255; LOWP_N];
+        }
+        LowpStage::AlphaToRedDst => {
+            regs.dr = regs.da;
+            regs.da = [255; LOWP_N];
+        }
+        LowpStage::Bt709LuminanceOrLumaToAlpha => {
+            for i in 0..LOWP_N {
+                let luma = regs.r[i]
+                    .wrapping_mul(54)
+                    .wrapping_add(regs.g[i].wrapping_mul(183))
+                    .wrapping_add(regs.b[i].wrapping_mul(19))
+                    >> 8;
+                regs.a[i] = luma;
+                regs.r[i] = 0;
+                regs.g[i] = 0;
+                regs.b[i] = 0;
+            }
+        }
+        LowpStage::Bt709LuminanceOrLumaToRgb => {
+            for i in 0..LOWP_N {
+                let luma = regs.r[i]
+                    .wrapping_mul(54)
+                    .wrapping_add(regs.g[i].wrapping_mul(183))
+                    .wrapping_add(regs.b[i].wrapping_mul(19))
+                    >> 8;
+                regs.r[i] = luma;
+                regs.g[i] = luma;
+                regs.b[i] = luma;
+            }
+        }
+
+        // ~~~~~~ Bilinear clamped 8888 sampling ~~~~~~
+        LowpStage::BilerpClamp8888 { gather_id } => {
+            let x = join_f32(&regs.r, &regs.g);
+            let y = join_f32(&regs.b, &regs.a);
+            bilerp_clamp_8888_impl::<false, _>(mem, gather_id, &x, &y, count, regs);
+        }
+        LowpStage::BilerpClamp8888UniformY { gather_id } => {
+            let x = join_f32(&regs.r, &regs.g);
+            let y = join_f32(&regs.b, &regs.a);
+            bilerp_clamp_8888_impl::<true, _>(mem, gather_id, &x, &y, count, regs);
+        }
+
+        // ~~~~~~ Scratch register loads/stores ~~~~~~
+        LowpStage::LoadSrc { scratch_id } => {
+            mem.load_scratch_4(
+                scratch_id,
+                &mut regs.r,
+                &mut regs.g,
+                &mut regs.b,
+                &mut regs.a,
+            );
+        }
+        LowpStage::StoreSrc { scratch_id } => {
+            mem.store_scratch_4(scratch_id, &regs.r, &regs.g, &regs.b, &regs.a);
+        }
+        LowpStage::StoreSrcA { scratch_id } => {
+            mem.store_scratch_1(scratch_id, &regs.a);
+        }
+        LowpStage::LoadDst { scratch_id } => {
+            mem.load_scratch_4(
+                scratch_id,
+                &mut regs.dr,
+                &mut regs.dg,
+                &mut regs.db,
+                &mut regs.da,
+            );
+        }
+        LowpStage::StoreDst { scratch_id } => {
+            mem.store_scratch_4(scratch_id, &regs.dr, &regs.dg, &regs.db, &regs.da);
+        }
+
+        // ~~~~~~ Coverage scales / lerps ~~~~~~
+        LowpStage::ScaleU8 { mem_id } => {
+            let mut c = [0u16; LOWP_N];
+            mem.load_u8(mem_id, dx, dy, count, &mut c);
+            for i in 0..LOWP_N {
+                let ci = c[i];
+                regs.r[i] = div255(regs.r[i].wrapping_mul(ci));
+                regs.g[i] = div255(regs.g[i].wrapping_mul(ci));
+                regs.b[i] = div255(regs.b[i].wrapping_mul(ci));
+                regs.a[i] = div255(regs.a[i].wrapping_mul(ci));
+            }
+        }
+        LowpStage::LerpU8 { mem_id } => {
+            let mut c = [0u16; LOWP_N];
+            mem.load_u8(mem_id, dx, dy, count, &mut c);
+            for i in 0..LOWP_N {
+                let ci = c[i];
+                regs.r[i] = lerp(regs.dr[i], regs.r[i], ci);
+                regs.g[i] = lerp(regs.dg[i], regs.g[i], ci);
+                regs.b[i] = lerp(regs.db[i], regs.b[i], ci);
+                regs.a[i] = lerp(regs.da[i], regs.a[i], ci);
+            }
+        }
+        LowpStage::Scale565 { mem_id } => {
+            let mut raw = [0u16; LOWP_N];
+            mem.load_u16(mem_id, dx, dy, count, &mut raw);
+            let mut cr = [0u16; LOWP_N];
+            let mut cg = [0u16; LOWP_N];
+            let mut cb = [0u16; LOWP_N];
+            from_565(&raw, &mut cr, &mut cg, &mut cb);
+            for i in 0..LOWP_N {
+                let ca = alpha_coverage_from_rgb_coverage(
+                    regs.a[i], regs.da[i], cr[i], cg[i], cb[i],
+                );
+                regs.r[i] = div255(regs.r[i].wrapping_mul(cr[i]));
+                regs.g[i] = div255(regs.g[i].wrapping_mul(cg[i]));
+                regs.b[i] = div255(regs.b[i].wrapping_mul(cb[i]));
+                regs.a[i] = div255(regs.a[i].wrapping_mul(ca));
+            }
+        }
+        LowpStage::Lerp565 { mem_id } => {
+            let mut raw = [0u16; LOWP_N];
+            mem.load_u16(mem_id, dx, dy, count, &mut raw);
+            let mut cr = [0u16; LOWP_N];
+            let mut cg = [0u16; LOWP_N];
+            let mut cb = [0u16; LOWP_N];
+            from_565(&raw, &mut cr, &mut cg, &mut cb);
+            for i in 0..LOWP_N {
+                let ca = alpha_coverage_from_rgb_coverage(
+                    regs.a[i], regs.da[i], cr[i], cg[i], cb[i],
+                );
+                regs.r[i] = lerp(regs.dr[i], regs.r[i], cr[i]);
+                regs.g[i] = lerp(regs.dg[i], regs.g[i], cg[i]);
+                regs.b[i] = lerp(regs.db[i], regs.b[i], cb[i]);
+                regs.a[i] = lerp(regs.da[i], regs.a[i], ca);
+            }
+        }
+        LowpStage::Scale1Float(f) => {
+            let c = from_float(f);
+            for i in 0..LOWP_N {
+                regs.r[i] = div255(regs.r[i].wrapping_mul(c));
+                regs.g[i] = div255(regs.g[i].wrapping_mul(c));
+                regs.b[i] = div255(regs.b[i].wrapping_mul(c));
+                regs.a[i] = div255(regs.a[i].wrapping_mul(c));
+            }
+        }
+        LowpStage::Lerp1Float(f) => {
+            let c = from_float(f);
+            for i in 0..LOWP_N {
+                regs.r[i] = lerp(regs.dr[i], regs.r[i], c);
+                regs.g[i] = lerp(regs.dg[i], regs.g[i], c);
+                regs.b[i] = lerp(regs.db[i], regs.b[i], c);
+                regs.a[i] = lerp(regs.da[i], regs.a[i], c);
+            }
+        }
+        LowpStage::ScaleNative { scratch_id } => {
+            let mut c = [0u16; LOWP_N];
+            mem.load_scratch_1(scratch_id, &mut c);
+            for i in 0..LOWP_N {
+                let ci = c[i];
+                regs.r[i] = div255(regs.r[i].wrapping_mul(ci));
+                regs.g[i] = div255(regs.g[i].wrapping_mul(ci));
+                regs.b[i] = div255(regs.b[i].wrapping_mul(ci));
+                regs.a[i] = div255(regs.a[i].wrapping_mul(ci));
+            }
+        }
+        LowpStage::LerpNative { scratch_id } => {
+            let mut c = [0u16; LOWP_N];
+            mem.load_scratch_1(scratch_id, &mut c);
+            for i in 0..LOWP_N {
+                let ci = c[i];
+                regs.r[i] = lerp(regs.dr[i], regs.r[i], ci);
+                regs.g[i] = lerp(regs.dg[i], regs.g[i], ci);
+                regs.b[i] = lerp(regs.db[i], regs.b[i], ci);
+                regs.a[i] = lerp(regs.da[i], regs.a[i], ci);
+            }
+        }
+
+        // ~~~~~~ Blend modes ~~~~~~
+        LowpStage::DstATop => blend::blend_dstatop(regs),
+        LowpStage::DstIn => blend::blend_dstin(regs),
+        LowpStage::DstOut => blend::blend_dstout(regs),
+        LowpStage::DstOver => blend::blend_dstover(regs),
+        LowpStage::SrcATop => blend::blend_srcatop(regs),
+        LowpStage::SrcIn => blend::blend_srcin(regs),
+        LowpStage::SrcOut => blend::blend_srcout(regs),
+        LowpStage::SrcOver => blend::blend_srcover(regs),
+        LowpStage::Clear => blend::blend_clear(regs),
+        LowpStage::Modulate => blend::blend_modulate(regs),
+        LowpStage::Multiply => blend::blend_multiply(regs),
+        LowpStage::Plus => blend::blend_plus(regs),
+        LowpStage::Screen => blend::blend_screen(regs),
+        LowpStage::Xor => blend::blend_xor(regs),
+        LowpStage::Darken => blend::blend_darken(regs),
+        LowpStage::Difference => blend::blend_difference(regs),
+        LowpStage::Exclusion => blend::blend_exclusion(regs),
+        LowpStage::HardLight => blend::blend_hardlight(regs),
+        LowpStage::Lighten => blend::blend_lighten(regs),
+        LowpStage::Overlay => blend::blend_overlay(regs),
+
+        // ~~~~~~ Compound srcover_rgba_8888 ~~~~~~
+        LowpStage::SrcOverRgba8888 { mem_id } => {
+            let mut raw = [0u32; LOWP_N];
+            mem.load_u32(mem_id, dx, dy, count, &mut raw);
+            from_8888(&raw, &mut regs.dr, &mut regs.dg, &mut regs.db, &mut regs.da);
+            for i in 0..LOWP_N {
+                let ia = inv(regs.a[i]);
+                regs.r[i] = regs.r[i].wrapping_add(div255(regs.dr[i].wrapping_mul(ia)));
+                regs.g[i] = regs.g[i].wrapping_add(div255(regs.dg[i].wrapping_mul(ia)));
+                regs.b[i] = regs.b[i].wrapping_add(div255(regs.db[i].wrapping_mul(ia)));
+                regs.a[i] = regs.a[i].wrapping_add(div255(regs.da[i].wrapping_mul(ia)));
+            }
+            to_8888(&regs.r, &regs.g, &regs.b, &regs.a, &mut raw);
+            mem.store_u32(mem_id, dx, dy, count, &raw);
+        }
+
+        // ~~~~~~ Decal & tile clamping ~~~~~~
+        LowpStage::DecalX {
+            scratch_id,
+            limit_x,
+        } => {
+            let x = join_f32(&regs.r, &regs.g);
+            let mut mask = [0u16; LOWP_N];
+            for i in 0..LOWP_N {
+                mask[i] = if 0.0f32 <= x[i] && x[i] < limit_x {
+                    0xFFFF
+                } else {
+                    0
+                };
+            }
+            mem.store_scratch_1(scratch_id, &mask);
+        }
+        LowpStage::DecalY {
+            scratch_id,
+            limit_y,
+        } => {
+            let y = join_f32(&regs.b, &regs.a);
+            let mut mask = [0u16; LOWP_N];
+            for i in 0..LOWP_N {
+                mask[i] = if 0.0f32 <= y[i] && y[i] < limit_y {
+                    0xFFFF
+                } else {
+                    0
+                };
+            }
+            mem.store_scratch_1(scratch_id, &mask);
+        }
+        LowpStage::DecalXAndY {
+            scratch_id,
+            limit_x,
+            limit_y,
+        } => {
+            let x = join_f32(&regs.r, &regs.g);
+            let y = join_f32(&regs.b, &regs.a);
+            let mut mask = [0u16; LOWP_N];
+            for i in 0..LOWP_N {
+                mask[i] = if 0.0f32 <= x[i] && x[i] < limit_x && 0.0f32 <= y[i] && y[i] < limit_y {
+                    0xFFFF
+                } else {
+                    0
+                };
+            }
+            mem.store_scratch_1(scratch_id, &mask);
+        }
+        LowpStage::CheckDecalMask { scratch_id } => {
+            let mut mask = [0u16; LOWP_N];
+            mem.load_scratch_1(scratch_id, &mut mask);
+            for i in 0..LOWP_N {
+                let m = mask[i];
+                regs.r[i] &= m;
+                regs.g[i] &= m;
+                regs.b[i] &= m;
+                regs.a[i] &= m;
+            }
+        }
+        LowpStage::ClampX1 => {
+            let mut x = join_f32(&regs.r, &regs.g);
+            for i in 0..LOWP_N {
+                x[i] = clamp_01_f(x[i]);
+            }
+            split_f32(&x, &mut regs.r, &mut regs.g);
+        }
+        LowpStage::RepeatX1 => {
+            let mut x = join_f32(&regs.r, &regs.g);
+            for i in 0..LOWP_N {
+                x[i] = clamp_01_f(x[i] - x[i].floor());
+            }
+            split_f32(&x, &mut regs.r, &mut regs.g);
+        }
+        LowpStage::MirrorX1 => {
+            let mut x = join_f32(&regs.r, &regs.g);
+            for i in 0..LOWP_N {
+                let xm1 = x[i] - 1.0f32;
+                let fl = (xm1 * 0.5f32).floor();
+                x[i] = clamp_01_f(abs_f(xm1 - (fl + fl) - 1.0f32));
+            }
+            split_f32(&x, &mut regs.r, &mut regs.g);
+        }
+        LowpStage::ClampXAndY {
+            min_x,
+            min_y,
+            max_x,
+            max_y,
+        } => {
+            let mut x = join_f32(&regs.r, &regs.g);
+            let mut y = join_f32(&regs.b, &regs.a);
+            for i in 0..LOWP_N {
+                x[i] = min_f(max_x, max_f(min_x, x[i]));
+                y[i] = min_f(max_y, max_f(min_y, y[i]));
+            }
+            split_f32(&x, &mut regs.r, &mut regs.g);
+            split_f32(&y, &mut regs.b, &mut regs.a);
+        }
+
+        // ~~~~~~ Gradients & radial/sweep geometry ~~~~~~
+        LowpStage::Gradient { grad_id } => {
+            let t = join_f32(&regs.r, &regs.g);
+            let stop_count = mem.gradient_stop_count(grad_id);
+            let mut idx = [0u32; LOWP_N];
+            for s in 1..stop_count {
+                let ts = mem.gradient_t(grad_id, s);
+                for i in 0..count {
+                    if t[i] >= ts {
+                        idx[i] += 1;
+                    }
+                }
+            }
+            gradient_lookup(mem, grad_id, &idx, &t, count, regs);
+        }
+        LowpStage::EvenlySpacedGradient { grad_id } => {
+            let t = join_f32(&regs.r, &regs.g);
+            let stop_count = mem.gradient_stop_count(grad_id);
+            let scale = (stop_count.saturating_sub(1)) as f32;
+            let mut idx = [0u32; LOWP_N];
+            for i in 0..count {
+                idx[i] = ((t[i] * scale) as i32) as u32;
+            }
+            gradient_lookup(mem, grad_id, &idx, &t, count, regs);
+        }
+        LowpStage::EvenlySpaced2StopGradient { factor, bias } => {
+            let t = join_f32(&regs.r, &regs.g);
+            let mut rf = [0.0f32; LOWP_N];
+            let mut gf = [0.0f32; LOWP_N];
+            let mut bf = [0.0f32; LOWP_N];
+            let mut af = [0.0f32; LOWP_N];
+            for i in 0..LOWP_N {
+                let ti = t[i];
+                rf[i] = mad(ti, factor[0], bias[0]);
+                gf[i] = mad(ti, factor[1], bias[1]);
+                bf[i] = mad(ti, factor[2], bias[2]);
+                af[i] = mad(ti, factor[3], bias[3]);
+            }
+            round_f_to_u16(
+                &rf,
+                &gf,
+                &bf,
+                &af,
+                &mut regs.r,
+                &mut regs.g,
+                &mut regs.b,
+                &mut regs.a,
+            );
+        }
+        LowpStage::XyToUnitAngle => {
+            let mut x = join_f32(&regs.r, &regs.g);
+            let y = join_f32(&regs.b, &regs.a);
+            for i in 0..LOWP_N {
+                let xi = x[i];
+                let yi = y[i];
+                let xabs = abs_f(xi);
+                let yabs = abs_f(yi);
+                let slope = min_f(xabs, yabs) / max_f(xabs, yabs);
+                let s = slope * slope;
+                let mut phi = slope
+                    * s.mul_add(
+                        s.mul_add(
+                            s.mul_add(
+                                -7.0547382347285747528076171875e-3f32,
+                                2.476101927459239959716796875e-2f32,
+                            ),
+                            -5.185396969318389892578125e-2f32,
+                        ),
+                        0.15912117063999176025390625f32,
+                    );
+                if xabs < yabs {
+                    phi = 0.25f32 - phi;
+                }
+                if xi < 0.0f32 {
+                    phi = 0.5f32 - phi;
+                }
+                if yi < 0.0f32 {
+                    phi = 1.0f32 - phi;
+                }
+                if phi != phi {
+                    phi = 0.0f32;
+                }
+                x[i] = phi;
+            }
+            split_f32(&x, &mut regs.r, &mut regs.g);
+        }
+        LowpStage::XyToRadius => {
+            let mut x = join_f32(&regs.r, &regs.g);
+            let y = join_f32(&regs.b, &regs.a);
+            for i in 0..LOWP_N {
+                x[i] = x[i].mul_add(x[i], y[i] * y[i]).sqrt();
+            }
+            split_f32(&x, &mut regs.r, &mut regs.g);
+        }
+
+        // ~~~~~~ Emboss & Swizzle ~~~~~~
+        LowpStage::Emboss {
+            mul_mem_id,
+            add_mem_id,
+        } => {
+            let mut mul = [0u16; LOWP_N];
+            let mut add = [0u16; LOWP_N];
+            mem.load_u8(mul_mem_id, dx, dy, count, &mut mul);
+            mem.load_u8(add_mem_id, dx, dy, count, &mut add);
+            for i in 0..LOWP_N {
+                let m = mul[i];
+                let ad = add[i];
+                let a = regs.a[i];
+                regs.r[i] = div255(regs.r[i].wrapping_mul(m)).wrapping_add(ad).min(a);
+                regs.g[i] = div255(regs.g[i].wrapping_mul(m)).wrapping_add(ad).min(a);
+                regs.b[i] = div255(regs.b[i].wrapping_mul(m)).wrapping_add(ad).min(a);
+            }
+        }
+        LowpStage::Swizzle(swiz) => {
+            let ir = regs.r;
+            let ig = regs.g;
+            let ib = regs.b;
+            let ia = regs.a;
+            let pick = |ch: u8, cur: [u16; LOWP_N]| -> [u16; LOWP_N] {
+                match ch {
+                    b'r' => ir,
+                    b'g' => ig,
+                    b'b' => ib,
+                    b'a' => ia,
+                    b'0' => [0; LOWP_N],
+                    b'1' => [255; LOWP_N],
+                    _ => cur,
+                }
+            };
+            regs.r = pick(swiz[0], regs.r);
+            regs.g = pick(swiz[1], regs.g);
+            regs.b = pick(swiz[2], regs.b);
+            regs.a = pick(swiz[3], regs.a);
+        }
+
+        // ~~~~~~ Debug visualizer stages ~~~~~~
+        LowpStage::DebugX { mem_id } => {
+            let x = join_f32(&regs.r, &regs.g);
+            store_debug_f32(mem, mem_id, dx, dy, count, &x);
+        }
+        LowpStage::DebugY { mem_id } => {
+            let y = join_f32(&regs.b, &regs.a);
+            store_debug_f32(mem, mem_id, dx, dy, count, &y);
+        }
+        LowpStage::DebugR { mem_id } => store_debug_u16(mem, mem_id, dx, dy, count, &regs.r),
+        LowpStage::DebugG { mem_id } => store_debug_u16(mem, mem_id, dx, dy, count, &regs.g),
+        LowpStage::DebugB { mem_id } => store_debug_u16(mem, mem_id, dx, dy, count, &regs.b),
+        LowpStage::DebugA { mem_id } => store_debug_u16(mem, mem_id, dx, dy, count, &regs.a),
+        LowpStage::DebugR255 { mem_id } => {
+            let mut px = [0u32; LOWP_N];
+            for i in 0..LOWP_N {
+                px[i] = (regs.r[i].min(255) as u32) | 0xFF00_0000;
+            }
+            mem.store_u32(mem_id, dx, dy, count, &px);
+        }
+        LowpStage::DebugG255 { mem_id } => {
+            let mut px = [0u32; LOWP_N];
+            for i in 0..LOWP_N {
+                px[i] = ((regs.g[i].min(255) as u32) << 8) | 0xFF00_0000;
+            }
+            mem.store_u32(mem_id, dx, dy, count, &px);
+        }
+        LowpStage::DebugB255 { mem_id } => {
+            let mut px = [0u32; LOWP_N];
+            for i in 0..LOWP_N {
+                px[i] = ((regs.b[i].min(255) as u32) << 16) | 0xFF00_0000;
+            }
+            mem.store_u32(mem_id, dx, dy, count, &px);
+        }
+        LowpStage::DebugA255 { mem_id } => {
+            let mut px = [0u32; LOWP_N];
+            for i in 0..LOWP_N {
+                let v = regs.a[i].min(255) as u32;
+                px[i] = v | (v << 8) | (v << 16) | (v << 24);
+            }
+            mem.store_u32(mem_id, dx, dy, count, &px);
+        }
+    }
+}
+
+#[inline(always)]
+fn gradient_lookup<M: LowpMemory>(
+    mem: &M,
+    grad_id: usize,
+    idx: &[u32; LOWP_N],
+    t: &[f32; LOWP_N],
+    count: usize,
+    regs: &mut LowpRegs,
+) {
+    let stop_count = mem.gradient_stop_count(grad_id);
+    if stop_count == 0 {
+        regs.r = [0; LOWP_N];
+        regs.g = [0; LOWP_N];
+        regs.b = [0; LOWP_N];
+        regs.a = [0; LOWP_N];
+        return;
+    }
+    let max_idx = stop_count - 1;
+    let mut rf = [0.0f32; LOWP_N];
+    let mut gf = [0.0f32; LOWP_N];
+    let mut bf = [0.0f32; LOWP_N];
+    let mut af = [0.0f32; LOWP_N];
+    for i in 0..count {
+        let clamped_idx = (idx[i] as usize).min(max_idx);
+        let (f, b) = mem.gradient_factor_bias(grad_id, clamped_idx);
+        let ti = t[i];
+        rf[i] = mad(ti, f[0], b[0]);
+        gf[i] = mad(ti, f[1], b[1]);
+        bf[i] = mad(ti, f[2], b[2]);
+        af[i] = mad(ti, f[3], b[3]);
+    }
+    round_f_to_u16(
+        &rf,
+        &gf,
+        &bf,
+        &af,
+        &mut regs.r,
+        &mut regs.g,
+        &mut regs.b,
+        &mut regs.a,
+    );
+}
+
+#[inline(always)]
+fn bilerp_lerp_x(left: u16, right: u16, tx: i16) -> u16 {
+    let width = (right.wrapping_sub(left) as i16).wrapping_shl(7);
+    let middle = right.wrapping_add(left).wrapping_shl(7);
+    let v2 = constrained_add(scaled_mult(tx, width), middle).wrapping_add(1);
+    v2 >> 1
+}
+
+#[inline(always)]
+fn bilerp_lerp_y(top: u16, bottom: u16, ty: i16) -> u16 {
+    let width = (bottom as i16).wrapping_sub(top as i16);
+    let middle = bottom.wrapping_add(top);
+    let blend = constrained_add(scaled_mult(ty, width), middle).wrapping_add(0x80);
+    blend >> 8
+}
+
+#[inline(always)]
+fn bilerp_clamp_8888_impl<const UNIFORM_Y: bool, M: LowpMemory>(
+    mem: &M,
+    gather_id: usize,
+    x: &[f32; LOWP_N],
+    y: &[f32; LOWP_N],
+    count: usize,
+    regs: &mut LowpRegs,
+) {
+    let desc = mem.gather_desc(gather_id);
+    let w = ((desc.width - 1.0f32) as i32).max(0);
+    let h = ((desc.height - 1.0f32) as i32).max(0);
+
+    let mut tx = [0i16; LOWP_N];
+    let mut ax0 = [0u32; LOWP_N];
+    let mut ax1 = [0u32; LOWP_N];
+    for i in 0..count {
+        let qx = (x[i].mul_add(65536.0f32, 0.5f32).floor() as i32).wrapping_sub(32768);
+        let sx = qx >> 16;
+        tx[i] = (qx ^ 0x8000) as i16;
+        ax0[i] = sx.max(0).min(w) as u32;
+        ax1[i] = sx.wrapping_add(1).max(0).min(w) as u32;
+    }
+
+    let mut ty = [0i16; LOWP_N];
+    let mut tl = [0u32; LOWP_N];
+    let mut tr = [0u32; LOWP_N];
+    let mut bl = [0u32; LOWP_N];
+    let mut br = [0u32; LOWP_N];
+
+    if UNIFORM_Y {
+        let qy0 = (y[0].mul_add(65536.0f32, 0.5f32).floor() as i32).wrapping_sub(32768);
+        let sy0 = qy0 >> 16;
+        let ty0 = (qy0 ^ 0x8000) as i16;
+        ty = [ty0; LOWP_N];
+
+        let row0 = sy0.max(0).min(h);
+        let row1 = sy0.wrapping_add(1).max(0).min(h);
+        mem.gather_u32_row(gather_id, row0, &ax0, count, &mut tl);
+        mem.gather_u32_row(gather_id, row1, &ax0, count, &mut bl);
+        mem.gather_u32_row(gather_id, row0, &ax1, count, &mut tr);
+        mem.gather_u32_row(gather_id, row1, &ax1, count, &mut br);
+    } else {
+        let stride = desc.stride as u32;
+        let mut ix_tl = [0u32; LOWP_N];
+        let mut ix_tr = [0u32; LOWP_N];
+        let mut ix_bl = [0u32; LOWP_N];
+        let mut ix_br = [0u32; LOWP_N];
+        for i in 0..count {
+            let qy = (y[i].mul_add(65536.0f32, 0.5f32).floor() as i32).wrapping_sub(32768);
+            ty[i] = (qy ^ 0x8000) as i16;
+            let sy = qy >> 16;
+            let ay0 = (sy.max(0).min(h) as u32).wrapping_mul(stride);
+            let ay1 = (sy.wrapping_add(1).max(0).min(h) as u32).wrapping_mul(stride);
+            ix_tl[i] = ay0.wrapping_add(ax0[i]);
+            ix_tr[i] = ay0.wrapping_add(ax1[i]);
+            ix_bl[i] = ay1.wrapping_add(ax0[i]);
+            ix_br[i] = ay1.wrapping_add(ax1[i]);
+        }
+        mem.gather_u32(gather_id, &ix_tl, count, &mut tl);
+        mem.gather_u32(gather_id, &ix_tr, count, &mut tr);
+        mem.gather_u32(gather_id, &ix_bl, count, &mut bl);
+        mem.gather_u32(gather_id, &ix_br, count, &mut br);
+    }
+
+    let (mut lr, mut lg, mut lb, mut la) = ([0u16; LOWP_N], [0u16; LOWP_N], [0u16; LOWP_N], [0u16; LOWP_N]);
+    let (mut rr, mut rg, mut rb, mut ra) = ([0u16; LOWP_N], [0u16; LOWP_N], [0u16; LOWP_N], [0u16; LOWP_N]);
+
+    from_8888(&tl, &mut lr, &mut lg, &mut lb, &mut la);
+    from_8888(&tr, &mut rr, &mut rg, &mut rb, &mut ra);
+    let mut top_r = [0u16; LOWP_N];
+    let mut top_g = [0u16; LOWP_N];
+    let mut top_b = [0u16; LOWP_N];
+    let mut top_a = [0u16; LOWP_N];
+    for i in 0..LOWP_N {
+        let txi = tx[i];
+        top_r[i] = bilerp_lerp_x(lr[i], rr[i], txi);
+        top_g[i] = bilerp_lerp_x(lg[i], rg[i], txi);
+        top_b[i] = bilerp_lerp_x(lb[i], rb[i], txi);
+        top_a[i] = bilerp_lerp_x(la[i], ra[i], txi);
+    }
+
+    from_8888(&bl, &mut lr, &mut lg, &mut lb, &mut la);
+    from_8888(&br, &mut rr, &mut rg, &mut rb, &mut ra);
+    for i in 0..LOWP_N {
+        let txi = tx[i];
+        let tyi = ty[i];
+        let bot_r = bilerp_lerp_x(lr[i], rr[i], txi);
+        let bot_g = bilerp_lerp_x(lg[i], rg[i], txi);
+        let bot_b = bilerp_lerp_x(lb[i], rb[i], txi);
+        let bot_a = bilerp_lerp_x(la[i], ra[i], txi);
+        regs.r[i] = bilerp_lerp_y(top_r[i], bot_r, tyi);
+        regs.g[i] = bilerp_lerp_y(top_g[i], bot_g, tyi);
+        regs.b[i] = bilerp_lerp_y(top_b[i], bot_b, tyi);
+        regs.a[i] = bilerp_lerp_y(top_a[i], bot_a, tyi);
+    }
+}
+
+#[inline(always)]
+fn store_debug_f32<M: LowpMemory>(
+    mem: &mut M,
+    mem_id: usize,
+    dx: usize,
+    dy: usize,
+    count: usize,
+    lane: &[f32; LOWP_N],
+) {
+    let mut px = [0u32; LOWP_N];
+    for i in 0..LOWP_N {
+        let l = lane[i];
+        let al = abs_f(l);
+        let r2 = ((al / 256.0f32) as u32) & 0xFF;
+        let g2 = (al as u32) & 0xFF;
+        let b2 = ((al * 256.0f32) as u32) & 0xFF;
+        let a2 = min_f(max_f(l * -256.0f32 * 256.0f32, 0.0f32), 255.0f32) as u32;
+        px[i] = r2 | (g2 << 8) | (b2 << 16) | (a2 << 24);
+    }
+    mem.store_u32(mem_id, dx, dy, count, &px);
+}
+
+#[inline(always)]
+fn store_debug_u16<M: LowpMemory>(
+    mem: &mut M,
+    mem_id: usize,
+    dx: usize,
+    dy: usize,
+    count: usize,
+    lane: &[u16; LOWP_N],
+) {
+    let mut px = [0u32; LOWP_N];
+    for i in 0..LOWP_N {
+        let v = lane[i];
+        px[i] = (((v & 0xFF00) >> 8) | ((v & 0x00FF) << 8)) as u32;
+    }
+    mem.store_u32(mem_id, dx, dy, count, &px);
+}

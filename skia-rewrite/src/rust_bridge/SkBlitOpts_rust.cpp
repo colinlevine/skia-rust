@@ -25,12 +25,14 @@
 #include "src/core/SkOptsTargets.h"
 #include "src/core/SkSwizzlePriv.h"
 
+#if !defined(SKIA_RUST_RASTER_OPTS_LOWP) || !defined(SKIA_RUST_RASTER_OPTS_HIGHP)
 #define SK_OPTS_TARGET SK_OPTS_TARGET_DEFAULT
 #include "src/opts/SkOpts_SetTarget.h"
 
 #include "src/opts/SkRasterPipeline_opts.h"  // IWYU pragma: keep
 
 #include "src/opts/SkOpts_RestoreTarget.h"
+#endif
 
 #include "src/rust_bridge/gen/skia_rs_raster.h"
 
@@ -76,7 +78,10 @@ namespace SkOpts {
     void Init_BlitRow() {}
 
     // RasterPipeline stage dispatch tables (kept compatible with src/opts/SkOpts_*.cpp).
+#if !defined(SKIA_RUST_RASTER_OPTS_LOWP)
     size_t raster_pipeline_lowp_stride  = SK_OPTS_NS::raster_pipeline_lowp_stride();
+#endif
+#if !defined(SKIA_RUST_RASTER_OPTS_HIGHP)
     size_t raster_pipeline_highp_stride = SK_OPTS_NS::raster_pipeline_highp_stride();
 
 #define M(st) (StageFn)SK_OPTS_NS::st,
@@ -87,7 +92,11 @@ namespace SkOpts {
                                  uint8_t*) =
             SK_OPTS_NS::start_pipeline;
 #undef M
+#else
+    void Init_RasterPipelineHighp();
+#endif
 
+#if !defined(SKIA_RUST_RASTER_OPTS_LOWP)
 #define M(st) (StageFn)SK_OPTS_NS::lowp::st,
     StageFn ops_lowp[] = { SK_RASTER_PIPELINE_OPS_LOWP(M) };
     StageFn just_return_lowp = (StageFn)SK_OPTS_NS::lowp::just_return;
@@ -96,13 +105,19 @@ namespace SkOpts {
                                 uint8_t*) =
             SK_OPTS_NS::lowp::start_pipeline;
 #undef M
+#else
+    void Init_RasterPipelineLowp();
+#endif
 
+#if !defined(SKIA_RUST_RASTER_OPTS_HIGHP)
     // Each Init_foo() is defined in src/opts/SkOpts_foo.cpp.
     void Init_ml3();
     void Init_ml4();
     void Init_lasx();
+#endif
 
     void Init() {
+#if !defined(SKIA_RUST_RASTER_OPTS_HIGHP)
 #if defined(SK_ENABLE_OPTIMIZE_SIZE)
         // All Init_foo functions are omitted when optimizing for size
 #elif defined(SK_CPU_X86)
@@ -127,12 +142,19 @@ namespace SkOpts {
         }
 #endif
 #endif
+#endif
 
         SkOpts::Init_BitmapProcState();
         SkOpts::Init_BlitMask();
         SkOpts::Init_BlitRow();
         SkOpts::Init_Memset();
         SkOpts::Init_Swizzler();
+#if defined(SKIA_RUST_RASTER_OPTS_LOWP)
+        SkOpts::Init_RasterPipelineLowp();
+#endif
+#if defined(SKIA_RUST_RASTER_OPTS_HIGHP)
+        SkOpts::Init_RasterPipelineHighp();
+#endif
     }
 }  // namespace SkOpts
 
