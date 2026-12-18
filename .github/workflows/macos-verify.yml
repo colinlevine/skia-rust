@@ -1,7 +1,7 @@
 name: macOS & Metal Verification (Phase 6B Tier 3)
 
 # Manual dispatch only so CI never consumes runner minutes unprompted.
-# Runs on the standard free public-repo Apple Silicon runner (`macos-14`),
+# Runs on the standard free public-repo Apple Silicon runner (`macos-latest`),
 # with zero artifact uploads and a hard timeout.
 on:
   workflow_dispatch:
@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   macos-metal-verify:
-    runs-on: macos-14
+    runs-on: macos-latest
     timeout-minutes: 45
 
     steps:
