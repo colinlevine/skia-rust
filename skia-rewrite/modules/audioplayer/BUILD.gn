@@ -4,7 +4,6 @@
 # found in the LICENSE file.
 
 import("../../gn/skia.gni")
-import("../../gn/skia_rust.gni")
 
 skia_component("audioplayer") {
   public = [ "SkAudioPlayer.h" ]
@@ -20,28 +19,16 @@ skia_component("audioplayer") {
     defines += [ "SK_AUDIOPLAYER_CUSTOM_MAKE" ]
     sources = [ "../../src/rust_bridge/audioplayer_rust.cpp" ]
     if (is_mac) {
-      if (skia_rust_apple_ports) {
-        sources += [ "../../src/rust_bridge/AppleAudio_rust.mm" ]
-      } else {
-        sources += [ "SkAudioPlayer_mac.mm" ]
-      }
+      sources += [ "../../src/rust_bridge/AppleAudio_rust.mm" ]
       frameworks = [ "AVFoundation.framework" ]
     } else if (is_linux && skia_use_sfml) {
-      if (skia_rust_fontconfig_opt) {
-        sources += [ "../../src/rust_bridge/AudioSfml_rust.cpp" ]
-      } else {
-        sources += [ "SkAudioPlayer_sfml.cpp" ]
-      }
+      sources += [ "../../src/rust_bridge/AudioSfml_rust.cpp" ]
       libs = [
         "sfml-system",
         "sfml-audio",
       ]
     } else if (is_android) {
-      if (skia_rust_android_ndk) {
-        sources += [ "../../src/rust_bridge/AndroidAudioOboe_rust.cpp" ]
-      } else {
-        sources += [ "SkAudioPlayer_oboe.cpp" ]
-      }
+      sources += [ "../../src/rust_bridge/AndroidAudioOboe_rust.cpp" ]
       deps += [ "../../third_party/oboe" ]
       libs = [ "OpenSLES" ]
     }

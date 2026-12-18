@@ -4,7 +4,6 @@
 # found in the LICENSE file.
 
 import("../../gn/skia.gni")
-import("../../gn/skia_rust.gni")
 import("skshaper.gni")
 
 if (skia_enable_skshaper) {
@@ -34,11 +33,7 @@ if (skia_enable_skshaper) {
     sources = [ "../../src/rust_bridge/skshaper_rust.cpp" ]
     deps += [ "//:skia_rs_ffi" ]
     if (skia_use_fonthost_mac) {
-      if (skia_rust_apple_ports) {
-        sources += [ "../../src/rust_bridge/AppleShaper_rust.cpp" ]
-      } else {
-        sources += skia_shaper_coretext_sources
-      }
+      sources += [ "../../src/rust_bridge/AppleShaper_rust.cpp" ]
       if (is_mac) {
         frameworks = [ "ApplicationServices.framework" ]
       }

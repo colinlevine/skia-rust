@@ -360,11 +360,7 @@ optional("fontmgr_android_ndk") {
   }
   public_defines = [ "SK_FONTMGR_ANDROID_NDK_AVAILABLE" ]
   public = skia_ports_fontmgr_android_ndk_public
-  if (skia_rust_android_ndk) {
-    sources = []
-  } else {
-    sources = skia_ports_fontmgr_android_ndk_sources
-  }
+  sources = []
 }
 
 optional("fontmgr_custom") {
@@ -422,11 +418,7 @@ optional("fontmgr_fontconfig") {
   public_deps = [ "//third_party:fontconfig" ]
   public = skia_ports_fontmgr_fontconfig_public
   deps = [ ":typeface_proxy" ]
-  if (skia_rust_fontconfig_opt) {
-    sources = [ "src/rust_bridge/FontMgrFontConfig_rust.cpp" ]
-  } else {
-    sources = skia_ports_fontmgr_fontconfig_sources
-  }
+  sources = [ "src/rust_bridge/FontMgrFontConfig_rust.cpp" ]
   sources_for_tests = [ "tests/FontMgrFontConfigTest.cpp" ]
 }
 
@@ -445,11 +437,7 @@ optional("fontmgr_FontConfigInterface") {
   public_defines = [ "SK_FONTMGR_FCI_AVAILABLE" ]
   deps = [ "//third_party:fontconfig" ]
   public = skia_ports_fci_public
-  if (skia_rust_fontconfig_opt) {
-    sources = [ "src/rust_bridge/FontConfigInterface_rust.cpp" ]
-  } else {
-    sources = skia_ports_fci_sources
-  }
+  sources = [ "src/rust_bridge/FontConfigInterface_rust.cpp" ]
   sources_for_tests = [ "tests/FCITest.cpp" ]
 }
 
@@ -459,11 +447,7 @@ optional("fontmgr_fontations_empty") {
 
   deps = [ ":typeface_fontations" ]
   public = skia_ports_fontmgr_fontations_public
-  if (skia_rust_opt_backends) {
-    sources = []
-  } else {
-    sources = skia_ports_fontmgr_fontations_sources
-  }
+  sources = []
 }
 
 optional("fontmgr_mac_ct") {
@@ -474,11 +458,7 @@ optional("fontmgr_mac_ct") {
     "SK_FONTMGR_CORETEXT_AVAILABLE",
   ]
   public = skia_ports_fontmgr_coretext_public
-  if (skia_rust_apple_ports) {
-    sources = [ "src/rust_bridge/AppleCoreText_rust.cpp" ]
-  } else {
-    sources = skia_ports_fontmgr_coretext_sources
-  }
+  sources = [ "src/rust_bridge/AppleCoreText_rust.cpp" ]
   sources_for_tests = [ "tests/TypefaceMacTest.cpp" ]
 
   if (is_mac) {
@@ -509,11 +489,7 @@ optional("fontmgr_win") {
     "SK_FONTMGR_DIRECTWRITE_AVAILABLE",
   ]
   public = skia_ports_windows_fonts_public
-  if (skia_rust_win_ports) {
-    sources = [ "src/rust_bridge/WinFontDWrite_rust.cpp" ]
-  } else {
-    sources = skia_ports_windows_fonts_sources
-  }
+  sources = [ "src/rust_bridge/WinFontDWrite_rust.cpp" ]
   if (skia_dwritecore_sdk != "") {
     defines = [ "DWRITE_CORE" ]
     if (is_win && is_clang) {
@@ -536,11 +512,7 @@ optional("fontmgr_win_gdi") {
   enabled = skia_enable_fontmgr_win_gdi
   public_defines = [ "SK_FONTMGR_GDI_AVAILABLE" ]
   public = skia_ports_windows_fonts_public
-  if (skia_rust_win_ports) {
-    sources = [ "src/rust_bridge/WinFontGdi_rust.cpp" ]
-  } else {
-    sources = skia_ports_fonthost_win_sources
-  }
+  sources = [ "src/rust_bridge/WinFontGdi_rust.cpp" ]
   libs = [ "Gdi32.lib" ]
 }
 
@@ -577,42 +549,27 @@ if (skia_compile_modules) {
       "SKSL_STANDALONE",
       "SK_DISABLE_TRACING",
     ]
-    sources = skslc_deps
-    if (skia_rust_opt_backends) {
-      sources -= [ "//src/sksl/SkSLModuleDataFile.cpp" ]
-      sources += [ "src/rust_bridge/SkSLOptCodegen_rust.cpp" ]
-    }
-    if (skia_rust_android_ndk) {
-      sources -= [ "//src/ports/SkLog_android.cpp" ]
-      sources += [ "src/rust_bridge/AndroidNdkPorts_rust.cpp" ]
-    }
-    if (skia_rust_win_ports) {
-      sources -= [ "//src/ports/SkLog_win.cpp" ]
-    }
-    sources += [
+    sources = skslc_deps + [
+      "src/rust_bridge/SkSLOptCodegen_rust.cpp",
+      "src/rust_bridge/AndroidNdkPorts_rust.cpp",
       "tools/sksl-minify/SkSLMinify.cpp",
       "tools/skslc/ProcessWorklist.cpp",
       "tools/skslc/ProcessWorklist.h",
     ]
     libs = []
     if (is_win) {
-      if (skia_rust_win_ports) {
-        sources += [ "src/rust_bridge/WinOsLog_rust.cpp" ]
-      } else {
-        sources += [ "src/utils/SkGetExecutablePath_win.cpp" ]
-        sources += skia_ports_windows_sources
-      }
+      sources += [ "src/rust_bridge/WinOsLog_rust.cpp" ]
     } else if (is_mac || is_ios) {
-      if (skia_rust_apple_ports) {
-        sources += [ "src/rust_bridge/AppleExecPath_rust.cpp" ]
-      } else {
-        sources += [ "src/utils/SkGetExecutablePath_mac.cpp" ]
-      }
-      sources += [ "src/rust_bridge/RuntimeOs_rust.cpp" ]
+      sources += [
+        "src/rust_bridge/AppleExecPath_rust.cpp",
+        "src/rust_bridge/RuntimeOs_rust.cpp",
+      ]
       libs += [ "dl" ]
     } else if (is_linux || is_android) {
-      sources += [ "src/rust_bridge/RuntimeExecPath_rust.cpp" ]
-      sources += [ "src/rust_bridge/RuntimeOs_rust.cpp" ]
+      sources += [
+        "src/rust_bridge/RuntimeExecPath_rust.cpp",
+        "src/rust_bridge/RuntimeOs_rust.cpp",
+      ]
       libs += [ "dl" ]
     } else {
       sources += [ "src/rust_bridge/RuntimeOs_rust.cpp" ]
@@ -729,42 +686,27 @@ if (skia_compile_sksl_tests) {
       "SK_DISABLE_TRACING",
       "SK_COMPILE_WITH_GN",
     ]
-    sources = skslc_deps
-    if (skia_rust_opt_backends) {
-      sources -= [ "//src/sksl/SkSLModuleDataFile.cpp" ]
-      sources += [ "src/rust_bridge/SkSLOptCodegen_rust.cpp" ]
-    }
-    if (skia_rust_android_ndk) {
-      sources -= [ "//src/ports/SkLog_android.cpp" ]
-      sources += [ "src/rust_bridge/AndroidNdkPorts_rust.cpp" ]
-    }
-    if (skia_rust_win_ports) {
-      sources -= [ "//src/ports/SkLog_win.cpp" ]
-    }
-    sources += [
+    sources = skslc_deps + [
+      "src/rust_bridge/SkSLOptCodegen_rust.cpp",
+      "src/rust_bridge/AndroidNdkPorts_rust.cpp",
       "tools/skslc/Main.cpp",
       "tools/skslc/ProcessWorklist.cpp",
       "tools/skslc/ProcessWorklist.h",
     ]
     libs = []
     if (is_win) {
-      if (skia_rust_win_ports) {
-        sources += [ "src/rust_bridge/WinOsLog_rust.cpp" ]
-      } else {
-        sources += [ "src/utils/SkGetExecutablePath_win.cpp" ]
-        sources += skia_ports_windows_sources
-      }
+      sources += [ "src/rust_bridge/WinOsLog_rust.cpp" ]
     } else if (is_mac || is_ios) {
-      if (skia_rust_apple_ports) {
-        sources += [ "src/rust_bridge/AppleExecPath_rust.cpp" ]
-      } else {
-        sources += [ "src/utils/SkGetExecutablePath_mac.cpp" ]
-      }
-      sources += [ "src/rust_bridge/RuntimeOs_rust.cpp" ]
+      sources += [
+        "src/rust_bridge/AppleExecPath_rust.cpp",
+        "src/rust_bridge/RuntimeOs_rust.cpp",
+      ]
       libs += [ "dl" ]
     } else if (is_linux || is_android) {
-      sources += [ "src/rust_bridge/RuntimeExecPath_rust.cpp" ]
-      sources += [ "src/rust_bridge/RuntimeOs_rust.cpp" ]
+      sources += [
+        "src/rust_bridge/RuntimeExecPath_rust.cpp",
+        "src/rust_bridge/RuntimeOs_rust.cpp",
+      ]
       libs += [ "dl" ]
     } else {
       sources += [ "src/rust_bridge/RuntimeOs_rust.cpp" ]
@@ -772,11 +714,6 @@ if (skia_compile_sksl_tests) {
     }
     sources += skia_sksl_codegen_sources
     sources += skia_sksl_core_sources
-    if (!skia_rust_opt_backends) {
-      sources += skia_sksl_hlsl_sources
-      sources += skia_sksl_validate_spirv_sources
-      sources += skia_sksl_validate_wgsl_sources
-    }
     sources += skia_sksl_pipeline_sources
     sources += skia_sksl_tracing_sources
     include_dirs = [ "." ]
@@ -950,11 +887,7 @@ optional("gpu_shared") {
   }
 
   if (skia_use_direct3d) {
-    if (skia_rust_opt_backends) {
-      sources += [ "src/rust_bridge/SkSLOptCodegen_rust.cpp" ]
-    } else {
-      sources += skia_sksl_hlsl_sources
-    }
+    sources += [ "src/rust_bridge/SkSLOptCodegen_rust.cpp" ]
     deps += [ "//third_party/spirv-cross:spirv_cross" ]
   }
 
@@ -980,19 +913,11 @@ optional("gpu_shared") {
 
   if (skia_use_metal) {
     public_defines += [ "SK_METAL" ]
-    if (skia_rust_mtl_shared) {
-      sources += [ "src/rust_bridge/MtlShared_rust.mm" ]
-    } else {
-      sources += skia_shared_mtl_sources
-    }
+    sources += skia_shared_mtl_sources + [ "src/rust_bridge/MtlShared_rust.mm" ]
   }
 
   if (is_android) {
-    if (skia_rust_android_ndk) {
-      sources += [ "src/rust_bridge/AndroidGpuShared_rust.cpp" ]
-    } else {
-      sources += skia_shared_android_sources
-    }
+    sources += [ "src/rust_bridge/AndroidGpuShared_rust.cpp" ]
   }
 }
 
@@ -1025,11 +950,7 @@ optional("gpu") {
 
   if (is_android) {
     public += skia_gpu_android_private_hdrs
-    if (skia_rust_android_ndk) {
-      sources += [ "src/rust_bridge/AndroidGanesh_rust.cpp" ]
-    } else {
-      sources += skia_gpu_android_private
-    }
+    sources += skia_gpu_android_private + [ "src/rust_bridge/AndroidGanesh_rust.cpp" ]
 
     # this lib is required to link against AHardwareBuffer
     if (defined(ndk_api) && ndk_api >= 26) {
@@ -1041,9 +962,6 @@ optional("gpu") {
     public_defines += [ "SK_GL" ]
     if (is_android) {
       sources += [ "src/rust_bridge/GaneshGlEgl_rust.cpp" ]
-      if (!skia_rust_android_ndk) {
-        sources += skia_android_gl_sources
-      }
 
       # this lib is required to link against AHardwareBuffer
       if (defined(ndk_api) && ndk_api >= 26) {
@@ -1051,62 +969,28 @@ optional("gpu") {
       }
     } else if (skia_use_egl) {
       if (skia_use_epoxy_egl) {
-        if (skia_rust_fontconfig_opt) {
-          sources += [ "src/rust_bridge/GlEpoxy_rust.cpp" ]
-        } else {
-          sources += [ "src/gpu/ganesh/gl/epoxy/GrGLMakeEpoxyEGLInterface.cpp" ]
-        }
+        sources += [ "src/rust_bridge/GlEpoxy_rust.cpp" ]
         libs += [ "epoxy" ]
       } else {
         sources += [ "src/rust_bridge/GaneshGlEgl_rust.cpp" ]
         libs += [ "EGL" ]
       }
     } else if (skia_use_webgl) {
-      if (skia_rust_wasm_canvaskit) {
-        sources += [ "src/rust_bridge/WebGlInterface_rust.cpp" ]
-      } else {
-        sources += [ "src/gpu/ganesh/gl/webgl/GrGLMakeNativeInterface_webgl.cpp" ]
-      }
+      sources += [ "src/rust_bridge/WebGlInterface_rust.cpp" ]
     } else if (is_linux && skia_use_x11) {
-      if (skia_rust_fontconfig_opt) {
-        sources += [ "src/rust_bridge/GlGlx_rust.cpp" ]
-      } else {
-        sources += [
-          "src/gpu/ganesh/gl/glx/GrGLMakeGLXInterface.cpp",
-          "src/gpu/ganesh/gl/glx/GrGLMakeNativeInterface_glx.cpp",
-        ]
-      }
+      sources += [ "src/rust_bridge/GlGlx_rust.cpp" ]
       libs += [ "GL" ]
     } else if (is_mac) {
-      if (skia_rust_apple_ports) {
-        sources += [ "src/rust_bridge/AppleGlMac_rust.cpp" ]
-      } else {
-        sources += [ "src/gpu/ganesh/gl/mac/GrGLMakeNativeInterface_mac.cpp" ]
-      }
+      sources += [ "src/rust_bridge/AppleGlMac_rust.cpp" ]
     } else if (is_ios) {
-      if (skia_rust_apple_ports) {
-        sources += [ "src/rust_bridge/AppleGlIos_rust.cpp" ]
-      } else {
-        sources += [ "src/gpu/ganesh/gl/iOS/GrGLMakeNativeInterface_iOS.cpp" ]
-      }
+      sources += [ "src/rust_bridge/AppleGlIos_rust.cpp" ]
     } else if (is_win && !skia_enable_winuwp) {
-      if (skia_rust_win_ports) {
-        sources += [ "src/rust_bridge/WinGl_rust.cpp" ]
-      } else {
-        sources += [
-          "src/gpu/ganesh/gl/win/GrGLMakeNativeInterface_win.cpp",
-          "src/gpu/ganesh/gl/win/GrGLMakeWinInterface.cpp",
-        ]
-      }
+      sources += [ "src/rust_bridge/WinGl_rust.cpp" ]
       if (target_cpu != "arm64") {
         libs += [ "OpenGL32.lib" ]
       }
     } else {
-      if (skia_rust_fontconfig_opt) {
-        sources += [ "src/rust_bridge/GlNone_rust.cpp" ]
-      } else {
-        sources += [ "src/gpu/ganesh/gl/GrGLMakeNativeInterface_none.cpp" ]
-      }
+      sources += [ "src/rust_bridge/GlNone_rust.cpp" ]
     }
     public += skia_gpu_gl_public
     sources += skia_gpu_gl_private
@@ -1124,53 +1008,16 @@ optional("gpu") {
       "src/rust_bridge/unity/unity_ganesh_vk.cpp",
     ]
     configs += [ ":use_skia_vulkan_headers" ]
-    if (is_android && !skia_rust_android_ndk) {
-      sources += skia_gpu_vk_android_private
-    }
   }
 
   if (skia_use_direct3d) {
     public_defines += [ "SK_DIRECT3D" ]
     deps += [ "//third_party/d3d12allocator" ]
     public += skia_ganesh_d3d_public
-    sources += skia_ganesh_d3d_private
-    if (skia_rust_ganesh_d3d_core) {
-      sources -= [
-        "//src/gpu/ganesh/d3d/GrD3DAMDMemoryAllocator.cpp",
-        "//src/gpu/ganesh/d3d/GrD3DAttachment.cpp",
-        "//src/gpu/ganesh/d3d/GrD3DBackendSemaphore.cpp",
-        "//src/gpu/ganesh/d3d/GrD3DBackendSurface.cpp",
-        "//src/gpu/ganesh/d3d/GrD3DBuffer.cpp",
-        "//src/gpu/ganesh/d3d/GrD3DCaps.cpp",
-        "//src/gpu/ganesh/d3d/GrD3DCpuDescriptorManager.cpp",
-        "//src/gpu/ganesh/d3d/GrD3DDescriptorHeap.cpp",
-        "//src/gpu/ganesh/d3d/GrD3DDescriptorTableManager.cpp",
-        "//src/gpu/ganesh/d3d/GrD3DRootSignature.cpp",
-        "//src/gpu/ganesh/d3d/GrD3DTexture.cpp",
-        "//src/gpu/ganesh/d3d/GrD3DTextureRenderTarget.cpp",
-        "//src/gpu/ganesh/d3d/GrD3DTextureResource.cpp",
-        "//src/gpu/ganesh/d3d/GrD3DTypesMinimal.cpp",
-        "//src/gpu/ganesh/d3d/GrD3DTypesPriv.cpp",
-        "//src/gpu/ganesh/d3d/GrD3DUtil.cpp",
-      ]
-      sources += [ "src/rust_bridge/GaneshD3dCore_rust.cpp" ]
-    }
-    if (skia_rust_ganesh_d3d_gpu) {
-      sources -= [
-        "//src/gpu/ganesh/d3d/GrD3DCommandList.cpp",
-        "//src/gpu/ganesh/d3d/GrD3DCommandSignature.cpp",
-        "//src/gpu/ganesh/d3d/GrD3DDirectContext.cpp",
-        "//src/gpu/ganesh/d3d/GrD3DGpu.cpp",
-        "//src/gpu/ganesh/d3d/GrD3DOpsRenderPass.cpp",
-        "//src/gpu/ganesh/d3d/GrD3DPipelineState.cpp",
-        "//src/gpu/ganesh/d3d/GrD3DPipelineStateBuilder.cpp",
-        "//src/gpu/ganesh/d3d/GrD3DPipelineStateDataManager.cpp",
-        "//src/gpu/ganesh/d3d/GrD3DRenderTarget.cpp",
-        "//src/gpu/ganesh/d3d/GrD3DResourceProvider.cpp",
-        "//src/gpu/ganesh/d3d/GrD3DSemaphore.cpp",
-      ]
-      sources += [ "src/rust_bridge/GaneshD3dGpu_rust.cpp" ]
-    }
+    sources += skia_ganesh_d3d_private + [
+      "src/rust_bridge/GaneshD3dCore_rust.cpp",
+      "src/rust_bridge/GaneshD3dGpu_rust.cpp",
+    ]
     if (skia_enable_direct3d_debug_layer) {
       public_defines += [ "SK_ENABLE_D3D_DEBUG_LAYER" ]
     }
@@ -1185,46 +1032,11 @@ optional("gpu") {
   if (skia_use_metal) {
     public_defines += [ "SK_METAL" ]
     public += skia_gpu_metal_public
-    sources += skia_gpu_metal_private
-    if (skia_rust_mtl_shared) {
-      sources -= [
-        "//src/gpu/ganesh/mtl/GrMtlAttachment.mm",
-        "//src/gpu/ganesh/mtl/GrMtlBackendSemaphore.mm",
-        "//src/gpu/ganesh/mtl/GrMtlBackendSurface.mm",
-        "//src/gpu/ganesh/mtl/GrMtlBuffer.mm",
-        "//src/gpu/ganesh/mtl/GrMtlCaps.mm",
-        "//src/gpu/ganesh/mtl/GrMtlDepthStencil.mm",
-        "//src/gpu/ganesh/mtl/GrMtlFramebuffer.mm",
-        "//src/gpu/ganesh/mtl/GrMtlSampler.mm",
-        "//src/gpu/ganesh/mtl/GrMtlSemaphore.mm",
-        "//src/gpu/ganesh/mtl/GrMtlTexture.mm",
-        "//src/gpu/ganesh/mtl/GrMtlTextureRenderTarget.mm",
-        "//src/gpu/ganesh/mtl/GrMtlTypesPriv.mm",
-        "//src/gpu/ganesh/mtl/GrMtlUtil.mm",
-      ]
-      sources += [ "src/rust_bridge/GaneshMtlCore_rust.mm" ]
-    }
-    if (skia_rust_ganesh_mtl_gpu) {
-      sources -= [
-        "//src/gpu/ganesh/mtl/GrMtlCommandBuffer.mm",
-        "//src/gpu/ganesh/mtl/GrMtlDirectContext.mm",
-        "//src/gpu/ganesh/mtl/GrMtlGpu.mm",
-        "//src/gpu/ganesh/mtl/GrMtlOpsRenderPass.mm",
-        "//src/gpu/ganesh/mtl/GrMtlPipelineState.mm",
-        "//src/gpu/ganesh/mtl/GrMtlPipelineStateBuilder.mm",
-        "//src/gpu/ganesh/mtl/GrMtlPipelineStateDataManager.mm",
-        "//src/gpu/ganesh/mtl/GrMtlRenderTarget.mm",
-        "//src/gpu/ganesh/mtl/GrMtlResourceProvider.mm",
-        "//src/gpu/ganesh/mtl/GrMtlTrampoline.mm",
-        "//src/gpu/ganesh/mtl/GrMtlUniformHandler.mm",
-        "//src/gpu/ganesh/mtl/GrMtlVaryingHandler.mm",
-        "//src/gpu/ganesh/surface/SkSurface_GaneshMtl.mm",
-      ]
-      sources += [
-        "src/rust_bridge/GaneshMtlGpu_rust.mm",
-        "src/rust_bridge/GaneshMtlSurface_rust.mm",
-      ]
-    }
+    sources += skia_gpu_metal_private + [
+      "src/rust_bridge/GaneshMtlCore_rust.mm",
+      "src/rust_bridge/GaneshMtlGpu_rust.mm",
+      "src/rust_bridge/GaneshMtlSurface_rust.mm",
+    ]
     sources += skia_gpu_metal_cpp
     if (skia_enable_metal_debug_info) {
       public_defines += [ "SK_ENABLE_MTL_DEBUG_INFO" ]
@@ -1257,11 +1069,7 @@ optional("crabbyavif") {
   # building for the Android framework.
   # The dependency for Android is set in gn_to_bp.py
   deps = []
-  if (skia_rust_opt_backends) {
-    sources = [ "src/rust_bridge/CodecAvif_rust.cpp" ]
-  } else {
-    sources = [ "src/codec/SkCrabbyAvifCodec.cpp" ]
-  }
+  sources = [ "src/rust_bridge/CodecAvif_rust.cpp" ]
 }
 
 optional("jpeg_mpf") {
@@ -1308,25 +1116,13 @@ optional("jpegxl_decode") {
   public_defines = [ "SK_CODEC_DECODES_JPEGXL" ]
 
   deps = [ "//third_party/libjxl" ]
-  if (skia_rust_opt_backends) {
-    sources = [ "src/rust_bridge/CodecJxl_rust.cpp" ]
-  } else {
-    sources = [ "src/codec/SkJpegxlCodec.cpp" ]
-  }
+  sources = [ "src/rust_bridge/CodecJxl_rust.cpp" ]
 }
 
 optional("ndk_images") {
   enabled = skia_use_ndk_images
   public_defines = [ "SK_ENABLE_NDK_IMAGES" ]
-  if (skia_rust_android_ndk) {
-    sources = []
-  } else {
-    sources = [
-      "src/ports/SkImageEncoder_NDK.cpp",
-      "src/ports/SkImageGeneratorNDK.cpp",
-      "src/ports/SkNDKConversions.cpp",
-    ]
-  }
+  sources = []
   libs = [ "jnigraphics" ]
 }
 
@@ -1348,27 +1144,15 @@ optional("graphite") {
   sources += skia_sksl_graphite_modules_sources
 
   if (is_android) {
-    if (skia_rust_android_ndk) {
-      sources += [ "src/rust_bridge/AndroidGraphite_rust.cpp" ]
-    } else {
-      sources += skia_graphite_android_private
-    }
+    sources += skia_graphite_android_private + [ "src/rust_bridge/AndroidGraphite_rust.cpp" ]
   }
 
   if (skia_enable_vello_shaders) {
-    if (skia_rust_opt_backends) {
-      sources += [ "src/rust_bridge/GraphiteVello_rust.cpp" ]
-    } else {
-      sources += skia_graphite_vello_sources
-    }
+    sources += skia_graphite_vello_sources + [ "src/rust_bridge/GraphiteVello_rust.cpp" ]
   }
 
   if (skia_enable_sparse_strips) {
-    if (skia_rust_opt_backends) {
-      sources += [ "src/rust_bridge/GraphiteSparseStrips_rust.cpp" ]
-    } else {
-      sources += skia_graphite_sparse_strips_sources
-    }
+    sources += skia_graphite_sparse_strips_sources + [ "src/rust_bridge/GraphiteSparseStrips_rust.cpp" ]
     public_defines += [ "SK_ENABLE_SPARSE_STRIPS" ]
   }
 
@@ -1379,11 +1163,7 @@ optional("graphite") {
   if (skia_use_metal) {
     public_defines += [ "SK_METAL" ]
     public += skia_graphite_mtl_public
-    if (skia_rust_graphite_mtl) {
-      sources += [ "src/rust_bridge/GraphiteMtl_rust.mm" ]
-    } else {
-      sources += skia_graphite_mtl_sources
-    }
+    sources += skia_graphite_mtl_sources + [ "src/rust_bridge/GraphiteMtl_rust.mm" ]
     if (skia_enable_metal_debug_info) {
       public_defines += [ "SK_ENABLE_MTL_DEBUG_INFO" ]
     }
@@ -1402,11 +1182,7 @@ optional("graphite") {
       sources += skia_graphite_vk_precompile_sources
     }
     if (is_debug) {
-      if (skia_rust_opt_backends) {
-        sources += [ "src/rust_bridge/SkSLOptCodegen_rust.cpp" ]
-      } else {
-        sources += skia_sksl_validate_spirv_sources
-      }
+      sources += [ "src/rust_bridge/SkSLOptCodegen_rust.cpp" ]
       deps += [
         "//third_party/externals/spirv-tools:spvtools",
 
@@ -1497,11 +1273,7 @@ optional("xps") {
     ":pathops",
   ]
   public = skia_xps_public
-  if (skia_rust_win_xps) {
-    sources = [ "src/rust_bridge/WinXps_rust.cpp" ]
-  } else {
-    sources = skia_xps_sources
-  }
+  sources = skia_xps_sources + [ "src/rust_bridge/WinXps_rust.cpp" ]
 }
 
 optional("png_decode_common") {
@@ -1919,11 +1691,7 @@ optional("typeface_fontations") {
   } else {
     assert(!enabled, "Fontations requires a PNG decoder")
   }
-  if (skia_rust_opt_backends) {
-    sources = [ "src/rust_bridge/FontationsOpt_rust.cpp" ]
-  } else {
-    sources = skia_ports_typeface_fontations_sources
-  }
+  sources = skia_ports_typeface_fontations_sources + [ "src/rust_bridge/FontationsOpt_rust.cpp" ]
   sources_for_tests = [
     "tests/FontationsTest.cpp",
     "tests/FontationsFtCompTest.cpp",
@@ -2490,25 +2258,10 @@ skia_component("skia") {
 
   sources = []
   sources += skia_utils_private
-  if (skia_rust_apple_ports) {
-    sources -= [
-      "//src/utils/mac/SkCTFont.cpp",
-      "//src/utils/mac/SkCTFontCreateExactCopy.cpp",
-      "//src/utils/mac/SkCreateCGImageRef.cpp",
-    ]
-    sources += [ "src/rust_bridge/AppleUtilsMac_rust.cpp" ]
-  }
-  if (skia_rust_win_ports) {
-    sources -= [
-      "//src/utils/win/SkAutoCoInitialize.cpp",
-      "//src/utils/win/SkDWrite.cpp",
-      "//src/utils/win/SkDWriteFontFileStream.cpp",
-      "//src/utils/win/SkDWriteGeometrySink.cpp",
-      "//src/utils/win/SkHRESULT.cpp",
-      "//src/utils/win/SkIStream.cpp",
-    ]
-    sources += [ "src/rust_bridge/WinUtils_rust.cpp" ]
-  }
+  sources += [
+    "src/rust_bridge/AppleUtilsMac_rust.cpp",
+    "src/rust_bridge/WinUtils_rust.cpp",
+  ]
   sources += skia_utils_chromium
   sources += skia_effects_sources
   sources += skia_colorfilters_sources
@@ -2561,17 +2314,10 @@ skia_component("skia") {
   }
 
   if (is_win) {
-    if (skia_rust_win_ports) {
-      sources += [
-        "src/rust_bridge/WinOsLog_rust.cpp",
-        "src/rust_bridge/WinWic_rust.cpp",
-      ]
-    } else {
-      sources += skia_ports_windows_sources + [
-                   "src/ports/SkImageGeneratorWIC.cpp",
-                   "src/ports/SkLog_win.cpp",
-                 ]
-    }
+    sources += [
+      "src/rust_bridge/WinOsLog_rust.cpp",
+      "src/rust_bridge/WinWic_rust.cpp",
+    ]
     libs += [
       "Ole32.lib",
       "OleAut32.lib",
@@ -2596,11 +2342,7 @@ skia_component("skia") {
     if (defined(ndk) && ndk != "") {
       deps += [ "//third_party/cpu-features" ]
     }
-    if (skia_rust_android_ndk) {
-      sources += [ "src/rust_bridge/AndroidNdkPorts_rust.cpp" ]
-    } else {
-      sources += [ "src/ports/SkLog_android.cpp" ]
-    }
+    sources += [ "src/rust_bridge/AndroidNdkPorts_rust.cpp" ]
     libs += [
       "EGL",
       "GLESv2",
@@ -2616,11 +2358,7 @@ skia_component("skia") {
 
   if (is_mac) {
     public += [ "include/ports/SkCFObject.h" ]
-    if (skia_rust_apple_ports) {
-      sources += [ "src/rust_bridge/AppleImageCg_rust.cpp" ]
-    } else {
-      sources += [ "src/ports/SkImageGeneratorCG.cpp" ]
-    }
+    sources += [ "src/rust_bridge/AppleImageCg_rust.cpp" ]
     frameworks = [
       "ApplicationServices.framework",
       "OpenGL.framework",
@@ -2629,11 +2367,7 @@ skia_component("skia") {
 
   if (is_ios) {
     public += [ "include/ports/SkCFObject.h" ]
-    if (skia_rust_apple_ports) {
-      sources += [ "src/rust_bridge/AppleImageCg_rust.cpp" ]
-    } else {
-      sources += [ "src/ports/SkImageGeneratorCG.cpp" ]
-    }
+    sources += [ "src/rust_bridge/AppleImageCg_rust.cpp" ]
     frameworks = [
       "CoreFoundation.framework",
       "ImageIO.framework",

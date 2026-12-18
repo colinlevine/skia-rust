@@ -17,7 +17,5 @@ skia_xps_public = [ "$_include/docs/SkXPSDocument.h" ]
 #  //src/xps:core_hdrs
 #  //src/xps:core_srcs
 skia_xps_sources = [
-  "$_src/xps/SkXPSDevice.cpp",
   "$_src/xps/SkXPSDevice.h",
-  "$_src/xps/SkXPSDocument.cpp",
 ]

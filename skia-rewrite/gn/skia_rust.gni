@@ -15,19 +15,9 @@
 #     Use git tag `phase5-pre-cleanup` if per-module Phase 5 C++/Rust toggles are ever needed.
 #   - Phase 6A (Linux core runtime, FreeType, FontMgr & full lowp/highp RasterPipeline opts, 11/11 modules, 80 C++ files removed): unconditional.
 #     Use git tag `phase6a-pre-cleanup` if per-module Phase 6A C++/Rust toggles are ever needed.
+#   - Phase 6B (cross-platform & optional backends: FontConfig/Linux opt, optional SkSL/Graphite/codecs/Unicode, Windows OS/DirectWrite/GDI/WGL/XPS/D3D12, Android NDK/AHB/Oboe, WASM CanvasKit/WebGL, Apple CoreText/CG/Metal/Ganesh/Graphite, 12/12 modules, 164 C++/Obj-C++ files removed): unconditional.
+#     Use git tag `phase6-pre-cleanup` if per-module Phase 6B C++/Rust toggles are ever needed.
 #
-# Active Sub-Phase 6B (cross-platform & optional backends) per-module toggles:
+# All 1,425 Skia implementation files (100.0%) are now compiled unconditionally in safe Rust.
 declare_args() {
-  skia_rust_fontconfig_opt = true
-  skia_rust_opt_backends = true
-  skia_rust_win_ports = true
-  skia_rust_win_xps = true
-  skia_rust_ganesh_d3d_core = true
-  skia_rust_ganesh_d3d_gpu = true
-  skia_rust_android_ndk = true
-  skia_rust_wasm_canvaskit = true
-  skia_rust_apple_ports = true
-  skia_rust_mtl_shared = true
-  skia_rust_ganesh_mtl_gpu = true
-  skia_rust_graphite_mtl = true
 }
