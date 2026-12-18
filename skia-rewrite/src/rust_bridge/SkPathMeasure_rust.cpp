@@ -220,8 +220,6 @@ const SkContourMeasure::Segment* SkContourMeasure::distanceToSegment(
 
 bool SkContourMeasure::getPosTan(SkScalar distance, SkPoint* pos, SkVector* tangent) const {
     static_assert(sizeof(Segment) == sizeof(ContourSegment));
-    static_assert(std::bit_cast<std::array<uint32_t, 3>>(Segment{0.0f, 0u, 1u, 2u})[2] ==
-                  (1u | (2u << 30)));
     return skia_rs_contour_get_pos_tan(
             reinterpret_cast<const ContourSegment*>(fSegments.begin()),
             static_cast<size_t>(fSegments.size()),

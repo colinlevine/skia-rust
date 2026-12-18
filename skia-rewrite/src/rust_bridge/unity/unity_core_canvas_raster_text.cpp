@@ -13,7 +13,9 @@
 #include "../SkBlitter_rust.cpp"
 #include "../SkRasterPipeline_rust.cpp"
 #include "../SkFont_rust.cpp"
+#if !defined(SK_BUILD_FOR_MAC) && !defined(SK_BUILD_FOR_IOS)
 #include "../SkTypeface_rust.cpp"
+#endif
 #include "../SkStrike_rust.cpp"
 #include "../SkGlyphScaler_rust.cpp"
 #include "../SkTextBlobRun_rust.cpp"

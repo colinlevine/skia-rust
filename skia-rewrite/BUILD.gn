@@ -2195,6 +2195,12 @@ skia_source_set("core") {
     "src/rust_bridge/unity/unity_core_canvas_raster_text.cpp",
     "src/rust_bridge/unity/unity_core_runtime.cpp",
   ]
+  if (is_mac || is_ios) {
+    # Compiled standalone on Apple platforms so MacTypes.h `struct Rect`
+    # (via SkTypeface_mac_ct.h -> CoreFoundation) cannot collide with
+    # skia_rs_canvas.h `struct Rect` inside unity_core_canvas_raster_text.cpp.
+    sources += [ "src/rust_bridge/SkTypeface_rust.cpp" ]
+  }
 }
 
 skia_component("skia") {
