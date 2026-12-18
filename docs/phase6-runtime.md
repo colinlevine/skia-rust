@@ -2,7 +2,7 @@
 
 > Back to master plan: **[`PORTING.md`](../PORTING.md)** | Performance A/B report: **[`BENCHMARKS.md`](../BENCHMARKS.md)**
 >
-> **Status:** In Progress — Sub-Phase `6A`: `11/11` Linux-active crates verified bit-exact (`DM 1000/1000`, `P2 7032/7032`, `P3 3792/3792`, `P5 2159/2159`, `2656/2656` CPU tests; `0` original Linux Skia `.cpp` files left in `libskia.a`) — running `phase6a-pre-cleanup` → cleanup → full `20,283/20,283` verify → `BENCHMARKS.md` → `phase6a-complete`; Sub-Phase `6B`: `0/12` pending.
+> **Status:** In Progress — Sub-Phase `6A`: `11/11` Linux-active crates ported, cleaned up (`0` original Linux Skia `.cpp` files left in `libskia.a`), and verified bit-exact (`20,283/20,283` hashes + `2,245` Rust tests); **Sub-Phase `6A-Perf`** (`6` tasks, DAG-maximized `5 → 1` parallel wave) planned to beat C++ runtime & compile-time parity across every suite before tagging `phase6a-complete`; Sub-Phase `6B`: `0/12` pending.
 
 ---
 
@@ -53,12 +53,26 @@ flowchart TD
     P6A_8 --> P6A_9
     P6A_10A --> P6A_10B["P6A.10b skia-rs-raster-opts-highp (highp 8-wide + SkRP VM safe Rust; delete SkOpts_ml3/ml4/lasx)"]
 
-    %% Sub-Phase 6A Convergence
-    P6A_4 --> P6A_DONE["Checkpoint 6A Cleanup (phase6a-pre-cleanup -> delete 80 .cpp -> 0 Linux Skia C++ -> BENCHMARKS.md -> phase6a-complete)"]
-    P6A_6 --> P6A_DONE
-    P6A_7 --> P6A_DONE
-    P6A_9 --> P6A_DONE
-    P6A_10B --> P6A_DONE
+    %% Sub-Phase 6A Cleanup -> Sub-Phase 6A-Perf (5 -> 1 DAG-maximized perf sprint)
+    P6A_4 --> P6A_CLEAN["Checkpoint 6A Cleanup (phase6a-pre-cleanup -> delete 80 .cpp -> 0 Linux Skia C++ -> 20,283/20,283 verified)"]
+    P6A_6 --> P6A_CLEAN
+    P6A_7 --> P6A_CLEAN
+    P6A_9 --> P6A_CLEAN
+    P6A_10B --> P6A_CLEAN
+
+    %% Sub-Phase 6A-Perf Wave A (5-way strictly file-disjoint concurrent authoring)
+    P6A_CLEAN --> P6A_PERF_1["P6A-Perf.1 highp to_unorm AVX2 + Unpremul Fast Path + Lean SkRP VM"]
+    P6A_CLEAN --> P6A_PERF_2["P6A-Perf.2 lowp Clamp01 Fast Paths + vpmulhrsw + Zero-memcpy Tails"]
+    P6A_CLEAN --> P6A_PERF_3["P6A-Perf.3 runtime-sync Zero-sched_yield Borrow + POSIX sem_t + TTAS"]
+    P6A_CLEAN --> P6A_PERF_4["P6A-Perf.4 RuntimeAlloc/Cache/FreeType/Sfnt/Utils Hotpath Cleanup"]
+    P6A_CLEAN --> P6A_PERF_5["P6A-Perf.5 Workspace AVX2+FMA Hot Kernels (skia-rs-skcms + skia-rs-raster)"]
+
+    %% Sub-Phase 6A-Perf Wave B (Coordinator: Parallel ThinLTO, Profiling Iteration, Verify & Milestone)
+    P6A_PERF_1 --> P6A_DONE["P6A-Perf.6 Parallel ThinLTO (codegen-units=16) + Profile Iterate + 20,283/20,283 Verify + BENCHMARKS.md -> phase6a-complete"]
+    P6A_PERF_2 --> P6A_DONE
+    P6A_PERF_3 --> P6A_DONE
+    P6A_PERF_4 --> P6A_DONE
+    P6A_PERF_5 --> P6A_DONE
 
     %% =========================================================================
     %% SUB-PHASE 6B: Cross-Platform & Optional / Alternate Backends
@@ -130,8 +144,46 @@ flowchart TD
 | P6A.10a | `skia-rs-raster-opts-lowp` | `skia_rust_raster_opts_lowp` | **10 dead Phase 1 SIMD `.cpp` files (`445` LOC) + `lowp` pipeline stages (`SK_RASTER_PIPELINE_OPS_LOWP`):** Safe Rust 16-wide chunked auto-vectorized `u16` stages + `start_pipeline_lowp`, replacing `SkOpts::ops_lowp`/`start_pipeline_lowp` in `SkBlitOpts_rust.cpp`; prunes all `10` already-uncalled `src/core/Sk{BitmapProcState,BlitMask,BlitRow,Memset,Swizzler}_opts_{ssse3,avx,erms,ml3,lasx}.cpp` TUs | P6A.2 | Wave 2 (4-way) | **Done** (`20/20` Rust tests; all `110` `lowp` ops `DM 1000/1000` bit-exact + `2656` CPU tests) |
 | P6A.10b | `skia-rs-raster-opts-highp` | `skia_rust_raster_opts_highp` | **3 `.cpp` files (`102` LOC) + `highp` & SkRP VM stages (`SK_RASTER_PIPELINE_OPS_ALL`, `7,641` LOC `SkRasterPipeline_opts.h`):** Safe Rust 8-wide chunked auto-vectorized `f32` stages + SkRP runtime-effect bytecode interpreter + `start_pipeline_highp`; deletes `src/opts/SkOpts_{ml3,ml4,lasx}.cpp` and removes `#include "src/opts/SkRasterPipeline_opts.h"` from `SkBlitOpts_rust.cpp` *(header kept solely for untouched `tests/SkRasterPipelineOptsTest.cpp` — eliminates compiling `7.6K` lines of SIMD templates 3× in `libskia.a`!)* | P6A.10a | Wave 3 (2-way) | **Done** (`14/14` Rust tests; all `528` `highp`/SkRP ops `DM 1000/1000`, `P2 7032`, `P3 3792`, `P5 2159`, `2656` CPU tests) |
 
-### Sub-Phase 6A Cleanup & Milestone Gate (Coordinator)
-- Tag **`phase6a-pre-cleanup`**, delete all **`80`** ported/pruned Phase 6A `.cpp` files & `11` GN toggles, amalgamate Phase 6A thin bridges into **`2` new `-g1` unity TUs** (`unity_runtime_utils.cpp`, `unity_ports_freetype.cpp`), prune newly dead private `.h` files, verify **`ninja -t inputs libskia.a` has `0` original Skia C++ `.cpp` implementation files** (only `VulkanMemoryAllocatorWrapper.cpp` for header-only C++ VMA), pass **`20,283/20,283`** bit-exact hashes + all unit tests, run unified `tools/bench_ab` into [`BENCHMARKS.md`](../BENCHMARKS.md), and tag **`phase6a-complete`**.
+### Sub-Phase 6A Cleanup & Pre-Perf Gate (Coordinator) — **Done**
+- Tagged **`phase6a-pre-cleanup`** (`5d68551`), deleted all **`80`** ported/pruned Phase 6A `.cpp` files + `3` dead SIMD `.h` files + `11` GN toggles, amalgamated Phase 6A thin bridges into **`2` new `-g1` unity TUs** (`unity_core_runtime.cpp`, `unity_skia_runtime_utils.cpp`, `20` unity TUs total), verified **`ninja -t inputs libskia.a` has `0` original Linux Skia `.cpp` implementation files** (only `VulkanMemoryAllocatorWrapper.cpp` for header-only C++ VMA), and passed **`20,283/20,283`** bit-exact hashes + `2,245` Rust tests (`-D warnings`).
+
+---
+
+## Sub-Phase 6A-Perf: Deep-Dive Performance & Compile-Time Parity Patch *(5 strictly file-disjoint subagents + 1 coordinator, 2 DAG-maximized waves: `5 → 1`)*
+
+### Empirical Profiling Diagnosis (Pre-Patch Baseline)
+Initial `bench-ab --profile cpu` after `P6A.10a`/`P6A.10b` caught unexpected runtime & compile-time regressions relative to `phase5.5-complete`:
+- `gm 8888`: `-10.0%` (`4.91s` vs `5.45s` — faster than baseline, down from `-17.7%` at `5.5`)
+- `svg DOM`: `-9.5%` (`0.15s` vs `0.16s`)
+- `svg-write`: `+5.5%` (`209.19s` vs `198.27s`; was `-3.4%` at `5.5`)
+- `CPU tests (2656)`: `+9.6%` (`14.09s` vs `12.85s`; was `+4.8%` at `5.5`)
+- `pdf (979 GMs)`: **`+40.0%`** (`20.04s` vs `14.31s`; was `+6.5%` at `5.5`)
+- `lottie (187 animations)`: **`+50.4%`** (`37.86s` vs `25.17s`; was `+0.3%` at `5.5`)
+- Clean standalone Rust compile time (`cargo build --release --package skia-rs-ffi`): **`82.34s`** (up from `44.28s` at `5.5`).
+
+Three parallel deep-dive subagents (`SIGPROF` 1–2 kHz sampling, `--wrap` stage telemetry, `strace -f -c`, `objdump -d`, `nm -S`, and `cargo --timings`) isolated the exact root causes:
+
+| # | Root Cause (Empirically Verified) | Exact Impact | Surprising Finding / Fix |
+|---:|---|---|---|
+| **1** | **`highp` `to_unorm` (`v.round_ties_even() as i32`) defeats AVX2 `vcvtps2dq`** (`skia-rs-raster-opts-highp/src/math.rs:101-120`) | **`+60.4 CPU-s` in `pdf` (83.7% of delta)** & **`+20–28s` in `svg-write`**. `Load8888 → [SwapRb] → Unpremul → [SwapRb] → Store8888` is **73.3%** of `pdf` `highp` (`66.3s`) and **86.3%** of `svg-write` `highp`, emitting 32 scalar `vcvttss2si` + 64 `vucomiss` + 64 `cmov` per 8 px (`18.6 ns/px` vs `<1.5 ns/px`). | Safe IEEE-754 magic-add `(clamped + 12582912.0f32).to_bits().wrapping_sub(0x4b40_0000)` compiles to **2 AVX2 instructions (`vaddps + vpsubd`)**, plus a 40-LOC fused 8888-Unpremul fast path. |
+| **2** | **`highp` SkSL RP bytecode VM overhead inside monolithic `174 KB` switch** (`skrp_vm.rs`, `pipeline.rs`, `raster_opts_highp.rs`) | **`+17.5 CPU-s` in `lottie`** (`83.0%` of `lottie` `highp` = `36.4s` is one 357-stage `1640×1640` SkSL Runtime Effect shader on 1 thread): **16.1%** 528-way switch + YMM spills, **10.7%** `SmallList` checks 3×/slot + nested `match kind`, **7.5%** 128 B stack zeroing in `copy_slots_unmasked`, **76 scalar `vrcpss` / 280 `vdivss`**, **42 `vzeroupper; call memcpy@GLIBC_2.14`**. | Split SkRP VM into a lean dedicated loop, cache `base_ptr` on `FfiHighpMemory`, specialize 1–4 slot copies, hoist `match kind`, use Rust `1.87+` **safe value-only `core::arch::x86_64`** (`_mm256_rcp_ps`, `_mm256_rsqrt_ps`, `_mm256_cvtph_ps`, `_mm256_cvtps_ph`) inside `#[target_feature(enable = "avx2,fma")]`, kill `memcpy` tails with inline maskload/maskstore. |
+| **3** | **`runtime-sync` `sched_yield` storm + `OsSemaphore` notify-under-lock convoy** (`executor.rs:116`, `semaphore.rs:17-89`) | **`+11.3s` sys time in `tests`** (`106,246 sched_yield` syscalls vs `0` in Baseline; `8,299 futex / 96.7s` vs `4,760 / 5.6s`) and `11–34 CPU-s` sys time across `lottie`/`pdf`/`gm 8888`. | Remove `thread::yield_now()` from `ThreadPool::borrow()` (match upstream `SkThreadPool::borrow()`), back `RuntimeSyncSemaphore` with Linux POSIX `sem_t` in `skia-rs-ffi`, drop guard before `notify` in safe `semaphore.rs`, TTAS spin in `spinlock.rs`. |
+| **4** | **Single-core `skia-rs-ffi` compile (`86.70s` of `95.39s` = 90.9%)** (`Cargo.toml` `codegen-units = 1` + `1.35 MB` 4×-duplicated monolithic switches) | All `94` library crates compile in **`8.69s`**, then `skia-rs-ffi` stalls 1 core for `86.70s` optimizing `300+298+190+170 KB` (`highp`) + `94+83+62+56 KB` (`lowp`). | Eliminate `run_chunk_tail*` full-switch duplicates (inline maskload/maskstore tails), outline `#[cold]` rare stages, and switch `[profile.release]` to **`codegen-units = 16` + `lto = "thin"`** (preserves cross-CGU ThinLTO while parallelizing LLVM across 16 cores → target `~20–30s`). |
+| **5** | **Bonus wins (`lowp` fast-path miss + `P6A.1`/`4`/`5`/`6`/`8`/`9` + workspace AVX2)** | `lowp` is **already `31%–55%` faster than C++ AVX2 `ml3::lowp`** everywhere, yet `try_run_fast_lowp` hit **0.0–0.1%** because Skia inserts a no-op `Clamp01` after `UniformColor`/`BlackColor` (`86.2%` of `lottie` `lowp`!). Plus `skia-rs-skcms` (`+1.89s` in `tests`) & `skia-rs-raster` had 0 AVX2, `DiscardableMemoryPool` zero-filled bitmaps, `RuntimeAlloc` had unconditional FFI thunks, `SkParse` had `O(N²)`, `FreeType` `onCopyTableData` double-copied. | Strip no-op `Clamp01` in `try_run_fast_lowp` + add `ForceOpaque` + safe `_mm256_mulhrs_epi16`; restore fast paths in `RuntimeAlloc`/`DiscardableMemoryPool`/`FreeType`/`SkParse`; add runtime-dispatched safe AVX2+FMA to `skia-rs-skcms` and `skia-rs-raster`. |
+
+### Sub-Phase 6A-Perf Execution DAG *(Wave A: 5-Way File-Disjoint Parallel Subagents → Wave B: Coordinator Integration & Iterative Profiling)*
+
+| # | Task | Exclusive File Ownership (Zero Overlap in Wave A) | Key Deliverables | Depends On | Parallel Group | Status |
+|---|---|---|---|---|---|---|
+| P6A-Perf.1 | `highp` Vectorization, Unpremul Fast Path & Lean SkRP VM | `crates/skia-rs-raster-opts-highp/src/*`, `crates/skia-rs-ffi/src/raster_opts_highp.rs` | Safe IEEE-754 magic-add `to_unorm` (`vaddps+vpsubd`); safe `1.87+` `_mm256_{rcp,rsqrt,cvtph,cvtps}`; fused `Load8888 → [SwapRb] → Unpremul → [SwapRb] → Store8888`; lean split SkRP VM loop + cached `base_ptr` + 1–4 slot copy specialization + hoisted `match kind`; inline maskload/maskstore tails (kill `memcpy` + delete `run_chunk_tail*` duplicates); outline `#[cold]` rare stages | 6A Cleanup | Wave A (5-way) | Planned |
+| P6A-Perf.2 | `lowp` `Clamp01` Fast Paths, `vpmulhrsw` & Zero-`memcpy` Tails | `crates/skia-rs-raster-opts-lowp/src/*`, `crates/skia-rs-ffi/src/raster_opts_lowp.rs` | Strip no-op `Clamp01` after `const_color_stage` in `try_run_fast_lowp` (`0.1% → 86%+` `lottie` `lowp`); add `Load8888 → [SwapRb] → ForceOpaque → Store8888` & `Load8888 → Clamp01 → Load8888Dst → SrcOver → Store8888`; safe `1.87+` `_mm256_mulhrs_epi16` for `bilerp`; inline maskload/maskstore tails (kill 42 `memcpy` calls + delete `run_chunk_tail*` duplicates) | 6A Cleanup | Wave A (5-way) | Planned |
+| P6A-Perf.3 | `runtime-sync` Zero-`sched_yield` & POSIX `sem_t` | `crates/skia-rs-runtime-sync/src/*`, `crates/skia-rs-ffi/src/runtime_sync.rs`, `src/rust_bridge/RuntimeSync_rust.cpp` | Fix `ThreadPool::borrow()` (`executor.rs:116`, eliminate 106K+ `sched_yield` syscalls); back `RuntimeSyncSemaphore` on Linux/Unix with direct POSIX `sem_t` in `skia-rs-ffi`; unlock before `notify` in safe `semaphore.rs`; TTAS spin in `spinlock.rs` + `compare_exchange_weak` in `shared_mutex.rs` | 6A Cleanup | Wave A (5-way) | Planned |
+| P6A-Perf.4 | `RuntimeAlloc`/`Cache`/`FreeType`/`Sfnt`/`Utils` Hotpaths | `src/rust_bridge/{RuntimeAlloc,RuntimeCache,FreeType,Sfnt,Utils,FontMgrCustom}_rust.cpp`, `crates/skia-rs-{runtime-cache,utils,sfnt}/src/*`, `crates/skia-rs-ffi/src/{runtime_cache,freetype,utils,sfnt,fontmgr_linux}.rs` | Restore inline fast paths in `RuntimeAlloc_rust.cpp` (`sk_free(nullptr)`, `SkTDStorage`, `SkArenaAlloc`, `SkDeque`); uninitialized alloc + unlock-before-drop in `DiscardableMemoryPool`; direct-word wyhash + single-FFI stats in `SkResourceCache`; zero-copy `FreeType::onCopyTableData` + cached `FaceRec::fFace`; fix `O(N²)` `SkParse`; stack buffers in `SkPolyUtils`/`matchStyle` | 6A Cleanup | Wave A (5-way) | Planned |
+| P6A-Perf.5 | Workspace AVX2+FMA Hot Kernels (`skcms` + `raster`) | `crates/skia-rs-skcms/src/*`, `crates/skia-rs-raster/src/*` | Add runtime-dispatched safe `#[target_feature(enable = "avx2,fma")]` fast paths to `skia-rs-skcms` (`transform`, matching baseline `hsw::exec_stages`) and `skia-rs-raster` (`blit_row_s32a_opaque`, `blit_row_color32`, `blit_mask_d32_a8`, `memset32`/`memset64`) | 6A Cleanup | Wave A (5-way) | Planned |
+| P6A-Perf.6 | Parallel ThinLTO, Profile Iteration, Full Verify & `phase6a-complete` | Shared files (`rust/Cargo.toml`, `gen-ffi-headers`, optional `SkRasterPipeline::compile()` handle if decode > 1%, `BENCHMARKS.md`, `PORTING.md`, `README.md`, `docs/phase6-runtime.md`) | Switch `[profile.release]` to `codegen-units = 16` + `lto = "thin"`; run `gen-ffi-headers --check`, `cargo test --workspace` (`-D warnings`); re-profile & iterate until every suite beats/matches Baseline C++; pass full `20,283/20,283` bit-exact verification; run unified `tools/bench_ab` (`[cpu]` + `[full]`); log before/after results below and in `BENCHMARKS.md`; commit, tag **`phase6a-complete`**, and push | `P6A-Perf.1`–`.5` | Wave B (Coordinator) | Planned |
+
+### Sub-Phase 6A-Perf Before / After Benchmark Log
+*(To be populated upon completion of `P6A-Perf.6` with exact paired `tools/bench_ab` `[cpu]` & `[full]` measurements.)*
 
 ---
 
