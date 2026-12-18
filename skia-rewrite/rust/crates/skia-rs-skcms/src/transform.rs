@@ -445,7 +445,7 @@ pub enum PixelBuffers<'a> {
 }
 
 #[derive(Clone, Copy, Debug)]
-enum LoadOp {
+pub(crate) enum LoadOp {
     A8,
     G8,
     GA88,
@@ -467,7 +467,7 @@ enum LoadOp {
 }
 
 #[derive(Clone, Copy, Debug)]
-enum StoreOp {
+pub(crate) enum StoreOp {
     A8,
     G8,
     GA88,
@@ -489,16 +489,16 @@ enum StoreOp {
 }
 
 #[derive(Clone, Copy, Debug)]
-struct ClutData<'a> {
-    input_channels: u32,
-    output_channels: u32,
-    grid_points: [u8; 4],
-    grid_8: Option<&'a [u8]>,
-    grid_16: Option<&'a [u8]>,
+pub(crate) struct ClutData<'a> {
+    pub(crate) input_channels: u32,
+    pub(crate) output_channels: u32,
+    pub(crate) grid_points: [u8; 4],
+    pub(crate) grid_8: Option<&'a [u8]>,
+    pub(crate) grid_16: Option<&'a [u8]>,
 }
 
 #[derive(Clone, Copy, Debug)]
-enum WorkOp<'a> {
+pub(crate) enum WorkOp<'a> {
     SwapRb,
     Clamp,
     Invert,
@@ -544,9 +544,9 @@ enum WorkOp<'a> {
     ClutB2A(ClutData<'a>),
 }
 
-struct Program<'a> {
-    ops: [WorkOp<'a>; MAX_PROGRAM_OPS],
-    len: usize,
+pub(crate) struct Program<'a> {
+    pub(crate) ops: [WorkOp<'a>; MAX_PROGRAM_OPS],
+    pub(crate) len: usize,
 }
 
 impl<'a> Program<'a> {
@@ -876,7 +876,7 @@ fn compute_y_in_xyzd50(x: f32, y: f32, z: f32) -> f32 {
 }
 
 #[inline(always)]
-fn table_lookup(curve: &CurveRef<'_>, v: f32) -> f32 {
+pub(crate) fn table_lookup(curve: &CurveRef<'_>, v: f32) -> f32 {
     match *curve {
         CurveRef::Table8(tbl) => {
             if tbl.is_empty() {
@@ -909,7 +909,7 @@ fn table_lookup(curve: &CurveRef<'_>, v: f32) -> f32 {
 
 #[inline]
 #[allow(clippy::too_many_arguments)]
-fn eval_clut(
+pub(crate) fn eval_clut(
     input_channels: u32,
     output_channels: u32,
     grid_points: [u8; 4],
@@ -1475,14 +1475,17 @@ fn exec_store(op: StoreOp, px: &mut [u8], r: f32, g: f32, b: f32, a: f32) {
     }
 }
 
-/// Converts `npixels` pixels between formats, alpha modes, and ICC profiles.
-/// Matches `skcms_Transform` bit-for-bit.
-///
-/// `same_profile` should be `true` when the caller passed identical profile
-/// pointers (including both null, which both default to sRGB).
+pub(crate) struct CompiledProgram<'a> {
+    pub(crate) load_op: LoadOp,
+    pub(crate) prog: Program<'a>,
+    pub(crate) store_op: StoreOp,
+    pub(crate) src_bpp: usize,
+    pub(crate) dst_bpp: usize,
+}
+
 #[allow(clippy::too_many_arguments)]
-pub fn transform<'a>(
-    buffers: PixelBuffers<'_>,
+pub(crate) fn build_program<'a>(
+    buffers: &PixelBuffers<'_>,
     src_fmt: PixelFormat,
     mut src_alpha: AlphaFormat,
     src_profile: &'a ProfileRef<'a>,
@@ -1491,29 +1494,25 @@ pub fn transform<'a>(
     dst_profile: &'a ProfileRef<'a>,
     mut same_profile: bool,
     npixels: usize,
-) -> bool {
+) -> Option<CompiledProgram<'a>> {
     let src_bpp = src_fmt.bytes_per_pixel();
     let dst_bpp = dst_fmt.bytes_per_pixel();
 
-    let Some(src_bytes) = npixels.checked_mul(src_bpp) else {
-        return false;
-    };
-    let Some(dst_bytes) = npixels.checked_mul(dst_bpp) else {
-        return false;
-    };
+    let src_bytes = npixels.checked_mul(src_bpp)?;
+    let dst_bytes = npixels.checked_mul(dst_bpp)?;
     if dst_bytes > i32::MAX as usize || src_bytes > i32::MAX as usize {
-        return false;
+        return None;
     }
 
-    match &buffers {
+    match buffers {
         PixelBuffers::InPlace(buf) => {
             if dst_bpp != src_bpp || buf.len() < src_bytes {
-                return false;
+                return None;
             }
         }
         PixelBuffers::Separate { src, dst } => {
             if src.len() < src_bytes || dst.len() < dst_bytes {
-                return false;
+                return None;
             }
         }
     }
@@ -1545,7 +1544,7 @@ pub fn transform<'a>(
         18 => LoadOp::RgbaFfff,
         19 => LoadOp::Rgb101010xXr,
         20 => LoadOp::Rgba10101010Xr,
-        _ => return false,
+        _ => return None,
     };
 
     if src_fmt.family() == PixelFormat::RgbHhhNorm.family()
@@ -1586,9 +1585,7 @@ pub fn transform<'a>(
         let mut src_using_a2b = false;
         let mut src_using_hlg_ootf = false;
 
-        let Some(dst_prep) = prep_for_destination(effective_dst_profile) else {
-            return false;
-        };
+        let dst_prep = prep_for_destination(effective_dst_profile)?;
 
         if has_cicp_pq_trc(src_profile) && src_profile.has_to_xyzd50 {
             prog.push(WorkOp::PqRgb(reference_pq_ish_trc()));
@@ -1601,7 +1598,7 @@ pub fn transform<'a>(
             if a2b.input_channels != 0 {
                 let nch = (a2b.input_channels as usize).min(4);
                 if !prog.push_curves(&a2b.input_curves[..nch]) {
-                    return false;
+                    return None;
                 }
                 prog.push(WorkOp::Clamp);
                 prog.push(WorkOp::ClutA2B(ClutData {
@@ -1614,24 +1611,24 @@ pub fn transform<'a>(
             }
             if a2b.matrix_channels == 3 {
                 if !prog.push_curves(&a2b.matrix_curves[..3]) {
-                    return false;
+                    return None;
                 }
                 if !a2b.matrix.bits_eq(&IDENTITY_3X4) {
                     prog.push(WorkOp::Matrix3x4(a2b.matrix));
                 }
             }
             if a2b.output_channels == 3 && !prog.push_curves(&a2b.output_curves[..3]) {
-                return false;
+                return None;
             }
             if src_profile.pcs == SIG_LAB {
                 prog.push(WorkOp::LabToXyz);
             }
         } else if src_profile.has_trc && src_profile.has_to_xyzd50 {
             if !prog.push_curves(&src_profile.trc[..3]) {
-                return false;
+                return None;
             }
         } else {
-            return false;
+            return None;
         }
 
         if dst_prep.using_b2a {
@@ -1646,14 +1643,14 @@ pub fn transform<'a>(
             }
             let b2a = &effective_dst_profile.b2a;
             if b2a.input_channels == 3 && !prog.push_curves(&b2a.input_curves[..3]) {
-                return false;
+                return None;
             }
             if b2a.matrix_channels == 3 {
                 if !b2a.matrix.bits_eq(&IDENTITY_3X4) {
                     prog.push(WorkOp::Matrix3x4(b2a.matrix));
                 }
                 if !prog.push_curves(&b2a.matrix_curves[..3]) {
-                    return false;
+                    return None;
                 }
             }
             if b2a.output_channels != 0 {
@@ -1667,7 +1664,7 @@ pub fn transform<'a>(
                 }));
                 let nch = (b2a.output_channels as usize).min(4);
                 if !prog.push_curves(&b2a.output_curves[..nch]) {
-                    return false;
+                    return None;
                 }
             }
         } else {
@@ -1695,7 +1692,7 @@ pub fn transform<'a>(
                 CurveRef::Parametric(dst_prep.inv_curves[2]),
             ];
             if !prog.push_curves(&dst_curves) {
-                return false;
+                return None;
             }
         }
     }
@@ -1744,15 +1741,59 @@ pub fn transform<'a>(
         18 => StoreOp::RgbaFfff,
         19 => StoreOp::Rgb101010xXr,
         20 => StoreOp::Rgba10101010Xr,
-        _ => return false,
+        _ => return None,
     };
 
     // Total program length = 1 (load) + prog.len + 1 (store) <= SKCMS_MAX_PROGRAM_OPS (64)
     if prog.len + 2 > MAX_PROGRAM_OPS {
-        return false;
+        return None;
     }
 
-    let active_ops = &prog.ops[..prog.len];
+    Some(CompiledProgram {
+        load_op,
+        prog,
+        store_op,
+        src_bpp,
+        dst_bpp,
+    })
+}
+
+/// Converts `npixels` pixels between formats, alpha modes, and ICC profiles.
+/// Matches `skcms_Transform` bit-for-bit.
+///
+/// `same_profile` should be `true` when the caller passed identical profile
+/// pointers (including both null, which both default to sRGB).
+#[allow(clippy::too_many_arguments)]
+pub fn transform<'a>(
+    buffers: PixelBuffers<'_>,
+    src_fmt: PixelFormat,
+    src_alpha: AlphaFormat,
+    src_profile: &'a ProfileRef<'a>,
+    dst_fmt: PixelFormat,
+    dst_alpha: AlphaFormat,
+    dst_profile: &'a ProfileRef<'a>,
+    same_profile: bool,
+    npixels: usize,
+) -> bool {
+    let Some(compiled) = build_program(
+        &buffers,
+        src_fmt,
+        src_alpha,
+        src_profile,
+        dst_fmt,
+        dst_alpha,
+        dst_profile,
+        same_profile,
+        npixels,
+    ) else {
+        return false;
+    };
+
+    let active_ops = &compiled.prog.ops[..compiled.prog.len];
+    let load_op = compiled.load_op;
+    let store_op = compiled.store_op;
+    let src_bpp = compiled.src_bpp;
+    let dst_bpp = compiled.dst_bpp;
 
     match buffers {
         PixelBuffers::Separate { src, dst } => {

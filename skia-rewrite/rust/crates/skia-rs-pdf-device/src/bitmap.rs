@@ -94,7 +94,8 @@ pub fn classify_jpeg_passthrough(
 
 /// Exact port of `get_neighbor_avg_color` in `SkPDFBitmap.cpp`.
 /// `pixels` is row-major `SkColor` (`0xAARRGGBB`, i.e. BGRA_8888 little-endian `u32`).
-#[inline]
+#[cold]
+#[inline(never)]
 pub fn get_neighbor_avg_color(
     pixels: &[u32],
     width: usize,
@@ -114,8 +115,7 @@ pub fn get_neighbor_avg_color(
 
     for y in ymin..=ymax {
         let row_start = y * width;
-        for x in xmin..=xmax {
-            let color = pixels[row_start + x];
+        for &color in &pixels[row_start + xmin..=row_start + xmax] {
             // Matches `if (color != SK_ColorTRANSPARENT)` (SK_ColorTRANSPARENT == 0)
             if color != 0 {
                 r += (color >> 16) & 0xFF;
@@ -132,6 +132,22 @@ pub fn get_neighbor_avg_color(
     }
 }
 
+/// Fast path for extracting RGB bytes from tightly packed opaque `kBGRA_8888_SkColorType`
+/// (`u32` `0xAARRGGBB`) pixels where every pixel is known to have non-zero alpha.
+/// Calls `write_chunk` in chunks up to 3072 bytes (matching `byteBuffer[3072]` in `SkPDFBitmap.cpp`).
+pub fn extract_bgra_rgb_chunks_opaque(pixels: &[u32], mut write_chunk: impl FnMut(&[u8])) {
+    const CHUNK_PIXELS: usize = 1024; // 1024 * 3 == 3072 bytes
+    let mut byte_buffer = [[0u8; 3]; CHUNK_PIXELS];
+
+    for px_chunk in pixels.chunks(CHUNK_PIXELS) {
+        let dst_slice = &mut byte_buffer[..px_chunk.len()];
+        for (&color, dst) in px_chunk.iter().zip(dst_slice.iter_mut()) {
+            *dst = [(color >> 16) as u8, (color >> 8) as u8, color as u8];
+        }
+        write_chunk(dst_slice.as_flattened());
+    }
+}
+
 /// Extracts RGB bytes from tightly packed `kBGRA_8888_SkColorType` (`u32` `0xAARRGGBB`) pixels,
 /// replacing fully transparent (`alpha == 0`) pixels with their 3x3 neighbor average color.
 /// Calls `write_chunk` in chunks up to 3072 bytes (matching `byteBuffer[3072]` in `SkPDFBitmap.cpp`).
@@ -142,28 +158,38 @@ pub fn extract_bgra_rgb_chunks(
     mut write_chunk: impl FnMut(&[u8]),
 ) {
     debug_assert_eq!(pixels.len(), width * height);
-    let mut byte_buffer = [0u8; 3072];
-    let mut dst = 0usize;
+    if width == 0 || height == 0 {
+        return;
+    }
+    const CHUNK_PIXELS: usize = 1024; // 1024 * 3 == 3072 bytes
+    let mut byte_buffer = [[0u8; 3]; CHUNK_PIXELS];
+    let mut px_in_buf = 0usize;
 
     for y in 0..height {
-        let row_start = y * width;
-        for x in 0..width {
-            let mut color = pixels[row_start + x];
-            if ((color >> 24) & 0xFF) == 0 {
-                color = get_neighbor_avg_color(pixels, width, height, x, y);
+        let row = &pixels[y * width..(y + 1) * width];
+        let mut x = 0usize;
+        while x < width {
+            let take = (width - x).min(CHUNK_PIXELS - px_in_buf);
+            let src_slice = &row[x..x + take];
+            let dst_slice = &mut byte_buffer[px_in_buf..px_in_buf + take];
+            for (i, (&px, dst)) in src_slice.iter().zip(dst_slice.iter_mut()).enumerate() {
+                let color = if (px & 0xFF00_0000) == 0 {
+                    get_neighbor_avg_color(pixels, width, height, x + i, y)
+                } else {
+                    px
+                };
+                *dst = [(color >> 16) as u8, (color >> 8) as u8, color as u8];
             }
-            byte_buffer[dst] = ((color >> 16) & 0xFF) as u8;
-            byte_buffer[dst + 1] = ((color >> 8) & 0xFF) as u8;
-            byte_buffer[dst + 2] = (color & 0xFF) as u8;
-            dst += 3;
-            if dst == byte_buffer.len() {
-                write_chunk(&byte_buffer);
-                dst = 0;
+            x += take;
+            px_in_buf += take;
+            if px_in_buf == CHUNK_PIXELS {
+                write_chunk(byte_buffer.as_flattened());
+                px_in_buf = 0;
             }
         }
     }
-    if dst > 0 {
-        write_chunk(&byte_buffer[..dst]);
+    if px_in_buf > 0 {
+        write_chunk(byte_buffer[..px_in_buf].as_flattened());
     }
 }
 
@@ -171,18 +197,12 @@ pub fn extract_bgra_rgb_chunks(
 /// Calls `write_chunk` in chunks up to 4092 bytes (matching `byteBuffer[4092]` in `SkPDFBitmap.cpp`).
 pub fn extract_bgra_alpha_chunks(pixels: &[u32], mut write_chunk: impl FnMut(&[u8])) {
     let mut byte_buffer = [0u8; 4092];
-    let mut dst = 0usize;
-
-    for &px in pixels {
-        byte_buffer[dst] = ((px >> 24) & 0xFF) as u8;
-        dst += 1;
-        if dst == byte_buffer.len() {
-            write_chunk(&byte_buffer);
-            dst = 0;
+    for px_chunk in pixels.chunks(4092) {
+        let dst_slice = &mut byte_buffer[..px_chunk.len()];
+        for (&px, dst) in px_chunk.iter().zip(dst_slice.iter_mut()) {
+            *dst = (px >> 24) as u8;
         }
-    }
-    if dst > 0 {
-        write_chunk(&byte_buffer[..dst]);
+        write_chunk(dst_slice);
     }
 }
 
@@ -316,5 +336,80 @@ mod tests {
             total += c.len();
         });
         assert_eq!(total, 9000);
+    }
+
+    #[test]
+    fn test_extract_bgra_rgb_chunks_opaque_and_multichunk_parity() {
+        // 65 x 40 = 2600 pixels -> 2 full 3072-byte chunks (1024 px each) + 552 px (1656 bytes)
+        let (w, h) = (65usize, 40usize);
+        let mut opaque_pixels = Vec::with_capacity(w * h);
+        for i in 0..(w * h) {
+            let r = ((i * 37) & 0xFF) as u32;
+            let g = ((i * 73 + 11) & 0xFF) as u32;
+            let b = ((i * 19 + 5) & 0xFF) as u32;
+            opaque_pixels.push(0xFF00_0000 | (r << 16) | (g << 8) | b);
+        }
+
+        let mut chunks_gen = Vec::new();
+        let mut bytes_gen = Vec::new();
+        extract_bgra_rgb_chunks(&opaque_pixels, w, h, |c| {
+            chunks_gen.push(c.len());
+            bytes_gen.extend_from_slice(c);
+        });
+
+        let mut chunks_opaque = Vec::new();
+        let mut bytes_opaque = Vec::new();
+        extract_bgra_rgb_chunks_opaque(&opaque_pixels, |c| {
+            chunks_opaque.push(c.len());
+            bytes_opaque.extend_from_slice(c);
+        });
+
+        assert_eq!(chunks_gen, vec![3072, 3072, 552 * 3]);
+        assert_eq!(chunks_opaque, chunks_gen);
+        assert_eq!(bytes_opaque, bytes_gen);
+
+        // Non-opaque multi-chunk with transparent pixels at corners, edges, chunk boundary, and isolated 3x3
+        let mut mixed = opaque_pixels;
+        mixed[0] = 0; // top-left corner
+        mixed[w - 1] = 0; // top-right corner
+        mixed[(h - 1) * w] = 0; // bottom-left corner
+        mixed[w * h - 1] = 0; // bottom-right corner
+        mixed[1023] = 0; // last pixel of chunk 0
+        mixed[1024] = 0; // first pixel of chunk 1
+        // 3x3 all-transparent block centered at (10, 10)
+        for dy in 9..=11 {
+            for dx in 9..=11 {
+                mixed[dy * w + dx] = 0;
+            }
+        }
+        // Pixel with alpha == 0 but non-zero RGB (still triggers neighbor avg)
+        mixed[5 * w + 5] = 0x0012_3456;
+
+        let got = extract_bgra_rgb_vec(&mixed, w, h);
+        let mut expected = Vec::with_capacity(w * h * 3);
+        for y in 0..h {
+            for x in 0..w {
+                let mut c = mixed[y * w + x];
+                if ((c >> 24) & 0xFF) == 0 {
+                    c = get_neighbor_avg_color(&mixed, w, h, x, y);
+                }
+                expected.push(((c >> 16) & 0xFF) as u8);
+                expected.push(((c >> 8) & 0xFF) as u8);
+                expected.push((c & 0xFF) as u8);
+            }
+        }
+        assert_eq!(got, expected);
+
+        // Alpha extraction across > 4092 pixels (9000 = 4092 + 4092 + 816)
+        let alpha_px: Vec<u32> = (0..9000u32).map(|i| ((i & 0xFF) << 24) | 0x0012_3456).collect();
+        let mut a_chunks = Vec::new();
+        let mut a_bytes = Vec::new();
+        extract_bgra_alpha_chunks(&alpha_px, |c| {
+            a_chunks.push(c.len());
+            a_bytes.extend_from_slice(c);
+        });
+        assert_eq!(a_chunks, vec![4092, 4092, 816]);
+        let a_expected: Vec<u8> = (0..9000u32).map(|i| (i & 0xFF) as u8).collect();
+        assert_eq!(a_bytes, a_expected);
     }
 }

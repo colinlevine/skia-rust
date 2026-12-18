@@ -36,18 +36,24 @@ impl OsSemaphore {
         if n <= 0 {
             return;
         }
-        let mut state = match self.state.lock() {
-            Ok(guard) => guard,
-            Err(poisoned) => poisoned.into_inner(),
+        let (to_wake, wake_all) = {
+            let mut state = match self.state.lock() {
+                Ok(guard) => guard,
+                Err(poisoned) => poisoned.into_inner(),
+            };
+            state.count += n as i64;
+            let to_wake = state.waiters.min(n as usize);
+            let wake_all = to_wake > 1 && to_wake >= state.waiters;
+            (to_wake, wake_all)
         };
-        state.count += n as i64;
-        let to_wake = state.waiters.min(n as usize);
+        // Notify AFTER dropping `self.state` lock to avoid waking threads straight
+        // into a contending mutex acquisition (double-futex lock convoy).
         if to_wake == 0 {
             return;
         }
         if to_wake == 1 {
             self.cvar.notify_one();
-        } else if to_wake >= state.waiters {
+        } else if wake_all {
             self.cvar.notify_all();
         } else {
             for _ in 0..to_wake {
@@ -260,5 +266,42 @@ mod tests {
         count.store(-3, Ordering::SeqCst);
         assert!(!try_wait_atomic(&count));
         assert_eq!(count.load(Ordering::SeqCst), -3);
+    }
+
+    #[test]
+    fn os_semaphore_high_contention_notify_after_unlock() {
+        // Stress-tests notify-after-unlock across single, partial-batch, and full-batch wakeups.
+        let sem = Arc::new(OsSemaphore::new(0));
+        let consumed = Arc::new(AtomicUsize::new(0));
+        const CONSUMERS: usize = 8;
+        const PER_CONSUMER: usize = 250;
+        const TOTAL: usize = CONSUMERS * PER_CONSUMER;
+
+        let mut handles = Vec::new();
+        for _ in 0..CONSUMERS {
+            let sem = Arc::clone(&sem);
+            let consumed = Arc::clone(&consumed);
+            handles.push(thread::spawn(move || {
+                for _ in 0..PER_CONSUMER {
+                    sem.wait();
+                    consumed.fetch_add(1, Ordering::Relaxed);
+                }
+            }));
+        }
+
+        let mut produced = 0usize;
+        let mut step = 1usize;
+        while produced < TOTAL {
+            let batch = step.min(TOTAL - produced);
+            sem.signal(batch as i32);
+            produced += batch;
+            step = (step % 10) + 1;
+        }
+
+        for h in handles {
+            h.join().unwrap();
+        }
+        assert_eq!(consumed.load(Ordering::SeqCst), TOTAL);
+        assert!(!sem.try_wait());
     }
 }

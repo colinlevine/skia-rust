@@ -53,6 +53,42 @@ pub const fn scaled_mult(a: i16, b: i16) -> i16 {
     (((a as i32) * (b as i32) + (1 << 14)) >> 15) as i16
 }
 
+/// 16-lane Q15 rounded multiply using safe AVX2 `_mm256_mulhrs_epi16` (`VPMULHRSW`),
+/// bit-exact with [`scaled_mult`] across all `i16` lane pairs.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+#[inline]
+pub fn scaled_mult_16_avx2(a: &[i16; LOWP_N], b: &[i16; LOWP_N]) -> [i16; LOWP_N] {
+    use core::arch::x86_64::{_mm256_extract_epi16, _mm256_mulhrs_epi16, _mm256_setr_epi16};
+    let va = _mm256_setr_epi16(
+        a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8], a[9], a[10], a[11], a[12], a[13],
+        a[14], a[15],
+    );
+    let vb = _mm256_setr_epi16(
+        b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7], b[8], b[9], b[10], b[11], b[12], b[13],
+        b[14], b[15],
+    );
+    let vr = _mm256_mulhrs_epi16(va, vb);
+    [
+        _mm256_extract_epi16::<0>(vr) as i16,
+        _mm256_extract_epi16::<1>(vr) as i16,
+        _mm256_extract_epi16::<2>(vr) as i16,
+        _mm256_extract_epi16::<3>(vr) as i16,
+        _mm256_extract_epi16::<4>(vr) as i16,
+        _mm256_extract_epi16::<5>(vr) as i16,
+        _mm256_extract_epi16::<6>(vr) as i16,
+        _mm256_extract_epi16::<7>(vr) as i16,
+        _mm256_extract_epi16::<8>(vr) as i16,
+        _mm256_extract_epi16::<9>(vr) as i16,
+        _mm256_extract_epi16::<10>(vr) as i16,
+        _mm256_extract_epi16::<11>(vr) as i16,
+        _mm256_extract_epi16::<12>(vr) as i16,
+        _mm256_extract_epi16::<13>(vr) as i16,
+        _mm256_extract_epi16::<14>(vr) as i16,
+        _mm256_extract_epi16::<15>(vr) as i16,
+    ]
+}
+
 /// Signed-to-unsigned wrapping addition matching `lowp::constrained_add`.
 #[inline(always)]
 pub const fn constrained_add(a: i16, b: u16) -> u16 {

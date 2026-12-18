@@ -328,6 +328,17 @@ pub fn exclusion(
 }
 
 #[inline(always)]
+fn colorburn_ch(s: f32, d: f32, sa: f32, d_a: f32, rcp_s: f32) -> f32 {
+    if d == d_a {
+        d + s * inv_f(d_a)
+    } else if s == 0.0 {
+        d * inv_f(sa)
+    } else {
+        sa * (d_a - min_f(d_a, (d_a - d) * sa * rcp_s)) + s * inv_f(d_a) + d * inv_f(sa)
+    }
+}
+
+#[inline(always)]
 pub fn colorburn<M: HighpMemory>(
     mem: &M,
     r: &mut [f32; HIGHP_N],
@@ -339,17 +350,28 @@ pub fn colorburn<M: HighpMemory>(
     db: &[f32; HIGHP_N],
     da: &[f32; HIGHP_N],
 ) {
-    apply_rgb_srcover_a(r, g, b, a, dr, dg, db, da, |s, d, sa, d_a| {
-        if d == d_a {
-            d + s * inv_f(d_a)
-        } else if s == 0.0 {
-            d * inv_f(sa)
-        } else {
-            sa * (d_a - min_f(d_a, (d_a - d) * sa * mem.rcp_fast(s)))
-                + s * inv_f(d_a)
-                + d * inv_f(sa)
-        }
-    });
+    let rcp_r = mem.rcp_fast_8(*r);
+    let rcp_g = mem.rcp_fast_8(*g);
+    let rcp_b = mem.rcp_fast_8(*b);
+    for i in 0..HIGHP_N {
+        let sa = a[i];
+        let d_a = da[i];
+        r[i] = colorburn_ch(r[i], dr[i], sa, d_a, rcp_r[i]);
+        g[i] = colorburn_ch(g[i], dg[i], sa, d_a, rcp_g[i]);
+        b[i] = colorburn_ch(b[i], db[i], sa, d_a, rcp_b[i]);
+        a[i] = mad(d_a, inv_f(sa), sa);
+    }
+}
+
+#[inline(always)]
+fn colordodge_ch(s: f32, d: f32, sa: f32, d_a: f32, rcp_sa_minus_s: f32) -> f32 {
+    if d == 0.0 {
+        s * inv_f(d_a)
+    } else if s == sa {
+        s + d * inv_f(sa)
+    } else {
+        sa * min_f(d_a, (d * sa) * rcp_sa_minus_s) + s * inv_f(d_a) + d * inv_f(sa)
+    }
 }
 
 #[inline(always)]
@@ -364,15 +386,25 @@ pub fn colordodge<M: HighpMemory>(
     db: &[f32; HIGHP_N],
     da: &[f32; HIGHP_N],
 ) {
-    apply_rgb_srcover_a(r, g, b, a, dr, dg, db, da, |s, d, sa, d_a| {
-        if d == 0.0 {
-            s * inv_f(d_a)
-        } else if s == sa {
-            s + d * inv_f(sa)
-        } else {
-            sa * min_f(d_a, (d * sa) * mem.rcp_fast(sa - s)) + s * inv_f(d_a) + d * inv_f(sa)
-        }
-    });
+    let mut sr = [0.0f32; HIGHP_N];
+    let mut sg = [0.0f32; HIGHP_N];
+    let mut sb = [0.0f32; HIGHP_N];
+    for i in 0..HIGHP_N {
+        sr[i] = a[i] - r[i];
+        sg[i] = a[i] - g[i];
+        sb[i] = a[i] - b[i];
+    }
+    let rcp_r = mem.rcp_fast_8(sr);
+    let rcp_g = mem.rcp_fast_8(sg);
+    let rcp_b = mem.rcp_fast_8(sb);
+    for i in 0..HIGHP_N {
+        let sa = a[i];
+        let d_a = da[i];
+        r[i] = colordodge_ch(r[i], dr[i], sa, d_a, rcp_r[i]);
+        g[i] = colordodge_ch(g[i], dg[i], sa, d_a, rcp_g[i]);
+        b[i] = colordodge_ch(b[i], db[i], sa, d_a, rcp_b[i]);
+        a[i] = mad(d_a, inv_f(sa), sa);
+    }
 }
 
 #[inline(always)]
@@ -456,26 +488,46 @@ fn lum(r: f32, g: f32, b: f32) -> f32 {
 }
 
 #[inline(always)]
-fn set_sat<M: HighpMemory>(mem: &M, r: &mut f32, g: &mut f32, b: &mut f32, s: f32) {
-    let mn = min_f(*r, min_f(*g, *b));
-    let mx = max_f(*r, max_f(*g, *b));
-    let cur_sat = mx - mn;
-    let scale = if cur_sat == 0.0 {
-        0.0
-    } else {
-        s * mem.rcp_fast(cur_sat)
-    };
-    *r = (*r - mn) * scale;
-    *g = (*g - mn) * scale;
-    *b = (*b - mn) * scale;
+fn set_sat_8<M: HighpMemory>(
+    mem: &M,
+    r: &mut [f32; HIGHP_N],
+    g: &mut [f32; HIGHP_N],
+    b: &mut [f32; HIGHP_N],
+    s: &[f32; HIGHP_N],
+) {
+    let mut mn = [0.0f32; HIGHP_N];
+    let mut cur_sat = [0.0f32; HIGHP_N];
+    for i in 0..HIGHP_N {
+        mn[i] = min_f(r[i], min_f(g[i], b[i]));
+        let mx = max_f(r[i], max_f(g[i], b[i]));
+        cur_sat[i] = mx - mn[i];
+    }
+    let rcp_sat = mem.rcp_fast_8(cur_sat);
+    for i in 0..HIGHP_N {
+        let scale = if cur_sat[i] == 0.0 {
+            0.0
+        } else {
+            s[i] * rcp_sat[i]
+        };
+        r[i] = (r[i] - mn[i]) * scale;
+        g[i] = (g[i] - mn[i]) * scale;
+        b[i] = (b[i] - mn[i]) * scale;
+    }
 }
 
 #[inline(always)]
-fn set_lum(r: &mut f32, g: &mut f32, b: &mut f32, l: f32) {
-    let diff = l - lum(*r, *g, *b);
-    *r += diff;
-    *g += diff;
-    *b += diff;
+fn set_lum_8(
+    r: &mut [f32; HIGHP_N],
+    g: &mut [f32; HIGHP_N],
+    b: &mut [f32; HIGHP_N],
+    l: &[f32; HIGHP_N],
+) {
+    for i in 0..HIGHP_N {
+        let diff = l[i] - lum(r[i], g[i], b[i]);
+        r[i] += diff;
+        g[i] += diff;
+        b[i] += diff;
+    }
 }
 
 #[inline(always)]
@@ -497,18 +549,60 @@ fn clip_channel(
 }
 
 #[inline(always)]
-fn clip_color<M: HighpMemory>(mem: &M, r: &mut f32, g: &mut f32, b: &mut f32, a: f32) {
-    let mn = min_f(*r, min_f(*g, *b));
-    let mx = max_f(*r, max_f(*g, *b));
-    let l = lum(*r, *g, *b);
-    let mn_scale = l * mem.rcp_fast(l - mn);
-    let mx_scale = (a - l) * mem.rcp_fast(mx - l);
-    let clip_low = mn < 0.0 && l != mn;
-    let clip_high = mx > a && l != mx;
+fn clip_color_8<M: HighpMemory>(
+    mem: &M,
+    r: &mut [f32; HIGHP_N],
+    g: &mut [f32; HIGHP_N],
+    b: &mut [f32; HIGHP_N],
+    a: &[f32; HIGHP_N],
+) {
+    let mut mn = [0.0f32; HIGHP_N];
+    let mut mx = [0.0f32; HIGHP_N];
+    let mut l = [0.0f32; HIGHP_N];
+    let mut d_mn = [0.0f32; HIGHP_N];
+    let mut d_mx = [0.0f32; HIGHP_N];
+    for i in 0..HIGHP_N {
+        mn[i] = min_f(r[i], min_f(g[i], b[i]));
+        mx[i] = max_f(r[i], max_f(g[i], b[i]));
+        l[i] = lum(r[i], g[i], b[i]);
+        d_mn[i] = l[i] - mn[i];
+        d_mx[i] = mx[i] - l[i];
+    }
+    let rcp_mn = mem.rcp_fast_8(d_mn);
+    let rcp_mx = mem.rcp_fast_8(d_mx);
+    for i in 0..HIGHP_N {
+        let mn_scale = l[i] * rcp_mn[i];
+        let mx_scale = (a[i] - l[i]) * rcp_mx[i];
+        let clip_low = mn[i] < 0.0 && l[i] != mn[i];
+        let clip_high = mx[i] > a[i] && l[i] != mx[i];
+        r[i] = clip_channel(r[i], l[i], clip_low, clip_high, mn_scale, mx_scale);
+        g[i] = clip_channel(g[i], l[i], clip_low, clip_high, mn_scale, mx_scale);
+        b[i] = clip_channel(b[i], l[i], clip_low, clip_high, mn_scale, mx_scale);
+    }
+}
 
-    *r = clip_channel(*r, l, clip_low, clip_high, mn_scale, mx_scale);
-    *g = clip_channel(*g, l, clip_low, clip_high, mn_scale, mx_scale);
-    *b = clip_channel(*b, l, clip_low, clip_high, mn_scale, mx_scale);
+#[inline(always)]
+fn finish_hsl_blend(
+    r: &mut [f32; HIGHP_N],
+    g: &mut [f32; HIGHP_N],
+    b: &mut [f32; HIGHP_N],
+    a: &mut [f32; HIGHP_N],
+    dr: &[f32; HIGHP_N],
+    dg: &[f32; HIGHP_N],
+    db: &[f32; HIGHP_N],
+    da: &[f32; HIGHP_N],
+    cr: &[f32; HIGHP_N],
+    cg: &[f32; HIGHP_N],
+    cb: &[f32; HIGHP_N],
+) {
+    for i in 0..HIGHP_N {
+        let sa = a[i];
+        let d_a = da[i];
+        r[i] = mad(r[i], inv_f(d_a), mad(dr[i], inv_f(sa), cr[i]));
+        g[i] = mad(g[i], inv_f(d_a), mad(dg[i], inv_f(sa), cg[i]));
+        b[i] = mad(b[i], inv_f(d_a), mad(db[i], inv_f(sa), cb[i]));
+        a[i] = sa + nmad(sa, d_a, d_a);
+    }
 }
 
 #[inline(always)]
@@ -523,22 +617,25 @@ pub fn hue<M: HighpMemory>(
     db: &[f32; HIGHP_N],
     da: &[f32; HIGHP_N],
 ) {
+    let mut cr = [0.0f32; HIGHP_N];
+    let mut cg = [0.0f32; HIGHP_N];
+    let mut cb = [0.0f32; HIGHP_N];
+    let mut target_s = [0.0f32; HIGHP_N];
+    let mut target_l = [0.0f32; HIGHP_N];
+    let mut sa_da = [0.0f32; HIGHP_N];
     for i in 0..HIGHP_N {
         let sa = a[i];
-        let d_a = da[i];
-        let mut cr = r[i] * sa;
-        let mut cg = g[i] * sa;
-        let mut cb = b[i] * sa;
-
-        set_sat(mem, &mut cr, &mut cg, &mut cb, sat(dr[i], dg[i], db[i]) * sa);
-        set_lum(&mut cr, &mut cg, &mut cb, lum(dr[i], dg[i], db[i]) * sa);
-        clip_color(mem, &mut cr, &mut cg, &mut cb, sa * d_a);
-
-        r[i] = mad(r[i], inv_f(d_a), mad(dr[i], inv_f(sa), cr));
-        g[i] = mad(g[i], inv_f(d_a), mad(dg[i], inv_f(sa), cg));
-        b[i] = mad(b[i], inv_f(d_a), mad(db[i], inv_f(sa), cb));
-        a[i] = sa + nmad(sa, d_a, d_a);
+        cr[i] = r[i] * sa;
+        cg[i] = g[i] * sa;
+        cb[i] = b[i] * sa;
+        target_s[i] = sat(dr[i], dg[i], db[i]) * sa;
+        target_l[i] = lum(dr[i], dg[i], db[i]) * sa;
+        sa_da[i] = sa * da[i];
     }
+    set_sat_8(mem, &mut cr, &mut cg, &mut cb, &target_s);
+    set_lum_8(&mut cr, &mut cg, &mut cb, &target_l);
+    clip_color_8(mem, &mut cr, &mut cg, &mut cb, &sa_da);
+    finish_hsl_blend(r, g, b, a, dr, dg, db, da, &cr, &cg, &cb);
 }
 
 #[inline(always)]
@@ -553,22 +650,26 @@ pub fn saturation<M: HighpMemory>(
     db: &[f32; HIGHP_N],
     da: &[f32; HIGHP_N],
 ) {
+    let mut cr = [0.0f32; HIGHP_N];
+    let mut cg = [0.0f32; HIGHP_N];
+    let mut cb = [0.0f32; HIGHP_N];
+    let mut target_s = [0.0f32; HIGHP_N];
+    let mut target_l = [0.0f32; HIGHP_N];
+    let mut sa_da = [0.0f32; HIGHP_N];
     for i in 0..HIGHP_N {
         let sa = a[i];
         let d_a = da[i];
-        let mut cr = dr[i] * sa;
-        let mut cg = dg[i] * sa;
-        let mut cb = db[i] * sa;
-
-        set_sat(mem, &mut cr, &mut cg, &mut cb, sat(r[i], g[i], b[i]) * d_a);
-        set_lum(&mut cr, &mut cg, &mut cb, lum(dr[i], dg[i], db[i]) * sa);
-        clip_color(mem, &mut cr, &mut cg, &mut cb, sa * d_a);
-
-        r[i] = mad(r[i], inv_f(d_a), mad(dr[i], inv_f(sa), cr));
-        g[i] = mad(g[i], inv_f(d_a), mad(dg[i], inv_f(sa), cg));
-        b[i] = mad(b[i], inv_f(d_a), mad(db[i], inv_f(sa), cb));
-        a[i] = sa + nmad(sa, d_a, d_a);
+        cr[i] = dr[i] * sa;
+        cg[i] = dg[i] * sa;
+        cb[i] = db[i] * sa;
+        target_s[i] = sat(r[i], g[i], b[i]) * d_a;
+        target_l[i] = lum(dr[i], dg[i], db[i]) * sa;
+        sa_da[i] = sa * d_a;
     }
+    set_sat_8(mem, &mut cr, &mut cg, &mut cb, &target_s);
+    set_lum_8(&mut cr, &mut cg, &mut cb, &target_l);
+    clip_color_8(mem, &mut cr, &mut cg, &mut cb, &sa_da);
+    finish_hsl_blend(r, g, b, a, dr, dg, db, da, &cr, &cg, &cb);
 }
 
 #[inline(always)]
@@ -583,21 +684,23 @@ pub fn color<M: HighpMemory>(
     db: &[f32; HIGHP_N],
     da: &[f32; HIGHP_N],
 ) {
+    let mut cr = [0.0f32; HIGHP_N];
+    let mut cg = [0.0f32; HIGHP_N];
+    let mut cb = [0.0f32; HIGHP_N];
+    let mut target_l = [0.0f32; HIGHP_N];
+    let mut sa_da = [0.0f32; HIGHP_N];
     for i in 0..HIGHP_N {
         let sa = a[i];
         let d_a = da[i];
-        let mut cr = r[i] * d_a;
-        let mut cg = g[i] * d_a;
-        let mut cb = b[i] * d_a;
-
-        set_lum(&mut cr, &mut cg, &mut cb, lum(dr[i], dg[i], db[i]) * sa);
-        clip_color(mem, &mut cr, &mut cg, &mut cb, sa * d_a);
-
-        r[i] = mad(r[i], inv_f(d_a), mad(dr[i], inv_f(sa), cr));
-        g[i] = mad(g[i], inv_f(d_a), mad(dg[i], inv_f(sa), cg));
-        b[i] = mad(b[i], inv_f(d_a), mad(db[i], inv_f(sa), cb));
-        a[i] = sa + nmad(sa, d_a, d_a);
+        cr[i] = r[i] * d_a;
+        cg[i] = g[i] * d_a;
+        cb[i] = b[i] * d_a;
+        target_l[i] = lum(dr[i], dg[i], db[i]) * sa;
+        sa_da[i] = sa * d_a;
     }
+    set_lum_8(&mut cr, &mut cg, &mut cb, &target_l);
+    clip_color_8(mem, &mut cr, &mut cg, &mut cb, &sa_da);
+    finish_hsl_blend(r, g, b, a, dr, dg, db, da, &cr, &cg, &cb);
 }
 
 #[inline(always)]
@@ -612,19 +715,21 @@ pub fn luminosity<M: HighpMemory>(
     db: &[f32; HIGHP_N],
     da: &[f32; HIGHP_N],
 ) {
+    let mut cr = [0.0f32; HIGHP_N];
+    let mut cg = [0.0f32; HIGHP_N];
+    let mut cb = [0.0f32; HIGHP_N];
+    let mut target_l = [0.0f32; HIGHP_N];
+    let mut sa_da = [0.0f32; HIGHP_N];
     for i in 0..HIGHP_N {
         let sa = a[i];
         let d_a = da[i];
-        let mut cr = dr[i] * sa;
-        let mut cg = dg[i] * sa;
-        let mut cb = db[i] * sa;
-
-        set_lum(&mut cr, &mut cg, &mut cb, lum(r[i], g[i], b[i]) * d_a);
-        clip_color(mem, &mut cr, &mut cg, &mut cb, sa * d_a);
-
-        r[i] = mad(r[i], inv_f(d_a), mad(dr[i], inv_f(sa), cr));
-        g[i] = mad(g[i], inv_f(d_a), mad(dg[i], inv_f(sa), cg));
-        b[i] = mad(b[i], inv_f(d_a), mad(db[i], inv_f(sa), cb));
-        a[i] = sa + nmad(sa, d_a, d_a);
+        cr[i] = dr[i] * sa;
+        cg[i] = dg[i] * sa;
+        cb[i] = db[i] * sa;
+        target_l[i] = lum(r[i], g[i], b[i]) * d_a;
+        sa_da[i] = sa * d_a;
     }
+    set_lum_8(&mut cr, &mut cg, &mut cb, &target_l);
+    clip_color_8(mem, &mut cr, &mut cg, &mut cb, &sa_da);
+    finish_hsl_blend(r, g, b, a, dr, dg, db, da, &cr, &cg, &cb);
 }

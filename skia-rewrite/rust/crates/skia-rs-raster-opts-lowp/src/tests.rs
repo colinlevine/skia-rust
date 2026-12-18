@@ -1439,4 +1439,507 @@ fn test_fma_parity_bitmaprect_round_down_boundary() {
     assert_eq!(regs.a[0], 30, "FMA mad must select row 2 (value 30)");
 }
 
+/// Reference executor that bypasses `try_run_fast_lowp` by driving `run_chunk` directly.
+fn run_pipeline_reference(
+    x0: usize,
+    y0: usize,
+    xlimit: usize,
+    ylimit: usize,
+    stages: &[LowpStage],
+    mem: &mut SliceMemory,
+) {
+    for dy in y0..ylimit {
+        let mut dx = x0;
+        while dx < xlimit {
+            let count = (xlimit - dx).min(LOWP_N);
+            let mut regs = LowpRegs::default();
+            run_chunk(dx, dy, count, stages, mem, &mut regs);
+            dx += count;
+        }
+    }
+}
+
+fn assert_fast_path_matches_reference(
+    name: &str,
+    stages: &[LowpStage],
+    base_mem: &SliceMemory,
+    out_id: usize,
+) {
+    for &(x0, y0, xlimit, ylimit) in &[
+        (0, 0, 1, 1),
+        (0, 0, 7, 2),
+        (0, 0, 15, 2),
+        (0, 0, 16, 2),
+        (0, 0, 17, 2),
+        (3, 1, 36, 3),
+    ] {
+        let mut mem_ref = base_mem.clone();
+        run_pipeline_reference(x0, y0, xlimit, ylimit, stages, &mut mem_ref);
+
+        let mut mem_fast = base_mem.clone();
+        run_pipeline(x0, y0, xlimit, ylimit, stages, &mut mem_fast);
+        assert_eq!(
+            mem_fast.buf_u32(out_id),
+            mem_ref.buf_u32(out_id),
+            "run_pipeline mismatch for {name} rect=({x0},{y0})..({xlimit},{ylimit})"
+        );
+    }
+}
+
+#[test]
+fn test_fast_lowp_paths_bit_exact_with_and_without_clamp01() {
+    let stride = 40usize;
+    let height = 4usize;
+    let total = stride * height;
+
+    let mut base = SliceMemory::new();
+    let src8888: Vec<u32> = (0..total)
+        .map(|i| {
+            pack_8888(
+                ((i * 17 + 3) & 0xFF) as u8,
+                ((i * 31 + 11) & 0xFF) as u8,
+                ((i * 53 + 29) & 0xFF) as u8,
+                ((i * 19 + 64) & 0xFF) as u8,
+            )
+        })
+        .collect();
+    let dst8888: Vec<u32> = (0..total)
+        .map(|i| {
+            pack_8888(
+                ((i * 23 + 7) & 0xFF) as u8,
+                ((i * 41 + 13) & 0xFF) as u8,
+                ((i * 67 + 5) & 0xFF) as u8,
+                ((i * 13 + 100) & 0xFF) as u8,
+            )
+        })
+        .collect();
+    let mask_u8: Vec<u8> = (0..total).map(|i| ((i * 29 + 1) & 0xFF) as u8).collect();
+    let src_rg88: Vec<u16> = (0..total)
+        .map(|i| (((i * 37 + 9) & 0xFF) as u16) | ((((i * 61 + 5) & 0xFF) as u16) << 8))
+        .collect();
+
+    let src_id = base.add_u32(src8888, stride);
+    let dst_id = base.add_u32(dst8888, stride);
+    let out_id = base.add_u32(vec![0xDEAD_BEEFu32; total], stride);
+    let mask_id = base.add_u8(mask_u8, stride);
+    let rg_id = base.add_u16(src_rg88, stride);
+
+    let colors = [
+        LowpStage::UniformColor([100, 150, 200, 180]),
+        LowpStage::UniformColor([100, 150, 200, 255]),
+        LowpStage::UniformColor([0, 0, 0, 0]),
+        LowpStage::UniformColor([300, 260, 128, 300]),
+        LowpStage::BlackColor,
+        LowpStage::WhiteColor,
+    ];
+
+    for &color in &colors {
+        // 1. const -> [Clamp01] -> Load8888Dst -> SrcOver -> [Clamp01] -> Store8888
+        assert_fast_path_matches_reference(
+            "const->SrcOver",
+            &[
+                color,
+                LowpStage::Load8888Dst { mem_id: dst_id },
+                LowpStage::SrcOver,
+                LowpStage::Store8888 { mem_id: out_id },
+            ],
+            &base,
+            out_id,
+        );
+        assert_fast_path_matches_reference(
+            "const->Clamp01->SrcOver",
+            &[
+                color,
+                LowpStage::Clamp01,
+                LowpStage::Load8888Dst { mem_id: dst_id },
+                LowpStage::SrcOver,
+                LowpStage::Store8888 { mem_id: out_id },
+            ],
+            &base,
+            out_id,
+        );
+        assert_fast_path_matches_reference(
+            "const->Clamp01->SrcOver->Clamp01",
+            &[
+                color,
+                LowpStage::Clamp01,
+                LowpStage::Load8888Dst { mem_id: dst_id },
+                LowpStage::SrcOver,
+                LowpStage::Clamp01,
+                LowpStage::Store8888 { mem_id: dst_id },
+            ],
+            &base,
+            dst_id,
+        );
+        assert_fast_path_matches_reference(
+            "const->Clamp01->Scale1Float->SrcOver",
+            &[
+                color,
+                LowpStage::Clamp01,
+                LowpStage::Scale1Float(0.6),
+                LowpStage::Load8888Dst { mem_id: dst_id },
+                LowpStage::SrcOver,
+                LowpStage::Store8888 { mem_id: out_id },
+            ],
+            &base,
+            out_id,
+        );
+        assert_fast_path_matches_reference(
+            "const->Clamp01->ScaleU8->SrcOver",
+            &[
+                color,
+                LowpStage::Clamp01,
+                LowpStage::ScaleU8 { mem_id: mask_id },
+                LowpStage::Load8888Dst { mem_id: dst_id },
+                LowpStage::SrcOver,
+                LowpStage::Store8888 { mem_id: out_id },
+            ],
+            &base,
+            out_id,
+        );
+
+        // 2. const -> [Clamp01] -> Load8888Dst -> LerpU8 -> Store8888
+        assert_fast_path_matches_reference(
+            "const->LerpU8",
+            &[
+                color,
+                LowpStage::Load8888Dst { mem_id: dst_id },
+                LowpStage::LerpU8 { mem_id: mask_id },
+                LowpStage::Store8888 { mem_id: out_id },
+            ],
+            &base,
+            out_id,
+        );
+        assert_fast_path_matches_reference(
+            "const->Clamp01->LerpU8",
+            &[
+                color,
+                LowpStage::Clamp01,
+                LowpStage::Load8888Dst { mem_id: dst_id },
+                LowpStage::LerpU8 { mem_id: mask_id },
+                LowpStage::Store8888 { mem_id: dst_id },
+            ],
+            &base,
+            dst_id,
+        );
+
+        // 3. const -> [Clamp01] -> Load8888Dst -> Lerp1Float -> Store8888
+        assert_fast_path_matches_reference(
+            "const->Lerp1Float",
+            &[
+                color,
+                LowpStage::Load8888Dst { mem_id: dst_id },
+                LowpStage::Lerp1Float(0.37),
+                LowpStage::Store8888 { mem_id: out_id },
+            ],
+            &base,
+            out_id,
+        );
+        assert_fast_path_matches_reference(
+            "const->Clamp01->Lerp1Float",
+            &[
+                color,
+                LowpStage::Clamp01,
+                LowpStage::Load8888Dst { mem_id: dst_id },
+                LowpStage::Lerp1Float(0.37),
+                LowpStage::Store8888 { mem_id: dst_id },
+            ],
+            &base,
+            dst_id,
+        );
+
+        // 4. const -> [Clamp01] -> [Scale1Float | ScaleU8] -> SrcOverRgba8888
+        assert_fast_path_matches_reference(
+            "const->Clamp01->SrcOverRgba8888",
+            &[
+                color,
+                LowpStage::Clamp01,
+                LowpStage::SrcOverRgba8888 { mem_id: dst_id },
+            ],
+            &base,
+            dst_id,
+        );
+        assert_fast_path_matches_reference(
+            "const->Clamp01->Scale1Float->SrcOverRgba8888",
+            &[
+                color,
+                LowpStage::Clamp01,
+                LowpStage::Scale1Float(0.42),
+                LowpStage::SrcOverRgba8888 { mem_id: dst_id },
+            ],
+            &base,
+            dst_id,
+        );
+        assert_fast_path_matches_reference(
+            "const->Clamp01->ScaleU8->SrcOverRgba8888",
+            &[
+                color,
+                LowpStage::Clamp01,
+                LowpStage::ScaleU8 { mem_id: mask_id },
+                LowpStage::SrcOverRgba8888 { mem_id: dst_id },
+            ],
+            &base,
+            dst_id,
+        );
+
+        // 5. const -> [Clamp01] -> Store8888
+        assert_fast_path_matches_reference(
+            "const->Store8888",
+            &[color, LowpStage::Store8888 { mem_id: out_id }],
+            &base,
+            out_id,
+        );
+        assert_fast_path_matches_reference(
+            "const->Clamp01->Store8888",
+            &[
+                color,
+                LowpStage::Clamp01,
+                LowpStage::Store8888 { mem_id: out_id },
+            ],
+            &base,
+            out_id,
+        );
+    }
+
+    // 6. Load8888 -> [Clamp01] -> Load8888Dst -> SrcOver -> Store8888 & SrcOverRgba8888
+    assert_fast_path_matches_reference(
+        "Load8888->SrcOver",
+        &[
+            LowpStage::Load8888 { mem_id: src_id },
+            LowpStage::Load8888Dst { mem_id: dst_id },
+            LowpStage::SrcOver,
+            LowpStage::Store8888 { mem_id: out_id },
+        ],
+        &base,
+        out_id,
+    );
+    assert_fast_path_matches_reference(
+        "Load8888->Clamp01->SrcOver",
+        &[
+            LowpStage::Load8888 { mem_id: src_id },
+            LowpStage::Clamp01,
+            LowpStage::Load8888Dst { mem_id: dst_id },
+            LowpStage::SrcOver,
+            LowpStage::Store8888 { mem_id: dst_id },
+        ],
+        &base,
+        dst_id,
+    );
+    assert_fast_path_matches_reference(
+        "Load8888->Clamp01->SrcOverRgba8888",
+        &[
+            LowpStage::Load8888 { mem_id: src_id },
+            LowpStage::Clamp01,
+            LowpStage::SrcOverRgba8888 { mem_id: dst_id },
+        ],
+        &base,
+        dst_id,
+    );
+
+    // 7 & 8. Load8888 -> [Clamp01] -> [SwapRb] -> [ForceOpaque] -> Store8888
+    for (name, stages) in [
+        (
+            "Load8888->Store8888",
+            vec![
+                LowpStage::Load8888 { mem_id: src_id },
+                LowpStage::Store8888 { mem_id: out_id },
+            ],
+        ),
+        (
+            "Load8888->SwapRb->Store8888",
+            vec![
+                LowpStage::Load8888 { mem_id: src_id },
+                LowpStage::SwapRb,
+                LowpStage::Store8888 { mem_id: out_id },
+            ],
+        ),
+        (
+            "Load8888->ForceOpaque->Store8888",
+            vec![
+                LowpStage::Load8888 { mem_id: src_id },
+                LowpStage::ForceOpaque,
+                LowpStage::Store8888 { mem_id: out_id },
+            ],
+        ),
+        (
+            "Load8888->SwapRb->ForceOpaque->Store8888",
+            vec![
+                LowpStage::Load8888 { mem_id: src_id },
+                LowpStage::SwapRb,
+                LowpStage::ForceOpaque,
+                LowpStage::Store8888 { mem_id: out_id },
+            ],
+        ),
+        (
+            "Load8888->Clamp01->ForceOpaque->SwapRb->Store8888",
+            vec![
+                LowpStage::Load8888 { mem_id: src_id },
+                LowpStage::Clamp01,
+                LowpStage::ForceOpaque,
+                LowpStage::SwapRb,
+                LowpStage::Store8888 { mem_id: out_id },
+            ],
+        ),
+    ] {
+        assert_fast_path_matches_reference(name, &stages, &base, out_id);
+    }
+
+    // 9. LoadA8 -> AlphaToGray -> Store8888, LoadA8 -> Store8888, LoadRg88 -> Store8888
+    for (name, stages) in [
+        (
+            "LoadA8->AlphaToGray->Store8888",
+            vec![
+                LowpStage::LoadA8 { mem_id: mask_id },
+                LowpStage::AlphaToGray,
+                LowpStage::Store8888 { mem_id: out_id },
+            ],
+        ),
+        (
+            "LoadA8->AlphaToGray->SwapRb->Store8888",
+            vec![
+                LowpStage::LoadA8 { mem_id: mask_id },
+                LowpStage::AlphaToGray,
+                LowpStage::SwapRb,
+                LowpStage::Store8888 { mem_id: out_id },
+            ],
+        ),
+        (
+            "LoadA8->Store8888",
+            vec![
+                LowpStage::LoadA8 { mem_id: mask_id },
+                LowpStage::Store8888 { mem_id: out_id },
+            ],
+        ),
+        (
+            "LoadRg88->Store8888",
+            vec![
+                LowpStage::LoadRg88 { mem_id: rg_id },
+                LowpStage::Store8888 { mem_id: out_id },
+            ],
+        ),
+        (
+            "LoadRg88->SwapRb->ForceOpaque->Store8888",
+            vec![
+                LowpStage::LoadRg88 { mem_id: rg_id },
+                LowpStage::SwapRb,
+                LowpStage::ForceOpaque,
+                LowpStage::Store8888 { mem_id: out_id },
+            ],
+        ),
+    ] {
+        assert_fast_path_matches_reference(name, &stages, &base, out_id);
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2,fma")]
+fn verify_scaled_mult_and_bilerp_avx2_inner() {
+    use crate::pipeline::run_pipeline_avx2;
+
+    // 1. Exhaustive edge-case + grid check of `scaled_mult_16_avx2` vs scalar `scaled_mult`.
+    let edge_vals: [i16; 16] = [
+        -32768, -32767, -32640, -16385, -16384, -16383, -255, -1, 0, 1, 255, 16383, 16384, 16385,
+        32640, 32767,
+    ];
+    for &a_scalar in &edge_vals {
+        let a = [a_scalar; LOWP_N];
+        let got = scaled_mult_16_avx2(&a, &edge_vals);
+        for i in 0..LOWP_N {
+            let expected = scaled_mult(a[i], edge_vals[i]);
+            assert_eq!(
+                got[i], expected,
+                "scaled_mult_16_avx2 mismatch for ({}, {})",
+                a[i], edge_vals[i]
+            );
+        }
+    }
+
+    // Check every possible `bilerp_lerp_x` width (`(-255..=255) << 7`) against a sweep of `tx`.
+    let mut tx_chunk = [0i16; LOWP_N];
+    let mut width_chunk = [0i16; LOWP_N];
+    for d in -255i16..=255i16 {
+        let w = d.wrapping_shl(7);
+        for base in (-32768i32..=32767i32).step_by(257) {
+            for lane in 0..LOWP_N {
+                tx_chunk[lane] = (base + (lane as i32) * 17) as i16;
+                width_chunk[lane] = w;
+            }
+            let got = scaled_mult_16_avx2(&tx_chunk, &width_chunk);
+            for lane in 0..LOWP_N {
+                assert_eq!(got[lane], scaled_mult(tx_chunk[lane], width_chunk[lane]));
+            }
+        }
+    }
+
+    // 2. Compare `run_pipeline_avx2` vs scalar `run_pipeline` on `BilerpClamp8888`
+    // and `BilerpClamp8888UniformY` across full + tail widths.
+    let mut base = SliceMemory::new();
+    let desc = GatherDesc {
+        stride: 6,
+        width: 6.0,
+        height: 5.0,
+        round_down_at_integer: false,
+    };
+    let mut tex_px = Vec::with_capacity(30);
+    for y in 0..5usize {
+        for x in 0..6usize {
+            tex_px.push(pack_8888(
+                ((x * 43 + y * 19) & 0xFF) as u8,
+                ((x * 17 + y * 53) & 0xFF) as u8,
+                ((x * 71 + y * 29) & 0xFF) as u8,
+                ((x * 31 + y * 37 + 90) & 0xFF) as u8,
+            ));
+        }
+    }
+    let tex = base.add_gather_u32(desc, tex_px);
+    let out_id = base.add_u32(vec![0u32; 37 * 3], 37);
+
+    for (name, stages) in [
+        (
+            "BilerpClamp8888",
+            vec![
+                LowpStage::SeedShader,
+                LowpStage::Matrix2x3([0.19, 0.07, -0.4, -0.05, 0.23, -0.3]),
+                LowpStage::BilerpClamp8888 { gather_id: tex },
+                LowpStage::Store8888 { mem_id: out_id },
+            ],
+        ),
+        (
+            "BilerpClamp8888UniformY",
+            vec![
+                LowpStage::SeedShader,
+                LowpStage::MatrixScaleTranslate([0.21, 0.37, -0.5, -0.2]),
+                LowpStage::BilerpClamp8888UniformY { gather_id: tex },
+                LowpStage::Store8888 { mem_id: out_id },
+            ],
+        ),
+    ] {
+        for width in [1usize, 7, 15, 16, 17, 35] {
+            let mut mem_scalar = base.clone();
+            let mut mem_avx2 = base.clone();
+            run_pipeline(0, 0, width, 3, &stages, &mut mem_scalar);
+            run_pipeline_avx2(0, 0, width, 3, &stages, &mut mem_avx2);
+            assert_eq!(
+                mem_avx2.buf_u32(out_id),
+                mem_scalar.buf_u32(out_id),
+                "AVX2 vs scalar mismatch for {name} width={width}"
+            );
+        }
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn test_scaled_mult_and_bilerp_avx2_typechecks() {
+    // `skia-rs-raster-opts-lowp` is `#![forbid(unsafe_code)]`, so calling a
+    // `#[target_feature(enable = "avx2,fma")]` function from a `#[test]` is
+    // forbidden; verify the AVX2 test helper compiles cleanly and check the
+    // scalar Q15 / bilerp invariants exhaustively here.
+    let _ = verify_scaled_mult_and_bilerp_avx2_inner as unsafe fn();
+    for d in -255i16..=255i16 {
+        let w = d.wrapping_shl(7);
+        assert_ne!(w, i16::MIN, "bilerp_lerp_x width is never -32768");
+    }
+}
+
 

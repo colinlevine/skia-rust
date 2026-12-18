@@ -17,6 +17,8 @@ pub mod matrix;
 pub mod profile;
 pub mod transfer;
 pub mod transform;
+#[cfg(target_arch = "x86_64")]
+pub mod transform_avx2;
 
 pub use math::powf_;
 pub use matrix::{
@@ -39,6 +41,8 @@ pub use transform::{
     approximately_equal_profiles, disable_runtime_cpu_detection, runtime_cpu_detection_enabled,
     transform, A2BRef, AlphaFormat, B2ARef, PixelBuffers, PixelFormat, ProfileRef,
 };
+#[cfg(target_arch = "x86_64")]
+pub use transform_avx2::transform_avx2;
 
 #[cfg(test)]
 mod tests {

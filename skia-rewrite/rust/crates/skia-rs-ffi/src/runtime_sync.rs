@@ -17,7 +17,7 @@ use core::sync::atomic::{AtomicI32, AtomicU8};
 use skia_rs_runtime_sync::cpu;
 use skia_rs_runtime_sync::executor::{num_cores, QueueOrder, ThreadPool, WorkItem};
 use skia_rs_runtime_sync::id_change_listener::{dispatch_changed, prune_deregistered_shuffle};
-use skia_rs_runtime_sync::semaphore::{try_wait_atomic, OsSemaphore};
+use skia_rs_runtime_sync::semaphore::try_wait_atomic;
 use skia_rs_runtime_sync::shared_mutex::{
     fast_acquire, fast_acquire_shared, fast_release, fast_release_shared, DebugSharedMutex,
     SharedMutexStatus,
@@ -28,8 +28,136 @@ use skia_rs_runtime_sync::task_group;
 use skia_rs_runtime_sync::thread_id::current_thread_id;
 use skia_rs_runtime_sync::time::get_nsecs;
 
-/// Opaque handle to a Rust `OsSemaphore`.
+/// Opaque handle to a platform blocking semaphore (`sem_t` on Linux, `OsSemaphore` elsewhere).
 pub struct RuntimeSyncSemaphore;
+
+#[cfg(target_os = "linux")]
+mod os_sem {
+    use core::cell::UnsafeCell;
+    use core::ffi::{c_int, c_uint, c_void};
+
+    const EINTR: c_int = 4;
+
+    extern "C" {
+        fn sem_init(sem: *mut c_void, pshared: c_int, value: c_uint) -> c_int;
+        fn sem_destroy(sem: *mut c_void) -> c_int;
+        fn sem_post(sem: *mut c_void) -> c_int;
+        fn sem_wait(sem: *mut c_void) -> c_int;
+        fn sem_trywait(sem: *mut c_void) -> c_int;
+        fn __errno_location() -> *mut c_int;
+    }
+
+    /// Heap-boxed POSIX `sem_t` backing `RuntimeSyncSemaphore` on Linux,
+    /// matching upstream `SkSemaphore::OSSemaphore` 1:1 (single atomic futex word,
+    /// avoiding `Mutex + Condvar` double-futex lock convoys).
+    ///
+    /// `sizeof(sem_t)` is 32 bytes (align 8) on 64-bit Linux and 16 bytes (align 4)
+    /// on 32-bit Linux. Allocating 64 bytes (`[u64; 8]`, align 8) is strictly larger
+    /// on all Linux targets and matches a 64-byte cache line.
+    #[repr(C, align(8))]
+    pub struct PlatformSemaphore {
+        storage: UnsafeCell<[u64; 8]>,
+    }
+
+    // SAFETY: POSIX `sem_t` is thread-safe for concurrent `sem_post` / `sem_wait`.
+    unsafe impl Send for PlatformSemaphore {}
+    unsafe impl Sync for PlatformSemaphore {}
+
+    impl PlatformSemaphore {
+        /// Allocates and initializes the `sem_t` in-place on the heap so it is never moved
+        /// after `sem_init` (moving an initialized `sem_t` is UB in POSIX).
+        pub fn new_boxed(initial_count: i32) -> Box<Self> {
+            let boxed = Box::new(Self {
+                storage: UnsafeCell::new([0u64; 8]),
+            });
+            let count = if initial_count > 0 {
+                initial_count as c_uint
+            } else {
+                0
+            };
+            // SAFETY: `boxed` is at its final heap address; `storage` is 64 bytes, 8-byte aligned.
+            unsafe {
+                let rc = sem_init(boxed.storage.get() as *mut c_void, 0, count);
+                debug_assert_eq!(rc, 0);
+            }
+            boxed
+        }
+
+        #[inline]
+        pub fn signal(&self, n: i32) {
+            let mut remaining = n;
+            while remaining > 0 {
+                // SAFETY: `self.storage` holds an initialized `sem_t`.
+                unsafe {
+                    sem_post(self.storage.get() as *mut c_void);
+                }
+                remaining -= 1;
+            }
+        }
+
+        #[inline]
+        pub fn wait(&self) {
+            // Retry on signal interruption (`EINTR`), matching `SkSemaphore.cpp`.
+            loop {
+                // SAFETY: `self.storage` holds an initialized `sem_t`.
+                let rc = unsafe { sem_wait(self.storage.get() as *mut c_void) };
+                if rc == 0 {
+                    return;
+                }
+                // SAFETY: `__errno_location()` returns a valid thread-local `errno` pointer.
+                if unsafe { *__errno_location() } != EINTR {
+                    return;
+                }
+            }
+        }
+
+        #[inline]
+        #[allow(dead_code)]
+        pub fn try_wait(&self) -> bool {
+            // SAFETY: `self.storage` holds an initialized `sem_t`.
+            unsafe { sem_trywait(self.storage.get() as *mut c_void) == 0 }
+        }
+    }
+
+    impl Drop for PlatformSemaphore {
+        fn drop(&mut self) {
+            // SAFETY: `self.storage` was initialized by `sem_init` in `new_boxed`
+            // and is destroyed exactly once when the heap box is freed.
+            unsafe {
+                sem_destroy(self.storage.get() as *mut c_void);
+            }
+        }
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+mod os_sem {
+    use skia_rs_runtime_sync::semaphore::OsSemaphore;
+
+    pub struct PlatformSemaphore(OsSemaphore);
+
+    impl PlatformSemaphore {
+        pub fn new_boxed(initial_count: i32) -> Box<Self> {
+            Box::new(Self(OsSemaphore::new(initial_count)))
+        }
+
+        #[inline]
+        pub fn signal(&self, n: i32) {
+            self.0.signal(n);
+        }
+
+        #[inline]
+        pub fn wait(&self) {
+            self.0.wait();
+        }
+
+        #[inline]
+        #[allow(dead_code)]
+        pub fn try_wait(&self) -> bool {
+            self.0.try_wait()
+        }
+    }
+}
 
 /// Opaque handle to a Rust `DebugSharedMutex` (used under `SK_DEBUG`).
 pub struct RuntimeSyncSharedMutex;
@@ -99,12 +227,12 @@ pub unsafe extern "C" fn skia_rs_runtime_sync_spinlock_contended_acquire(locked:
 // 2. SkSemaphore
 // ============================================================================
 
-/// Allocates a new Rust `OsSemaphore` with `initial_count`.
+/// Allocates a new platform blocking semaphore with `initial_count`.
 #[no_mangle]
 pub extern "C" fn skia_rs_runtime_sync_semaphore_new(
     initial_count: i32,
 ) -> *mut RuntimeSyncSemaphore {
-    let boxed = Box::new(OsSemaphore::new(initial_count));
+    let boxed = os_sem::PlatformSemaphore::new_boxed(initial_count);
     Box::into_raw(boxed) as *mut RuntimeSyncSemaphore
 }
 
@@ -112,7 +240,7 @@ pub extern "C" fn skia_rs_runtime_sync_semaphore_new(
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_runtime_sync_semaphore_free(sem: *mut RuntimeSyncSemaphore) {
     if !sem.is_null() {
-        drop(Box::from_raw(sem as *mut OsSemaphore));
+        drop(Box::from_raw(sem as *mut os_sem::PlatformSemaphore));
     }
 }
 
@@ -123,7 +251,7 @@ pub unsafe extern "C" fn skia_rs_runtime_sync_semaphore_signal(
     n: i32,
 ) {
     if !sem.is_null() {
-        (*(sem as *const OsSemaphore)).signal(n);
+        (*(sem as *const os_sem::PlatformSemaphore)).signal(n);
     }
 }
 
@@ -131,7 +259,7 @@ pub unsafe extern "C" fn skia_rs_runtime_sync_semaphore_signal(
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_runtime_sync_semaphore_wait(sem: *mut RuntimeSyncSemaphore) {
     if !sem.is_null() {
-        (*(sem as *const OsSemaphore)).wait();
+        (*(sem as *const os_sem::PlatformSemaphore)).wait();
     }
 }
 
@@ -539,8 +667,6 @@ pub unsafe extern "C" fn skia_rs_runtime_sync_task_group_wait(
     task_group::wait_with_borrow(atomic, || {
         if let Some(borrow) = borrow_fn {
             borrow(ctx);
-        } else {
-            std::thread::yield_now();
         }
     });
 }
@@ -648,9 +774,14 @@ mod tests {
         unsafe {
             let sem = skia_rs_runtime_sync_semaphore_new(0);
             assert!(!sem.is_null());
-            skia_rs_runtime_sync_semaphore_signal(sem, 2);
+            skia_rs_runtime_sync_semaphore_signal(sem, 0);
+            skia_rs_runtime_sync_semaphore_signal(sem, -3);
+            assert!(!(*(sem as *const os_sem::PlatformSemaphore)).try_wait());
+            skia_rs_runtime_sync_semaphore_signal(sem, 3);
+            assert!((*(sem as *const os_sem::PlatformSemaphore)).try_wait());
             skia_rs_runtime_sync_semaphore_wait(sem);
             skia_rs_runtime_sync_semaphore_wait(sem);
+            assert!(!(*(sem as *const os_sem::PlatformSemaphore)).try_wait());
             skia_rs_runtime_sync_semaphore_free(sem);
 
             let mut count = 1i32;
@@ -720,5 +851,53 @@ mod tests {
             skia_rs_runtime_sync_thread_pool_free(pool);
         }
         assert_eq!(counter.load(Ordering::SeqCst), 20);
+    }
+
+    #[test]
+    fn ffi_platform_semaphore_multithreaded() {
+        use std::sync::atomic::AtomicUsize;
+        use std::sync::Arc;
+        use std::thread;
+
+        let sem = skia_rs_runtime_sync_semaphore_new(0);
+        assert!(!sem.is_null());
+        let sem_addr = sem as usize;
+        let woken = Arc::new(AtomicUsize::new(0));
+
+        const CONSUMERS: usize = 6;
+        const PER_CONSUMER: usize = 200;
+        const TOTAL: usize = CONSUMERS * PER_CONSUMER;
+
+        let mut handles = Vec::new();
+        for _ in 0..CONSUMERS {
+            let woken = Arc::clone(&woken);
+            handles.push(thread::spawn(move || {
+                let s = sem_addr as *mut RuntimeSyncSemaphore;
+                for _ in 0..PER_CONSUMER {
+                    unsafe {
+                        skia_rs_runtime_sync_semaphore_wait(s);
+                    }
+                    woken.fetch_add(1, Ordering::Relaxed);
+                }
+            }));
+        }
+
+        let mut sent = 0usize;
+        while sent < TOTAL {
+            let batch = 7usize.min(TOTAL - sent);
+            unsafe {
+                skia_rs_runtime_sync_semaphore_signal(sem, batch as i32);
+            }
+            sent += batch;
+        }
+
+        for h in handles {
+            h.join().unwrap();
+        }
+        assert_eq!(woken.load(Ordering::SeqCst), TOTAL);
+        unsafe {
+            assert!(!(*(sem as *const os_sem::PlatformSemaphore)).try_wait());
+            skia_rs_runtime_sync_semaphore_free(sem);
+        }
     }
 }

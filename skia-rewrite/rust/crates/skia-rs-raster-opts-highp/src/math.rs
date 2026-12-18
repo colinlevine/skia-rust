@@ -97,9 +97,19 @@ pub fn rsqrt_f(v: f32) -> f32 {
 }
 
 /// Round to nearest integer (ties to even), matching x86 `_mm256_cvtps_epi32` / ARM64 `vcvtnq_s32_f32`.
+///
+/// Uses the IEEE-754 magic-add (`+ 1.5 * 2^23 = 12582912.0`, bits `0x4b40_0000`) fast path for
+/// `|v| <= 4_194_303.0` (`2^22 - 1`), which stays strictly inside `[2^23, 2^24)` (ULP == 1.0)
+/// and is bit-exact with `v.round_ties_even() as i32` across every finite, signed, and tie value.
 #[inline(always)]
 pub fn iround_i32(v: f32) -> i32 {
-    v.round_ties_even() as i32
+    if abs_f(v) <= 4_194_303.0 {
+        const MAGIC_F: f32 = 12_582_912.0; // 1.5 * 2^23
+        const MAGIC_BITS: u32 = 0x4b40_0000;
+        (v + MAGIC_F).to_bits().wrapping_sub(MAGIC_BITS) as i32
+    } else {
+        v.round_ties_even() as i32
+    }
 }
 
 /// Round to nearest `u32` (ties to even), matching `round(F)`.
@@ -115,9 +125,17 @@ pub fn trunc_u32(v: f32) -> u32 {
 }
 
 /// Convert float to clamped rounded unorm integer matching `to_unorm(v, scale, bias, maxI)`.
+///
+/// Uses the IEEE-754 magic-add (`+ 1.5 * 2^23 = 12582912.0`, bits `0x4b40_0000`) trick
+/// on `clamped` in `[0.0, max_i]` (`max_i <= 65535 < 2^22`), which is provably bit-exact
+/// round-ties-to-even (matching x86 `vcvtps2dq`) and auto-vectorizes to `vaddps + vpsubd`
+/// with zero scalar fallback.
 #[inline(always)]
 pub fn to_unorm(v: f32, scale: f32, bias: f32, max_i: i32) -> u32 {
-    round_u32(min_f(max_f(0.0, mad(v, scale, bias)), max_i as f32))
+    let clamped = min_f(max_f(0.0, mad(v, scale, bias)), max_i as f32);
+    const MAGIC_F: f32 = 12_582_912.0; // 1.5 * 2^23
+    const MAGIC_BITS: u32 = 0x4b40_0000;
+    (clamped + MAGIC_F).to_bits().wrapping_sub(MAGIC_BITS)
 }
 
 /// Convert float in `[0, 1]` to clamped rounded unorm integer in `[0, scale]`.

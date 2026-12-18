@@ -47,7 +47,12 @@ pub fn fast_release(queue_counts: &AtomicI32) -> i32 {
             new_counts &= !WAITING_SHARED_MASK;
             new_counts |= waiting_shared << SHARED_OFFSET;
         }
-        match queue_counts.compare_exchange(old, new_counts, Ordering::Release, Ordering::Relaxed) {
+        match queue_counts.compare_exchange_weak(
+            old,
+            new_counts,
+            Ordering::Release,
+            Ordering::Relaxed,
+        ) {
             Ok(_) => break,
             Err(observed) => old = observed,
         }
@@ -76,7 +81,12 @@ pub fn fast_acquire_shared(queue_counts: &AtomicI32) -> bool {
         } else {
             new_counts += 1 << SHARED_OFFSET;
         }
-        match queue_counts.compare_exchange(old, new_counts, Ordering::Acquire, Ordering::Relaxed) {
+        match queue_counts.compare_exchange_weak(
+            old,
+            new_counts,
+            Ordering::Acquire,
+            Ordering::Relaxed,
+        ) {
             Ok(_) => break,
             Err(observed) => old = observed,
         }

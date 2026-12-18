@@ -1,8 +1,13 @@
 //! Safe Rust port of `src/core/SkBlitMask_opts.cpp` and `src/opts/SkBlitMask_opts.h`.
 
+#[cfg(target_arch = "x86_64")]
+use core::arch::x86_64::*;
+
 use skia_rs_color::color::{color_get_a, premultiply_color};
 
 use crate::blit_row::alpha_mul_q;
+#[cfg(target_arch = "x86_64")]
+use crate::blit_row::{load_u32x4, load_u32x8, store_u32x4, store_u32x8};
 
 /// `SK_ColorBLACK` = `0xFF000000`.
 pub const COLOR_BLACK: u32 = 0xFF00_0000;
@@ -85,6 +90,258 @@ pub fn blit_mask_d32_a8_row(dst: &mut [u32], mask: &[u8], mode: BlitMaskMode) {
         BlitMaskMode::Black => blit_mask_d32_a8_row_black(dst, mask),
         BlitMaskMode::Opaque(pmc) => blit_mask_d32_a8_row_opaque(dst, mask, pmc),
         BlitMaskMode::General(pmc) => blit_mask_d32_a8_row_general(dst, mask, pmc),
+    }
+}
+
+/// AVX2-accelerated `blit_mask_d32_a8_row_black` (8-wide AVX2 + 4-wide SSE2 + scalar tail).
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+pub fn blit_mask_d32_a8_row_black_avx2(dst: &mut [u32], mask: &[u8]) {
+    let n = dst.len().min(mask.len());
+    let (dst8, dst_rem8) = dst[..n].as_chunks_mut::<8>();
+    let (mask8, mask_rem8) = mask[..n].as_chunks::<8>();
+
+    if !dst8.is_empty() {
+        let mask_rb = _mm256_set1_epi32(0x00ff_00ff);
+        let c256 = _mm256_set1_epi16(256);
+        for (dc, mc) in dst8.iter_mut().zip(mask8.iter()) {
+            let aa32 = _mm256_setr_epi32(
+                mc[0] as i32,
+                mc[1] as i32,
+                mc[2] as i32,
+                mc[3] as i32,
+                mc[4] as i32,
+                mc[5] as i32,
+                mc[6] as i32,
+                mc[7] as i32,
+            );
+            let aa_x2 = _mm256_or_si256(aa32, _mm256_slli_epi32::<16>(aa32));
+            let scale_x2 = _mm256_sub_epi16(c256, aa_x2);
+            let d = load_u32x8(dc);
+            let rb = _mm256_srli_epi16::<8>(_mm256_mullo_epi16(
+                _mm256_and_si256(mask_rb, d),
+                scale_x2,
+            ));
+            let ga = _mm256_andnot_si256(
+                mask_rb,
+                _mm256_mullo_epi16(_mm256_srli_epi16::<8>(d), scale_x2),
+            );
+            let res = _mm256_add_epi32(_mm256_slli_epi32::<24>(aa32), _mm256_or_si256(rb, ga));
+            store_u32x8(res, dc);
+        }
+    }
+
+    let (dst4, dst_rem4) = dst_rem8.as_chunks_mut::<4>();
+    let (mask4, mask_rem4) = mask_rem8.as_chunks::<4>();
+    if !dst4.is_empty() {
+        let mask_rb = _mm_set1_epi32(0x00ff_00ff);
+        let c256 = _mm_set1_epi16(256);
+        for (dc, mc) in dst4.iter_mut().zip(mask4.iter()) {
+            let aa32 = _mm_setr_epi32(mc[0] as i32, mc[1] as i32, mc[2] as i32, mc[3] as i32);
+            let aa_x2 = _mm_or_si128(aa32, _mm_slli_epi32::<16>(aa32));
+            let scale_x2 = _mm_sub_epi16(c256, aa_x2);
+            let d = load_u32x4(dc);
+            let rb = _mm_srli_epi16::<8>(_mm_mullo_epi16(_mm_and_si128(mask_rb, d), scale_x2));
+            let ga = _mm_andnot_si128(
+                mask_rb,
+                _mm_mullo_epi16(_mm_srli_epi16::<8>(d), scale_x2),
+            );
+            let res = _mm_add_epi32(_mm_slli_epi32::<24>(aa32), _mm_or_si128(rb, ga));
+            store_u32x4(res, dc);
+        }
+    }
+
+    if !dst_rem4.is_empty() {
+        blit_mask_d32_a8_row_black(dst_rem4, mask_rem4);
+    }
+}
+
+/// AVX2-accelerated `blit_mask_d32_a8_row_opaque` (8-wide AVX2 + 4-wide SSE2 + scalar tail).
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+pub fn blit_mask_d32_a8_row_opaque_avx2(dst: &mut [u32], mask: &[u8], pmc: u32) {
+    let n = dst.len().min(mask.len());
+    let (dst8, dst_rem8) = dst[..n].as_chunks_mut::<8>();
+    let (mask8, mask_rem8) = mask[..n].as_chunks::<8>();
+
+    if !dst8.is_empty() {
+        let mask_rb = _mm256_set1_epi32(0x00ff_00ff);
+        let c256 = _mm256_set1_epi16(256);
+        let c1 = _mm256_set1_epi16(1);
+        let pmc_rb = _mm256_set1_epi32((pmc & 0x00ff_00ff) as i32);
+        let pmc_ga = _mm256_set1_epi32(((pmc >> 8) & 0x00ff_00ff) as i32);
+        for (dc, mc) in dst8.iter_mut().zip(mask8.iter()) {
+            let aa32 = _mm256_setr_epi32(
+                mc[0] as i32,
+                mc[1] as i32,
+                mc[2] as i32,
+                mc[3] as i32,
+                mc[4] as i32,
+                mc[5] as i32,
+                mc[6] as i32,
+                mc[7] as i32,
+            );
+            let aa_x2 = _mm256_or_si256(aa32, _mm256_slli_epi32::<16>(aa32));
+            let aa1_x2 = _mm256_add_epi16(aa_x2, c1);
+            let scale_x2 = _mm256_sub_epi16(c256, aa_x2);
+
+            let left_rb = _mm256_srli_epi16::<8>(_mm256_mullo_epi16(pmc_rb, aa1_x2));
+            let left_ga = _mm256_andnot_si256(mask_rb, _mm256_mullo_epi16(pmc_ga, aa1_x2));
+            let left = _mm256_or_si256(left_rb, left_ga);
+
+            let d = load_u32x8(dc);
+            let right_rb = _mm256_srli_epi16::<8>(_mm256_mullo_epi16(
+                _mm256_and_si256(mask_rb, d),
+                scale_x2,
+            ));
+            let right_ga = _mm256_andnot_si256(
+                mask_rb,
+                _mm256_mullo_epi16(_mm256_srli_epi16::<8>(d), scale_x2),
+            );
+            let right = _mm256_or_si256(right_rb, right_ga);
+
+            store_u32x8(_mm256_add_epi32(left, right), dc);
+        }
+    }
+
+    let (dst4, dst_rem4) = dst_rem8.as_chunks_mut::<4>();
+    let (mask4, mask_rem4) = mask_rem8.as_chunks::<4>();
+    if !dst4.is_empty() {
+        let mask_rb = _mm_set1_epi32(0x00ff_00ff);
+        let c256 = _mm_set1_epi16(256);
+        let c1 = _mm_set1_epi16(1);
+        let pmc_rb = _mm_set1_epi32((pmc & 0x00ff_00ff) as i32);
+        let pmc_ga = _mm_set1_epi32(((pmc >> 8) & 0x00ff_00ff) as i32);
+        for (dc, mc) in dst4.iter_mut().zip(mask4.iter()) {
+            let aa32 = _mm_setr_epi32(mc[0] as i32, mc[1] as i32, mc[2] as i32, mc[3] as i32);
+            let aa_x2 = _mm_or_si128(aa32, _mm_slli_epi32::<16>(aa32));
+            let aa1_x2 = _mm_add_epi16(aa_x2, c1);
+            let scale_x2 = _mm_sub_epi16(c256, aa_x2);
+
+            let left_rb = _mm_srli_epi16::<8>(_mm_mullo_epi16(pmc_rb, aa1_x2));
+            let left_ga = _mm_andnot_si128(mask_rb, _mm_mullo_epi16(pmc_ga, aa1_x2));
+            let left = _mm_or_si128(left_rb, left_ga);
+
+            let d = load_u32x4(dc);
+            let right_rb = _mm_srli_epi16::<8>(_mm_mullo_epi16(
+                _mm_and_si128(mask_rb, d),
+                scale_x2,
+            ));
+            let right_ga = _mm_andnot_si128(
+                mask_rb,
+                _mm_mullo_epi16(_mm_srli_epi16::<8>(d), scale_x2),
+            );
+            let right = _mm_or_si128(right_rb, right_ga);
+
+            store_u32x4(_mm_add_epi32(left, right), dc);
+        }
+    }
+
+    if !dst_rem4.is_empty() {
+        blit_mask_d32_a8_row_opaque(dst_rem4, mask_rem4, pmc);
+    }
+}
+
+/// AVX2-accelerated `blit_mask_d32_a8_row_general` (8-wide AVX2 + 4-wide SSE2 + scalar tail).
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+pub fn blit_mask_d32_a8_row_general_avx2(dst: &mut [u32], mask: &[u8], pmc: u32) {
+    let n = dst.len().min(mask.len());
+    let (dst8, dst_rem8) = dst[..n].as_chunks_mut::<8>();
+    let (mask8, mask_rem8) = mask[..n].as_chunks::<8>();
+
+    if !dst8.is_empty() {
+        let mask_rb = _mm256_set1_epi32(0x00ff_00ff);
+        let c256 = _mm256_set1_epi16(256);
+        let c1 = _mm256_set1_epi16(1);
+        let pmc_rb = _mm256_set1_epi32((pmc & 0x00ff_00ff) as i32);
+        let pmc_ga = _mm256_set1_epi32(((pmc >> 8) & 0x00ff_00ff) as i32);
+        for (dc, mc) in dst8.iter_mut().zip(mask8.iter()) {
+            let aa32 = _mm256_setr_epi32(
+                mc[0] as i32,
+                mc[1] as i32,
+                mc[2] as i32,
+                mc[3] as i32,
+                mc[4] as i32,
+                mc[5] as i32,
+                mc[6] as i32,
+                mc[7] as i32,
+            );
+            let aa_x2 = _mm256_or_si256(aa32, _mm256_slli_epi32::<16>(aa32));
+            let aa1_x2 = _mm256_add_epi16(aa_x2, c1);
+
+            let left_rb = _mm256_srli_epi16::<8>(_mm256_mullo_epi16(pmc_rb, aa1_x2));
+            let left_ga = _mm256_andnot_si256(mask_rb, _mm256_mullo_epi16(pmc_ga, aa1_x2));
+            let left = _mm256_or_si256(left_rb, left_ga);
+
+            let left_a = _mm256_srli_epi32::<24>(left);
+            let left_a_x2 = _mm256_or_si256(left_a, _mm256_slli_epi32::<16>(left_a));
+            let scale_x2 = _mm256_sub_epi16(c256, left_a_x2);
+
+            let d = load_u32x8(dc);
+            let right_rb = _mm256_srli_epi16::<8>(_mm256_mullo_epi16(
+                _mm256_and_si256(mask_rb, d),
+                scale_x2,
+            ));
+            let right_ga = _mm256_andnot_si256(
+                mask_rb,
+                _mm256_mullo_epi16(_mm256_srli_epi16::<8>(d), scale_x2),
+            );
+            let right = _mm256_or_si256(right_rb, right_ga);
+
+            store_u32x8(_mm256_add_epi32(left, right), dc);
+        }
+    }
+
+    let (dst4, dst_rem4) = dst_rem8.as_chunks_mut::<4>();
+    let (mask4, mask_rem4) = mask_rem8.as_chunks::<4>();
+    if !dst4.is_empty() {
+        let mask_rb = _mm_set1_epi32(0x00ff_00ff);
+        let c256 = _mm_set1_epi16(256);
+        let c1 = _mm_set1_epi16(1);
+        let pmc_rb = _mm_set1_epi32((pmc & 0x00ff_00ff) as i32);
+        let pmc_ga = _mm_set1_epi32(((pmc >> 8) & 0x00ff_00ff) as i32);
+        for (dc, mc) in dst4.iter_mut().zip(mask4.iter()) {
+            let aa32 = _mm_setr_epi32(mc[0] as i32, mc[1] as i32, mc[2] as i32, mc[3] as i32);
+            let aa_x2 = _mm_or_si128(aa32, _mm_slli_epi32::<16>(aa32));
+            let aa1_x2 = _mm_add_epi16(aa_x2, c1);
+
+            let left_rb = _mm_srli_epi16::<8>(_mm_mullo_epi16(pmc_rb, aa1_x2));
+            let left_ga = _mm_andnot_si128(mask_rb, _mm_mullo_epi16(pmc_ga, aa1_x2));
+            let left = _mm_or_si128(left_rb, left_ga);
+
+            let left_a = _mm_srli_epi32::<24>(left);
+            let left_a_x2 = _mm_or_si128(left_a, _mm_slli_epi32::<16>(left_a));
+            let scale_x2 = _mm_sub_epi16(c256, left_a_x2);
+
+            let d = load_u32x4(dc);
+            let right_rb = _mm_srli_epi16::<8>(_mm_mullo_epi16(
+                _mm_and_si128(mask_rb, d),
+                scale_x2,
+            ));
+            let right_ga = _mm_andnot_si128(
+                mask_rb,
+                _mm_mullo_epi16(_mm_srli_epi16::<8>(d), scale_x2),
+            );
+            let right = _mm_or_si128(right_rb, right_ga);
+
+            store_u32x4(_mm_add_epi32(left, right), dc);
+        }
+    }
+
+    if !dst_rem4.is_empty() {
+        blit_mask_d32_a8_row_general(dst_rem4, mask_rem4, pmc);
+    }
+}
+
+/// AVX2-accelerated single A8 mask row blit onto a 32-bit premultiplied destination row.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+pub fn blit_mask_d32_a8_row_avx2(dst: &mut [u32], mask: &[u8], mode: BlitMaskMode) {
+    match mode {
+        BlitMaskMode::Black => blit_mask_d32_a8_row_black_avx2(dst, mask),
+        BlitMaskMode::Opaque(pmc) => blit_mask_d32_a8_row_opaque_avx2(dst, mask, pmc),
+        BlitMaskMode::General(pmc) => blit_mask_d32_a8_row_general_avx2(dst, mask, pmc),
     }
 }
 

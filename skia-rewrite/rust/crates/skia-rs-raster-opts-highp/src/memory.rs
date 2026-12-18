@@ -6,10 +6,176 @@
 //! `rcp_fast` / `rcp_precise` / `rsqrt` overrides for bit-exact `ml3` parity), while
 //! `SliceMemory` provides a 100% safe `Vec`-backed implementation for pure-Rust tests.
 
-use crate::ops::{
-    GatherDesc, IndirectDesc, MipmapField, PerlinNoiseParams, SamplerField, ShuffleDesc,
-    SwizzleCopyDesc, TraceVarDesc, TransferFn, HIGHP_N,
+use crate::math::{
+    ceil_f, cond_mask, floor_f, lerp_f, mad, max_f, min_f, sqrt_f, to_unorm_simple,
 };
+use crate::ops::{
+    GatherDesc, HotFloatBinOp, HotFloatUnaryOp, HotIntBinOp, IndirectDesc, MipmapField,
+    PerlinNoiseParams, SamplerField, ShuffleDesc, SwizzleCopyDesc, TraceVarDesc, TransferFn,
+    HIGHP_N, SLOT_BYTES,
+};
+
+#[inline(always)]
+fn swap_rb_u32_mem(p: u32) -> u32 {
+    (p & 0xFF00_FF00) | ((p & 0x00FF_0000) >> 16) | ((p & 0x0000_00FF) << 16)
+}
+
+#[inline(always)]
+fn fast_unpremul_8888_chunk_portable(px: [u32; HIGHP_N], swap_rb: bool) -> [u32; HIGHP_N] {
+    let mut all_opaque = 0xFF00_0000u32;
+    let mut any_alpha = 0u32;
+    for i in 0..HIGHP_N {
+        all_opaque &= px[i];
+        any_alpha |= px[i];
+    }
+    if all_opaque == 0xFF00_0000 {
+        if swap_rb {
+            let mut out = [0u32; HIGHP_N];
+            for i in 0..HIGHP_N {
+                out[i] = swap_rb_u32_mem(px[i]);
+            }
+            return out;
+        }
+        return px;
+    }
+    if (any_alpha & 0xFF00_0000) == 0 {
+        return [0u32; HIGHP_N];
+    }
+
+    let mut out = [0u32; HIGHP_N];
+    for i in 0..HIGHP_N {
+        let p = px[i];
+        let r = ((p & 0xFF) as f32) * (1.0 / 255.0);
+        let g = (((p >> 8) & 0xFF) as f32) * (1.0 / 255.0);
+        let b = (((p >> 16) & 0xFF) as f32) * (1.0 / 255.0);
+        let a = ((p >> 24) as f32) * (1.0 / 255.0);
+
+        let inv_a = 1.0 / a;
+        let scale = if inv_a < f32::INFINITY { inv_a } else { 0.0 };
+        let ur = r * scale;
+        let ug = g * scale;
+        let ub = b * scale;
+
+        let (or, ob) = if swap_rb { (ub, ur) } else { (ur, ub) };
+        out[i] = to_unorm_simple(or, 255)
+            | (to_unorm_simple(ug, 255) << 8)
+            | (to_unorm_simple(ob, 255) << 16)
+            | (p & 0xFF00_0000);
+    }
+    out
+}
+
+#[inline(always)]
+fn apply_hot_f32_binop(d: &mut [u32; HIGHP_N], s: &[u32; HIGHP_N], op: HotFloatBinOp) {
+    match op {
+        HotFloatBinOp::Add => {
+            for i in 0..HIGHP_N {
+                d[i] = (f32::from_bits(d[i]) + f32::from_bits(s[i])).to_bits();
+            }
+        }
+        HotFloatBinOp::Sub => {
+            for i in 0..HIGHP_N {
+                d[i] = (f32::from_bits(d[i]) - f32::from_bits(s[i])).to_bits();
+            }
+        }
+        HotFloatBinOp::Mul => {
+            for i in 0..HIGHP_N {
+                d[i] = (f32::from_bits(d[i]) * f32::from_bits(s[i])).to_bits();
+            }
+        }
+        HotFloatBinOp::Div => {
+            for i in 0..HIGHP_N {
+                d[i] = (f32::from_bits(d[i]) / f32::from_bits(s[i])).to_bits();
+            }
+        }
+        HotFloatBinOp::Min => {
+            for i in 0..HIGHP_N {
+                d[i] = min_f(f32::from_bits(d[i]), f32::from_bits(s[i])).to_bits();
+            }
+        }
+        HotFloatBinOp::Max => {
+            for i in 0..HIGHP_N {
+                d[i] = max_f(f32::from_bits(d[i]), f32::from_bits(s[i])).to_bits();
+            }
+        }
+        HotFloatBinOp::Cmplt => {
+            for i in 0..HIGHP_N {
+                d[i] = cond_mask(f32::from_bits(d[i]) < f32::from_bits(s[i])) as u32;
+            }
+        }
+        HotFloatBinOp::Cmple => {
+            for i in 0..HIGHP_N {
+                d[i] = cond_mask(f32::from_bits(d[i]) <= f32::from_bits(s[i])) as u32;
+            }
+        }
+        HotFloatBinOp::Cmpeq => {
+            for i in 0..HIGHP_N {
+                d[i] = cond_mask(f32::from_bits(d[i]) == f32::from_bits(s[i])) as u32;
+            }
+        }
+        HotFloatBinOp::Cmpne => {
+            for i in 0..HIGHP_N {
+                d[i] = cond_mask(f32::from_bits(d[i]) != f32::from_bits(s[i])) as u32;
+            }
+        }
+    }
+}
+
+#[inline(always)]
+fn apply_hot_i32_binop(d: &mut [u32; HIGHP_N], s: &[u32; HIGHP_N], op: HotIntBinOp) {
+    match op {
+        HotIntBinOp::Add => {
+            for i in 0..HIGHP_N {
+                d[i] = (d[i] as i32).wrapping_add(s[i] as i32) as u32;
+            }
+        }
+        HotIntBinOp::Sub => {
+            for i in 0..HIGHP_N {
+                d[i] = (d[i] as i32).wrapping_sub(s[i] as i32) as u32;
+            }
+        }
+        HotIntBinOp::Mul => {
+            for i in 0..HIGHP_N {
+                d[i] = (d[i] as i32).wrapping_mul(s[i] as i32) as u32;
+            }
+        }
+        HotIntBinOp::And => {
+            for i in 0..HIGHP_N {
+                d[i] &= s[i];
+            }
+        }
+        HotIntBinOp::Or => {
+            for i in 0..HIGHP_N {
+                d[i] |= s[i];
+            }
+        }
+        HotIntBinOp::Xor => {
+            for i in 0..HIGHP_N {
+                d[i] ^= s[i];
+            }
+        }
+        HotIntBinOp::Cmplt => {
+            for i in 0..HIGHP_N {
+                d[i] = cond_mask((d[i] as i32) < (s[i] as i32)) as u32;
+            }
+        }
+        HotIntBinOp::Cmple => {
+            for i in 0..HIGHP_N {
+                d[i] = cond_mask((d[i] as i32) <= (s[i] as i32)) as u32;
+            }
+        }
+        HotIntBinOp::Cmpeq => {
+            for i in 0..HIGHP_N {
+                d[i] = cond_mask(d[i] == s[i]) as u32;
+            }
+        }
+        HotIntBinOp::Cmpne => {
+            for i in 0..HIGHP_N {
+                d[i] = cond_mask(d[i] != s[i]) as u32;
+            }
+        }
+    }
+}
 
 /// Complete memory, context, hardware-reciprocal, callback, and trace interface for `highp`.
 pub trait HighpMemory {
@@ -28,6 +194,33 @@ pub trait HighpMemory {
     #[inline(always)]
     fn rsqrt(&self, v: f32) -> f32 {
         1.0 / v.sqrt()
+    }
+
+    #[inline(always)]
+    fn rcp_fast_8(&self, v: [f32; HIGHP_N]) -> [f32; HIGHP_N] {
+        let mut out = [0.0f32; HIGHP_N];
+        for i in 0..HIGHP_N {
+            out[i] = self.rcp_fast(v[i]);
+        }
+        out
+    }
+
+    #[inline(always)]
+    fn rcp_precise_8(&self, v: [f32; HIGHP_N]) -> [f32; HIGHP_N] {
+        let mut out = [0.0f32; HIGHP_N];
+        for i in 0..HIGHP_N {
+            out[i] = self.rcp_precise(v[i]);
+        }
+        out
+    }
+
+    #[inline(always)]
+    fn rsqrt_8(&self, v: [f32; HIGHP_N]) -> [f32; HIGHP_N] {
+        let mut out = [0.0f32; HIGHP_N];
+        for i in 0..HIGHP_N {
+            out[i] = self.rsqrt(v[i]);
+        }
+        out
     }
 
     // ---- Contiguous pixel buffer loads & stores (`count` in `1..=HIGHP_N`) ----
@@ -247,6 +440,525 @@ pub trait HighpMemory {
     }
 
     fn load_scalar_u32(&self, ptr_id: usize, byte_off: usize) -> u32;
+
+    // ---- Cached SkSL `base` pointer fast path (overridden in FFI with raw active_base_ptr) ----
+
+    #[inline(always)]
+    fn set_base_ptr(&mut self, _base_id: usize) {}
+
+    #[inline(always)]
+    fn load_base_slot(&self, base_id: usize, byte_off: usize) -> [u32; HIGHP_N] {
+        self.load_slot(base_id, byte_off)
+    }
+
+    #[inline(always)]
+    fn store_base_slot(&mut self, base_id: usize, byte_off: usize, val: [u32; HIGHP_N]) {
+        self.store_slot(base_id, byte_off, val);
+    }
+
+    #[inline(always)]
+    fn load_base_slot_f32(&self, base_id: usize, byte_off: usize) -> [f32; HIGHP_N] {
+        let bits = self.load_base_slot(base_id, byte_off);
+        let mut out = [0.0f32; HIGHP_N];
+        for i in 0..HIGHP_N {
+            out[i] = f32::from_bits(bits[i]);
+        }
+        out
+    }
+
+    #[inline(always)]
+    fn store_base_slot_f32(&mut self, base_id: usize, byte_off: usize, val: [f32; HIGHP_N]) {
+        let mut bits = [0u32; HIGHP_N];
+        for i in 0..HIGHP_N {
+            bits[i] = val[i].to_bits();
+        }
+        self.store_base_slot(base_id, byte_off, bits);
+    }
+
+    #[inline(always)]
+    fn load_base_slot_i32(&self, base_id: usize, byte_off: usize) -> [i32; HIGHP_N] {
+        let bits = self.load_base_slot(base_id, byte_off);
+        let mut out = [0i32; HIGHP_N];
+        for i in 0..HIGHP_N {
+            out[i] = bits[i] as i32;
+        }
+        out
+    }
+
+    #[inline(always)]
+    fn store_base_slot_i32(&mut self, base_id: usize, byte_off: usize, val: [i32; HIGHP_N]) {
+        let mut bits = [0u32; HIGHP_N];
+        for i in 0..HIGHP_N {
+            bits[i] = val[i] as u32;
+        }
+        self.store_base_slot(base_id, byte_off, bits);
+    }
+
+    #[inline(always)]
+    fn load_base_scalar_u32(&self, base_id: usize, byte_off: usize) -> u32 {
+        self.load_scalar_u32(base_id, byte_off)
+    }
+
+    #[inline(always)]
+    fn copy_base_slots_unmasked(
+        &mut self,
+        base_id: usize,
+        dst_off: usize,
+        src_off: usize,
+        count: u8,
+    ) {
+        match count {
+            1 => {
+                let v0 = self.load_base_slot(base_id, src_off);
+                self.store_base_slot(base_id, dst_off, v0);
+            }
+            2 => {
+                let v0 = self.load_base_slot(base_id, src_off);
+                let v1 = self.load_base_slot(base_id, src_off + SLOT_BYTES);
+                self.store_base_slot(base_id, dst_off, v0);
+                self.store_base_slot(base_id, dst_off + SLOT_BYTES, v1);
+            }
+            3 => {
+                let v0 = self.load_base_slot(base_id, src_off);
+                let v1 = self.load_base_slot(base_id, src_off + SLOT_BYTES);
+                let v2 = self.load_base_slot(base_id, src_off + 2 * SLOT_BYTES);
+                self.store_base_slot(base_id, dst_off, v0);
+                self.store_base_slot(base_id, dst_off + SLOT_BYTES, v1);
+                self.store_base_slot(base_id, dst_off + 2 * SLOT_BYTES, v2);
+            }
+            4 => {
+                let v0 = self.load_base_slot(base_id, src_off);
+                let v1 = self.load_base_slot(base_id, src_off + SLOT_BYTES);
+                let v2 = self.load_base_slot(base_id, src_off + 2 * SLOT_BYTES);
+                let v3 = self.load_base_slot(base_id, src_off + 3 * SLOT_BYTES);
+                self.store_base_slot(base_id, dst_off, v0);
+                self.store_base_slot(base_id, dst_off + SLOT_BYTES, v1);
+                self.store_base_slot(base_id, dst_off + 2 * SLOT_BYTES, v2);
+                self.store_base_slot(base_id, dst_off + 3 * SLOT_BYTES, v3);
+            }
+            _ => {
+                for k in 0..(count as usize) {
+                    let v = self.load_base_slot(base_id, src_off + k * SLOT_BYTES);
+                    self.store_base_slot(base_id, dst_off + k * SLOT_BYTES, v);
+                }
+            }
+        }
+    }
+
+    #[inline(always)]
+    fn copy_base_slots_masked(
+        &mut self,
+        base_id: usize,
+        dst_off: usize,
+        src_off: usize,
+        count: u8,
+        mask: &[f32; HIGHP_N],
+    ) {
+        #[inline(always)]
+        fn blend_u32(
+            d: &mut [u32; HIGHP_N],
+            s: &[u32; HIGHP_N],
+            mask: &[f32; HIGHP_N],
+        ) {
+            for i in 0..HIGHP_N {
+                if (mask[i].to_bits() as i32) < 0 {
+                    d[i] = s[i];
+                }
+            }
+        }
+        match count {
+            1 => {
+                let s0 = self.load_base_slot(base_id, src_off);
+                let mut d0 = self.load_base_slot(base_id, dst_off);
+                blend_u32(&mut d0, &s0, mask);
+                self.store_base_slot(base_id, dst_off, d0);
+            }
+            2 => {
+                let s0 = self.load_base_slot(base_id, src_off);
+                let s1 = self.load_base_slot(base_id, src_off + SLOT_BYTES);
+                let mut d0 = self.load_base_slot(base_id, dst_off);
+                let mut d1 = self.load_base_slot(base_id, dst_off + SLOT_BYTES);
+                blend_u32(&mut d0, &s0, mask);
+                blend_u32(&mut d1, &s1, mask);
+                self.store_base_slot(base_id, dst_off, d0);
+                self.store_base_slot(base_id, dst_off + SLOT_BYTES, d1);
+            }
+            3 => {
+                let s0 = self.load_base_slot(base_id, src_off);
+                let s1 = self.load_base_slot(base_id, src_off + SLOT_BYTES);
+                let s2 = self.load_base_slot(base_id, src_off + 2 * SLOT_BYTES);
+                let mut d0 = self.load_base_slot(base_id, dst_off);
+                let mut d1 = self.load_base_slot(base_id, dst_off + SLOT_BYTES);
+                let mut d2 = self.load_base_slot(base_id, dst_off + 2 * SLOT_BYTES);
+                blend_u32(&mut d0, &s0, mask);
+                blend_u32(&mut d1, &s1, mask);
+                blend_u32(&mut d2, &s2, mask);
+                self.store_base_slot(base_id, dst_off, d0);
+                self.store_base_slot(base_id, dst_off + SLOT_BYTES, d1);
+                self.store_base_slot(base_id, dst_off + 2 * SLOT_BYTES, d2);
+            }
+            4 => {
+                let s0 = self.load_base_slot(base_id, src_off);
+                let s1 = self.load_base_slot(base_id, src_off + SLOT_BYTES);
+                let s2 = self.load_base_slot(base_id, src_off + 2 * SLOT_BYTES);
+                let s3 = self.load_base_slot(base_id, src_off + 3 * SLOT_BYTES);
+                let mut d0 = self.load_base_slot(base_id, dst_off);
+                let mut d1 = self.load_base_slot(base_id, dst_off + SLOT_BYTES);
+                let mut d2 = self.load_base_slot(base_id, dst_off + 2 * SLOT_BYTES);
+                let mut d3 = self.load_base_slot(base_id, dst_off + 3 * SLOT_BYTES);
+                blend_u32(&mut d0, &s0, mask);
+                blend_u32(&mut d1, &s1, mask);
+                blend_u32(&mut d2, &s2, mask);
+                blend_u32(&mut d3, &s3, mask);
+                self.store_base_slot(base_id, dst_off, d0);
+                self.store_base_slot(base_id, dst_off + SLOT_BYTES, d1);
+                self.store_base_slot(base_id, dst_off + 2 * SLOT_BYTES, d2);
+                self.store_base_slot(base_id, dst_off + 3 * SLOT_BYTES, d3);
+            }
+            _ => {
+                for k in 0..(count as usize) {
+                    let s = self.load_base_slot(base_id, src_off + k * SLOT_BYTES);
+                    let mut d = self.load_base_slot(base_id, dst_off + k * SLOT_BYTES);
+                    blend_u32(&mut d, &s, mask);
+                    self.store_base_slot(base_id, dst_off + k * SLOT_BYTES, d);
+                }
+            }
+        }
+    }
+
+    #[inline(always)]
+    fn swizzle_base_slots(
+        &mut self,
+        base_id: usize,
+        dst_off: usize,
+        offsets: [u8; 4],
+        count: u8,
+    ) {
+        match count {
+            1 => {
+                let s0 = self.load_base_slot(base_id, dst_off + offsets[0] as usize);
+                self.store_base_slot(base_id, dst_off, s0);
+            }
+            2 => {
+                let s0 = self.load_base_slot(base_id, dst_off + offsets[0] as usize);
+                let s1 = self.load_base_slot(base_id, dst_off + offsets[1] as usize);
+                self.store_base_slot(base_id, dst_off, s0);
+                self.store_base_slot(base_id, dst_off + SLOT_BYTES, s1);
+            }
+            3 => {
+                let s0 = self.load_base_slot(base_id, dst_off + offsets[0] as usize);
+                let s1 = self.load_base_slot(base_id, dst_off + offsets[1] as usize);
+                let s2 = self.load_base_slot(base_id, dst_off + offsets[2] as usize);
+                self.store_base_slot(base_id, dst_off, s0);
+                self.store_base_slot(base_id, dst_off + SLOT_BYTES, s1);
+                self.store_base_slot(base_id, dst_off + 2 * SLOT_BYTES, s2);
+            }
+            4 => {
+                let s0 = self.load_base_slot(base_id, dst_off + offsets[0] as usize);
+                let s1 = self.load_base_slot(base_id, dst_off + offsets[1] as usize);
+                let s2 = self.load_base_slot(base_id, dst_off + offsets[2] as usize);
+                let s3 = self.load_base_slot(base_id, dst_off + offsets[3] as usize);
+                self.store_base_slot(base_id, dst_off, s0);
+                self.store_base_slot(base_id, dst_off + SLOT_BYTES, s1);
+                self.store_base_slot(base_id, dst_off + 2 * SLOT_BYTES, s2);
+                self.store_base_slot(base_id, dst_off + 3 * SLOT_BYTES, s3);
+            }
+            _ => {}
+        }
+    }
+
+    #[inline(always)]
+    fn copy_base_immutables_unmasked(
+        &mut self,
+        base_id: usize,
+        dst_off: usize,
+        src_off: usize,
+        count: u8,
+    ) {
+        match count {
+            1 => {
+                let v0 = self.load_base_scalar_u32(base_id, src_off);
+                self.store_base_slot(base_id, dst_off, [v0; HIGHP_N]);
+            }
+            2 => {
+                let v0 = self.load_base_scalar_u32(base_id, src_off);
+                let v1 = self.load_base_scalar_u32(base_id, src_off + 4);
+                self.store_base_slot(base_id, dst_off, [v0; HIGHP_N]);
+                self.store_base_slot(base_id, dst_off + SLOT_BYTES, [v1; HIGHP_N]);
+            }
+            3 => {
+                let v0 = self.load_base_scalar_u32(base_id, src_off);
+                let v1 = self.load_base_scalar_u32(base_id, src_off + 4);
+                let v2 = self.load_base_scalar_u32(base_id, src_off + 8);
+                self.store_base_slot(base_id, dst_off, [v0; HIGHP_N]);
+                self.store_base_slot(base_id, dst_off + SLOT_BYTES, [v1; HIGHP_N]);
+                self.store_base_slot(base_id, dst_off + 2 * SLOT_BYTES, [v2; HIGHP_N]);
+            }
+            4 => {
+                let v0 = self.load_base_scalar_u32(base_id, src_off);
+                let v1 = self.load_base_scalar_u32(base_id, src_off + 4);
+                let v2 = self.load_base_scalar_u32(base_id, src_off + 8);
+                let v3 = self.load_base_scalar_u32(base_id, src_off + 12);
+                self.store_base_slot(base_id, dst_off, [v0; HIGHP_N]);
+                self.store_base_slot(base_id, dst_off + SLOT_BYTES, [v1; HIGHP_N]);
+                self.store_base_slot(base_id, dst_off + 2 * SLOT_BYTES, [v2; HIGHP_N]);
+                self.store_base_slot(base_id, dst_off + 3 * SLOT_BYTES, [v3; HIGHP_N]);
+            }
+            _ => {
+                for k in 0..(count as usize) {
+                    let v = self.load_base_scalar_u32(base_id, src_off + k * 4);
+                    self.store_base_slot(base_id, dst_off + k * SLOT_BYTES, [v; HIGHP_N]);
+                }
+            }
+        }
+    }
+
+    #[inline(always)]
+    fn splat_base_constant(&mut self, base_id: usize, dst_off: usize, val: u32, count: u8) {
+        let v = [val; HIGHP_N];
+        match count {
+            1 => self.store_base_slot(base_id, dst_off, v),
+            2 => {
+                self.store_base_slot(base_id, dst_off, v);
+                self.store_base_slot(base_id, dst_off + SLOT_BYTES, v);
+            }
+            3 => {
+                self.store_base_slot(base_id, dst_off, v);
+                self.store_base_slot(base_id, dst_off + SLOT_BYTES, v);
+                self.store_base_slot(base_id, dst_off + 2 * SLOT_BYTES, v);
+            }
+            4 => {
+                self.store_base_slot(base_id, dst_off, v);
+                self.store_base_slot(base_id, dst_off + SLOT_BYTES, v);
+                self.store_base_slot(base_id, dst_off + 2 * SLOT_BYTES, v);
+                self.store_base_slot(base_id, dst_off + 3 * SLOT_BYTES, v);
+            }
+            _ => {
+                for k in 0..(count as usize) {
+                    self.store_base_slot(base_id, dst_off + k * SLOT_BYTES, v);
+                }
+            }
+        }
+    }
+
+    // ---- Specialized hot VM slot arithmetic (overridden in FFI with single-ptr AVX2) ----
+
+    #[inline(always)]
+    fn slot_binary_adj_f32(&mut self, ptr_id: usize, count: u8, op: HotFloatBinOp) {
+        let n = count as usize;
+        let delta = n * SLOT_BYTES;
+        for k in 0..n {
+            let off = k * SLOT_BYTES;
+            let mut d = self.load_slot(ptr_id, off);
+            let s = self.load_slot(ptr_id, off + delta);
+            apply_hot_f32_binop(&mut d, &s, op);
+            self.store_slot(ptr_id, off, d);
+        }
+    }
+
+    #[inline(always)]
+    fn slot_binary_imm_f32(&mut self, base_id: usize, dst_off: usize, val: u32, op: HotFloatBinOp) {
+        let s = [val; HIGHP_N];
+        let mut d = self.load_base_slot(base_id, dst_off);
+        apply_hot_f32_binop(&mut d, &s, op);
+        self.store_base_slot(base_id, dst_off, d);
+    }
+
+    #[inline(always)]
+    fn slot_binary_adj_i32(&mut self, ptr_id: usize, op: HotIntBinOp) {
+        let mut d = self.load_slot(ptr_id, 0);
+        let s = self.load_slot(ptr_id, SLOT_BYTES);
+        apply_hot_i32_binop(&mut d, &s, op);
+        self.store_slot(ptr_id, 0, d);
+    }
+
+    #[inline(always)]
+    fn slot_binary_imm_i32(&mut self, base_id: usize, dst_off: usize, val: u32, op: HotIntBinOp) {
+        let s = [val; HIGHP_N];
+        let mut d = self.load_base_slot(base_id, dst_off);
+        apply_hot_i32_binop(&mut d, &s, op);
+        self.store_base_slot(base_id, dst_off, d);
+    }
+
+    #[inline(always)]
+    fn slot_unary_f32(&mut self, ptr_id: usize, count: u8, op: HotFloatUnaryOp) {
+        let n = count as usize;
+        for k in 0..n {
+            let off = k * SLOT_BYTES;
+            match op {
+                HotFloatUnaryOp::Floor => {
+                    let mut v = self.load_slot_f32(ptr_id, off);
+                    for i in 0..HIGHP_N {
+                        v[i] = floor_f(v[i]);
+                    }
+                    self.store_slot_f32(ptr_id, off, v);
+                }
+                HotFloatUnaryOp::Ceil => {
+                    let mut v = self.load_slot_f32(ptr_id, off);
+                    for i in 0..HIGHP_N {
+                        v[i] = ceil_f(v[i]);
+                    }
+                    self.store_slot_f32(ptr_id, off, v);
+                }
+                HotFloatUnaryOp::Sqrt => {
+                    let mut v = self.load_slot_f32(ptr_id, off);
+                    for i in 0..HIGHP_N {
+                        v[i] = sqrt_f(v[i]);
+                    }
+                    self.store_slot_f32(ptr_id, off, v);
+                }
+                HotFloatUnaryOp::Invsqrt => {
+                    let v = self.load_slot_f32(ptr_id, off);
+                    let r = self.rsqrt_8(v);
+                    self.store_slot_f32(ptr_id, off, r);
+                }
+                HotFloatUnaryOp::CastToFloatFromInt => {
+                    let src = self.load_slot_i32(ptr_id, off);
+                    let mut out = [0.0f32; HIGHP_N];
+                    for i in 0..HIGHP_N {
+                        out[i] = src[i] as f32;
+                    }
+                    self.store_slot_f32(ptr_id, off, out);
+                }
+            }
+        }
+    }
+
+    #[inline(always)]
+    fn slot_mix_f32(&mut self, ptr_id: usize, count: u8) {
+        let n = count as usize;
+        let delta = n * SLOT_BYTES;
+        for k in 0..n {
+            let off = k * SLOT_BYTES;
+            let a = self.load_slot_f32(ptr_id, off);
+            let x = self.load_slot_f32(ptr_id, off + delta);
+            let y = self.load_slot_f32(ptr_id, off + 2 * delta);
+            let mut out = [0.0f32; HIGHP_N];
+            for i in 0..HIGHP_N {
+                out[i] = lerp_f(x[i], y[i], a[i]);
+            }
+            self.store_slot_f32(ptr_id, off, out);
+        }
+    }
+
+    #[inline(always)]
+    fn slot_dot_f32(&mut self, ptr_id: usize, count: u8) {
+        match count {
+            2 => {
+                let a0 = self.load_slot_f32(ptr_id, 0);
+                let a1 = self.load_slot_f32(ptr_id, SLOT_BYTES);
+                let b0 = self.load_slot_f32(ptr_id, 2 * SLOT_BYTES);
+                let b1 = self.load_slot_f32(ptr_id, 3 * SLOT_BYTES);
+                let mut out = [0.0f32; HIGHP_N];
+                for i in 0..HIGHP_N {
+                    out[i] = mad(a0[i], b0[i], a1[i] * b1[i]);
+                }
+                self.store_slot_f32(ptr_id, 0, out);
+            }
+            3 => {
+                let a0 = self.load_slot_f32(ptr_id, 0);
+                let a1 = self.load_slot_f32(ptr_id, SLOT_BYTES);
+                let a2 = self.load_slot_f32(ptr_id, 2 * SLOT_BYTES);
+                let b0 = self.load_slot_f32(ptr_id, 3 * SLOT_BYTES);
+                let b1 = self.load_slot_f32(ptr_id, 4 * SLOT_BYTES);
+                let b2 = self.load_slot_f32(ptr_id, 5 * SLOT_BYTES);
+                let mut out = [0.0f32; HIGHP_N];
+                for i in 0..HIGHP_N {
+                    out[i] = mad(a0[i], b0[i], mad(a1[i], b1[i], a2[i] * b2[i]));
+                }
+                self.store_slot_f32(ptr_id, 0, out);
+            }
+            _ => {
+                let a0 = self.load_slot_f32(ptr_id, 0);
+                let a1 = self.load_slot_f32(ptr_id, SLOT_BYTES);
+                let a2 = self.load_slot_f32(ptr_id, 2 * SLOT_BYTES);
+                let a3 = self.load_slot_f32(ptr_id, 3 * SLOT_BYTES);
+                let b0 = self.load_slot_f32(ptr_id, 4 * SLOT_BYTES);
+                let b1 = self.load_slot_f32(ptr_id, 5 * SLOT_BYTES);
+                let b2 = self.load_slot_f32(ptr_id, 6 * SLOT_BYTES);
+                let b3 = self.load_slot_f32(ptr_id, 7 * SLOT_BYTES);
+                let mut out = [0.0f32; HIGHP_N];
+                for i in 0..HIGHP_N {
+                    out[i] = mad(
+                        a0[i],
+                        b0[i],
+                        mad(a1[i], b1[i], mad(a2[i], b2[i], a3[i] * b3[i])),
+                    );
+                }
+                self.store_slot_f32(ptr_id, 0, out);
+            }
+        }
+    }
+
+    // ---- Row-hoisted fused 8888 copy & unpremul fast paths (overridden in FFI) ----
+
+    #[inline(always)]
+    fn fast_copy_8888_rows(
+        &mut self,
+        x0: usize,
+        y0: usize,
+        xlimit: usize,
+        ylimit: usize,
+        src: usize,
+        dst: usize,
+        swap_rb: bool,
+    ) {
+        for dy in y0..ylimit {
+            let mut dx = x0;
+            while dx + HIGHP_N <= xlimit {
+                let mut px = [0u32; HIGHP_N];
+                self.load_u32(src, dx, dy, HIGHP_N, &mut px);
+                if swap_rb {
+                    for i in 0..HIGHP_N {
+                        px[i] = swap_rb_u32_mem(px[i]);
+                    }
+                }
+                self.store_u32(dst, dx, dy, HIGHP_N, &px);
+                dx += HIGHP_N;
+            }
+            let tail = xlimit - dx;
+            if tail > 0 {
+                let mut px = [0u32; HIGHP_N];
+                self.load_u32(src, dx, dy, tail, &mut px);
+                if swap_rb {
+                    for i in 0..HIGHP_N {
+                        px[i] = swap_rb_u32_mem(px[i]);
+                    }
+                }
+                self.store_u32(dst, dx, dy, tail, &px);
+            }
+        }
+    }
+
+    #[inline(always)]
+    fn fast_unpremul_8888_rows(
+        &mut self,
+        x0: usize,
+        y0: usize,
+        xlimit: usize,
+        ylimit: usize,
+        src: usize,
+        dst: usize,
+        swap_rb: bool,
+    ) {
+        for dy in y0..ylimit {
+            let mut dx = x0;
+            while dx + HIGHP_N <= xlimit {
+                let mut px = [0u32; HIGHP_N];
+                self.load_u32(src, dx, dy, HIGHP_N, &mut px);
+                let out = fast_unpremul_8888_chunk_portable(px, swap_rb);
+                self.store_u32(dst, dx, dy, HIGHP_N, &out);
+                dx += HIGHP_N;
+            }
+            let tail = xlimit - dx;
+            if tail > 0 {
+                let mut px = [0u32; HIGHP_N];
+                self.load_u32(src, dx, dy, tail, &mut px);
+                let out = fast_unpremul_8888_chunk_portable(px, swap_rb);
+                self.store_u32(dst, dx, dy, tail, &out);
+            }
+        }
+    }
 
     fn gather_slot_u32(
         &self,

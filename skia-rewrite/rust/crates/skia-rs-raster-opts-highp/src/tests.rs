@@ -2,7 +2,8 @@
 
 use crate::math::{
     acos_f, approx_exp, approx_log, approx_log2, approx_pow2, approx_powf, asin_f, atan2_f, atan_f,
-    cos_f, eval_parametric, from_half, sin_f, tan_f, to_half, SK_FLOAT_PI,
+    cos_f, eval_parametric, from_half, iround_i32, mad, max_f, min_f, sin_f, tan_f, to_half,
+    to_unorm, to_unorm_simple, SK_FLOAT_PI,
 };
 use crate::memory::{
     HighpMemory, SafeByteTables, SafeHighpGradient, SafeMipmapState, SafePerlinData,
@@ -1166,4 +1167,590 @@ fn test_indirect_store_uniform_and_branch_all_active_with_tail() {
     // BranchIfAllLanesActive skipped slot 10 and ran slot 11!
     assert_eq!(mem.load_slot_i32(base_id, 10 * SLOT_BYTES)[0], 0);
     assert_eq!(mem.load_slot_i32(base_id, 11 * SLOT_BYTES)[0], 777);
+}
+
+#[test]
+fn test_to_unorm_and_iround_bit_exact() {
+    fn ref_to_unorm(v: f32, scale: f32, bias: f32, max_i: i32) -> u32 {
+        let clamped = min_f(max_f(0.0, mad(v, scale, bias)), max_i as f32);
+        (clamped.round_ties_even() as i32) as u32
+    }
+
+    let edge_cases = [
+        0.0f32,
+        -0.0,
+        1.0,
+        -1.0,
+        0.5,
+        -0.5,
+        f32::NAN,
+        f32::from_bits(0xFFC0_0001), // negative quiet NaN
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+        f32::MIN_POSITIVE,
+        -f32::MIN_POSITIVE,
+        f32::from_bits(1),           // smallest positive subnormal
+        f32::from_bits(0x8000_0001), // smallest negative subnormal
+        1.000_000_1,
+        -0.000_000_1,
+        1e20,
+        -1e20,
+    ];
+
+    for &scale in &[3i32, 15, 31, 63, 255, 1023, 65535] {
+        let sf = scale as f32;
+        for &v in &edge_cases {
+            assert_eq!(
+                to_unorm_simple(v, scale),
+                ref_to_unorm(v, sf, 0.0, scale),
+                "to_unorm_simple mismatch for scale={scale}, v={v:?} (bits=0x{:08x})",
+                v.to_bits()
+            );
+        }
+        // Exhaustive half-way ties and +-1 ULP neighbors for scale <= 1023.
+        let tie_max = scale.min(1023);
+        for k in 0..tie_max {
+            let exact_tie = (k as f32 + 0.5) / sf;
+            for delta in [-2i32, -1, 0, 1, 2] {
+                let v = f32::from_bits(exact_tie.to_bits().wrapping_add_signed(delta));
+                assert_eq!(
+                    to_unorm_simple(v, scale),
+                    ref_to_unorm(v, sf, 0.0, scale),
+                    "tie mismatch for scale={scale}, k={k}, delta={delta}, v={v:?}"
+                );
+            }
+        }
+    }
+
+    // 100,000 values swept across [-0.25, 1.25] for 255 and 65535, plus extended range XR.
+    for i in 0..100_000u32 {
+        let t = (i as f32) / 100_000.0;
+        let v = -0.25 + 1.5 * t;
+        assert_eq!(to_unorm_simple(v, 255), ref_to_unorm(v, 255.0, 0.0, 255));
+        assert_eq!(to_unorm_simple(v, 65535), ref_to_unorm(v, 65535.0, 0.0, 65535));
+        assert_eq!(
+            to_unorm(v, 510.0, 384.0, 1023),
+            ref_to_unorm(v, 510.0, 384.0, 1023)
+        );
+        let v255 = -10.0 + 275.0 * t;
+        assert_eq!(
+            to_unorm(v255, 1.0, 0.0, 255),
+            ref_to_unorm(v255, 1.0, 0.0, 255)
+        );
+    }
+
+    // Verify `to_unorm_simple(v, 255)` identity for all 256 byte values.
+    for b in 0..=255u32 {
+        let f = (b as f32) * (1.0 / 255.0);
+        assert_eq!(to_unorm_simple(f, 255), b);
+    }
+
+    // Verify `iround_i32` bit-exact equivalence across signed values, ties, and boundaries.
+    let iround_cases = [
+        0.0f32,
+        -0.0,
+        0.5,
+        -0.5,
+        1.5,
+        -1.5,
+        2.5,
+        -2.5,
+        3.5,
+        -3.5,
+        4_194_302.5,
+        -4_194_302.5,
+        4_194_303.0,
+        -4_194_303.0,
+        4_194_303.5,
+        -4_194_303.5,
+        4_194_304.0,
+        -4_194_304.0,
+        1e8,
+        -1e8,
+        f32::NAN,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+    ];
+    for &v in &iround_cases {
+        assert_eq!(
+            iround_i32(v),
+            v.round_ties_even() as i32,
+            "iround_i32 mismatch for v={v:?}"
+        );
+    }
+}
+
+#[test]
+fn test_unpremul_8888_fast_path_exhaustive_bit_exact() {
+    // Exhaustively test ALL 65,536 (channel, alpha) pairs packed across R, G, B channels!
+    let mut pixels = Vec::with_capacity(65_536);
+    for a in 0..=255u32 {
+        for c in 0..=255u32 {
+            let r = c;
+            let g = c.wrapping_mul(3) & 0xFF;
+            let b = 255 - c;
+            pixels.push(r | (g << 8) | (b << 16) | (a << 24));
+        }
+    }
+
+    // Test all 6 fast-path patterns against reference stage-by-stage `run_chunk`.
+    let patterns: Vec<(&str, Vec<HighpStage>)> = vec![
+        (
+            "copy",
+            vec![
+                HighpStage::Load8888 { mem_id: 0 },
+                HighpStage::Store8888 { mem_id: 1 },
+            ],
+        ),
+        (
+            "copy_swap",
+            vec![
+                HighpStage::Load8888 { mem_id: 0 },
+                HighpStage::SwapRb,
+                HighpStage::Store8888 { mem_id: 1 },
+            ],
+        ),
+        (
+            "unpremul",
+            vec![
+                HighpStage::Load8888 { mem_id: 0 },
+                HighpStage::Unpremul,
+                HighpStage::Store8888 { mem_id: 1 },
+            ],
+        ),
+        (
+            "swap_unpremul",
+            vec![
+                HighpStage::Load8888 { mem_id: 0 },
+                HighpStage::SwapRb,
+                HighpStage::Unpremul,
+                HighpStage::Store8888 { mem_id: 1 },
+            ],
+        ),
+        (
+            "unpremul_swap",
+            vec![
+                HighpStage::Load8888 { mem_id: 0 },
+                HighpStage::Unpremul,
+                HighpStage::SwapRb,
+                HighpStage::Store8888 { mem_id: 1 },
+            ],
+        ),
+        (
+            "swap_unpremul_swap",
+            vec![
+                HighpStage::Load8888 { mem_id: 0 },
+                HighpStage::SwapRb,
+                HighpStage::Unpremul,
+                HighpStage::SwapRb,
+                HighpStage::Store8888 { mem_id: 1 },
+            ],
+        ),
+    ];
+
+    for (name, stages) in &patterns {
+        let mut ref_mem = SliceMemory::new();
+        ref_mem.add_u32(pixels.clone(), pixels.len());
+        ref_mem.add_u32(vec![0; pixels.len()], pixels.len());
+        let mut dx = 0;
+        while dx < pixels.len() {
+            let mut regs = HighpRegs::default();
+            run_chunk(dx, 0, HIGHP_N, stages, &mut ref_mem, &mut regs);
+            dx += HIGHP_N;
+        }
+
+        let mut fast_mem = SliceMemory::new();
+        fast_mem.add_u32(pixels.clone(), pixels.len());
+        fast_mem.add_u32(vec![0; pixels.len()], pixels.len());
+        run_pipeline(0, 0, pixels.len(), 1, stages, &mut fast_mem);
+        assert_eq!(
+            fast_mem.u32_slice(1),
+            ref_mem.u32_slice(1),
+            "scalar fast path mismatch for pattern {name}"
+        );
+    }
+
+    // Test all-opaque, all-transparent, mixed chunks, tail widths 1..=17, and in-place src == dst.
+    let mixed_sample: Vec<u32> = vec![
+        0xFF_10_20_30,
+        0xFF_40_50_60,
+        0xFF_70_80_90,
+        0xFF_A0_B0_C0,
+        0xFF_D0_E0_F0,
+        0xFF_01_02_03,
+        0xFF_FE_FD_FC,
+        0xFF_55_AA_77, // full opaque 8-px chunk
+        0x00_11_22_33,
+        0x00_44_55_66,
+        0x00_77_88_99,
+        0x00_AA_BB_CC,
+        0x00_DD_EE_FF,
+        0x00_12_34_56,
+        0x00_78_9A_BC,
+        0x00_DE_F0_01, // full transparent 8-px chunk
+        0x80_40_20_10, // translucent tail
+    ];
+    for width in 1..=17usize {
+        let mut ref_mem = SliceMemory::new();
+        ref_mem.add_u32(mixed_sample[..width].to_vec(), width);
+        let inplace_stages = [
+            HighpStage::Load8888 { mem_id: 0 },
+            HighpStage::SwapRb,
+            HighpStage::Unpremul,
+            HighpStage::Store8888 { mem_id: 0 },
+        ];
+        let mut dx = 0;
+        while dx < width {
+            let count = (width - dx).min(HIGHP_N);
+            let mut regs = HighpRegs::default();
+            run_chunk(dx, 0, count, &inplace_stages, &mut ref_mem, &mut regs);
+            dx += count;
+        }
+
+        let mut fast_mem = SliceMemory::new();
+        fast_mem.add_u32(mixed_sample[..width].to_vec(), width);
+        run_pipeline(0, 0, width, 1, &inplace_stages, &mut fast_mem);
+        assert_eq!(
+            fast_mem.u32_slice(0),
+            ref_mem.u32_slice(0),
+            "in-place tail mismatch at width={width}"
+        );
+    }
+}
+
+#[test]
+fn test_vm_and_raster_split_pipeline_parity() {
+    // 1. VM pipeline with copies 1..4, binary/unary/swizzle ops, and tail width (11px):
+    //    verify `run_pipeline` (dedicated VM executor) matches `run_chunk` bit-for-bit.
+    let run_vm = |use_pipeline: bool| -> Vec<u32> {
+        let mut mem = SliceMemory::new();
+        let (buf_idx, base_id) = mem.add_slot_buffer(32 * SLOT_BYTES);
+        let dst_id = mem.add_u32(vec![0; 11], 11);
+        let p0 = mem.add_slot_subptr(buf_idx, 0);
+        let p4 = mem.add_slot_subptr(buf_idx, 4 * SLOT_BYTES);
+        let p8 = mem.add_slot_subptr(buf_idx, 8 * SLOT_BYTES);
+        let p12 = mem.add_slot_subptr(buf_idx, 12 * SLOT_BYTES);
+
+        let stages = [
+            HighpStage::SetBasePointer { base_id },
+            HighpStage::InitLaneMasks { tail_id: 0 },
+            HighpStage::StoreDeviceXy01 { ptr_id: p0 },
+            HighpStage::SplatConstant {
+                value: 0.25f32.to_bits() as i32,
+                dst: (4 * SLOT_BYTES) as u32,
+                count: 4,
+            },
+            HighpStage::CopySlotsUnmasked {
+                dst: (8 * SLOT_BYTES) as u32,
+                src: (4 * SLOT_BYTES) as u32,
+                count: 4,
+            },
+            HighpStage::BinaryAdjacent {
+                kind: BinaryOpKind::AddFloat,
+                ptr_id: p4,
+                count: 4,
+            },
+            HighpStage::BinaryImm {
+                kind: BinaryOpKind::MulFloat,
+                value: 0.5f32.to_bits() as i32,
+                dst: (4 * SLOT_BYTES) as u32,
+                count: 3,
+            },
+            HighpStage::UnarySlot {
+                kind: UnaryOpKind::SqrtFloat,
+                ptr_id: p4,
+                count: 2,
+            },
+            HighpStage::UnarySlot {
+                kind: UnaryOpKind::InvsqrtFloat,
+                ptr_id: p8,
+                count: 1,
+            },
+            HighpStage::SwizzleSlots {
+                dst: (4 * SLOT_BYTES) as u32,
+                offsets: [
+                    (3 * SLOT_BYTES) as u8,
+                    (2 * SLOT_BYTES) as u8,
+                    SLOT_BYTES as u8,
+                    0,
+                ],
+                count: 4,
+            },
+            HighpStage::CopySlotsMasked {
+                dst: (12 * SLOT_BYTES) as u32,
+                src: (4 * SLOT_BYTES) as u32,
+                count: 4,
+            },
+            HighpStage::LoadSrc { ptr_id: p12 },
+            HighpStage::Store8888 { mem_id: dst_id },
+        ];
+        if use_pipeline {
+            run_pipeline(0, 0, 11, 1, &stages, &mut mem);
+        } else {
+            let mut regs = HighpRegs::default();
+            run_chunk(0, 0, HIGHP_N, &stages, &mut mem, &mut regs);
+            mem.set_tail(3);
+            let mut regs2 = HighpRegs::default();
+            run_chunk(HIGHP_N, 0, 3, &stages, &mut mem, &mut regs2);
+            mem.set_tail(0xFF);
+        }
+        mem.u32_slice(dst_id).to_vec()
+    };
+    assert_eq!(run_vm(false), run_vm(true));
+
+    // 2. Pure raster pipeline mixing hot & outlined cold stages (Parametric + ColorBurn + Hue + Store8888)
+    let run_raster = |use_pipeline: bool| -> Vec<u32> {
+        let mut mem = SliceMemory::new();
+        let src_id = mem.add_u32(
+            (0..13u32).map(|i| 0xC0_10_20_30 + i * 0x00_08_05_03).collect(),
+            13,
+        );
+        let dst_id = mem.add_u32(
+            (0..13u32).map(|i| 0xFF_80_60_40 + i * 0x00_02_03_04).collect(),
+            13,
+        );
+        let tf_id = mem.add_transfer_fn(TransferFn {
+            g: 2.4,
+            a: 1.0 / 1.055,
+            b: 0.055 / 1.055,
+            c: 1.0 / 12.92,
+            d: 0.04045,
+            e: 0.0,
+            f: 0.0,
+        });
+        let stages = [
+            HighpStage::Load8888 { mem_id: src_id },
+            HighpStage::Load8888Dst { mem_id: dst_id },
+            HighpStage::Parametric { tf_id },
+            HighpStage::ColorBurn,
+            HighpStage::Hue,
+            HighpStage::Store8888 { mem_id: dst_id },
+        ];
+        if use_pipeline {
+            run_pipeline(0, 0, 13, 1, &stages, &mut mem);
+        } else {
+            let mut regs = HighpRegs::default();
+            run_chunk(0, 0, HIGHP_N, &stages, &mut mem, &mut regs);
+            let mut regs2 = HighpRegs::default();
+            run_chunk(HIGHP_N, 0, 5, &stages, &mut mem, &mut regs2);
+        }
+        mem.u32_slice(dst_id).to_vec()
+    };
+    assert_eq!(run_raster(false), run_raster(true));
+}
+
+#[test]
+fn test_flat_vm_inst_parity_and_large_program_fallback() {
+    let build_and_run = |use_pipeline: bool, pad_over_512: bool| -> Vec<u32> {
+        let mut mem = SliceMemory::new();
+        let (buf_idx, base_id) = mem.add_slot_buffer(40 * SLOT_BYTES);
+        let dst_id = mem.add_u32(vec![0; 13], 13);
+
+        // Put 4 scalar immutables at slot 36 (byte offset 36*32): [1.25, -2.5, 3.75, 0.5]
+        let immut_off = 36 * SLOT_BYTES;
+        for (k, &v) in [1.25f32, -2.5, 3.75, 0.5].iter().enumerate() {
+            let off = immut_off + k * 4;
+            mem.slot_bufs[buf_idx][off..off + 4].copy_from_slice(&v.to_bits().to_ne_bytes());
+        }
+
+        let p0 = mem.add_slot_subptr(buf_idx, 0);
+        let p4 = mem.add_slot_subptr(buf_idx, 4 * SLOT_BYTES);
+        let p8 = mem.add_slot_subptr(buf_idx, 8 * SLOT_BYTES);
+        let p12 = mem.add_slot_subptr(buf_idx, 12 * SLOT_BYTES);
+        let p16 = mem.add_slot_subptr(buf_idx, 16 * SLOT_BYTES);
+        let p20 = mem.add_slot_subptr(buf_idx, 20 * SLOT_BYTES);
+        let p24 = mem.add_slot_subptr(buf_idx, 24 * SLOT_BYTES);
+
+        let mut stages = vec![
+            HighpStage::SetBasePointer { base_id },
+            HighpStage::InitLaneMasks { tail_id: 0 },
+            HighpStage::StoreDeviceXy01 { ptr_id: p0 },
+            // CopyImmutablesUnmasked 1..=4
+            HighpStage::CopyImmutablesUnmasked {
+                dst: (4 * SLOT_BYTES) as u32,
+                src: immut_off as u32,
+                count: 4,
+            },
+            HighpStage::CopyImmutablesUnmasked {
+                dst: (8 * SLOT_BYTES) as u32,
+                src: immut_off as u32,
+                count: 3,
+            },
+            HighpStage::SplatConstant {
+                value: 0.75f32.to_bits() as i32,
+                dst: (11 * SLOT_BYTES) as u32,
+                count: 1,
+            },
+            // Overlapping CopySlotsUnmasked 2 & 3
+            HighpStage::CopySlotsUnmasked {
+                dst: (5 * SLOT_BYTES) as u32,
+                src: (4 * SLOT_BYTES) as u32,
+                count: 3,
+            },
+            HighpStage::CopySlotsUnmasked {
+                dst: (12 * SLOT_BYTES) as u32,
+                src: (8 * SLOT_BYTES) as u32,
+                count: 4,
+            },
+            // Hot float binary adj 1..=4: Add, Sub, Mul, Div, Min, Max
+            HighpStage::BinaryAdjacent {
+                kind: BinaryOpKind::AddFloat,
+                ptr_id: p0,
+                count: 4,
+            },
+            HighpStage::BinaryAdjacent {
+                kind: BinaryOpKind::MulFloat,
+                ptr_id: p8,
+                count: 3,
+            },
+            HighpStage::BinaryAdjacent {
+                kind: BinaryOpKind::SubFloat,
+                ptr_id: p8,
+                count: 2,
+            },
+            HighpStage::BinaryAdjacent {
+                kind: BinaryOpKind::MinFloat,
+                ptr_id: p8,
+                count: 4,
+            },
+            HighpStage::BinaryAdjacent {
+                kind: BinaryOpKind::MaxFloat,
+                ptr_id: p4,
+                count: 3,
+            },
+            HighpStage::BinaryAdjacent {
+                kind: BinaryOpKind::DivFloat,
+                ptr_id: p4,
+                count: 1,
+            },
+            // Floor 1..=4, Ceil 2, Sqrt 1, Invsqrt 2
+            HighpStage::UnarySlot {
+                kind: UnaryOpKind::FloorFloat,
+                ptr_id: p0,
+                count: 3,
+            },
+            HighpStage::UnarySlot {
+                kind: UnaryOpKind::CeilFloat,
+                ptr_id: p4,
+                count: 2,
+            },
+            HighpStage::SplatConstant {
+                value: 4.0f32.to_bits() as i32,
+                dst: (16 * SLOT_BYTES) as u32,
+                count: 4,
+            },
+            HighpStage::UnarySlot {
+                kind: UnaryOpKind::SqrtFloat,
+                ptr_id: p16,
+                count: 1,
+            },
+            HighpStage::UnarySlot {
+                kind: UnaryOpKind::InvsqrtFloat,
+                ptr_id: p16,
+                count: 2,
+            },
+            // BinaryImm float & int (count = 1)
+            HighpStage::BinaryImm {
+                kind: BinaryOpKind::AddFloat,
+                value: 0.125f32.to_bits() as i32,
+                dst: (16 * SLOT_BYTES) as u32,
+                count: 1,
+            },
+            HighpStage::BinaryImm {
+                kind: BinaryOpKind::MulFloat,
+                value: 0.5f32.to_bits() as i32,
+                dst: (17 * SLOT_BYTES) as u32,
+                count: 1,
+            },
+            // MixFloat 3 & Dot 3
+            HighpStage::TernaryAdjacent {
+                kind: TernaryOpKind::MixFloat,
+                ptr_id: p12,
+                count: 3,
+            },
+            HighpStage::DotFloats {
+                ptr_id: p12,
+                count: 3,
+            },
+            // In-place SwizzleSlots 2, 3, 4
+            HighpStage::SwizzleSlots {
+                dst: (16 * SLOT_BYTES) as u32,
+                offsets: [
+                    (2 * SLOT_BYTES) as u8,
+                    0,
+                    SLOT_BYTES as u8,
+                    (3 * SLOT_BYTES) as u8,
+                ],
+                count: 3,
+            },
+            HighpStage::SwizzleSlots {
+                dst: (16 * SLOT_BYTES) as u32,
+                offsets: [
+                    (3 * SLOT_BYTES) as u8,
+                    (2 * SLOT_BYTES) as u8,
+                    SLOT_BYTES as u8,
+                    0,
+                ],
+                count: 4,
+            },
+            // Integer loop counter ops + partial mask + overlapping CopySlotsMasked 3
+            HighpStage::SplatConstant {
+                value: 3,
+                dst: (20 * SLOT_BYTES) as u32,
+                count: 1,
+            },
+            HighpStage::BinaryImm {
+                kind: BinaryOpKind::AddInt,
+                value: 2,
+                dst: (20 * SLOT_BYTES) as u32,
+                count: 1,
+            },
+            HighpStage::UnarySlot {
+                kind: UnaryOpKind::CastToFloatFromInt,
+                ptr_id: p20,
+                count: 1,
+            },
+            HighpStage::BinaryImm {
+                kind: BinaryOpKind::CmpltFloat,
+                value: 6.0f32.to_bits() as i32,
+                dst: 0,
+                count: 1,
+            },
+            HighpStage::LoadConditionMask { ptr_id: p0 },
+            HighpStage::CopySlotsMasked {
+                dst: (24 * SLOT_BYTES) as u32,
+                src: (16 * SLOT_BYTES) as u32,
+                count: 4,
+            },
+            HighpStage::CopySlotsMasked {
+                dst: (25 * SLOT_BYTES) as u32,
+                src: (24 * SLOT_BYTES) as u32,
+                count: 3,
+            },
+        ];
+
+        if pad_over_512 {
+            for _ in 0..520 {
+                stages.push(HighpStage::StackCheckpoint);
+            }
+        }
+        stages.push(HighpStage::LoadSrc { ptr_id: p24 });
+        stages.push(HighpStage::Clamp01);
+        stages.push(HighpStage::Store8888 { mem_id: dst_id });
+
+        if use_pipeline {
+            run_pipeline(0, 0, 13, 1, &stages, &mut mem);
+        } else {
+            let mut regs = HighpRegs::default();
+            run_chunk(0, 0, HIGHP_N, &stages, &mut mem, &mut regs);
+            mem.set_tail(5);
+            let mut regs2 = HighpRegs::default();
+            run_chunk(HIGHP_N, 0, 5, &stages, &mut mem, &mut regs2);
+            mem.set_tail(0xFF);
+        }
+        mem.u32_slice(dst_id).to_vec()
+    };
+
+    assert_eq!(build_and_run(false, false), build_and_run(true, false));
+    assert_eq!(build_and_run(false, true), build_and_run(true, true));
 }

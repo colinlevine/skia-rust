@@ -148,4 +148,32 @@ mod tests {
         outer.wait();
         assert_eq!(completed.load(Ordering::SeqCst), 32);
     }
+
+    #[test]
+    fn task_group_wait_with_borrowing_disabled_and_empty_queue_polls() {
+        // Exercises `borrow()` returning false repeatedly while workers finish tasks
+        // (both 1-thread and 4-thread pools, with borrowing disabled and enabled).
+        for (threads, allow_borrowing) in [(1, false), (4, false), (1, true), (4, true)] {
+            let pool =
+                ThreadPool::<Box<dyn FnOnce() + Send + 'static>>::make_fifo(threads, allow_borrowing);
+            let group = TaskGroup::new(&pool);
+            let done_count = Arc::new(AtomicUsize::new(0));
+            for _ in 0..32 {
+                let done_c = Arc::clone(&done_count);
+                group.add(
+                    move || {
+                        // Brief work so caller's `wait()` loop polls `borrow()` on an empty queue.
+                        for _ in 0..64 {
+                            core::hint::spin_loop();
+                        }
+                        done_c.fetch_add(1, Ordering::Relaxed);
+                    },
+                    0,
+                );
+            }
+            group.wait();
+            assert!(group.done());
+            assert_eq!(done_count.load(Ordering::SeqCst), 32);
+        }
+    }
 }

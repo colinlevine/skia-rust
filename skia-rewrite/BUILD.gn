@@ -329,11 +329,7 @@ optional("fontmgr_android_parser") {
   enabled = skia_use_expat
 
   deps = [ "//third_party/expat" ]
-  if (skia_rust_fontmgr_linux) {
-    sources = []
-  } else {
-    sources = skia_ports_fontmgr_android_parser_sources
-  }
+  sources = []
 }
 
 optional("fontmgr_android") {
@@ -345,11 +341,7 @@ optional("fontmgr_android") {
   ]
   public_defines = [ "SK_FONTMGR_ANDROID_AVAILABLE" ]
   public = skia_ports_fontmgr_android_public
-  if (skia_rust_fontmgr_linux) {
-    sources = [ "src/rust_bridge/FontMgrAndroid_rust.cpp" ]
-  } else {
-    sources = skia_ports_fontmgr_android_sources
-  }
+  sources = [ "src/rust_bridge/FontMgrAndroid_rust.cpp" ]
   sources_for_tests = [ "tests/FontMgrAndroidParserTest.cpp" ]
 }
 
@@ -377,11 +369,7 @@ optional("fontmgr_custom") {
       skia_enable_fontmgr_custom_embedded || skia_enable_fontmgr_custom_empty
 
   deps = [ ":typeface_freetype" ]
-  if (skia_rust_fontmgr_linux) {
-    sources = [ "src/rust_bridge/FontMgrCustom_rust.cpp" ]
-  } else {
-    sources = skia_ports_fontmgr_custom_sources
-  }
+  sources = [ "src/rust_bridge/FontMgrCustom_rust.cpp" ]
 }
 
 optional("fontmgr_custom_directory") {
@@ -392,11 +380,7 @@ optional("fontmgr_custom_directory") {
     ":typeface_freetype",
   ]
   public = skia_ports_fontmgr_directory_public
-  if (skia_rust_fontmgr_linux) {
-    sources = []
-  } else {
-    sources = skia_ports_fontmgr_directory_sources
-  }
+  sources = []
 }
 
 optional("fontmgr_custom_embedded") {
@@ -407,11 +391,7 @@ optional("fontmgr_custom_embedded") {
     ":typeface_freetype",
   ]
   public = skia_ports_fontmgr_embedded_public
-  if (skia_rust_fontmgr_linux) {
-    sources = []
-  } else {
-    sources = skia_ports_fontmgr_embedded_sources
-  }
+  sources = []
 }
 
 optional("fontmgr_custom_empty") {
@@ -422,19 +402,12 @@ optional("fontmgr_custom_empty") {
     ":typeface_freetype",
   ]
   public = skia_ports_fontmgr_empty_public
-  if (skia_rust_fontmgr_linux) {
-    sources = []
-  } else {
-    sources = skia_ports_fontmgr_empty_sources
-  }
+  sources = []
 }
 
 skia_source_set("typeface_proxy") {
   configs = [ ":skia_public" ]
   sources = skia_ports_typeface_proxy_sources
-  if (skia_rust_sfnt) {
-    sources -= [ "//src/ports/SkTypeface_proxy.cpp" ]
-  }
 }
 
 optional("fontmgr_fontconfig") {
@@ -588,11 +561,7 @@ if (skia_compile_modules) {
     } else if (is_mac || is_ios) {
       sources += [ "src/utils/SkGetExecutablePath_mac.cpp" ]
     } else if (is_linux || is_android) {
-      if (skia_rust_runtime_os) {
-        sources += [ "src/rust_bridge/RuntimeExecPath_rust.cpp" ]
-      } else {
-        sources += [ "src/utils/SkGetExecutablePath_linux.cpp" ]
-      }
+      sources += [ "src/rust_bridge/RuntimeExecPath_rust.cpp" ]
     }
     if (is_win) {
       sources += skia_ports_windows_sources
@@ -722,11 +691,7 @@ if (skia_compile_sksl_tests) {
     } else if (is_mac || is_ios) {
       sources += [ "src/utils/SkGetExecutablePath_mac.cpp" ]
     } else if (is_linux || is_android) {
-      if (skia_rust_runtime_os) {
-        sources += [ "src/rust_bridge/RuntimeExecPath_rust.cpp" ]
-      } else {
-        sources += [ "src/utils/SkGetExecutablePath_linux.cpp" ]
-      }
+      sources += [ "src/rust_bridge/RuntimeExecPath_rust.cpp" ]
     }
     if (is_win) {
       sources += skia_ports_windows_sources
@@ -1384,11 +1349,7 @@ optional("typeface_freetype") {
 
   public_defines = [ "SK_TYPEFACE_FACTORY_FREETYPE" ]
   deps = [ "//third_party/freetype2" ]
-  if (skia_rust_freetype) {
-    sources = [ "src/rust_bridge/FreeType_rust.cpp" ]
-  } else {
-    sources = skia_ports_freetype_sources
-  }
+  sources = [ "src/rust_bridge/FreeType_rust.cpp" ]
   sources_for_tests = [ "tests/FontScanner_FreeTypeTest.cpp" ]
 }
 
@@ -2183,87 +2144,13 @@ skia_source_set("core") {
   public_deps += [ ":skia_rs_ffi" ]
 
   sources += [
-    # Phase 1 & 3 unconditional safe Rust unity bridge TUs (:core)
+    # Phase 1, 3 & 6A unconditional safe Rust unity bridge TUs (:core)
     "src/rust_bridge/unity/unity_core_geom_color.cpp",
     "src/rust_bridge/unity/unity_core_path_effects.cpp",
     "src/rust_bridge/unity/unity_core_bitmap_picture.cpp",
     "src/rust_bridge/unity/unity_core_canvas_raster_text.cpp",
+    "src/rust_bridge/unity/unity_core_runtime.cpp",
   ]
-  if (skia_rust_runtime_os) {
-    sources -= [
-      "//src/core/SkATrace.cpp",
-      "//src/core/SkDebug.cpp",
-      "//src/core/SkLog.cpp",
-    ]
-  }
-  if (skia_rust_runtime_alloc) {
-    sources -= [
-      "//src/core/SkArenaAlloc.cpp",
-      "//src/core/SkBlockAllocator.cpp",
-      "//src/core/SkContainers.cpp",
-      "//src/core/SkDeque.cpp",
-      "//src/core/SkMalloc.cpp",
-      "//src/core/SkTDArray.cpp",
-      "//src/core/SkTSearch.cpp",
-      "//src/core/SkUtils.cpp",
-    ]
-    sources += [ "src/rust_bridge/RuntimeAlloc_rust.cpp" ]
-  }
-  if (skia_rust_runtime_sync) {
-    sources -= [
-      "//src/core/SkCpu.cpp",
-      "//src/core/SkExecutor.cpp",
-      "//src/core/SkExecutors.cpp",
-      "//src/core/SkIDChangeListener.cpp",
-      "//src/core/SkSemaphore.cpp",
-      "//src/core/SkSharedMutex.cpp",
-      "//src/core/SkSharedState.cpp",
-      "//src/core/SkSpinlock.cpp",
-      "//src/core/SkTaskGroup.cpp",
-      "//src/core/SkThreadID.cpp",
-      "//src/core/SkTime.cpp",
-    ]
-    sources += [ "src/rust_bridge/RuntimeSync_rust.cpp" ]
-  }
-  if (skia_rust_runtime_cache) {
-    sources -= [
-      "//src/core/SkCachedData.cpp",
-      "//src/core/SkCompressedDataUtils.cpp",
-      "//src/core/SkResourceCache.cpp",
-      "//src/core/SkSynchronizedResourceCache.cpp",
-      "//src/core/SkYUVPlanesCache.cpp",
-      "//src/lazy/SkDiscardableMemoryPool.cpp",
-    ]
-    sources += [ "src/rust_bridge/RuntimeCache_rust.cpp" ]
-  }
-  if (skia_rust_capture_android) {
-    sources -= [
-      "//src/capture/SkCapture.cpp",
-      "//src/capture/SkCaptureCanvas.cpp",
-      "//src/capture/SkCaptureManager.cpp",
-    ]
-  }
-  defines = []
-  if (skia_rust_raster_opts_lowp) {
-    defines += [ "SKIA_RUST_RASTER_OPTS_LOWP" ]
-    sources -= [
-      "//src/core/SkBitmapProcState_opts_lasx.cpp",
-      "//src/core/SkBitmapProcState_opts_ssse3.cpp",
-      "//src/core/SkBlitMask_opts_ssse3.cpp",
-      "//src/core/SkBlitRow_opts_lasx.cpp",
-      "//src/core/SkBlitRow_opts_ml3.cpp",
-      "//src/core/SkMemset_opts_avx.cpp",
-      "//src/core/SkMemset_opts_erms.cpp",
-      "//src/core/SkSwizzler_opts_lasx.cpp",
-      "//src/core/SkSwizzler_opts_ml3.cpp",
-      "//src/core/SkSwizzler_opts_ssse3.cpp",
-    ]
-    sources += [ "src/rust_bridge/RasterOptsLowp_rust.cpp" ]
-  }
-  if (skia_rust_raster_opts_highp) {
-    defines += [ "SKIA_RUST_RASTER_OPTS_HIGHP" ]
-    sources += [ "src/rust_bridge/RasterOptsHighp_rust.cpp" ]
-  }
 }
 
 skia_component("skia") {
@@ -2300,10 +2187,7 @@ skia_component("skia") {
     ":crabbyavif",
     ":jpeg_decode",
     ":jpegxl_decode",
-    ":lasx",
     ":minify_sksl",
-    ":ml3",
-    ":ml4",
     ":ndk_images",
     ":png_decode_rust",
     ":raw",
@@ -2317,13 +2201,6 @@ skia_component("skia") {
     "modules/skcms",
     "//src/partition_alloc:raw_ptr",
   ]
-  if (skia_rust_raster_opts_highp) {
-    deps -= [
-      ":lasx",
-      ":ml3",
-      ":ml4",
-    ]
-  }
   if (skia_use_rust_jpeg_decode) {
     deps += [ ":jpeg_decode_rust" ]
   }
@@ -2358,14 +2235,9 @@ skia_component("skia") {
   sources += skia_ports_sources
   sources += skia_android_core_srcs
   sources += [
-    "src/android/SkAndroidFrameworkTraceUtils.cpp",
-    "src/android/SkAndroidFrameworkUtils.cpp",
-    "src/ports/SkDiscardableMemory_none.cpp",
-    "src/ports/SkMemory_malloc.cpp",
-    "src/sfnt/SkOTTable_name.cpp",
-    "src/sfnt/SkOTUtils.cpp",
-    # Phase 2 unconditional safe Rust codec & metadata unity bridge TU (:skia)
+    # Phase 2 & 6A unconditional safe Rust codec, runtime, SFNT & utils unity bridge TUs (:skia)
     "src/rust_bridge/unity/unity_skia_codecs.cpp",
+    "src/rust_bridge/unity/unity_skia_runtime_utils.cpp",
   ]
 
   # TODO(fmalita): remove from skia_utils_private after clients are migrated to
@@ -2411,7 +2283,6 @@ skia_component("skia") {
       ]
     }
   } else {
-    sources += [ "src/ports/SkOSFile_posix.cpp" ]
     if (is_ios) {
       sources += [ "src/ports/SkOSFile_ios.h" ]
     }
@@ -2432,7 +2303,6 @@ skia_component("skia") {
   }
 
   if (is_linux || is_wasm) {
-    sources += [ "src/ports/SkLog_stdio.cpp" ]
     if (skia_use_egl) {
       libs += [ "GLESv2" ]
     }
@@ -2442,7 +2312,6 @@ skia_component("skia") {
     public += [ "include/ports/SkCFObject.h" ]
     sources += [
       "src/ports/SkImageGeneratorCG.cpp",
-      "src/ports/SkLog_stdio.cpp",
     ]
     frameworks = [
       "ApplicationServices.framework",
@@ -2454,7 +2323,6 @@ skia_component("skia") {
     public += [ "include/ports/SkCFObject.h" ]
     sources += [
       "src/ports/SkImageGeneratorCG.cpp",
-      "src/ports/SkLog_stdio.cpp",
     ]
     frameworks = [
       "CoreFoundation.framework",
@@ -2476,60 +2344,6 @@ skia_component("skia") {
   # Currently only supported in Android framework.
   if (skia_android_framework_use_perfetto) {
     defines += [ "SK_ANDROID_FRAMEWORK_USE_PERFETTO" ]
-  }
-
-  if (skia_rust_runtime_os) {
-    sources -= [
-      "//src/ports/SkGlobalInitialization_default.cpp",
-      "//src/ports/SkOSFile_stdio.cpp",
-      "//src/utils/SkEventTracer.cpp",
-      "//src/utils/SkLogHandler.cpp",
-      "//src/utils/SkOSPath.cpp",
-    ]
-    if (!is_win) {
-      sources -= [ "src/ports/SkOSFile_posix.cpp" ]
-    }
-    if (is_linux || is_wasm || is_mac || is_ios) {
-      sources -= [ "src/ports/SkLog_stdio.cpp" ]
-    }
-    sources += [ "src/rust_bridge/RuntimeOs_rust.cpp" ]
-  }
-  if (skia_rust_runtime_alloc) {
-    sources -= [ "src/ports/SkMemory_malloc.cpp" ]
-  }
-  if (skia_rust_sfnt) {
-    sources -= [
-      "src/sfnt/SkOTTable_name.cpp",
-      "src/sfnt/SkOTUtils.cpp",
-      "//src/utils/SkCharToGlyphCache.cpp",
-      "//src/utils/SkCustomTypeface.cpp",
-      "//src/utils/SkOrderedFontMgr.cpp",
-    ]
-    sources += [ "src/rust_bridge/Sfnt_rust.cpp" ]
-  }
-  if (skia_rust_utils) {
-    sources -= [
-      "//src/utils/SkCamera.cpp",
-      "//src/utils/SkJSONWriter.cpp",
-      "//src/utils/SkParse.cpp",
-      "//src/utils/SkParseColor.cpp",
-      "//src/utils/SkPatchUtils.cpp",
-      "//src/utils/SkPolyUtils.cpp",
-      "//src/utils/SkShaderUtils.cpp",
-    ]
-    sources += [ "src/rust_bridge/Utils_rust.cpp" ]
-  }
-  if (skia_rust_runtime_cache) {
-    sources -= [ "src/ports/SkDiscardableMemory_none.cpp" ]
-  }
-  if (skia_rust_capture_android) {
-    sources -= [
-      "src/android/SkAndroidFrameworkTraceUtils.cpp",
-      "src/android/SkAndroidFrameworkUtils.cpp",
-      "//src/android/SkAnimatedImage.cpp",
-      "//src/image/SkImage_AndroidFactories.cpp",
-    ]
-    sources += [ "src/rust_bridge/CaptureAndroid_rust.cpp" ]
   }
 }
 
@@ -3259,11 +3073,7 @@ if (skia_enable_tools) {
         }
         if (skia_use_vulkan) {
           sources += skia_gpu_vk_chromium_public
-          if (skia_rust_capture_android) {
-            sources += [ "src/rust_bridge/GaneshVkSecondaryCB_rust.cpp" ]
-          } else {
-            sources += skia_gpu_vk_chromium_private
-          }
+          sources += [ "src/rust_bridge/GaneshVkSecondaryCB_rust.cpp" ]
         }
       }
       if (skia_enable_precompile) {

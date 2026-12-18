@@ -2,6 +2,7 @@
 //! and document bridge with Rust-owned `PdfDocumentState` and `GraphicStackState`,
 //! direct `zlib` bitmap compression, and full Rust gradient/page-tree/catalog/footer emission).
 
+use std::borrow::Cow;
 use std::ffi::{c_char, c_void};
 use std::ptr;
 use std::slice;
@@ -17,7 +18,7 @@ use skia_rs_pdf_device::{
     stack_state::{self, ClipRectElement, GraphicStackState, Rect, StackEntry},
 };
 
-use crate::pdf_core::{zlib_deflate_bytes, SkiaRsPdfStructTree};
+use crate::pdf_core::SkiaRsPdfStructTree;
 
 // ============================================================================
 // Owned byte buffer, slice helper & callback types
@@ -341,6 +342,215 @@ pub unsafe extern "C" fn skia_rs_pdf_dev_bitmap_jpeg_dict(
     ))
 }
 
+#[cfg(feature = "zlib")]
+mod zlib_stream {
+    use skia_rs_pdf_core::deflate::{DeflateBuffer, OUTPUT_BUFFER_SIZE};
+    use std::ffi::{c_char, c_int, c_uint, c_ulong, c_void};
+    use std::ptr;
+
+    const Z_NO_FLUSH: c_int = 0;
+    const Z_FINISH: c_int = 4;
+    const Z_OK: c_int = 0;
+    const Z_STREAM_END: c_int = 1;
+    const Z_DEFLATED: c_int = 8;
+    const Z_DEFAULT_STRATEGY: c_int = 0;
+    const ZLIB_VERSION: *const c_char = c"1.3.0.1-motley".as_ptr();
+
+    #[repr(C)]
+    struct ZStream {
+        next_in: *const u8,
+        avail_in: c_uint,
+        total_in: c_ulong,
+        next_out: *mut u8,
+        avail_out: c_uint,
+        total_out: c_ulong,
+        msg: *const c_char,
+        state: *mut c_void,
+        zalloc: Option<extern "C" fn(*mut c_void, c_uint, c_uint) -> *mut c_void>,
+        zfree: Option<extern "C" fn(*mut c_void, *mut c_void)>,
+        opaque: *mut c_void,
+        data_type: c_int,
+        adler: c_ulong,
+        reserved: c_ulong,
+    }
+
+    impl ZStream {
+        fn zeroed() -> Self {
+            Self {
+                next_in: ptr::null(),
+                avail_in: 0,
+                total_in: 0,
+                next_out: ptr::null_mut(),
+                avail_out: 0,
+                total_out: 0,
+                msg: ptr::null(),
+                state: ptr::null_mut(),
+                zalloc: None,
+                zfree: None,
+                opaque: ptr::null_mut(),
+                data_type: 0,
+                adler: 0,
+                reserved: 0,
+            }
+        }
+    }
+
+    extern "C" {
+        fn Cr_z_deflateInit2_(
+            strm: *mut ZStream,
+            level: c_int,
+            method: c_int,
+            window_bits: c_int,
+            mem_level: c_int,
+            strategy: c_int,
+            version: *const c_char,
+            stream_size: c_int,
+        ) -> c_int;
+        fn Cr_z_deflate(strm: *mut ZStream, flush: c_int) -> c_int;
+        fn Cr_z_deflateEnd(strm: *mut ZStream) -> c_int;
+    }
+
+    unsafe fn do_deflate_chunk(
+        strm: &mut ZStream,
+        out_buf: &mut [u8; OUTPUT_BUFFER_SIZE],
+        flush: c_int,
+        input: &[u8],
+        out: &mut Vec<u8>,
+        total_out: &mut usize,
+        collect_bytes: bool,
+    ) {
+        strm.next_in = input.as_ptr();
+        strm.avail_in = input.len() as c_uint;
+        loop {
+            strm.next_out = out_buf.as_mut_ptr();
+            strm.avail_out = out_buf.len() as c_uint;
+            let ret = Cr_z_deflate(strm, flush);
+            debug_assert!(strm.msg.is_null());
+            let produced = out_buf.len() - (strm.avail_out as usize);
+            if produced > 0 {
+                *total_out += produced;
+                if collect_bytes {
+                    out.extend_from_slice(&out_buf[..produced]);
+                }
+            }
+            if (strm.avail_in == 0 && strm.avail_out != 0) || ret == Z_STREAM_END || ret < 0 {
+                debug_assert!(if flush == Z_FINISH { ret == Z_STREAM_END } else { ret == Z_OK });
+                break;
+            }
+        }
+    }
+
+    /// Streaming zlib deflater matching `SkDeflateWStream` / `zlib_deflate_bytes` bit-for-bit
+    /// without materializing intermediate uncompressed multi-MB buffers.
+    pub struct ZlibDeflater {
+        buf: DeflateBuffer,
+        strm: Box<ZStream>,
+        out_buf: [u8; OUTPUT_BUFFER_SIZE],
+        out: Vec<u8>,
+        total_out: usize,
+        collect_bytes: bool,
+        z_initialized: bool,
+    }
+
+    impl ZlibDeflater {
+        pub fn new(level: i32, collect_bytes: bool) -> Self {
+            let buf = DeflateBuffer::new(true, level, false);
+            let mut strm = Box::new(ZStream::zeroed());
+            let rc = unsafe {
+                Cr_z_deflateInit2_(
+                    &mut *strm,
+                    level as c_int,
+                    Z_DEFLATED,
+                    buf.window_bits() as c_int,
+                    8,
+                    Z_DEFAULT_STRATEGY,
+                    ZLIB_VERSION,
+                    std::mem::size_of::<ZStream>() as c_int,
+                )
+            };
+            debug_assert_eq!(rc, Z_OK);
+            Self {
+                buf,
+                strm,
+                out_buf: [0u8; OUTPUT_BUFFER_SIZE],
+                out: Vec::new(),
+                total_out: 0,
+                collect_bytes,
+                z_initialized: rc == Z_OK,
+            }
+        }
+
+        pub fn write(&mut self, data: &[u8]) {
+            if !self.z_initialized || data.is_empty() {
+                return;
+            }
+            let strm = &mut *self.strm;
+            let out_buf = &mut self.out_buf;
+            let out = &mut self.out;
+            let total_out = &mut self.total_out;
+            let collect = self.collect_bytes;
+            self.buf.write(data, |chunk| unsafe {
+                do_deflate_chunk(strm, out_buf, Z_NO_FLUSH, chunk, out, total_out, collect);
+            });
+        }
+
+        pub fn finish(mut self) -> (Vec<u8>, usize) {
+            if self.z_initialized {
+                let strm = &mut *self.strm;
+                let out_buf = &mut self.out_buf;
+                let out = &mut self.out;
+                let total_out = &mut self.total_out;
+                let collect = self.collect_bytes;
+                self.buf.finalize(|chunk| unsafe {
+                    do_deflate_chunk(strm, out_buf, Z_FINISH, chunk, out, total_out, collect);
+                });
+                unsafe {
+                    let _ = Cr_z_deflateEnd(&mut *self.strm);
+                }
+                self.z_initialized = false;
+            }
+            (std::mem::take(&mut self.out), self.total_out)
+        }
+    }
+
+    impl Drop for ZlibDeflater {
+        fn drop(&mut self) {
+            if self.z_initialized {
+                unsafe {
+                    let _ = Cr_z_deflateEnd(&mut *self.strm);
+                }
+                self.z_initialized = false;
+            }
+        }
+    }
+}
+
+#[cfg(not(feature = "zlib"))]
+mod zlib_stream {
+    pub struct ZlibDeflater {
+        out: Vec<u8>,
+        total_out: usize,
+        collect_bytes: bool,
+    }
+
+    impl ZlibDeflater {
+        pub fn new(_level: i32, collect_bytes: bool) -> Self {
+            Self { out: Vec::new(), total_out: 0, collect_bytes }
+        }
+
+        pub fn write(&mut self, data: &[u8]) {
+            if self.collect_bytes {
+                self.out.extend_from_slice(data);
+            }
+            self.total_out += data.len();
+        }
+
+        pub fn finish(self) -> (Vec<u8>, usize) {
+            (self.out, self.total_out)
+        }
+    }
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_pdf_dev_bitmap_encode_deflated(
     color_kind: i32, pixels: *const u8, w: i32, h: i32, is_opaque: bool,
@@ -350,44 +560,109 @@ pub unsafe extern "C" fn skia_rs_pdf_dev_bitmap_encode_deflated(
     let (wu, hu) = (w.max(0) as usize, h.max(0) as usize);
     let n_px = wu.saturating_mul(hu);
     let fmt = StreamFormat::from_compression_level(comp_level);
-    let maybe_deflate = |raw: Vec<u8>| if fmt == StreamFormat::Flate { zlib_deflate_bytes(&raw, comp_level, false) } else { raw };
+    let need_main = main_ref >= 0 && emit_cb.is_some();
 
-    let (cs, raw_main): (&'static str, Vec<u8>) = match color_kind {
-        0 => ("DeviceGray", vec![0u8; n_px]),
-        1 => ("DeviceGray", raw_slice(pixels, n_px).to_vec()),
-        _ => {
-            let mut rgb = Vec::with_capacity(n_px * 3);
-            if !pixels.is_null() && n_px > 0 {
-                bitmap::extract_bgra_rgb_chunks(slice::from_raw_parts(pixels as *const u32, n_px), wu, hu, |c| rgb.extend_from_slice(c));
+    let (cs, main_pl, main_len): (&'static str, Cow<'_, [u8]>, usize) = if fmt == StreamFormat::Flate {
+        let mut deflater = zlib_stream::ZlibDeflater::new(comp_level, need_main);
+        let cs = match color_kind {
+            0 => {
+                bitmap::emit_zero_chunks(n_px, |c| deflater.write(c));
+                "DeviceGray"
             }
-            ("DeviceRGB", rgb)
+            1 => {
+                deflater.write(raw_slice(pixels, n_px));
+                "DeviceGray"
+            }
+            _ => {
+                if !pixels.is_null() && n_px > 0 {
+                    let px = slice::from_raw_parts(pixels as *const u32, n_px);
+                    if is_opaque {
+                        bitmap::extract_bgra_rgb_chunks_opaque(px, |c| deflater.write(c));
+                    } else {
+                        bitmap::extract_bgra_rgb_chunks(px, wu, hu, |c| deflater.write(c));
+                    }
+                }
+                "DeviceRGB"
+            }
+        };
+        let (out, len) = deflater.finish();
+        (cs, Cow::Owned(out), len)
+    } else {
+        match color_kind {
+            0 => {
+                if need_main {
+                    ("DeviceGray", Cow::Owned(vec![0u8; n_px]), n_px)
+                } else {
+                    ("DeviceGray", Cow::Borrowed(&[]), n_px)
+                }
+            }
+            1 => {
+                let s = raw_slice(pixels, n_px);
+                ("DeviceGray", Cow::Borrowed(s), s.len())
+            }
+            _ => {
+                if need_main {
+                    let mut rgb = Vec::with_capacity(n_px * 3);
+                    if !pixels.is_null() && n_px > 0 {
+                        let px = slice::from_raw_parts(pixels as *const u32, n_px);
+                        if is_opaque {
+                            bitmap::extract_bgra_rgb_chunks_opaque(px, |c| rgb.extend_from_slice(c));
+                        } else {
+                            bitmap::extract_bgra_rgb_chunks(px, wu, hu, |c| rgb.extend_from_slice(c));
+                        }
+                    }
+                    let len = rgb.len();
+                    ("DeviceRGB", Cow::Owned(rgb), len)
+                } else {
+                    let len = if !pixels.is_null() { n_px * 3 } else { 0 };
+                    ("DeviceRGB", Cow::Borrowed(&[]), len)
+                }
+            }
         }
     };
-    let main_pl = maybe_deflate(raw_main);
-    let mut total = main_pl.len();
+
+    let mut total = main_len;
     let smask_ref = if !is_opaque && main_ref >= 0 { reserve_cb.map(|cb| cb(ctx)).unwrap_or(-1) } else { -1 };
     if main_ref >= 0 {
         if let Some(emit) = emit_cb {
-            let dict = bitmap::serialize_image_stream_dict(w, h, cs, icc_ref, smask_ref, main_pl.len(), fmt);
-            emit(ctx, main_ref, dict.as_ptr(), dict.len(), main_pl.as_ptr(), main_pl.len());
+            let dict = bitmap::serialize_image_stream_dict(w, h, cs, icc_ref, smask_ref, main_len, fmt);
+            emit(ctx, main_ref, dict.as_ptr(), dict.len(), main_pl.as_ptr(), main_len);
         }
     }
+    drop(main_pl);
+
     if !is_opaque {
-        let raw_alpha = if color_kind == 0 {
-            raw_slice(pixels, n_px).to_vec()
-        } else {
+        let need_alpha = smask_ref >= 0 && emit_cb.is_some();
+        let (alpha_pl, alpha_len): (Cow<'_, [u8]>, usize) = if fmt == StreamFormat::Flate {
+            let mut deflater = zlib_stream::ZlibDeflater::new(comp_level, need_alpha);
+            if color_kind == 0 {
+                deflater.write(raw_slice(pixels, n_px));
+            } else if !pixels.is_null() && n_px > 0 {
+                let px = slice::from_raw_parts(pixels as *const u32, n_px);
+                bitmap::extract_bgra_alpha_chunks(px, |c| deflater.write(c));
+            }
+            let (out, len) = deflater.finish();
+            (Cow::Owned(out), len)
+        } else if color_kind == 0 {
+            let s = raw_slice(pixels, n_px);
+            (Cow::Borrowed(s), s.len())
+        } else if need_alpha {
             let mut a = Vec::with_capacity(n_px);
             if !pixels.is_null() && n_px > 0 {
-                bitmap::extract_bgra_alpha_chunks(slice::from_raw_parts(pixels as *const u32, n_px), |c| a.extend_from_slice(c));
+                let px = slice::from_raw_parts(pixels as *const u32, n_px);
+                bitmap::extract_bgra_alpha_chunks(px, |c| a.extend_from_slice(c));
             }
-            a
+            let len = a.len();
+            (Cow::Owned(a), len)
+        } else {
+            let len = if !pixels.is_null() { n_px } else { 0 };
+            (Cow::Borrowed(&[]), len)
         };
-        let alpha_pl = maybe_deflate(raw_alpha);
-        total += alpha_pl.len();
+        total += alpha_len;
         if smask_ref >= 0 {
             if let Some(emit) = emit_cb {
-                let dict = bitmap::serialize_image_stream_dict(w, h, "DeviceGray", -1, -1, alpha_pl.len(), fmt);
-                emit(ctx, smask_ref, dict.as_ptr(), dict.len(), alpha_pl.as_ptr(), alpha_pl.len());
+                let dict = bitmap::serialize_image_stream_dict(w, h, "DeviceGray", -1, -1, alpha_len, fmt);
+                emit(ctx, smask_ref, dict.as_ptr(), dict.len(), alpha_pl.as_ptr(), alpha_len);
             }
         }
     }
@@ -507,4 +782,146 @@ pub struct SkiaRsPdfDevGlyphPositioner(GlyphPositioner);
     SkiaRsPdfDevBytes::from_string(document::format_iso8601(DateTime {
         time_zone_minutes: tz, year: y, month: mo, day_of_week: dow, day: d, hour: h, minute: mi, second: s,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pdf_core::zlib_deflate_bytes;
+
+    #[test]
+    fn test_zlib_deflater_streaming_matches_single_shot() {
+        for len in [0usize, 17, 3072, 4096, 25_000] {
+            let data: Vec<u8> = (0..len)
+                .map(|i| ((i.wrapping_mul(31) ^ (i >> 3)) & 0xFF) as u8)
+                .collect();
+            for level in [-1i32, 1, 6] {
+                let single_shot = zlib_deflate_bytes(&data, level, false);
+
+                let mut deflater = zlib_stream::ZlibDeflater::new(level, true);
+                for chunk in data.chunks(3072) {
+                    deflater.write(chunk);
+                }
+                let (streamed, streamed_len) = deflater.finish();
+                assert_eq!(streamed_len, single_shot.len());
+                assert_eq!(streamed, single_shot);
+
+                // Count-only mode must return exact same length with zero collected bytes.
+                let mut counter = zlib_stream::ZlibDeflater::new(level, false);
+                for chunk in data.chunks(3072) {
+                    counter.write(chunk);
+                }
+                let (empty, counted_len) = counter.finish();
+                assert!(empty.is_empty());
+                assert_eq!(counted_len, single_shot.len());
+            }
+        }
+    }
+
+    #[test]
+    fn test_bitmap_encode_deflated_streaming_and_size_query() {
+        struct Capture {
+            next_ref: i32,
+            emitted: Vec<(i32, Vec<u8>)>,
+        }
+        extern "C" fn reserve(ctx: *mut c_void) -> i32 {
+            let c = unsafe { &mut *(ctx as *mut Capture) };
+            let r = c.next_ref;
+            c.next_ref += 1;
+            r
+        }
+        extern "C" fn emit(
+            ctx: *mut c_void,
+            ref_num: i32,
+            _dict_ptr: *const u8,
+            _dict_len: usize,
+            data_ptr: *const u8,
+            data_len: usize,
+        ) {
+            let c = unsafe { &mut *(ctx as *mut Capture) };
+            let bytes = unsafe { raw_slice(data_ptr, data_len).to_vec() };
+            c.emitted.push((ref_num, bytes));
+        }
+
+        // 40 x 35 = 1400 BGRA pixels (spans > 1 RGB 3072-byte chunk)
+        let (w, h) = (40i32, 35i32);
+        let mut pixels: Vec<u32> = (0..(w * h) as u32)
+            .map(|i| 0xFF00_0000 | ((i * 13 & 0xFF) << 16) | ((i * 29 & 0xFF) << 8) | (i * 7 & 0xFF))
+            .collect();
+
+        // 1. Opaque BGRA
+        let mut cap = Capture { next_ref: 10, emitted: Vec::new() };
+        let total = unsafe {
+            skia_rs_pdf_dev_bitmap_encode_deflated(
+                2,
+                pixels.as_ptr() as *const u8,
+                w,
+                h,
+                true,
+                -1,
+                -1,
+                1,
+                Some(reserve),
+                Some(emit),
+                &mut cap as *mut Capture as *mut c_void,
+            )
+        };
+        let expected_rgb = zlib_deflate_bytes(
+            &bitmap::extract_bgra_rgb_vec(&pixels, w as usize, h as usize),
+            -1,
+            false,
+        );
+        assert_eq!(cap.emitted.len(), 1);
+        assert_eq!(cap.emitted[0].0, 1);
+        assert_eq!(cap.emitted[0].1, expected_rgb);
+        assert_eq!(total, expected_rgb.len());
+
+        // Size-only query (main_ref = -1) must match total length exactly
+        let size_only = unsafe {
+            skia_rs_pdf_dev_bitmap_encode_deflated(
+                2,
+                pixels.as_ptr() as *const u8,
+                w,
+                h,
+                true,
+                -1,
+                -1,
+                -1,
+                Some(reserve),
+                Some(emit),
+                ptr::null_mut(),
+            )
+        };
+        assert_eq!(size_only, total);
+
+        // 2. Non-opaque BGRA (main + SMask)
+        pixels[0] = 0x0000_0000;
+        pixels[500] = 0x8011_2233;
+        let mut cap2 = Capture { next_ref: 20, emitted: Vec::new() };
+        let total2 = unsafe {
+            skia_rs_pdf_dev_bitmap_encode_deflated(
+                2,
+                pixels.as_ptr() as *const u8,
+                w,
+                h,
+                false,
+                -1,
+                -1,
+                2,
+                Some(reserve),
+                Some(emit),
+                &mut cap2 as *mut Capture as *mut c_void,
+            )
+        };
+        let exp_rgb2 = zlib_deflate_bytes(
+            &bitmap::extract_bgra_rgb_vec(&pixels, w as usize, h as usize),
+            -1,
+            false,
+        );
+        let exp_alpha2 = zlib_deflate_bytes(&bitmap::extract_bgra_alpha_vec(&pixels), -1, false);
+        assert_eq!(cap2.emitted.len(), 2);
+        assert_eq!(cap2.emitted[0], (2, exp_rgb2.clone()));
+        assert_eq!(cap2.emitted[1], (20, exp_alpha2.clone()));
+        assert_eq!(total2, exp_rgb2.len() + exp_alpha2.len());
+    }
 }

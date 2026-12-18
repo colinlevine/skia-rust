@@ -94,24 +94,54 @@ unsafe fn walk_anti_runs<T>(
 // SkMemset_opts.cpp
 // ============================================================================
 
+#[inline]
+fn has_avx2() -> bool {
+    #[cfg(target_arch = "x86_64")]
+    {
+        std::is_x86_feature_detected!("avx2")
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        false
+    }
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_memset16(dst: *mut u16, value: u16, count: i32) {
     if count > 0 && !dst.is_null() {
-        memset::memset16(slice::from_raw_parts_mut(dst, count as usize), value);
+        let row = slice::from_raw_parts_mut(dst, count as usize);
+        #[cfg(target_arch = "x86_64")]
+        if has_avx2() {
+            memset::memset16_avx2(row, value);
+            return;
+        }
+        memset::memset16(row, value);
     }
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_memset32(dst: *mut u32, value: u32, count: i32) {
     if count > 0 && !dst.is_null() {
-        memset::memset32(slice::from_raw_parts_mut(dst, count as usize), value);
+        let row = slice::from_raw_parts_mut(dst, count as usize);
+        #[cfg(target_arch = "x86_64")]
+        if has_avx2() {
+            memset::memset32_avx2(row, value);
+            return;
+        }
+        memset::memset32(row, value);
     }
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_memset64(dst: *mut u64, value: u64, count: i32) {
     if count > 0 && !dst.is_null() {
-        memset::memset64(slice::from_raw_parts_mut(dst, count as usize), value);
+        let row = slice::from_raw_parts_mut(dst, count as usize);
+        #[cfg(target_arch = "x86_64")]
+        if has_avx2() {
+            memset::memset64_avx2(row, value);
+            return;
+        }
+        memset::memset64(row, value);
     }
 }
 
@@ -123,6 +153,13 @@ pub unsafe extern "C" fn skia_rs_rect_memset16(
     row_bytes: usize,
     height: i32,
 ) {
+    #[cfg(target_arch = "x86_64")]
+    if has_avx2() {
+        for_each_row(dst, row_bytes, count, height, |row| {
+            memset::memset16_avx2(row, value)
+        });
+        return;
+    }
     for_each_row(dst, row_bytes, count, height, |row| {
         memset::memset16(row, value)
     });
@@ -136,6 +173,13 @@ pub unsafe extern "C" fn skia_rs_rect_memset32(
     row_bytes: usize,
     height: i32,
 ) {
+    #[cfg(target_arch = "x86_64")]
+    if has_avx2() {
+        for_each_row(dst, row_bytes, count, height, |row| {
+            memset::memset32_avx2(row, value)
+        });
+        return;
+    }
     for_each_row(dst, row_bytes, count, height, |row| {
         memset::memset32(row, value)
     });
@@ -149,6 +193,13 @@ pub unsafe extern "C" fn skia_rs_rect_memset64(
     row_bytes: usize,
     height: i32,
 ) {
+    #[cfg(target_arch = "x86_64")]
+    if has_avx2() {
+        for_each_row(dst, row_bytes, count, height, |row| {
+            memset::memset64_avx2(row, value)
+        });
+        return;
+    }
     for_each_row(dst, row_bytes, count, height, |row| {
         memset::memset64(row, value)
     });
@@ -170,6 +221,27 @@ unsafe fn blit_mask_d32_a8_impl(
     is_bgra: bool,
 ) {
     let mode = blit_mask::blit_mask_mode(color, is_bgra);
+    #[cfg(target_arch = "x86_64")]
+    if has_avx2() {
+        match mode {
+            blit_mask::BlitMaskMode::Black => {
+                for_each_row_pair(dst, dst_rb, mask, mask_rb, w, h, |d, m| {
+                    blit_mask::blit_mask_d32_a8_row_black_avx2(d, m);
+                });
+            }
+            blit_mask::BlitMaskMode::Opaque(pmc) => {
+                for_each_row_pair(dst, dst_rb, mask, mask_rb, w, h, |d, m| {
+                    blit_mask::blit_mask_d32_a8_row_opaque_avx2(d, m, pmc);
+                });
+            }
+            blit_mask::BlitMaskMode::General(pmc) => {
+                for_each_row_pair(dst, dst_rb, mask, mask_rb, w, h, |d, m| {
+                    blit_mask::blit_mask_d32_a8_row_general_avx2(d, m, pmc);
+                });
+            }
+        }
+        return;
+    }
     for_each_row_pair(dst, dst_rb, mask, mask_rb, w, h, |d, m| {
         blit_mask::blit_mask_d32_a8_row(d, m, mode);
     });
@@ -208,7 +280,13 @@ pub unsafe extern "C" fn skia_rs_blit_mask_d32_a8_bgra(
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_blit_row_color32(dst: *mut u32, count: i32, color: u32) {
     if count > 0 && !dst.is_null() {
-        blit_row::blit_row_color32(slice::from_raw_parts_mut(dst, count as usize), color);
+        let row = slice::from_raw_parts_mut(dst, count as usize);
+        #[cfg(target_arch = "x86_64")]
+        if has_avx2() {
+            blit_row::blit_row_color32_avx2(row, color);
+            return;
+        }
+        blit_row::blit_row_color32(row, color);
     }
 }
 
@@ -237,11 +315,14 @@ pub unsafe extern "C" fn skia_rs_blit_row_s32_blend(
 ) {
     if count > 0 && !dst.is_null() && !src.is_null() {
         let n = count as usize;
-        blit_row::blit_row_s32_blend(
-            slice::from_raw_parts_mut(dst, n),
-            slice::from_raw_parts(src, n),
-            alpha,
-        );
+        let d = slice::from_raw_parts_mut(dst, n);
+        let s = slice::from_raw_parts(src, n);
+        #[cfg(target_arch = "x86_64")]
+        if has_avx2() {
+            blit_row::blit_row_s32_blend_avx2(d, s, alpha);
+            return;
+        }
+        blit_row::blit_row_s32_blend(d, s, alpha);
     }
 }
 
@@ -254,10 +335,14 @@ pub unsafe extern "C" fn skia_rs_blit_row_s32a_opaque(
 ) {
     if count > 0 && !dst.is_null() && !src.is_null() {
         let n = count as usize;
-        blit_row::blit_row_s32a_opaque(
-            slice::from_raw_parts_mut(dst, n),
-            slice::from_raw_parts(src, n),
-        );
+        let d = slice::from_raw_parts_mut(dst, n);
+        let s = slice::from_raw_parts(src, n);
+        #[cfg(target_arch = "x86_64")]
+        if has_avx2() {
+            blit_row::blit_row_s32a_opaque_avx2(d, s);
+            return;
+        }
+        blit_row::blit_row_s32a_opaque(d, s);
     }
 }
 
@@ -530,6 +615,19 @@ pub unsafe extern "C" fn skia_rs_argb32_blit_rect(
     height: i32,
     pm_color: u32,
 ) {
+    #[cfg(target_arch = "x86_64")]
+    if has_avx2() {
+        match pm_color >> 24 {
+            0 => {}
+            255 => for_each_row(dst, dst_rb, width, height, |row| {
+                memset::memset32_avx2(row, pm_color)
+            }),
+            _ => for_each_row(dst, dst_rb, width, height, |row| {
+                blit_row::blit_row_color32_avx2(row, pm_color)
+            }),
+        }
+        return;
+    }
     for_each_row(dst, dst_rb, width, height, |row| {
         blit_row::color32(row, pm_color)
     });

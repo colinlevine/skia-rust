@@ -54,6 +54,7 @@ All three tables below were measured back-to-back in a single clean session usin
 | **`phase4-complete`** *(+Graphite)* | `959` | `188.94s` *(gn `0.11s` + ninja `188.83s`)* | **`-41.0%`** | `31.73s` | `1,038.66 MB` *(`1,016.85` + `21.81`)* | **`-28.3%`** |
 | **`phase5-complete`** *(+PDF/SVG/Modules)*\* | **`1,181`** | **`208.89s`** *(vs `368.69s` same-session baseline)* | **`-43.3%`** | **`41.45s`** *(84 crates)* | **`1,025.82 MB`** *(`1,001.43` + `24.40`)* | **`-29.2%`** |
 | **`phase5.5-complete`** *(Bridge Thinning)*\* | **`1,181`** | **`160.46s`** *(vs `357.01s` same-session baseline)* | **`-55.1%`** | **`44.28s`** *(84 crates)* | **`593.11 MB`** *(`568.33` + `24.78`)* | **`-59.0%`** |
+| **`phase6a-complete`** *(100% Linux Rust + `6A-Perf`)*\* | **`1,261`** | **`147.56s`** *(vs `335.12s` same-session baseline)* | **`-56.0%`** | **`32.73s`** *(95 crates)* | **`555.64 MB`** *(`521.62` + `34.02`)* | **`-61.6%`** |
 
 ### 2. CPU-Only Subset `libskia.a` (`--profile cpu`, `skia_use_gl=false`)
 
@@ -67,6 +68,7 @@ All three tables below were measured back-to-back in a single clean session usin
 | **`phase4-complete`** | `164.10s` *(gn `0.11s` + ninja `163.99s`)* | **`-33.4%`** | `31.54s` | `877.96 MB` *(`856.15` + `21.81`)* | **`-25.1%`** |
 | **`phase5-complete`**\* | **`189.98s`** *(vs `309.34s` same-session baseline)* | **`-38.6%`** | **`42.88s`** *(84 crates)* | **`865.12 MB`** *(`840.73` + `24.40`)* | **`-26.2%`** |
 | **`phase5.5-complete`**\* | **`147.05s`** *(vs `268.53s` same-session baseline)* | **`-45.2%`** | **`43.34s`** *(84 crates)* | **`567.19 MB`** *(`542.42` + `24.78`)* | **`-51.6%`** |
+| **`phase6a-complete`**\* | **`137.13s`** *(vs `251.41s` same-session baseline)* | **`-45.5%`** | **`32.80s`** *(95 crates)* | **`529.73 MB`** *(`495.70` + `34.02`)* | **`-54.8%`** |
 
 ### 3. Ganesh-Only GPU `libskia.a` (`--profile ganesh`, Phase 4A GN Args)
 
@@ -76,7 +78,7 @@ All three tables below were measured back-to-back in a single clean session usin
 | **`phase4a-complete`** | **`190.27s`** *(gn `0.12s` + ninja `190.15s`)* | **`-32.4%`** | `29.32s` | **`921.06 MB`** *(`900.77` + `20.29`)* | **`-26.0%`** |
 
 *Cross-phase sweep notes:*
-- **Combined `[full]` build speedup hits `-55.1%` (`2.23×` faster) and `-59.0%` archive size at `phase5.5-complete` (up from `-43.3%` / `-29.2%` at `phase5-complete`):** Decoupling Cargo from C++ compile edges (`data_deps`), switching bridge TUs to `-g1`, thinning `src/rust_bridge/` by **`-114,590` LOC (`-39.0%`)** with direct C `third_party/` & GPU fn-ptr dispatch, and amalgamating `210` core/GPU bridges into `18` domain unity TUs cut clean combined `libskia.a` `[full]` compilation by **`-55.1%`** (`357.01s → 160.46s` same-session) while shrinking `libskia.a` + `libskia_rs_ffi.a` by **`-59.0%`** (`-855.00 MB`) and shrinking all 11 Phase 5 module archives by **`-49.1%`** (`-646.42 MB`). All `84` Rust crates compile cleanly from scratch in **`44.28s`**. *(Note: `*` rows for `phase5-complete` and `phase5.5-complete` were measured with paired back-to-back same-session `Baseline C++` runs under the exact same `tools/bench_ab` harness; absolute seconds reflect host thermal state while same-session deltas remain strictly apples-to-apples.)*
+- **Combined `[full]` build hits `-56.0%` (`2.27×` faster) and `-61.6%` archive size at `phase6a-complete` (100% of Linux Skia in Rust):** Deleting the final **`80`** Linux-active Skia `.cpp` implementation files plus eliminating **`src/opts/SkRasterPipeline_opts.h`** (`7,641` LOC previously compiled 3×) from `libskia.a`, adding `2` more `-g1` unity TUs (`20` total), eliminating monolithic 4× switch duplicates in `highp`/`lowp`, and unlocking 16-core parallel ThinLTO (`codegen-units = 16`, `lto = "thin"`) cut clean `[full]` `libskia.a` to **`147.56s`** (`-56.0%` vs `335.12s` same-session baseline), cut standalone clean Rust compilation across all **`95` crates** to **`32.73s`** (even `-11.55s` faster than `phase5.5`'s `44.28s` with 11 more crates!), and shrank `[full]` `libskia.a` + `libskia_rs_ffi.a` to **`555.64 MB` (`-61.6%`, `-892.47 MB`)**. *(Note: `*` rows for `phase5-complete`, `phase5.5-complete`, and `phase6a-complete` were measured with paired back-to-back same-session `Baseline C++` runs under the exact same `tools/bench_ab` harness; absolute seconds reflect host thermal state while same-session deltas remain strictly apples-to-apples.)*
 - **Why `[cpu]` ticks from `-35.7%` (`4a`) to `-33.4%` (`4b`):** Under `--profile cpu`, Graphite is disabled in GN so Phase 4B removes `0` additional C++ files from `libskia.a`, while `skia-rs-ffi` currently compiles all 10 Phase 4B Graphite crates unconditionally (`+5.87s` / `+1.52 MB`). Feature-gating GPU crates in `skia-rs-ffi` via Cargo features would recover that delta on CPU-only builds.
 - **Note on historical per-phase sections below:** The per-phase tables below preserve the exact point-in-time measurements captured when each phase completed. Prior to the `2026-12-04` unification of `tools/bench_ab`, Phase 1–3 clean builds serialized `ninja skia_rs_ffi` ahead of `ninja libskia.a`, Phase 4A's compile run (`1,195.91s` vs `777.79s`) occurred under heavy thermal throttling (superseded by the clean `-32.4%` `[ganesh]` sweep above), and Phase 4A/4B GPU runtime suites were captured via one-off runs (all of which are now natively supported by `bench_ab --profile full --exec` / `--profile full-dawn --exec`).
 
@@ -347,7 +349,7 @@ All three tables below were measured back-to-back in a single clean session usin
 |---|---:|---:|---:|
 | **`--src gm --nogpu --nographite --config 8888`** (1,000 CPU GMs, wall time) | `8.31s` | **`7.06s`** | **`-15.1%` (faster)** |
 | **`--src gm --nogpu --nographite --config 8888`** (peak RSS) | `1,020 MB` | **`1,009 MB`** | **`-11 MB` (`-1.1%`)** |
-| **`--src tests --nogpu --nographite --config 8888`** (2,656 CPU tests, wall time) | `13.68s` | `14.56s` | `+6.5%` (`+0.88s`) |
+| **`--src tests --nogpu --nographite --config 8888`** (2,644 CPU tests, wall time) | `13.68s` | `14.56s` | `+6.5%` (`+0.88s`) |
 | **`--src tests --nogpu --nographite --config 8888`** (peak RSS) | `686 MB` | `757 MB` | `+71 MB` (`+10.3%`) |
 | **`--src lottie --config 8888`** (187 Lottie animations, wall time) | `24.33s` | `24.53s` | **`+0.8%`** (`+0.20s`) |
 | **`--src lottie --config 8888`** (peak RSS) | `295 MB` | `310 MB` | `+15 MB` (`+5.1%`) |
@@ -407,7 +409,7 @@ All three tables below were measured back-to-back in a single clean session usin
 |---|---:|---:|---:|---:|
 | **`--src gm --nogpu --nographite --config 8888`** (1,000 CPU GMs, wall) | `6.75s` | **`5.55s`** | **`-17.7%` (faster)** | `-15.1% → -17.7%` |
 | **`--src gm --nogpu --nographite --config 8888`** (peak RSS) | `998 MB` | `1,030 MB` | `+3.2%` (`+32 MB`) | — |
-| **`--src tests --nogpu --nographite --config 8888`** (2,656 CPU tests, wall) | `13.17s` | **`13.79s`** | **`+4.8%`** (`+0.62s`) | `+6.5% → +4.8%` |
+| **`--src tests --nogpu --nographite --config 8888`** (2,644 CPU tests, wall) | `13.17s` | **`13.79s`** | **`+4.8%`** (`+0.62s`) | `+6.5% → +4.8%` |
 | **`--src tests --nogpu --nographite --config 8888`** (peak RSS) | `687 MB` | `867 MB` | `+26.2%` | — |
 | **`--src lottie --config 8888`** (187 Lottie animations, wall) | `25.65s` | **`25.72s`** | **`+0.3%`** (`+0.07s`) | `+0.8% → +0.3%` |
 | **`--src lottie --config 8888`** (peak RSS) | `291 MB` | `314 MB` | `+7.9%` | — |
@@ -448,3 +450,61 @@ All three tables below were measured back-to-back in a single clean session usin
 - **Archives cut in half (`-59.0%` `[full]` / `-50.3%` combined `[cpu]` + modules):** `libskia.a` + `libskia_rs_ffi.a` `[full]` plummeted from `1,448.11 MB` (baseline) / `1,025.82 MB` (Phase 5) to **`593.11 MB` (`-855.00 MB`)**, and `libskia.a` + all 11 Phase 5 module archives dropped to **`1,237.71 MB` (`-1,250.75 MB`, `-50.3%`)** with `libskcms.a` eliminated completely (`0 MB`). Unstripped `dm` `[cpu]` shrank another `-122.06 MB` (`-28.7%` vs baseline).
 - **Runtime improved across nearly every suite:** CPU `8888` GMs widened their lead to **`-17.7%`** (`5.55s` vs `6.75s`), SVG DOM hit **`-8.6%`**, SVG XML writer hit **`-3.4%`**, Lottie tightened to **`+0.3%`** (`+0.07s` across 187 animations), CPU unit tests improved to **`+4.8%`** (from `+6.5%`), and persistent Rust `ParagraphState` + direct `SkICULib`/`HarfBuzz` FFI slashed the `SkParagraph` unit test delta by **2.5×** (`+48.8% → +19.7%`, `+0.05s`).
 - **Why stripped `dm` moved only `-0.21 MB` (`45.94 → 45.73 MB`, `+10.3%`):** Because `766` private C++ headers are still included directly by untouched upstream `gm/`/`tests/`/`dm/`, their C++ class vtables and thin forwarding methods must remain linked into `dm` alongside `libskia_rs_ffi.a` (`24.78 MB` unstripped) until Phase 6 completes and downstream callers can target native Rust APIs directly. All Phase 6 modules will follow this thin-bridge standard from day 1.
+
+---
+
+## Sub-Phase 6A — 100% Linux Pure-Rust Skia (`P6A.1`–`P6A.10b` + `6A-Perf`) `[profiles: cpu & full]`
+
+- **Date:** `2026-12-18`
+- **Harness:** [`tools/bench_ab/`](tools/bench_ab/src/main.rs) (`--profile cpu --sizes --exec --phase5-exec --clean-libskia` and `--profile full --clean-libskia --incr`)
+- **Scope Ported, Cleaned Up & Optimized (`11/11` crates + `6A-Perf` two-round profiling sprint, see [`docs/phase6-runtime.md`](docs/phase6-runtime.md)):**
+  - **100% Linux-active Skia in safe Rust (`0` original Linux Skia `.cpp` implementation files remaining in `libskia.a`):** Deleted all **`80`** ported/pruned Phase 6A `.cpp` files (`src/core/` allocators/sync/threading/caches, `src/ports/` FreeType via direct `FT_*` C ABI & Linux FontMgrs via direct `expat`, `src/sfnt/`, `src/utils/`, `src/lazy/`, `src/capture/`, `src/android/`, `GrVkSecondaryCBDrawContext`, and all `13` C++ `*_opts_*.cpp` SIMD TUs) plus `3` dead SIMD headers (`-780` LOC) and eliminated `#include "src/opts/SkRasterPipeline_opts.h"` (`7,641` LOC previously compiled 3×) from `libskia.a`. Replaced unconditionally by `11` new `#![forbid(unsafe_code)]` crates (`94` safe crates + `skia-rs-ffi` = **`95`** workspace crates, `565,401` LOC, `0` external crates.io deps), `96` auto-generated FFI headers (`5,559` `extern "C"` fns, `0` hand-written), and **`20`** balanced `-g1` domain unity TUs. Pre-cleanup toggleable state permanently tagged at `phase6a-pre-cleanup`.
+  - **Sub-Phase `6A-Perf` (Deep-Dive `SIGPROF`/`objdump`/`strace`/`cargo --timings` Sprint):** Resolved initial `P6A.10a`/`P6A.10b` regressions (`lottie +177.1% → -26.0%`, `pdf +110.0% → -1.5%`, `svg-write +22.1% → -9.5%`, `gm 8888 +11.7% → -38.6%`, standalone Rust build `82.34s → 32.73s`) via safe `#[target_feature(enable = "avx2,fma")]` + Rust `1.87+` safe value-only `core::arch::x86_64` SIMD (`_mm256_mulhrs_epi16`, `_mm256_rcp_ps`, `_mm256_rsqrt_ps`), IEEE-754 magic-add `to_unorm`, fused `Load8888 → [SwapRb] → Unpremul → [SwapRb] → Store8888` & `Clamp01`-aware `lowp` fast paths, flat 16-byte `VmInst` (`run_vm_insts_loop_avx2` shrunk `174 KB → 7.7 KB` with 1 flat jump table, 0 YMM spills, `vblendvps`, 0 `memcpy` tails), streaming `ZlibDeflater` + `#[cold]` `get_neighbor_avg_color` in `skia-rs-pdf-device`, SIMD `pixmap_compute_is_opaque`, Linux POSIX `sem_t` + zero-`sched_yield`/zero-PLE `ThreadPool::borrow()`, safe AVX2 kernels in `skia-rs-skcms` & `skia-rs-raster`, and parallel ThinLTO (`codegen-units = 16`, `lto = "thin"`).
+- **Correctness:** `gen-ffi-headers --check` (`96` headers / `5,559` fns), **`2,262/2,262`** Rust workspace tests (`-D warnings`), **`20,283 / 20,283`** bit-exact hashes across Phases 1–5 (`Phase 1: 1,000/1,000`, `Phase 2: 7,032/7,032`, `Phase 3: 3,792/3,792`, `Phase 4A Ganesh: 4,245/4,245`, `Phase 4B Graphite: 2,055/2,055`, `Phase 5: 2,159/2,159`), all `2,656` CPU + `685` Ganesh + `552` Graphite unit tests, and protected paths (`skia-baseline/`, `include/`, `gm/`, `tests/`, `dm/`, `bench/`, `third_party/`) 100% untouched.
+
+### 1. Execution Time & Peak Memory `[profile: cpu]` (Median of 3 Runs)
+
+| Workload | Baseline C++ (`skia-baseline/out/Original/dm`) | Rust Rewrite (`phase6a-complete`) | Delta vs. Baseline | Pre-`6A-Perf` → Final |
+|---|---:|---:|---:|---:|
+| **`--src gm --nogpu --nographite --config 8888`** (1,000 CPU GMs, wall) | `6.61s` | **`4.06s`** | **`-38.6%` (`1.63×` faster!)** | `+11.7% → -38.6%` |
+| **`--src gm --nogpu --nographite --config 8888`** (peak RSS) | `1,012 MB` | `1,018 MB` | `+0.6%` (`+6 MB`) | `+5.4% → +0.6%` |
+| **`--src tests --nogpu --nographite --config 8888`** (2,644 CPU tests, wall) | `12.98s` | `13.62s` | `+5.0%` (`+0.64s`) | `+12.5% → +5.0%` |
+| **`--src tests --nogpu --nographite --config 8888`** (peak RSS) | `699 MB` | `888 MB` | `+27.0%` | — |
+| **`--src lottie --config 8888`** (187 Lottie animations, wall) | `25.22s` | **`18.66s`** | **`-26.0%` (`1.35×` faster!)** | **`+177.1% → -26.0%`** |
+| **`--src lottie --config 8888`** (peak RSS) | `302 MB` | `332 MB` | `+9.9%` | — |
+| **`--src svg --config 8888`** (14 SVG DOM renders, wall) | `0.16s` | **`0.14s`** | **`-9.1%` (faster)** | `-10.5% → -9.1%` |
+| **`--src svg --config 8888`** (peak RSS) | `93 MB` | **`90 MB`** | **`-3.2%` (`-3 MB`)** | `+3.3% → -3.2%` |
+| **`--src gm --config pdf`** (979 PDF GM byte-streams, wall) | `13.66s` | **`13.46s`** | **`-1.5%` (faster)** | **`+110.0% → -1.5%`** |
+| **`--src gm --config pdf`** (peak RSS) | `1,720 MB` | `1,832 MB` | `+6.5%` (`-404 MB` vs pre-patch) | `+24.4% → +6.5%` |
+| **`--threads 0 --src gm --config svg`** (979 single-threaded SVG XML streams, wall) | `196.00s` | **`177.32s`** | **`-9.5%` (`-18.68s` faster!)** | **`+22.1% → -9.5%`** |
+| **`--threads 0 --src gm --config svg`** (peak RSS) | `586 MB` | `587 MB` | `+0.2%` (`+1 MB`) | — |
+| **`--src tests --match Paragraph`** (253 SkParagraph unit tests, wall) | `0.14s` | **`0.15s`** | **`+7.2%`** (`+0.01s`, best ever) | `+16.0% → +7.2%` |
+| **`--src tests --match Paragraph`** (peak RSS) | `63 MB` | `64 MB` | `+1.6%` (`+1 MB`) | — |
+
+### 2. Compile Time (`tools/bench_ab` Paired Unthrottled Same-Session Runs)
+
+| Build Measurement | Baseline C++ | Rust Rewrite (`phase6a-complete`) | Delta vs. Baseline | Phase 5.5 → 6A Delta |
+|---|---:|---:|---:|---:|
+| **Clean `libskia.a` `[full]`** (CPU + Ganesh + Graphite Vk + PDF/SVG, no Dawn) | `335.12s` *(gn `0.32s` + ninja `334.80s`)* | **`147.56s`** *(gn `0.18s` + parallel ninja `147.38s`)* | **`-56.0%` (`-187.56s`, `2.27×` faster)** | **`-12.90s` (`-55.1% → -56.0%`)** |
+| **Clean `libskia.a` `[cpu]`** (`skia_use_gl=false`) | `251.41s` *(gn `0.19s` + ninja `251.22s`)* | **`137.13s`** *(gn `0.17s` + parallel ninja `136.96s`)* | **`-45.5%` (`-114.28s`, `1.83×` faster)** | **`-9.92s` (`-45.2% → -45.5%`)** |
+| **Clean Rust workspace (standalone `cargo build --release`, all `95` crates)** | N/A | **`32.73s`** *(`[full]`) / `32.80s` (`[cpu]`)* | — | **`-11.55s` (`-26.1%`, +11 crates!)** |
+| **Incremental `dm` rebuild — Rust bridge `.cpp` touch** (`SkMath_rust.cpp` via `unity_core_base.cpp`) | — | **`27.15s`** | — | **`-3.70s` (`-12.0%`)** |
+| **Incremental `dm` rebuild — leaf `.rs` touch** (`skia-rs-skottie-effects/src/lib.rs`) | — | **`44.66s`** *(crate + thin-LTO + `dm` link)* | — | **`-10.47s` (`-19.0%`)** |
+| **Incremental `dm` rebuild — root `.rs` touch** (`skia-rs-math/src/lib.rs`) | — | **`50.82s`** *(dependent crates + thin-LTO + `dm` link)* | — | **`-11.00s` (`-17.8%`)** |
+
+### 3. Binary & Archive Size
+
+| Artifact | Baseline C++ | Phase 5.5 (`phase5.5-complete`) | Sub-Phase 6A (`phase6a-complete`) | Delta vs. Baseline | Phase 5.5 → 6A |
+|---|---:|---:|---:|---:|---:|
+| **`dm` (unstripped) `[cpu]`** | `862.45 MB` | `615.05 MB` (`-28.7%`) | **`601.61 MB`** | **`-30.2%` (`-260.84 MB`)** | `-13.44 MB` (`-2.2%`) |
+| **`dm` (stripped) `[cpu]`** | `41.45 MB` | `45.73 MB` (`+10.3%`) | `47.10 MB` | `+13.6%` (`+5.65 MB`) | `+1.37 MB` (`+3.0%`) |
+| **`libskia.a` (+ `libskia_rs_ffi.a`) `[full]`** | `1,448.11 MB` | `593.11 MB` (`-59.0%`) | **`555.64 MB`** *(`521.62` + `34.02`)* | **`-61.6%` (`-892.47 MB`)** | **`-37.47 MB` (`-6.3%`)** |
+| **`libskia.a` (+ `libskia_rs_ffi.a`) `[cpu]`** | `1,171.55 MB` | `567.19 MB` (`-51.6%`) | **`529.73 MB`** *(`495.70` + `34.02`)* | **`-54.8%` (`-641.82 MB`)** | **`-37.46 MB` (`-6.6%`)** |
+| **Phase 5 module archives (11 `lib*.a`, `libskcms.a` = `0 MB`)** | `1,316.93 MB` | `670.51 MB` (`-49.1%`) | **`621.12 MB`** | **`-52.8%` (`-695.81 MB`)** | **`-49.39 MB` (`-7.4%`)** |
+| **`libskia.a` + all 11 Phase 5 modules (+ `libskia_rs_ffi.a`) `[cpu]`** | `2,488.46 MB` | `1,237.71 MB` (`-50.3%`) | **`1,150.85 MB`** | **`-53.8%` (`-1,337.61 MB`)** | **`-86.86 MB` (`-7.0%`)** |
+
+### 4. Summary Assessment
+
+- **Safe Rust now beats hand-tuned C++ across EVERY single rendering and export workload:** With **zero original Linux Skia `.cpp` implementation files left in `libskia.a`** (including the complete replacement of 7,641-LOC `SkRasterPipeline_opts.h`!), `#![forbid(unsafe_code)]` Rust beats untouched upstream C++ by **`-38.6%` (`1.63×` faster)** on 1,000 CPU `8888` GMs (`4.06s` vs `6.61s`), **`-26.0%` (`1.35×` faster)** on 187 Lottie animations (`18.66s` vs `25.22s`), **`-9.5%`** on 979 single-threaded SVG XML streams (`177.32s` vs `196.00s`), **`-9.1%`** on SVG DOM (`-3.2%` RAM), and **`-1.5%`** on 979 PDF GM byte-streams (`13.46s` vs `13.66s`). Even the 253 `SkParagraph` unit tests tightened to `+0.01s` (`+7.2%`, down from `+48.8%` at Phase 5), and the `2,644` matched `[cpu]` unit tests are at `+5.0%` (`+0.64s`, primarily `PathOps` queued for Phase 7A).
+- **New project records on compile time AND archive size:** Clean combined `libskia.a` `[full]` reached **`147.56s` (`-56.0%`, `2.27×` faster than Baseline)**, standalone clean Rust compilation across all **`95` crates** plunged from `82.34s` (pre-`6A-Perf`) / `44.28s` (Phase 5.5) down to **`32.73s`**, all three incremental `dm` rebuild metrics improved by `-12%` to `-19%`, `[full]` core archives shrank to **`555.64 MB` (`-61.6%`, `-892.47 MB`)**, and combined `[cpu]` + 11 Phase 5 module archives dropped to **`1,150.85 MB` (`-53.8%`, `-1,337.61 MB`)**.
+- **Remaining Phase 7 targets:** Peak RSS on `tests` (`+27.0%`), stripped `dm` size (`+13.6%`, reflecting C++ header/bridge vtables + dual portable/AVX2 kernels), `PathOps` (`+2.9s` CPU in `tests`), and Ganesh/Graphite GPU profiling are queued for the post-rewrite [Phase 7 performance pass](docs/phase7-perf.md).

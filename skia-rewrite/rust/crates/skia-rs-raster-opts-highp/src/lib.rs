@@ -20,8 +20,11 @@ mod tests;
 
 pub use memory::{HighpMemory, SliceMemory, TraceEvent};
 pub use ops::{
-    has_highp_op, BinaryOpKind, GatherDesc, HighpOp, HighpStage, IndirectDesc, MipmapField,
-    PerlinNoiseParams, SamplerField, ShuffleDesc, SwizzleCopyDesc, TernaryOpKind, TileParams,
-    TraceVarDesc, TransferFn, UnaryOpKind, HIGHP_N, JUST_RETURN_TAG, NUM_HIGHP_OPS, SLOT_BYTES,
+    has_highp_op, BinaryOpKind, GatherDesc, HighpOp, HighpStage, HotFloatBinOp, HotFloatUnaryOp,
+    HotIntBinOp, IndirectDesc, MipmapField, PerlinNoiseParams, SamplerField, ShuffleDesc,
+    SwizzleCopyDesc, TernaryOpKind, TileParams, TraceVarDesc, TransferFn, UnaryOpKind, HIGHP_N,
+    JUST_RETURN_TAG, NUM_HIGHP_OPS, SLOT_BYTES,
 };
+#[cfg(target_arch = "x86_64")]
+pub use pipeline::run_pipeline_avx2;
 pub use pipeline::{run_chunk, run_pipeline, HighpRegs};

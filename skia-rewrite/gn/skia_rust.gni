@@ -13,18 +13,10 @@
 #     Use git tag `phase4-pre-cleanup` if per-module Phase 4B C++/Rust toggles are ever needed.
 #   - Phase 5 (PDF, SVG, XML, skcms, Text Shaping/Paragraph, Editor, SkSG & Skottie, 18/18 modules, 221 active + 1 stub C++ files removed): unconditional.
 #     Use git tag `phase5-pre-cleanup` if per-module Phase 5 C++/Rust toggles are ever needed.
+#   - Phase 6A (Linux core runtime, FreeType, FontMgr & full lowp/highp RasterPipeline opts, 11/11 modules, 80 C++ files removed): unconditional.
+#     Use git tag `phase6a-pre-cleanup` if per-module Phase 6A C++/Rust toggles are ever needed.
 #
-# Active Phase 6A (Linux-active core runtime, SIMD opts, FreeType & utilities) toggles.
+# Active Phase 6B (cross-platform & optional backends) toggles will be added here when Sub-Phase 6B begins.
+
 declare_args() {
-  skia_rust_runtime_alloc = true
-  skia_rust_runtime_sync = true
-  skia_rust_runtime_os = true
-  skia_rust_runtime_cache = true
-  skia_rust_sfnt = true
-  skia_rust_utils = true
-  skia_rust_capture_android = true
-  skia_rust_freetype = true
-  skia_rust_fontmgr_linux = true
-  skia_rust_raster_opts_lowp = true
-  skia_rust_raster_opts_highp = true
 }

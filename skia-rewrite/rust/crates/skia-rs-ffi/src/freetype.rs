@@ -3664,26 +3664,36 @@ mod ft_impl {
             None
         };
 
-        let mut axes_defs: Vec<AxisDef> = Vec::new();
+        let fetched_axes: Option<Vec<AxisDef>> = if has_axes {
+            get_axes(face)
+        } else {
+            Some(Vec::new())
+        };
         let mut var_coords_i64: Option<Vec<i64>> = None;
         let mut pos_vec: Vec<FreeTypeAxisCoord> = Vec::new();
 
         if has_axes {
-            if let Some(defs) = get_axes(face) {
+            if let Some(defs) = fetched_axes.as_ref() {
                 let n = defs.len();
-                let mut raw = vec![0 as FT_Fixed; n];
-                if n > 0 && FT_Get_Var_Design_Coordinates(face, n as FT_UInt, raw.as_mut_ptr()) == 0
-                {
-                    var_coords_i64 = Some(raw.iter().map(|&v| v as i64).collect());
-                }
-                if want_position {
-                    pos_vec = vec![FreeTypeAxisCoord::default(); n];
-                    if get_variation_design_position(face, Some(&mut pos_vec)) != (n as i32) {
+                if n > 0 {
+                    let mut raw = vec![0 as FT_Fixed; n];
+                    if FT_Get_Var_Design_Coordinates(face, n as FT_UInt, raw.as_mut_ptr()) == 0 {
+                        var_coords_i64 = Some(raw.iter().map(|&v| v as i64).collect());
+                        if want_position {
+                            pos_vec = defs
+                                .iter()
+                                .zip(raw.iter())
+                                .map(|(d, &r)| FreeTypeAxisCoord {
+                                    axis: d.tag,
+                                    value: ft_fixed_to_scalar(r as i64),
+                                })
+                                .collect();
+                        }
+                    } else if want_position {
                         let _ = FT_Done_Face(face);
                         return false;
                     }
                 }
-                axes_defs = defs;
             }
         }
 
@@ -3701,14 +3711,14 @@ mod ft_impl {
             (*face).style_flags as i64,
             os2,
             has_axes,
-            &axes_defs,
+            fetched_axes.as_deref().unwrap_or(&[]),
             var_coords_i64.as_deref(),
             ps_weight_owned.as_deref(),
         );
 
         let mut out_axes_vec: Vec<FreeTypeAxisDef> = Vec::new();
         if want_axes {
-            let Some(defs) = get_axes(face) else {
+            let Some(defs) = fetched_axes else {
                 let _ = FT_Done_Face(face);
                 return false;
             };

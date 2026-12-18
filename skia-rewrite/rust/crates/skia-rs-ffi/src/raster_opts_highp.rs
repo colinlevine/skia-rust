@@ -7,13 +7,16 @@
 //! `skia-rs-raster-opts-highp`.
 
 use std::ffi::c_void;
+use std::mem::MaybeUninit;
 use std::ptr;
 
+#[cfg(target_arch = "x86_64")]
+use skia_rs_raster_opts_highp::run_pipeline_avx2;
 use skia_rs_raster_opts_highp::{
     has_highp_op, run_pipeline, BinaryOpKind, GatherDesc, HighpMemory, HighpOp, HighpStage,
-    IndirectDesc, MipmapField, PerlinNoiseParams, SamplerField, ShuffleDesc, SwizzleCopyDesc,
-    TernaryOpKind, TileParams, TraceVarDesc, TransferFn, UnaryOpKind, HIGHP_N, JUST_RETURN_TAG,
-    NUM_HIGHP_OPS,
+    HotFloatBinOp, HotFloatUnaryOp, HotIntBinOp, IndirectDesc, MipmapField, PerlinNoiseParams,
+    SamplerField, ShuffleDesc, SwizzleCopyDesc, TernaryOpKind, TileParams, TraceVarDesc,
+    TransferFn, UnaryOpKind, HIGHP_N, JUST_RETURN_TAG, NUM_HIGHP_OPS, SLOT_BYTES,
 };
 
 // ============================================================================
@@ -439,62 +442,1007 @@ struct RasterOptsHighpCTraceVarCtx {
 // ============================================================================
 
 struct SmallList<T: Copy, const CAP: usize> {
-    inline: [T; CAP],
+    inline: [MaybeUninit<T>; CAP],
     len: usize,
     overflow: Vec<T>,
 }
 
 impl<T: Copy, const CAP: usize> SmallList<T, CAP> {
-    #[inline]
-    fn new(default_val: T) -> Self {
+    #[inline(always)]
+    fn new() -> Self {
         Self {
-            inline: [default_val; CAP],
+            inline: [const { MaybeUninit::uninit() }; CAP],
             len: 0,
             overflow: Vec::new(),
         }
     }
 
-    #[inline]
+    #[inline(always)]
     fn push(&mut self, val: T) -> usize {
         if self.overflow.is_empty() {
             if self.len < CAP {
                 let id = self.len;
-                self.inline[id] = val;
+                self.inline[id].write(val);
                 self.len += 1;
                 return id;
             }
             self.overflow.reserve(CAP * 2);
-            self.overflow.extend_from_slice(&self.inline[..self.len]);
+            let slice = unsafe {
+                std::slice::from_raw_parts(self.inline.as_ptr() as *const T, self.len)
+            };
+            self.overflow.extend_from_slice(slice);
         }
         let id = self.overflow.len();
         self.overflow.push(val);
         id
     }
 
-    #[inline]
+    #[inline(always)]
     fn as_slice(&self) -> &[T] {
         if self.overflow.is_empty() {
-            &self.inline[..self.len]
+            unsafe { std::slice::from_raw_parts(self.inline.as_ptr() as *const T, self.len) }
         } else {
             &self.overflow
-        }
-    }
-
-    #[inline]
-    fn get(&self, idx: usize) -> T {
-        if self.overflow.is_empty() {
-            self.inline[idx]
-        } else {
-            self.overflow[idx]
         }
     }
 }
 
 // ============================================================================
-// Raw-pointer `HighpMemory` implementation (with x86_64 ml3 rcp/rsqrt parity)
+// Inline AVX2 maskload/maskstore & branchless 4/2/1 helpers (ZERO memcpy!)
 // ============================================================================
 
-struct FfiHighpMemory {
+#[cfg(target_arch = "x86_64")]
+static LANE_SLIDING_MASK: [i32; 16] = [-1, -1, -1, -1, -1, -1, -1, -1, 0, 0, 0, 0, 0, 0, 0, 0];
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+#[inline]
+unsafe fn load_u32_avx2(src: *const u8, count: usize, out: &mut [u32; HIGHP_N]) {
+    use std::arch::x86_64::{
+        __m256i, _mm256_loadu_si256, _mm256_maskload_epi32, _mm256_storeu_si256,
+    };
+    let v = if count == HIGHP_N {
+        _mm256_loadu_si256(src as *const __m256i)
+    } else {
+        let mask = _mm256_loadu_si256(
+            LANE_SLIDING_MASK.as_ptr().add(HIGHP_N - count) as *const __m256i,
+        );
+        _mm256_maskload_epi32(src as *const i32, mask)
+    };
+    _mm256_storeu_si256(out.as_mut_ptr() as *mut __m256i, v);
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+#[inline]
+unsafe fn store_u32_avx2(dst: *mut u8, count: usize, vals: &[u32; HIGHP_N]) {
+    use std::arch::x86_64::{
+        __m256i, _mm256_loadu_si256, _mm256_maskstore_epi32, _mm256_storeu_si256,
+    };
+    let v = _mm256_loadu_si256(vals.as_ptr() as *const __m256i);
+    if count == HIGHP_N {
+        _mm256_storeu_si256(dst as *mut __m256i, v);
+    } else {
+        let mask = _mm256_loadu_si256(
+            LANE_SLIDING_MASK.as_ptr().add(HIGHP_N - count) as *const __m256i,
+        );
+        _mm256_maskstore_epi32(dst as *mut i32, mask, v);
+    }
+}
+
+#[inline(always)]
+unsafe fn load_u32_inline(src: *const u8, count: usize, out: &mut [u32; HIGHP_N]) {
+    if count == HIGHP_N {
+        ptr::copy_nonoverlapping(src, out.as_mut_ptr() as *mut u8, HIGHP_N * 4);
+    } else {
+        *out = [0; HIGHP_N];
+        let dst = out.as_mut_ptr() as *mut u8;
+        let mut off = 0usize;
+        if (count & 4) != 0 {
+            ptr::copy_nonoverlapping(src, dst, 16);
+            off = 16;
+        }
+        if (count & 2) != 0 {
+            ptr::copy_nonoverlapping(src.add(off), dst.add(off), 8);
+            off += 8;
+        }
+        if (count & 1) != 0 {
+            ptr::copy_nonoverlapping(src.add(off), dst.add(off), 4);
+        }
+    }
+}
+
+#[inline(always)]
+unsafe fn store_u32_inline(dst: *mut u8, count: usize, vals: &[u32; HIGHP_N]) {
+    let src = vals.as_ptr() as *const u8;
+    if count == HIGHP_N {
+        ptr::copy_nonoverlapping(src, dst, HIGHP_N * 4);
+    } else {
+        let mut off = 0usize;
+        if (count & 4) != 0 {
+            ptr::copy_nonoverlapping(src, dst, 16);
+            off = 16;
+        }
+        if (count & 2) != 0 {
+            ptr::copy_nonoverlapping(src.add(off), dst.add(off), 8);
+            off += 8;
+        }
+        if (count & 1) != 0 {
+            ptr::copy_nonoverlapping(src.add(off), dst.add(off), 4);
+        }
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+#[inline]
+unsafe fn rcp_fast_8_avx2(v: [f32; HIGHP_N]) -> [f32; HIGHP_N] {
+    use std::arch::x86_64::{_mm256_loadu_ps, _mm256_rcp_ps, _mm256_storeu_ps};
+    let x = _mm256_loadu_ps(v.as_ptr());
+    let r = _mm256_rcp_ps(x);
+    let mut out = MaybeUninit::<[f32; HIGHP_N]>::uninit();
+    _mm256_storeu_ps(out.as_mut_ptr() as *mut f32, r);
+    out.assume_init()
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2,fma")]
+#[inline]
+unsafe fn rcp_precise_8_avx2(v: [f32; HIGHP_N]) -> [f32; HIGHP_N] {
+    use std::arch::x86_64::{
+        _mm256_fnmadd_ps, _mm256_loadu_ps, _mm256_mul_ps, _mm256_rcp_ps, _mm256_set1_ps,
+        _mm256_storeu_ps,
+    };
+    let x = _mm256_loadu_ps(v.as_ptr());
+    let e = _mm256_rcp_ps(x);
+    let r = _mm256_mul_ps(_mm256_fnmadd_ps(x, e, _mm256_set1_ps(2.0)), e);
+    let mut out = MaybeUninit::<[f32; HIGHP_N]>::uninit();
+    _mm256_storeu_ps(out.as_mut_ptr() as *mut f32, r);
+    out.assume_init()
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+#[inline]
+unsafe fn rsqrt_8_avx2(v: [f32; HIGHP_N]) -> [f32; HIGHP_N] {
+    use std::arch::x86_64::{_mm256_loadu_ps, _mm256_rsqrt_ps, _mm256_storeu_ps};
+    let x = _mm256_loadu_ps(v.as_ptr());
+    let r = _mm256_rsqrt_ps(x);
+    let mut out = MaybeUninit::<[f32; HIGHP_N]>::uninit();
+    _mm256_storeu_ps(out.as_mut_ptr() as *mut f32, r);
+    out.assume_init()
+}
+
+// ============================================================================
+// Register-resident AVX2+FMA SkRP VM slot helpers (ZERO stack spills!)
+// ============================================================================
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+#[inline]
+unsafe fn copy_base_slots_unmasked_avx2(base: *mut u8, dst_off: usize, src_off: usize, count: u8) {
+    use std::arch::x86_64::{_mm256_loadu_ps, _mm256_storeu_ps};
+    let s = base.wrapping_add(src_off) as *const f32;
+    let d = base.wrapping_add(dst_off) as *mut f32;
+    match count {
+        1 => {
+            let v0 = _mm256_loadu_ps(s);
+            _mm256_storeu_ps(d, v0);
+        }
+        2 => {
+            let v0 = _mm256_loadu_ps(s);
+            let v1 = _mm256_loadu_ps(s.add(HIGHP_N));
+            _mm256_storeu_ps(d, v0);
+            _mm256_storeu_ps(d.add(HIGHP_N), v1);
+        }
+        3 => {
+            let v0 = _mm256_loadu_ps(s);
+            let v1 = _mm256_loadu_ps(s.add(HIGHP_N));
+            let v2 = _mm256_loadu_ps(s.add(2 * HIGHP_N));
+            _mm256_storeu_ps(d, v0);
+            _mm256_storeu_ps(d.add(HIGHP_N), v1);
+            _mm256_storeu_ps(d.add(2 * HIGHP_N), v2);
+        }
+        4 => {
+            let v0 = _mm256_loadu_ps(s);
+            let v1 = _mm256_loadu_ps(s.add(HIGHP_N));
+            let v2 = _mm256_loadu_ps(s.add(2 * HIGHP_N));
+            let v3 = _mm256_loadu_ps(s.add(3 * HIGHP_N));
+            _mm256_storeu_ps(d, v0);
+            _mm256_storeu_ps(d.add(HIGHP_N), v1);
+            _mm256_storeu_ps(d.add(2 * HIGHP_N), v2);
+            _mm256_storeu_ps(d.add(3 * HIGHP_N), v3);
+        }
+        _ => {
+            for k in 0..(count as usize) {
+                let v = _mm256_loadu_ps(s.add(k * HIGHP_N));
+                _mm256_storeu_ps(d.add(k * HIGHP_N), v);
+            }
+        }
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+#[inline]
+unsafe fn blend_ps_no_maskstore(
+    dv: std::arch::x86_64::__m256,
+    sv: std::arch::x86_64::__m256,
+    m: std::arch::x86_64::__m256,
+) -> std::arch::x86_64::__m256 {
+    let out: std::arch::x86_64::__m256;
+    std::arch::asm!(
+        "vblendvps {out}, {dv}, {sv}, {m}",
+        dv = in(ymm_reg) dv,
+        sv = in(ymm_reg) sv,
+        m = in(ymm_reg) m,
+        out = lateout(ymm_reg) out,
+        options(pure, nomem, nostack, preserves_flags),
+    );
+    out
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+#[inline]
+unsafe fn copy_base_slots_masked_avx2(
+    base: *mut u8,
+    dst_off: usize,
+    src_off: usize,
+    count: u8,
+    mask: &[f32; HIGHP_N],
+) {
+    use std::arch::x86_64::{_mm256_loadu_ps, _mm256_storeu_ps};
+    let s = base.wrapping_add(src_off) as *const f32;
+    let d = base.wrapping_add(dst_off) as *mut f32;
+    // Emit `vmovups + vblendvps + vmovups` directly (avoiding LLVM's CombineBlendStore
+    // turning `_mm256_blendv_ps` + store into microcoded/STLF-stalling `vmaskmovps`).
+    let m = _mm256_loadu_ps(mask.as_ptr());
+    match count {
+        1 => {
+            let sv0 = _mm256_loadu_ps(s);
+            let dv0 = _mm256_loadu_ps(d);
+            _mm256_storeu_ps(d, blend_ps_no_maskstore(dv0, sv0, m));
+        }
+        2 => {
+            let sv0 = _mm256_loadu_ps(s);
+            let sv1 = _mm256_loadu_ps(s.add(HIGHP_N));
+            let dv0 = _mm256_loadu_ps(d);
+            let dv1 = _mm256_loadu_ps(d.add(HIGHP_N));
+            _mm256_storeu_ps(d, blend_ps_no_maskstore(dv0, sv0, m));
+            _mm256_storeu_ps(d.add(HIGHP_N), blend_ps_no_maskstore(dv1, sv1, m));
+        }
+        3 => {
+            let sv0 = _mm256_loadu_ps(s);
+            let sv1 = _mm256_loadu_ps(s.add(HIGHP_N));
+            let sv2 = _mm256_loadu_ps(s.add(2 * HIGHP_N));
+            let dv0 = _mm256_loadu_ps(d);
+            let dv1 = _mm256_loadu_ps(d.add(HIGHP_N));
+            let dv2 = _mm256_loadu_ps(d.add(2 * HIGHP_N));
+            _mm256_storeu_ps(d, blend_ps_no_maskstore(dv0, sv0, m));
+            _mm256_storeu_ps(d.add(HIGHP_N), blend_ps_no_maskstore(dv1, sv1, m));
+            _mm256_storeu_ps(d.add(2 * HIGHP_N), blend_ps_no_maskstore(dv2, sv2, m));
+        }
+        4 => {
+            let sv0 = _mm256_loadu_ps(s);
+            let sv1 = _mm256_loadu_ps(s.add(HIGHP_N));
+            let sv2 = _mm256_loadu_ps(s.add(2 * HIGHP_N));
+            let sv3 = _mm256_loadu_ps(s.add(3 * HIGHP_N));
+            let dv0 = _mm256_loadu_ps(d);
+            let dv1 = _mm256_loadu_ps(d.add(HIGHP_N));
+            let dv2 = _mm256_loadu_ps(d.add(2 * HIGHP_N));
+            let dv3 = _mm256_loadu_ps(d.add(3 * HIGHP_N));
+            _mm256_storeu_ps(d, blend_ps_no_maskstore(dv0, sv0, m));
+            _mm256_storeu_ps(d.add(HIGHP_N), blend_ps_no_maskstore(dv1, sv1, m));
+            _mm256_storeu_ps(d.add(2 * HIGHP_N), blend_ps_no_maskstore(dv2, sv2, m));
+            _mm256_storeu_ps(d.add(3 * HIGHP_N), blend_ps_no_maskstore(dv3, sv3, m));
+        }
+        _ => {
+            for k in 0..(count as usize) {
+                let sv = _mm256_loadu_ps(s.add(k * HIGHP_N));
+                let dv = _mm256_loadu_ps(d.add(k * HIGHP_N));
+                _mm256_storeu_ps(d.add(k * HIGHP_N), blend_ps_no_maskstore(dv, sv, m));
+            }
+        }
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+#[inline]
+unsafe fn swizzle_base_slots_avx2(base: *mut u8, dst_off: usize, offsets: [u8; 4], count: u8) {
+    use std::arch::x86_64::{_mm256_loadu_ps, _mm256_storeu_ps};
+    let d = base.wrapping_add(dst_off);
+    match count {
+        1 => {
+            let v0 = _mm256_loadu_ps(d.wrapping_add(offsets[0] as usize) as *const f32);
+            _mm256_storeu_ps(d as *mut f32, v0);
+        }
+        2 => {
+            let v0 = _mm256_loadu_ps(d.wrapping_add(offsets[0] as usize) as *const f32);
+            let v1 = _mm256_loadu_ps(d.wrapping_add(offsets[1] as usize) as *const f32);
+            _mm256_storeu_ps(d as *mut f32, v0);
+            _mm256_storeu_ps(d.wrapping_add(SLOT_BYTES) as *mut f32, v1);
+        }
+        3 => {
+            let v0 = _mm256_loadu_ps(d.wrapping_add(offsets[0] as usize) as *const f32);
+            let v1 = _mm256_loadu_ps(d.wrapping_add(offsets[1] as usize) as *const f32);
+            let v2 = _mm256_loadu_ps(d.wrapping_add(offsets[2] as usize) as *const f32);
+            _mm256_storeu_ps(d as *mut f32, v0);
+            _mm256_storeu_ps(d.wrapping_add(SLOT_BYTES) as *mut f32, v1);
+            _mm256_storeu_ps(d.wrapping_add(2 * SLOT_BYTES) as *mut f32, v2);
+        }
+        4 => {
+            let v0 = _mm256_loadu_ps(d.wrapping_add(offsets[0] as usize) as *const f32);
+            let v1 = _mm256_loadu_ps(d.wrapping_add(offsets[1] as usize) as *const f32);
+            let v2 = _mm256_loadu_ps(d.wrapping_add(offsets[2] as usize) as *const f32);
+            let v3 = _mm256_loadu_ps(d.wrapping_add(offsets[3] as usize) as *const f32);
+            _mm256_storeu_ps(d as *mut f32, v0);
+            _mm256_storeu_ps(d.wrapping_add(SLOT_BYTES) as *mut f32, v1);
+            _mm256_storeu_ps(d.wrapping_add(2 * SLOT_BYTES) as *mut f32, v2);
+            _mm256_storeu_ps(d.wrapping_add(3 * SLOT_BYTES) as *mut f32, v3);
+        }
+        _ => {}
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+#[inline]
+unsafe fn copy_base_immutables_unmasked_avx2(
+    base: *mut u8,
+    dst_off: usize,
+    src_off: usize,
+    count: u8,
+) {
+    use std::arch::x86_64::{_mm256_broadcast_ss, _mm256_storeu_ps};
+    let s = base.wrapping_add(src_off) as *const f32;
+    let d = base.wrapping_add(dst_off) as *mut f32;
+    match count {
+        1 => {
+            let v0 = _mm256_broadcast_ss(&*s);
+            _mm256_storeu_ps(d, v0);
+        }
+        2 => {
+            let v0 = _mm256_broadcast_ss(&*s);
+            let v1 = _mm256_broadcast_ss(&*s.add(1));
+            _mm256_storeu_ps(d, v0);
+            _mm256_storeu_ps(d.add(HIGHP_N), v1);
+        }
+        3 => {
+            let v0 = _mm256_broadcast_ss(&*s);
+            let v1 = _mm256_broadcast_ss(&*s.add(1));
+            let v2 = _mm256_broadcast_ss(&*s.add(2));
+            _mm256_storeu_ps(d, v0);
+            _mm256_storeu_ps(d.add(HIGHP_N), v1);
+            _mm256_storeu_ps(d.add(2 * HIGHP_N), v2);
+        }
+        4 => {
+            let v0 = _mm256_broadcast_ss(&*s);
+            let v1 = _mm256_broadcast_ss(&*s.add(1));
+            let v2 = _mm256_broadcast_ss(&*s.add(2));
+            let v3 = _mm256_broadcast_ss(&*s.add(3));
+            _mm256_storeu_ps(d, v0);
+            _mm256_storeu_ps(d.add(HIGHP_N), v1);
+            _mm256_storeu_ps(d.add(2 * HIGHP_N), v2);
+            _mm256_storeu_ps(d.add(3 * HIGHP_N), v3);
+        }
+        _ => {
+            for k in 0..(count as usize) {
+                let v = _mm256_broadcast_ss(&*s.add(k));
+                _mm256_storeu_ps(d.add(k * HIGHP_N), v);
+            }
+        }
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+#[inline]
+unsafe fn splat_base_constant_avx2(base: *mut u8, dst_off: usize, val: u32, count: u8) {
+    use std::arch::x86_64::{_mm256_castsi256_ps, _mm256_set1_epi32, _mm256_storeu_ps};
+    let d = base.wrapping_add(dst_off) as *mut f32;
+    let v = _mm256_castsi256_ps(_mm256_set1_epi32(val as i32));
+    match count {
+        1 => _mm256_storeu_ps(d, v),
+        2 => {
+            _mm256_storeu_ps(d, v);
+            _mm256_storeu_ps(d.add(HIGHP_N), v);
+        }
+        3 => {
+            _mm256_storeu_ps(d, v);
+            _mm256_storeu_ps(d.add(HIGHP_N), v);
+            _mm256_storeu_ps(d.add(2 * HIGHP_N), v);
+        }
+        4 => {
+            _mm256_storeu_ps(d, v);
+            _mm256_storeu_ps(d.add(HIGHP_N), v);
+            _mm256_storeu_ps(d.add(2 * HIGHP_N), v);
+            _mm256_storeu_ps(d.add(3 * HIGHP_N), v);
+        }
+        _ => {
+            for k in 0..(count as usize) {
+                _mm256_storeu_ps(d.add(k * HIGHP_N), v);
+            }
+        }
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+#[inline]
+unsafe fn apply_f32_binop_avx2(
+    d: std::arch::x86_64::__m256,
+    s: std::arch::x86_64::__m256,
+    op: HotFloatBinOp,
+) -> std::arch::x86_64::__m256 {
+    use std::arch::x86_64::*;
+    match op {
+        HotFloatBinOp::Add => _mm256_add_ps(d, s),
+        HotFloatBinOp::Sub => _mm256_sub_ps(d, s),
+        HotFloatBinOp::Mul => _mm256_mul_ps(d, s),
+        HotFloatBinOp::Div => _mm256_div_ps(d, s),
+        HotFloatBinOp::Min => _mm256_min_ps(d, s),
+        HotFloatBinOp::Max => _mm256_max_ps(d, s),
+        HotFloatBinOp::Cmplt => _mm256_cmp_ps::<_CMP_LT_OQ>(d, s),
+        HotFloatBinOp::Cmple => _mm256_cmp_ps::<_CMP_LE_OQ>(d, s),
+        HotFloatBinOp::Cmpeq => _mm256_cmp_ps::<_CMP_EQ_OQ>(d, s),
+        HotFloatBinOp::Cmpne => _mm256_cmp_ps::<_CMP_NEQ_UQ>(d, s),
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+#[inline]
+unsafe fn slot_binary_adj_f32_avx2(p: *mut f32, count: u8, op: HotFloatBinOp) {
+    use std::arch::x86_64::{_mm256_loadu_ps, _mm256_storeu_ps};
+    match count {
+        1 => {
+            let d0 = _mm256_loadu_ps(p);
+            let s0 = _mm256_loadu_ps(p.add(HIGHP_N));
+            _mm256_storeu_ps(p, apply_f32_binop_avx2(d0, s0, op));
+        }
+        2 => {
+            let d0 = _mm256_loadu_ps(p);
+            let s0 = _mm256_loadu_ps(p.add(2 * HIGHP_N));
+            _mm256_storeu_ps(p, apply_f32_binop_avx2(d0, s0, op));
+            let d1 = _mm256_loadu_ps(p.add(HIGHP_N));
+            let s1 = _mm256_loadu_ps(p.add(3 * HIGHP_N));
+            _mm256_storeu_ps(p.add(HIGHP_N), apply_f32_binop_avx2(d1, s1, op));
+        }
+        3 => {
+            let d0 = _mm256_loadu_ps(p);
+            let s0 = _mm256_loadu_ps(p.add(3 * HIGHP_N));
+            _mm256_storeu_ps(p, apply_f32_binop_avx2(d0, s0, op));
+            let d1 = _mm256_loadu_ps(p.add(HIGHP_N));
+            let s1 = _mm256_loadu_ps(p.add(4 * HIGHP_N));
+            _mm256_storeu_ps(p.add(HIGHP_N), apply_f32_binop_avx2(d1, s1, op));
+            let d2 = _mm256_loadu_ps(p.add(2 * HIGHP_N));
+            let s2 = _mm256_loadu_ps(p.add(5 * HIGHP_N));
+            _mm256_storeu_ps(p.add(2 * HIGHP_N), apply_f32_binop_avx2(d2, s2, op));
+        }
+        4 => {
+            let d0 = _mm256_loadu_ps(p);
+            let s0 = _mm256_loadu_ps(p.add(4 * HIGHP_N));
+            _mm256_storeu_ps(p, apply_f32_binop_avx2(d0, s0, op));
+            let d1 = _mm256_loadu_ps(p.add(HIGHP_N));
+            let s1 = _mm256_loadu_ps(p.add(5 * HIGHP_N));
+            _mm256_storeu_ps(p.add(HIGHP_N), apply_f32_binop_avx2(d1, s1, op));
+            let d2 = _mm256_loadu_ps(p.add(2 * HIGHP_N));
+            let s2 = _mm256_loadu_ps(p.add(6 * HIGHP_N));
+            _mm256_storeu_ps(p.add(2 * HIGHP_N), apply_f32_binop_avx2(d2, s2, op));
+            let d3 = _mm256_loadu_ps(p.add(3 * HIGHP_N));
+            let s3 = _mm256_loadu_ps(p.add(7 * HIGHP_N));
+            _mm256_storeu_ps(p.add(3 * HIGHP_N), apply_f32_binop_avx2(d3, s3, op));
+        }
+        _ => {
+            let n = count as usize;
+            let delta = n * HIGHP_N;
+            for k in 0..n {
+                let d = _mm256_loadu_ps(p.add(k * HIGHP_N));
+                let s = _mm256_loadu_ps(p.add(k * HIGHP_N + delta));
+                _mm256_storeu_ps(p.add(k * HIGHP_N), apply_f32_binop_avx2(d, s, op));
+            }
+        }
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+#[inline]
+unsafe fn slot_binary_imm_f32_avx2(d: *mut f32, val: u32, op: HotFloatBinOp) {
+    use std::arch::x86_64::{_mm256_loadu_ps, _mm256_set1_ps, _mm256_storeu_ps};
+    let dv = _mm256_loadu_ps(d);
+    let sv = _mm256_set1_ps(f32::from_bits(val));
+    _mm256_storeu_ps(d, apply_f32_binop_avx2(dv, sv, op));
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+#[inline]
+unsafe fn apply_i32_binop_avx2(
+    d: std::arch::x86_64::__m256i,
+    s: std::arch::x86_64::__m256i,
+    op: HotIntBinOp,
+) -> std::arch::x86_64::__m256i {
+    use std::arch::x86_64::*;
+    match op {
+        HotIntBinOp::Add => _mm256_add_epi32(d, s),
+        HotIntBinOp::Sub => _mm256_sub_epi32(d, s),
+        HotIntBinOp::Mul => _mm256_mullo_epi32(d, s),
+        HotIntBinOp::And => _mm256_and_si256(d, s),
+        HotIntBinOp::Or => _mm256_or_si256(d, s),
+        HotIntBinOp::Xor => _mm256_xor_si256(d, s),
+        HotIntBinOp::Cmplt => _mm256_cmpgt_epi32(s, d),
+        HotIntBinOp::Cmple => _mm256_xor_si256(_mm256_cmpgt_epi32(d, s), _mm256_set1_epi32(-1)),
+        HotIntBinOp::Cmpeq => _mm256_cmpeq_epi32(d, s),
+        HotIntBinOp::Cmpne => _mm256_xor_si256(_mm256_cmpeq_epi32(d, s), _mm256_set1_epi32(-1)),
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+#[inline]
+unsafe fn slot_binary_adj_i32_avx2(p: *mut i32, op: HotIntBinOp) {
+    use std::arch::x86_64::{__m256i, _mm256_loadu_si256, _mm256_storeu_si256};
+    let d = _mm256_loadu_si256(p as *const __m256i);
+    let s = _mm256_loadu_si256(p.add(HIGHP_N) as *const __m256i);
+    _mm256_storeu_si256(p as *mut __m256i, apply_i32_binop_avx2(d, s, op));
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+#[inline]
+unsafe fn slot_binary_imm_i32_avx2(d: *mut i32, val: u32, op: HotIntBinOp) {
+    use std::arch::x86_64::{__m256i, _mm256_loadu_si256, _mm256_set1_epi32, _mm256_storeu_si256};
+    let dv = _mm256_loadu_si256(d as *const __m256i);
+    let sv = _mm256_set1_epi32(val as i32);
+    _mm256_storeu_si256(d as *mut __m256i, apply_i32_binop_avx2(dv, sv, op));
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+#[inline]
+unsafe fn apply_f32_unary_avx2(
+    v: std::arch::x86_64::__m256,
+    op: HotFloatUnaryOp,
+) -> std::arch::x86_64::__m256 {
+    use std::arch::x86_64::*;
+    match op {
+        HotFloatUnaryOp::Floor => _mm256_floor_ps(v),
+        HotFloatUnaryOp::Ceil => _mm256_ceil_ps(v),
+        HotFloatUnaryOp::Sqrt => _mm256_sqrt_ps(v),
+        HotFloatUnaryOp::Invsqrt => _mm256_rsqrt_ps(v),
+        HotFloatUnaryOp::CastToFloatFromInt => _mm256_cvtepi32_ps(_mm256_castps_si256(v)),
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+#[inline]
+unsafe fn slot_unary_f32_avx2(p: *mut f32, count: u8, op: HotFloatUnaryOp) {
+    use std::arch::x86_64::{_mm256_loadu_ps, _mm256_storeu_ps};
+    match count {
+        1 => {
+            let v0 = _mm256_loadu_ps(p);
+            _mm256_storeu_ps(p, apply_f32_unary_avx2(v0, op));
+        }
+        2 => {
+            let v0 = _mm256_loadu_ps(p);
+            _mm256_storeu_ps(p, apply_f32_unary_avx2(v0, op));
+            let v1 = _mm256_loadu_ps(p.add(HIGHP_N));
+            _mm256_storeu_ps(p.add(HIGHP_N), apply_f32_unary_avx2(v1, op));
+        }
+        3 => {
+            let v0 = _mm256_loadu_ps(p);
+            _mm256_storeu_ps(p, apply_f32_unary_avx2(v0, op));
+            let v1 = _mm256_loadu_ps(p.add(HIGHP_N));
+            _mm256_storeu_ps(p.add(HIGHP_N), apply_f32_unary_avx2(v1, op));
+            let v2 = _mm256_loadu_ps(p.add(2 * HIGHP_N));
+            _mm256_storeu_ps(p.add(2 * HIGHP_N), apply_f32_unary_avx2(v2, op));
+        }
+        4 => {
+            let v0 = _mm256_loadu_ps(p);
+            _mm256_storeu_ps(p, apply_f32_unary_avx2(v0, op));
+            let v1 = _mm256_loadu_ps(p.add(HIGHP_N));
+            _mm256_storeu_ps(p.add(HIGHP_N), apply_f32_unary_avx2(v1, op));
+            let v2 = _mm256_loadu_ps(p.add(2 * HIGHP_N));
+            _mm256_storeu_ps(p.add(2 * HIGHP_N), apply_f32_unary_avx2(v2, op));
+            let v3 = _mm256_loadu_ps(p.add(3 * HIGHP_N));
+            _mm256_storeu_ps(p.add(3 * HIGHP_N), apply_f32_unary_avx2(v3, op));
+        }
+        _ => {
+            for k in 0..(count as usize) {
+                let v = _mm256_loadu_ps(p.add(k * HIGHP_N));
+                _mm256_storeu_ps(p.add(k * HIGHP_N), apply_f32_unary_avx2(v, op));
+            }
+        }
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2,fma")]
+#[inline]
+unsafe fn slot_mix_f32_avx2(p: *mut f32, count: u8) {
+    use std::arch::x86_64::{_mm256_fmadd_ps, _mm256_loadu_ps, _mm256_storeu_ps, _mm256_sub_ps};
+    match count {
+        1 => {
+            let a0 = _mm256_loadu_ps(p);
+            let x0 = _mm256_loadu_ps(p.add(HIGHP_N));
+            let y0 = _mm256_loadu_ps(p.add(2 * HIGHP_N));
+            _mm256_storeu_ps(p, _mm256_fmadd_ps(_mm256_sub_ps(y0, x0), a0, x0));
+        }
+        2 => {
+            let a0 = _mm256_loadu_ps(p);
+            let x0 = _mm256_loadu_ps(p.add(2 * HIGHP_N));
+            let y0 = _mm256_loadu_ps(p.add(4 * HIGHP_N));
+            _mm256_storeu_ps(p, _mm256_fmadd_ps(_mm256_sub_ps(y0, x0), a0, x0));
+            let a1 = _mm256_loadu_ps(p.add(HIGHP_N));
+            let x1 = _mm256_loadu_ps(p.add(3 * HIGHP_N));
+            let y1 = _mm256_loadu_ps(p.add(5 * HIGHP_N));
+            _mm256_storeu_ps(p.add(HIGHP_N), _mm256_fmadd_ps(_mm256_sub_ps(y1, x1), a1, x1));
+        }
+        3 => {
+            let a0 = _mm256_loadu_ps(p);
+            let x0 = _mm256_loadu_ps(p.add(3 * HIGHP_N));
+            let y0 = _mm256_loadu_ps(p.add(6 * HIGHP_N));
+            _mm256_storeu_ps(p, _mm256_fmadd_ps(_mm256_sub_ps(y0, x0), a0, x0));
+            let a1 = _mm256_loadu_ps(p.add(HIGHP_N));
+            let x1 = _mm256_loadu_ps(p.add(4 * HIGHP_N));
+            let y1 = _mm256_loadu_ps(p.add(7 * HIGHP_N));
+            _mm256_storeu_ps(p.add(HIGHP_N), _mm256_fmadd_ps(_mm256_sub_ps(y1, x1), a1, x1));
+            let a2 = _mm256_loadu_ps(p.add(2 * HIGHP_N));
+            let x2 = _mm256_loadu_ps(p.add(5 * HIGHP_N));
+            let y2 = _mm256_loadu_ps(p.add(8 * HIGHP_N));
+            _mm256_storeu_ps(
+                p.add(2 * HIGHP_N),
+                _mm256_fmadd_ps(_mm256_sub_ps(y2, x2), a2, x2),
+            );
+        }
+        4 => {
+            let a0 = _mm256_loadu_ps(p);
+            let x0 = _mm256_loadu_ps(p.add(4 * HIGHP_N));
+            let y0 = _mm256_loadu_ps(p.add(8 * HIGHP_N));
+            _mm256_storeu_ps(p, _mm256_fmadd_ps(_mm256_sub_ps(y0, x0), a0, x0));
+            let a1 = _mm256_loadu_ps(p.add(HIGHP_N));
+            let x1 = _mm256_loadu_ps(p.add(5 * HIGHP_N));
+            let y1 = _mm256_loadu_ps(p.add(9 * HIGHP_N));
+            _mm256_storeu_ps(p.add(HIGHP_N), _mm256_fmadd_ps(_mm256_sub_ps(y1, x1), a1, x1));
+            let a2 = _mm256_loadu_ps(p.add(2 * HIGHP_N));
+            let x2 = _mm256_loadu_ps(p.add(6 * HIGHP_N));
+            let y2 = _mm256_loadu_ps(p.add(10 * HIGHP_N));
+            _mm256_storeu_ps(
+                p.add(2 * HIGHP_N),
+                _mm256_fmadd_ps(_mm256_sub_ps(y2, x2), a2, x2),
+            );
+            let a3 = _mm256_loadu_ps(p.add(3 * HIGHP_N));
+            let x3 = _mm256_loadu_ps(p.add(7 * HIGHP_N));
+            let y3 = _mm256_loadu_ps(p.add(11 * HIGHP_N));
+            _mm256_storeu_ps(
+                p.add(3 * HIGHP_N),
+                _mm256_fmadd_ps(_mm256_sub_ps(y3, x3), a3, x3),
+            );
+        }
+        _ => {
+            let n = count as usize;
+            let delta = n * HIGHP_N;
+            for k in 0..n {
+                let a = _mm256_loadu_ps(p.add(k * HIGHP_N));
+                let x = _mm256_loadu_ps(p.add(k * HIGHP_N + delta));
+                let y = _mm256_loadu_ps(p.add(k * HIGHP_N + 2 * delta));
+                _mm256_storeu_ps(p.add(k * HIGHP_N), _mm256_fmadd_ps(_mm256_sub_ps(y, x), a, x));
+            }
+        }
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2,fma")]
+#[inline]
+unsafe fn slot_dot_f32_avx2(p: *mut f32, count: u8) {
+    use std::arch::x86_64::{_mm256_fmadd_ps, _mm256_loadu_ps, _mm256_mul_ps, _mm256_storeu_ps};
+    match count {
+        2 => {
+            let a0 = _mm256_loadu_ps(p);
+            let a1 = _mm256_loadu_ps(p.add(HIGHP_N));
+            let b0 = _mm256_loadu_ps(p.add(2 * HIGHP_N));
+            let b1 = _mm256_loadu_ps(p.add(3 * HIGHP_N));
+            let acc = _mm256_fmadd_ps(a0, b0, _mm256_mul_ps(a1, b1));
+            _mm256_storeu_ps(p, acc);
+        }
+        3 => {
+            let a0 = _mm256_loadu_ps(p);
+            let a1 = _mm256_loadu_ps(p.add(HIGHP_N));
+            let a2 = _mm256_loadu_ps(p.add(2 * HIGHP_N));
+            let b0 = _mm256_loadu_ps(p.add(3 * HIGHP_N));
+            let b1 = _mm256_loadu_ps(p.add(4 * HIGHP_N));
+            let b2 = _mm256_loadu_ps(p.add(5 * HIGHP_N));
+            let acc = _mm256_fmadd_ps(a0, b0, _mm256_fmadd_ps(a1, b1, _mm256_mul_ps(a2, b2)));
+            _mm256_storeu_ps(p, acc);
+        }
+        _ => {
+            let a0 = _mm256_loadu_ps(p);
+            let a1 = _mm256_loadu_ps(p.add(HIGHP_N));
+            let a2 = _mm256_loadu_ps(p.add(2 * HIGHP_N));
+            let a3 = _mm256_loadu_ps(p.add(3 * HIGHP_N));
+            let b0 = _mm256_loadu_ps(p.add(4 * HIGHP_N));
+            let b1 = _mm256_loadu_ps(p.add(5 * HIGHP_N));
+            let b2 = _mm256_loadu_ps(p.add(6 * HIGHP_N));
+            let b3 = _mm256_loadu_ps(p.add(7 * HIGHP_N));
+            let acc = _mm256_fmadd_ps(
+                a0,
+                b0,
+                _mm256_fmadd_ps(a1, b1, _mm256_fmadd_ps(a2, b2, _mm256_mul_ps(a3, b3))),
+            );
+            _mm256_storeu_ps(p, acc);
+        }
+    }
+}
+
+// ============================================================================
+// Row-pointer-hoisted AVX2+FMA 8888 copy & unpremul fast paths (Bug PDF-3!)
+// ============================================================================
+
+#[inline(always)]
+fn swap_rb_u32_ffi(p: u32) -> u32 {
+    (p & 0xFF00_FF00) | ((p & 0x00FF_0000) >> 16) | ((p & 0x0000_00FF) << 16)
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+#[inline]
+unsafe fn fast_copy_8888_rows_avx2<const SWAP_RB: bool>(
+    src_ctx: RasterOptsHighpCMemoryCtx,
+    dst_ctx: RasterOptsHighpCMemoryCtx,
+    x0: usize,
+    y0: usize,
+    xlimit: usize,
+    ylimit: usize,
+) {
+    use std::arch::x86_64::*;
+    let width = xlimit - x0;
+    let s_stride = src_ctx.stride as isize;
+    let d_stride = dst_ctx.stride as isize;
+    let mut s_row = (src_ctx.pixels as *const u32)
+        .wrapping_offset((y0 as isize).wrapping_mul(s_stride).wrapping_add(x0 as isize));
+    let mut d_row = (dst_ctx.pixels as *mut u32)
+        .wrapping_offset((y0 as isize).wrapping_mul(d_stride).wrapping_add(x0 as isize));
+
+    let swap_shuf = _mm256_setr_epi8(
+        2, 1, 0, 3, 6, 5, 4, 7, 10, 9, 8, 11, 14, 13, 12, 15, 2, 1, 0, 3, 6, 5, 4, 7, 10, 9, 8,
+        11, 14, 13, 12, 15,
+    );
+    let tail = width & (HIGHP_N - 1);
+    let main_n = width - tail;
+    let tail_mask = if tail > 0 {
+        _mm256_loadu_si256(LANE_SLIDING_MASK.as_ptr().add(HIGHP_N - tail) as *const __m256i)
+    } else {
+        _mm256_setzero_si256()
+    };
+
+    for _ in y0..ylimit {
+        let mut i = 0usize;
+        while i < main_n {
+            let mut px = _mm256_loadu_si256(s_row.add(i) as *const __m256i);
+            if SWAP_RB {
+                px = _mm256_shuffle_epi8(px, swap_shuf);
+            }
+            _mm256_storeu_si256(d_row.add(i) as *mut __m256i, px);
+            i += HIGHP_N;
+        }
+        if tail > 0 {
+            let mut px = _mm256_maskload_epi32(s_row.add(main_n) as *const i32, tail_mask);
+            if SWAP_RB {
+                px = _mm256_shuffle_epi8(px, swap_shuf);
+            }
+            _mm256_maskstore_epi32(d_row.add(main_n) as *mut i32, tail_mask, px);
+        }
+        s_row = s_row.wrapping_offset(s_stride);
+        d_row = d_row.wrapping_offset(d_stride);
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2,fma")]
+#[inline]
+unsafe fn fast_unpremul_8888_vec_avx2<const SWAP_RB: bool>(
+    px: std::arch::x86_64::__m256i,
+) -> std::arch::x86_64::__m256i {
+    use std::arch::x86_64::*;
+    let alpha_mask = _mm256_set1_epi32(0xFF00_0000u32 as i32);
+    let mask_ff = _mm256_set1_epi32(0xFF);
+    let inv_255 = _mm256_set1_ps(1.0 / 255.0);
+    let c255 = _mm256_set1_ps(255.0);
+    let one = _mm256_set1_ps(1.0);
+    let zero = _mm256_setzero_ps();
+    let inf = _mm256_set1_ps(f32::INFINITY);
+
+    let r = _mm256_mul_ps(_mm256_cvtepi32_ps(_mm256_and_si256(px, mask_ff)), inv_255);
+    let g = _mm256_mul_ps(
+        _mm256_cvtepi32_ps(_mm256_and_si256(_mm256_srli_epi32::<8>(px), mask_ff)),
+        inv_255,
+    );
+    let b = _mm256_mul_ps(
+        _mm256_cvtepi32_ps(_mm256_and_si256(_mm256_srli_epi32::<16>(px), mask_ff)),
+        inv_255,
+    );
+    let a = _mm256_mul_ps(_mm256_cvtepi32_ps(_mm256_srli_epi32::<24>(px)), inv_255);
+
+    let inv_a = _mm256_div_ps(one, a);
+    let lt_inf = _mm256_cmp_ps::<_CMP_LT_OQ>(inv_a, inf);
+    let scale = _mm256_and_ps(inv_a, lt_inf);
+
+    let ur = _mm256_mul_ps(r, scale);
+    let ug = _mm256_mul_ps(g, scale);
+    let ub = _mm256_mul_ps(b, scale);
+
+    let (or, ob) = if SWAP_RB { (ub, ur) } else { (ur, ub) };
+
+    let ir = _mm256_cvtps_epi32(_mm256_min_ps(
+        _mm256_max_ps(zero, _mm256_fmadd_ps(or, c255, zero)),
+        c255,
+    ));
+    let ig = _mm256_cvtps_epi32(_mm256_min_ps(
+        _mm256_max_ps(zero, _mm256_fmadd_ps(ug, c255, zero)),
+        c255,
+    ));
+    let ib = _mm256_cvtps_epi32(_mm256_min_ps(
+        _mm256_max_ps(zero, _mm256_fmadd_ps(ob, c255, zero)),
+        c255,
+    ));
+
+    _mm256_or_si256(
+        _mm256_or_si256(ir, _mm256_slli_epi32::<8>(ig)),
+        _mm256_or_si256(_mm256_slli_epi32::<16>(ib), _mm256_and_si256(px, alpha_mask)),
+    )
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2,fma")]
+#[inline]
+unsafe fn fast_unpremul_8888_rows_avx2<const SWAP_RB: bool>(
+    src_ctx: RasterOptsHighpCMemoryCtx,
+    dst_ctx: RasterOptsHighpCMemoryCtx,
+    x0: usize,
+    y0: usize,
+    xlimit: usize,
+    ylimit: usize,
+) {
+    use std::arch::x86_64::*;
+    let width = xlimit - x0;
+    let s_stride = src_ctx.stride as isize;
+    let d_stride = dst_ctx.stride as isize;
+    let mut s_row = (src_ctx.pixels as *const u32)
+        .wrapping_offset((y0 as isize).wrapping_mul(s_stride).wrapping_add(x0 as isize));
+    let mut d_row = (dst_ctx.pixels as *mut u32)
+        .wrapping_offset((y0 as isize).wrapping_mul(d_stride).wrapping_add(x0 as isize));
+
+    let alpha_mask = _mm256_set1_epi32(0xFF00_0000u32 as i32);
+    let swap_shuf = _mm256_setr_epi8(
+        2, 1, 0, 3, 6, 5, 4, 7, 10, 9, 8, 11, 14, 13, 12, 15, 2, 1, 0, 3, 6, 5, 4, 7, 10, 9, 8,
+        11, 14, 13, 12, 15,
+    );
+    let tail = width & (HIGHP_N - 1);
+    let main_n = width - tail;
+    let tail_mask = if tail > 0 {
+        _mm256_loadu_si256(LANE_SLIDING_MASK.as_ptr().add(HIGHP_N - tail) as *const __m256i)
+    } else {
+        _mm256_setzero_si256()
+    };
+
+    for _ in y0..ylimit {
+        let mut i = 0usize;
+        while i < main_n {
+            let px = _mm256_loadu_si256(s_row.add(i) as *const __m256i);
+            let out = if _mm256_testc_si256(px, alpha_mask) != 0 {
+                if SWAP_RB {
+                    _mm256_shuffle_epi8(px, swap_shuf)
+                } else {
+                    px
+                }
+            } else if _mm256_testz_si256(px, alpha_mask) != 0 {
+                _mm256_setzero_si256()
+            } else {
+                fast_unpremul_8888_vec_avx2::<SWAP_RB>(px)
+            };
+            _mm256_storeu_si256(d_row.add(i) as *mut __m256i, out);
+            i += HIGHP_N;
+        }
+        if tail > 0 {
+            let px = _mm256_maskload_epi32(s_row.add(main_n) as *const i32, tail_mask);
+            let out = if _mm256_testz_si256(px, alpha_mask) != 0 {
+                _mm256_setzero_si256()
+            } else {
+                fast_unpremul_8888_vec_avx2::<SWAP_RB>(px)
+            };
+            _mm256_maskstore_epi32(d_row.add(main_n) as *mut i32, tail_mask, out);
+        }
+        s_row = s_row.wrapping_offset(s_stride);
+        d_row = d_row.wrapping_offset(d_stride);
+    }
+}
+
+#[inline(always)]
+unsafe fn fast_copy_8888_rows_scalar(
+    src_ctx: RasterOptsHighpCMemoryCtx,
+    dst_ctx: RasterOptsHighpCMemoryCtx,
+    x0: usize,
+    y0: usize,
+    xlimit: usize,
+    ylimit: usize,
+    swap_rb: bool,
+) {
+    let width = xlimit - x0;
+    let s_stride = src_ctx.stride as isize;
+    let d_stride = dst_ctx.stride as isize;
+    let mut s_row = (src_ctx.pixels as *const u32)
+        .wrapping_offset((y0 as isize).wrapping_mul(s_stride).wrapping_add(x0 as isize));
+    let mut d_row = (dst_ctx.pixels as *mut u32)
+        .wrapping_offset((y0 as isize).wrapping_mul(d_stride).wrapping_add(x0 as isize));
+    for _ in y0..ylimit {
+        for i in 0..width {
+            let p = ptr::read_unaligned(s_row.add(i));
+            let out = if swap_rb { swap_rb_u32_ffi(p) } else { p };
+            ptr::write_unaligned(d_row.add(i), out);
+        }
+        s_row = s_row.wrapping_offset(s_stride);
+        d_row = d_row.wrapping_offset(d_stride);
+    }
+}
+
+#[inline(always)]
+unsafe fn fast_unpremul_8888_rows_scalar(
+    src_ctx: RasterOptsHighpCMemoryCtx,
+    dst_ctx: RasterOptsHighpCMemoryCtx,
+    x0: usize,
+    y0: usize,
+    xlimit: usize,
+    ylimit: usize,
+    swap_rb: bool,
+) {
+    use skia_rs_raster_opts_highp::math::to_unorm_simple;
+    let width = xlimit - x0;
+    let s_stride = src_ctx.stride as isize;
+    let d_stride = dst_ctx.stride as isize;
+    let mut s_row = (src_ctx.pixels as *const u32)
+        .wrapping_offset((y0 as isize).wrapping_mul(s_stride).wrapping_add(x0 as isize));
+    let mut d_row = (dst_ctx.pixels as *mut u32)
+        .wrapping_offset((y0 as isize).wrapping_mul(d_stride).wrapping_add(x0 as isize));
+    for _ in y0..ylimit {
+        for i in 0..width {
+            let p = ptr::read_unaligned(s_row.add(i));
+            let a_u8 = p >> 24;
+            let out = if a_u8 == 0xFF {
+                if swap_rb { swap_rb_u32_ffi(p) } else { p }
+            } else if a_u8 == 0 {
+                0
+            } else {
+                let r = ((p & 0xFF) as f32) * (1.0 / 255.0);
+                let g = (((p >> 8) & 0xFF) as f32) * (1.0 / 255.0);
+                let b = (((p >> 16) & 0xFF) as f32) * (1.0 / 255.0);
+                let a = (a_u8 as f32) * (1.0 / 255.0);
+                let scale = 1.0 / a;
+                let ur = r * scale;
+                let ug = g * scale;
+                let ub = b * scale;
+                let (or, ob) = if swap_rb { (ub, ur) } else { (ur, ub) };
+                to_unorm_simple(or, 255)
+                    | (to_unorm_simple(ug, 255) << 8)
+                    | (to_unorm_simple(ob, 255) << 16)
+                    | (p & 0xFF00_0000)
+            };
+            ptr::write_unaligned(d_row.add(i), out);
+        }
+        s_row = s_row.wrapping_offset(s_stride);
+        d_row = d_row.wrapping_offset(d_stride);
+    }
+}
+
+// ============================================================================
+// Raw-pointer `HighpMemory` builder & finalized flat-slice executor
+// ============================================================================
+
+struct FfiHighpBuilder {
     mems: SmallList<RasterOptsHighpCMemoryCtx, 8>,
     gathers: SmallList<RasterOptsHighpCGatherCtx, 4>,
     grads: SmallList<RasterOptsHighpCGradientCtx, 4>,
@@ -514,41 +1462,96 @@ struct FfiHighpMemory {
     trace_vars: SmallList<TraceVarDesc, 4>,
     tail_ptrs: SmallList<*mut u8, 4>,
     trace_hooks: SmallList<*mut c_void, 2>,
-    tail_ptr: *mut u8,
-    trace_fns: RasterOptsHighpTraceFns,
 }
 
-impl FfiHighpMemory {
-    #[inline]
-    fn new(tail_ptr: *mut u8, trace_fns: RasterOptsHighpTraceFns) -> Self {
+impl FfiHighpBuilder {
+    #[inline(always)]
+    fn new() -> Self {
         Self {
-            mems: SmallList::new(RasterOptsHighpCMemoryCtx::default()),
-            gathers: SmallList::new(RasterOptsHighpCGatherCtx::default()),
-            grads: SmallList::new(RasterOptsHighpCGradientCtx::default()),
-            grads2: SmallList::new(([0.0; 4], [0.0; 4])),
-            tables: SmallList::new(RasterOptsHighpCTablesCtx::default()),
-            perlins: SmallList::new(RasterOptsHighpCPerlinNoiseCtx::default()),
-            samplers: SmallList::new(ptr::null_mut()),
-            mipmaps: SmallList::new(ptr::null_mut()),
-            decals: SmallList::new((0.0, 0.0, 0.0, 0.0)),
-            matrices: SmallList::new([0.0; 20]),
-            tfs: SmallList::new(TransferFn::default()),
-            callbacks: SmallList::new(ptr::null_mut()),
-            slot_ptrs: SmallList::new(ptr::null_mut()),
-            shuffles: SmallList::new(ShuffleDesc::default()),
-            swizzle_copies: SmallList::new(SwizzleCopyDesc::default()),
-            indirects: SmallList::new(IndirectDesc::default()),
-            trace_vars: SmallList::new(TraceVarDesc::default()),
-            tail_ptrs: SmallList::new(ptr::null_mut()),
-            trace_hooks: SmallList::new(ptr::null_mut()),
-            tail_ptr,
-            trace_fns,
+            mems: SmallList::new(),
+            gathers: SmallList::new(),
+            grads: SmallList::new(),
+            grads2: SmallList::new(),
+            tables: SmallList::new(),
+            perlins: SmallList::new(),
+            samplers: SmallList::new(),
+            mipmaps: SmallList::new(),
+            decals: SmallList::new(),
+            matrices: SmallList::new(),
+            tfs: SmallList::new(),
+            callbacks: SmallList::new(),
+            slot_ptrs: SmallList::new(),
+            shuffles: SmallList::new(),
+            swizzle_copies: SmallList::new(),
+            indirects: SmallList::new(),
+            trace_vars: SmallList::new(),
+            tail_ptrs: SmallList::new(),
+            trace_hooks: SmallList::new(),
         }
     }
 
     #[inline(always)]
+    fn build<const USE_AVX2: bool>(
+        &self,
+        tail_ptr: *mut u8,
+        trace_fns: RasterOptsHighpTraceFns,
+    ) -> FfiHighpMemory<'_, USE_AVX2> {
+        FfiHighpMemory {
+            mems: self.mems.as_slice(),
+            gathers: self.gathers.as_slice(),
+            grads: self.grads.as_slice(),
+            grads2: self.grads2.as_slice(),
+            tables: self.tables.as_slice(),
+            perlins: self.perlins.as_slice(),
+            samplers: self.samplers.as_slice(),
+            mipmaps: self.mipmaps.as_slice(),
+            decals: self.decals.as_slice(),
+            matrices: self.matrices.as_slice(),
+            tfs: self.tfs.as_slice(),
+            callbacks: self.callbacks.as_slice(),
+            slot_ptrs: self.slot_ptrs.as_slice(),
+            active_base_ptr: ptr::null_mut(),
+            shuffles: self.shuffles.as_slice(),
+            swizzle_copies: self.swizzle_copies.as_slice(),
+            indirects: self.indirects.as_slice(),
+            trace_vars: self.trace_vars.as_slice(),
+            tail_ptrs: self.tail_ptrs.as_slice(),
+            trace_hooks: self.trace_hooks.as_slice(),
+            tail_ptr,
+            trace_fns,
+        }
+    }
+}
+
+struct FfiHighpMemory<'a, const USE_AVX2: bool> {
+    mems: &'a [RasterOptsHighpCMemoryCtx],
+    gathers: &'a [RasterOptsHighpCGatherCtx],
+    grads: &'a [RasterOptsHighpCGradientCtx],
+    grads2: &'a [([f32; 4], [f32; 4])],
+    tables: &'a [RasterOptsHighpCTablesCtx],
+    perlins: &'a [RasterOptsHighpCPerlinNoiseCtx],
+    samplers: &'a [*mut RasterOptsHighpCSamplerCtx],
+    mipmaps: &'a [*mut RasterOptsHighpCMipmapCtx],
+    decals: &'a [(f32, f32, f32, f32)],
+    matrices: &'a [[f32; 20]],
+    tfs: &'a [TransferFn],
+    callbacks: &'a [*mut RasterOptsHighpCCallbackCtx],
+    slot_ptrs: &'a [*mut u8],
+    active_base_ptr: *mut u8,
+    shuffles: &'a [ShuffleDesc],
+    swizzle_copies: &'a [SwizzleCopyDesc],
+    indirects: &'a [IndirectDesc],
+    trace_vars: &'a [TraceVarDesc],
+    tail_ptrs: &'a [*mut u8],
+    trace_hooks: &'a [*mut c_void],
+    tail_ptr: *mut u8,
+    trace_fns: RasterOptsHighpTraceFns,
+}
+
+impl<'a, const USE_AVX2: bool> FfiHighpMemory<'a, USE_AVX2> {
+    #[inline(always)]
     fn mem_ptr_at(&self, mem_id: usize, dx: usize, dy: usize, bpp: usize) -> *mut u8 {
-        let ctx = self.mems.get(mem_id);
+        let ctx = unsafe { *self.mems.get_unchecked(mem_id) };
         let elem_offset = (dy as isize)
             .wrapping_mul(ctx.stride as isize)
             .wrapping_add(dx as isize);
@@ -596,8 +1599,8 @@ impl FfiHighpMemory {
     }
 }
 
-impl HighpMemory for FfiHighpMemory {
-    // ---- Hardware x86_64 ml3-exact rcp_fast / rcp_precise / rsqrt ----
+impl<'a, const USE_AVX2: bool> HighpMemory for FfiHighpMemory<'a, USE_AVX2> {
+    // ---- Hardware x86_64 ml3-exact rcp_fast / rcp_precise / rsqrt (scalar & 8-lane AVX2) ----
 
     #[inline(always)]
     fn rcp_fast(&self, v: f32) -> f32 {
@@ -638,16 +1641,111 @@ impl HighpMemory for FfiHighpMemory {
         }
     }
 
-    // ---- Contiguous pixel buffer loads & stores ----
+    #[inline(always)]
+    fn rcp_fast_8(&self, v: [f32; HIGHP_N]) -> [f32; HIGHP_N] {
+        #[cfg(target_arch = "x86_64")]
+        {
+            if USE_AVX2 {
+                return unsafe { rcp_fast_8_avx2(v) };
+            }
+            unsafe {
+                use std::arch::x86_64::{_mm_loadu_ps, _mm_rcp_ps, _mm_storeu_ps};
+                let lo = _mm_rcp_ps(_mm_loadu_ps(v.as_ptr()));
+                let hi = _mm_rcp_ps(_mm_loadu_ps(v.as_ptr().add(4)));
+                let mut out = MaybeUninit::<[f32; HIGHP_N]>::uninit();
+                _mm_storeu_ps(out.as_mut_ptr() as *mut f32, lo);
+                _mm_storeu_ps((out.as_mut_ptr() as *mut f32).add(4), hi);
+                out.assume_init()
+            }
+        }
+        #[cfg(not(target_arch = "x86_64"))]
+        {
+            let _ = USE_AVX2;
+            let mut out = [0.0f32; HIGHP_N];
+            for i in 0..HIGHP_N {
+                out[i] = 1.0 / v[i];
+            }
+            out
+        }
+    }
+
+    #[inline(always)]
+    fn rcp_precise_8(&self, v: [f32; HIGHP_N]) -> [f32; HIGHP_N] {
+        #[cfg(target_arch = "x86_64")]
+        {
+            if USE_AVX2 {
+                return unsafe { rcp_precise_8_avx2(v) };
+            }
+            let e = self.rcp_fast_8(v);
+            let mut out = [0.0f32; HIGHP_N];
+            for i in 0..HIGHP_N {
+                out[i] = (-v[i]).mul_add(e[i], 2.0) * e[i];
+            }
+            out
+        }
+        #[cfg(not(target_arch = "x86_64"))]
+        {
+            let _ = USE_AVX2;
+            let mut out = [0.0f32; HIGHP_N];
+            for i in 0..HIGHP_N {
+                out[i] = 1.0 / v[i];
+            }
+            out
+        }
+    }
+
+    #[inline(always)]
+    fn rsqrt_8(&self, v: [f32; HIGHP_N]) -> [f32; HIGHP_N] {
+        #[cfg(target_arch = "x86_64")]
+        {
+            if USE_AVX2 {
+                return unsafe { rsqrt_8_avx2(v) };
+            }
+            unsafe {
+                use std::arch::x86_64::{_mm_loadu_ps, _mm_rsqrt_ps, _mm_storeu_ps};
+                let lo = _mm_rsqrt_ps(_mm_loadu_ps(v.as_ptr()));
+                let hi = _mm_rsqrt_ps(_mm_loadu_ps(v.as_ptr().add(4)));
+                let mut out = MaybeUninit::<[f32; HIGHP_N]>::uninit();
+                _mm_storeu_ps(out.as_mut_ptr() as *mut f32, lo);
+                _mm_storeu_ps((out.as_mut_ptr() as *mut f32).add(4), hi);
+                out.assume_init()
+            }
+        }
+        #[cfg(not(target_arch = "x86_64"))]
+        {
+            let _ = USE_AVX2;
+            let mut out = [0.0f32; HIGHP_N];
+            for i in 0..HIGHP_N {
+                out[i] = 1.0 / v[i].sqrt();
+            }
+            out
+        }
+    }
+
+    // ---- Contiguous pixel buffer loads & stores (ZERO memcpy / ZERO vzeroupper!) ----
 
     #[inline(always)]
     fn load_u8(&self, mem_id: usize, dx: usize, dy: usize, count: usize, out: &mut [u8; HIGHP_N]) {
-        if count < HIGHP_N {
-            *out = [0; HIGHP_N];
-        }
         let src = self.mem_ptr_at(mem_id, dx, dy, 1);
         unsafe {
-            ptr::copy_nonoverlapping(src, out.as_mut_ptr(), count);
+            if count == HIGHP_N {
+                ptr::copy_nonoverlapping(src, out.as_mut_ptr(), HIGHP_N);
+            } else {
+                *out = [0; HIGHP_N];
+                let dst = out.as_mut_ptr();
+                let mut off = 0usize;
+                if (count & 4) != 0 {
+                    ptr::copy_nonoverlapping(src, dst, 4);
+                    off = 4;
+                }
+                if (count & 2) != 0 {
+                    ptr::copy_nonoverlapping(src.add(off), dst.add(off), 2);
+                    off += 2;
+                }
+                if (count & 1) != 0 {
+                    *dst.add(off) = *src.add(off);
+                }
+            }
         }
     }
 
@@ -661,8 +1759,24 @@ impl HighpMemory for FfiHighpMemory {
         vals: &[u8; HIGHP_N],
     ) {
         let dst = self.mem_ptr_at(mem_id, dx, dy, 1);
+        let src = vals.as_ptr();
         unsafe {
-            ptr::copy_nonoverlapping(vals.as_ptr(), dst, count);
+            if count == HIGHP_N {
+                ptr::copy_nonoverlapping(src, dst, HIGHP_N);
+            } else {
+                let mut off = 0usize;
+                if (count & 4) != 0 {
+                    ptr::copy_nonoverlapping(src, dst, 4);
+                    off = 4;
+                }
+                if (count & 2) != 0 {
+                    ptr::copy_nonoverlapping(src.add(off), dst.add(off), 2);
+                    off += 2;
+                }
+                if (count & 1) != 0 {
+                    *dst.add(off) = *src.add(off);
+                }
+            }
         }
     }
 
@@ -675,12 +1789,26 @@ impl HighpMemory for FfiHighpMemory {
         count: usize,
         out: &mut [u16; HIGHP_N],
     ) {
-        if count < HIGHP_N {
-            *out = [0; HIGHP_N];
-        }
         let src = self.mem_ptr_at(mem_id, dx, dy, 2);
         unsafe {
-            ptr::copy_nonoverlapping(src, out.as_mut_ptr() as *mut u8, count * 2);
+            if count == HIGHP_N {
+                ptr::copy_nonoverlapping(src, out.as_mut_ptr() as *mut u8, HIGHP_N * 2);
+            } else {
+                *out = [0; HIGHP_N];
+                let dst = out.as_mut_ptr() as *mut u8;
+                let mut off = 0usize;
+                if (count & 4) != 0 {
+                    ptr::copy_nonoverlapping(src, dst, 8);
+                    off = 8;
+                }
+                if (count & 2) != 0 {
+                    ptr::copy_nonoverlapping(src.add(off), dst.add(off), 4);
+                    off += 4;
+                }
+                if (count & 1) != 0 {
+                    ptr::copy_nonoverlapping(src.add(off), dst.add(off), 2);
+                }
+            }
         }
     }
 
@@ -694,8 +1822,24 @@ impl HighpMemory for FfiHighpMemory {
         vals: &[u16; HIGHP_N],
     ) {
         let dst = self.mem_ptr_at(mem_id, dx, dy, 2);
+        let src = vals.as_ptr() as *const u8;
         unsafe {
-            ptr::copy_nonoverlapping(vals.as_ptr() as *const u8, dst, count * 2);
+            if count == HIGHP_N {
+                ptr::copy_nonoverlapping(src, dst, HIGHP_N * 2);
+            } else {
+                let mut off = 0usize;
+                if (count & 4) != 0 {
+                    ptr::copy_nonoverlapping(src, dst, 8);
+                    off = 8;
+                }
+                if (count & 2) != 0 {
+                    ptr::copy_nonoverlapping(src.add(off), dst.add(off), 4);
+                    off += 4;
+                }
+                if (count & 1) != 0 {
+                    ptr::copy_nonoverlapping(src.add(off), dst.add(off), 2);
+                }
+            }
         }
     }
 
@@ -708,13 +1852,13 @@ impl HighpMemory for FfiHighpMemory {
         count: usize,
         out: &mut [u32; HIGHP_N],
     ) {
-        if count < HIGHP_N {
-            *out = [0; HIGHP_N];
-        }
         let src = self.mem_ptr_at(mem_id, dx, dy, 4);
-        unsafe {
-            ptr::copy_nonoverlapping(src, out.as_mut_ptr() as *mut u8, count * 4);
+        #[cfg(target_arch = "x86_64")]
+        if USE_AVX2 {
+            unsafe { load_u32_avx2(src, count, out) };
+            return;
         }
+        unsafe { load_u32_inline(src, count, out) };
     }
 
     #[inline(always)]
@@ -727,9 +1871,12 @@ impl HighpMemory for FfiHighpMemory {
         vals: &[u32; HIGHP_N],
     ) {
         let dst = self.mem_ptr_at(mem_id, dx, dy, 4);
-        unsafe {
-            ptr::copy_nonoverlapping(vals.as_ptr() as *const u8, dst, count * 4);
+        #[cfg(target_arch = "x86_64")]
+        if USE_AVX2 {
+            unsafe { store_u32_avx2(dst, count, vals) };
+            return;
         }
+        unsafe { store_u32_inline(dst, count, vals) };
     }
 
     #[inline(always)]
@@ -741,12 +1888,26 @@ impl HighpMemory for FfiHighpMemory {
         count: usize,
         out: &mut [u64; HIGHP_N],
     ) {
-        if count < HIGHP_N {
-            *out = [0; HIGHP_N];
-        }
         let src = self.mem_ptr_at(mem_id, dx, dy, 8);
         unsafe {
-            ptr::copy_nonoverlapping(src, out.as_mut_ptr() as *mut u8, count * 8);
+            if count == HIGHP_N {
+                ptr::copy_nonoverlapping(src, out.as_mut_ptr() as *mut u8, HIGHP_N * 8);
+            } else {
+                *out = [0; HIGHP_N];
+                let dst = out.as_mut_ptr() as *mut u8;
+                let mut off = 0usize;
+                if (count & 4) != 0 {
+                    ptr::copy_nonoverlapping(src, dst, 32);
+                    off = 32;
+                }
+                if (count & 2) != 0 {
+                    ptr::copy_nonoverlapping(src.add(off), dst.add(off), 16);
+                    off += 16;
+                }
+                if (count & 1) != 0 {
+                    ptr::copy_nonoverlapping(src.add(off), dst.add(off), 8);
+                }
+            }
         }
     }
 
@@ -760,15 +1921,20 @@ impl HighpMemory for FfiHighpMemory {
         r: &mut [u16; HIGHP_N],
         g: &mut [u16; HIGHP_N],
     ) {
-        if count < HIGHP_N {
-            *r = [0; HIGHP_N];
-            *g = [0; HIGHP_N];
-        }
         let src = self.mem_ptr_at(mem_id, dx, dy, 4) as *const u16;
         unsafe {
-            for i in 0..count {
-                r[i] = ptr::read_unaligned(src.add(2 * i));
-                g[i] = ptr::read_unaligned(src.add(2 * i + 1));
+            if count == HIGHP_N {
+                for i in 0..HIGHP_N {
+                    r[i] = ptr::read_unaligned(src.add(2 * i));
+                    g[i] = ptr::read_unaligned(src.add(2 * i + 1));
+                }
+            } else {
+                *r = [0; HIGHP_N];
+                *g = [0; HIGHP_N];
+                for i in 0..count {
+                    r[i] = ptr::read_unaligned(src.add(2 * i));
+                    g[i] = ptr::read_unaligned(src.add(2 * i + 1));
+                }
             }
         }
     }
@@ -785,9 +1951,16 @@ impl HighpMemory for FfiHighpMemory {
     ) {
         let dst = self.mem_ptr_at(mem_id, dx, dy, 4) as *mut u16;
         unsafe {
-            for i in 0..count {
-                ptr::write_unaligned(dst.add(2 * i), r[i]);
-                ptr::write_unaligned(dst.add(2 * i + 1), g[i]);
+            if count == HIGHP_N {
+                for i in 0..HIGHP_N {
+                    ptr::write_unaligned(dst.add(2 * i), r[i]);
+                    ptr::write_unaligned(dst.add(2 * i + 1), g[i]);
+                }
+            } else {
+                for i in 0..count {
+                    ptr::write_unaligned(dst.add(2 * i), r[i]);
+                    ptr::write_unaligned(dst.add(2 * i + 1), g[i]);
+                }
             }
         }
     }
@@ -804,19 +1977,26 @@ impl HighpMemory for FfiHighpMemory {
         b: &mut [u16; HIGHP_N],
         a: &mut [u16; HIGHP_N],
     ) {
-        if count < HIGHP_N {
-            *r = [0; HIGHP_N];
-            *g = [0; HIGHP_N];
-            *b = [0; HIGHP_N];
-            *a = [0; HIGHP_N];
-        }
         let src = self.mem_ptr_at(mem_id, dx, dy, 8) as *const u16;
         unsafe {
-            for i in 0..count {
-                r[i] = ptr::read_unaligned(src.add(4 * i));
-                g[i] = ptr::read_unaligned(src.add(4 * i + 1));
-                b[i] = ptr::read_unaligned(src.add(4 * i + 2));
-                a[i] = ptr::read_unaligned(src.add(4 * i + 3));
+            if count == HIGHP_N {
+                for i in 0..HIGHP_N {
+                    r[i] = ptr::read_unaligned(src.add(4 * i));
+                    g[i] = ptr::read_unaligned(src.add(4 * i + 1));
+                    b[i] = ptr::read_unaligned(src.add(4 * i + 2));
+                    a[i] = ptr::read_unaligned(src.add(4 * i + 3));
+                }
+            } else {
+                *r = [0; HIGHP_N];
+                *g = [0; HIGHP_N];
+                *b = [0; HIGHP_N];
+                *a = [0; HIGHP_N];
+                for i in 0..count {
+                    r[i] = ptr::read_unaligned(src.add(4 * i));
+                    g[i] = ptr::read_unaligned(src.add(4 * i + 1));
+                    b[i] = ptr::read_unaligned(src.add(4 * i + 2));
+                    a[i] = ptr::read_unaligned(src.add(4 * i + 3));
+                }
             }
         }
     }
@@ -835,11 +2015,20 @@ impl HighpMemory for FfiHighpMemory {
     ) {
         let dst = self.mem_ptr_at(mem_id, dx, dy, 8) as *mut u16;
         unsafe {
-            for i in 0..count {
-                ptr::write_unaligned(dst.add(4 * i), r[i]);
-                ptr::write_unaligned(dst.add(4 * i + 1), g[i]);
-                ptr::write_unaligned(dst.add(4 * i + 2), b[i]);
-                ptr::write_unaligned(dst.add(4 * i + 3), a[i]);
+            if count == HIGHP_N {
+                for i in 0..HIGHP_N {
+                    ptr::write_unaligned(dst.add(4 * i), r[i]);
+                    ptr::write_unaligned(dst.add(4 * i + 1), g[i]);
+                    ptr::write_unaligned(dst.add(4 * i + 2), b[i]);
+                    ptr::write_unaligned(dst.add(4 * i + 3), a[i]);
+                }
+            } else {
+                for i in 0..count {
+                    ptr::write_unaligned(dst.add(4 * i), r[i]);
+                    ptr::write_unaligned(dst.add(4 * i + 1), g[i]);
+                    ptr::write_unaligned(dst.add(4 * i + 2), b[i]);
+                    ptr::write_unaligned(dst.add(4 * i + 3), a[i]);
+                }
             }
         }
     }
@@ -856,19 +2045,26 @@ impl HighpMemory for FfiHighpMemory {
         b: &mut [f32; HIGHP_N],
         a: &mut [f32; HIGHP_N],
     ) {
-        if count < HIGHP_N {
-            *r = [0.0; HIGHP_N];
-            *g = [0.0; HIGHP_N];
-            *b = [0.0; HIGHP_N];
-            *a = [0.0; HIGHP_N];
-        }
         let src = self.mem_ptr_at(mem_id, dx, dy, 16) as *const f32;
         unsafe {
-            for i in 0..count {
-                r[i] = ptr::read_unaligned(src.add(4 * i));
-                g[i] = ptr::read_unaligned(src.add(4 * i + 1));
-                b[i] = ptr::read_unaligned(src.add(4 * i + 2));
-                a[i] = ptr::read_unaligned(src.add(4 * i + 3));
+            if count == HIGHP_N {
+                for i in 0..HIGHP_N {
+                    r[i] = ptr::read_unaligned(src.add(4 * i));
+                    g[i] = ptr::read_unaligned(src.add(4 * i + 1));
+                    b[i] = ptr::read_unaligned(src.add(4 * i + 2));
+                    a[i] = ptr::read_unaligned(src.add(4 * i + 3));
+                }
+            } else {
+                *r = [0.0; HIGHP_N];
+                *g = [0.0; HIGHP_N];
+                *b = [0.0; HIGHP_N];
+                *a = [0.0; HIGHP_N];
+                for i in 0..count {
+                    r[i] = ptr::read_unaligned(src.add(4 * i));
+                    g[i] = ptr::read_unaligned(src.add(4 * i + 1));
+                    b[i] = ptr::read_unaligned(src.add(4 * i + 2));
+                    a[i] = ptr::read_unaligned(src.add(4 * i + 3));
+                }
             }
         }
     }
@@ -887,11 +2083,20 @@ impl HighpMemory for FfiHighpMemory {
     ) {
         let dst = self.mem_ptr_at(mem_id, dx, dy, 16) as *mut f32;
         unsafe {
-            for i in 0..count {
-                ptr::write_unaligned(dst.add(4 * i), r[i]);
-                ptr::write_unaligned(dst.add(4 * i + 1), g[i]);
-                ptr::write_unaligned(dst.add(4 * i + 2), b[i]);
-                ptr::write_unaligned(dst.add(4 * i + 3), a[i]);
+            if count == HIGHP_N {
+                for i in 0..HIGHP_N {
+                    ptr::write_unaligned(dst.add(4 * i), r[i]);
+                    ptr::write_unaligned(dst.add(4 * i + 1), g[i]);
+                    ptr::write_unaligned(dst.add(4 * i + 2), b[i]);
+                    ptr::write_unaligned(dst.add(4 * i + 3), a[i]);
+                }
+            } else {
+                for i in 0..count {
+                    ptr::write_unaligned(dst.add(4 * i), r[i]);
+                    ptr::write_unaligned(dst.add(4 * i + 1), g[i]);
+                    ptr::write_unaligned(dst.add(4 * i + 2), b[i]);
+                    ptr::write_unaligned(dst.add(4 * i + 3), a[i]);
+                }
             }
         }
     }
@@ -900,7 +2105,7 @@ impl HighpMemory for FfiHighpMemory {
 
     #[inline(always)]
     fn gather_desc(&self, gather_id: usize) -> GatherDesc {
-        let g = self.gathers.get(gather_id);
+        let g = unsafe { *self.gathers.get_unchecked(gather_id) };
         GatherDesc {
             stride: g.stride,
             width: g.width,
@@ -918,11 +2123,17 @@ impl HighpMemory for FfiHighpMemory {
         count: usize,
         out: &mut [u8; HIGHP_N],
     ) {
-        *out = [0; HIGHP_N];
-        let base = self.gathers.get(gather_id).pixels as *const u8;
+        let base = unsafe { (*self.gathers.get_unchecked(gather_id)).pixels as *const u8 };
         unsafe {
-            for i in 0..count {
-                out[i] = *base.wrapping_add(ix[i] as usize);
+            if count == HIGHP_N {
+                for i in 0..HIGHP_N {
+                    out[i] = *base.wrapping_add(ix[i] as usize);
+                }
+            } else {
+                *out = [0; HIGHP_N];
+                for i in 0..count {
+                    out[i] = *base.wrapping_add(ix[i] as usize);
+                }
             }
         }
     }
@@ -935,11 +2146,17 @@ impl HighpMemory for FfiHighpMemory {
         count: usize,
         out: &mut [u16; HIGHP_N],
     ) {
-        *out = [0; HIGHP_N];
-        let base = self.gathers.get(gather_id).pixels as *const u16;
+        let base = unsafe { (*self.gathers.get_unchecked(gather_id)).pixels as *const u16 };
         unsafe {
-            for i in 0..count {
-                out[i] = ptr::read_unaligned(base.wrapping_add(ix[i] as usize));
+            if count == HIGHP_N {
+                for i in 0..HIGHP_N {
+                    out[i] = ptr::read_unaligned(base.wrapping_add(ix[i] as usize));
+                }
+            } else {
+                *out = [0; HIGHP_N];
+                for i in 0..count {
+                    out[i] = ptr::read_unaligned(base.wrapping_add(ix[i] as usize));
+                }
             }
         }
     }
@@ -952,11 +2169,17 @@ impl HighpMemory for FfiHighpMemory {
         count: usize,
         out: &mut [u32; HIGHP_N],
     ) {
-        *out = [0; HIGHP_N];
-        let base = self.gathers.get(gather_id).pixels as *const u32;
+        let base = unsafe { (*self.gathers.get_unchecked(gather_id)).pixels as *const u32 };
         unsafe {
-            for i in 0..count {
-                out[i] = ptr::read_unaligned(base.wrapping_add(ix[i] as usize));
+            if count == HIGHP_N {
+                for i in 0..HIGHP_N {
+                    out[i] = ptr::read_unaligned(base.wrapping_add(ix[i] as usize));
+                }
+            } else {
+                *out = [0; HIGHP_N];
+                for i in 0..count {
+                    out[i] = ptr::read_unaligned(base.wrapping_add(ix[i] as usize));
+                }
             }
         }
     }
@@ -969,11 +2192,17 @@ impl HighpMemory for FfiHighpMemory {
         count: usize,
         out: &mut [u64; HIGHP_N],
     ) {
-        *out = [0; HIGHP_N];
-        let base = self.gathers.get(gather_id).pixels as *const u64;
+        let base = unsafe { (*self.gathers.get_unchecked(gather_id)).pixels as *const u64 };
         unsafe {
-            for i in 0..count {
-                out[i] = ptr::read_unaligned(base.wrapping_add(ix[i] as usize));
+            if count == HIGHP_N {
+                for i in 0..HIGHP_N {
+                    out[i] = ptr::read_unaligned(base.wrapping_add(ix[i] as usize));
+                }
+            } else {
+                *out = [0; HIGHP_N];
+                for i in 0..count {
+                    out[i] = ptr::read_unaligned(base.wrapping_add(ix[i] as usize));
+                }
             }
         }
     }
@@ -989,18 +2218,28 @@ impl HighpMemory for FfiHighpMemory {
         b: &mut [f32; HIGHP_N],
         a: &mut [f32; HIGHP_N],
     ) {
-        *r = [0.0; HIGHP_N];
-        *g = [0.0; HIGHP_N];
-        *b = [0.0; HIGHP_N];
-        *a = [0.0; HIGHP_N];
-        let base = self.gathers.get(gather_id).pixels as *const f32;
+        let base = unsafe { (*self.gathers.get_unchecked(gather_id)).pixels as *const f32 };
         unsafe {
-            for i in 0..count {
-                let off = (ix[i] as usize).wrapping_mul(4);
-                r[i] = ptr::read_unaligned(base.wrapping_add(off));
-                g[i] = ptr::read_unaligned(base.wrapping_add(off + 1));
-                b[i] = ptr::read_unaligned(base.wrapping_add(off + 2));
-                a[i] = ptr::read_unaligned(base.wrapping_add(off + 3));
+            if count == HIGHP_N {
+                for i in 0..HIGHP_N {
+                    let off = (ix[i] as usize).wrapping_mul(4);
+                    r[i] = ptr::read_unaligned(base.wrapping_add(off));
+                    g[i] = ptr::read_unaligned(base.wrapping_add(off + 1));
+                    b[i] = ptr::read_unaligned(base.wrapping_add(off + 2));
+                    a[i] = ptr::read_unaligned(base.wrapping_add(off + 3));
+                }
+            } else {
+                *r = [0.0; HIGHP_N];
+                *g = [0.0; HIGHP_N];
+                *b = [0.0; HIGHP_N];
+                *a = [0.0; HIGHP_N];
+                for i in 0..count {
+                    let off = (ix[i] as usize).wrapping_mul(4);
+                    r[i] = ptr::read_unaligned(base.wrapping_add(off));
+                    g[i] = ptr::read_unaligned(base.wrapping_add(off + 1));
+                    b[i] = ptr::read_unaligned(base.wrapping_add(off + 2));
+                    a[i] = ptr::read_unaligned(base.wrapping_add(off + 3));
+                }
             }
         }
     }
@@ -1009,12 +2248,12 @@ impl HighpMemory for FfiHighpMemory {
 
     #[inline(always)]
     fn gradient_stop_count(&self, grad_id: usize) -> usize {
-        self.grads.get(grad_id).stop_count
+        unsafe { (*self.grads.get_unchecked(grad_id)).stop_count }
     }
 
     #[inline(always)]
     fn gradient_t(&self, grad_id: usize, stop: usize) -> f32 {
-        let ts = self.grads.get(grad_id).ts;
+        let ts = unsafe { (*self.grads.get_unchecked(grad_id)).ts };
         if ts.is_null() {
             return 0.0;
         }
@@ -1023,7 +2262,7 @@ impl HighpMemory for FfiHighpMemory {
 
     #[inline(always)]
     fn gradient_factor_bias(&self, grad_id: usize, idx: usize) -> ([f32; 4], [f32; 4]) {
-        let g = self.grads.get(grad_id);
+        let g = unsafe { *self.grads.get_unchecked(grad_id) };
         unsafe {
             (
                 [
@@ -1044,14 +2283,14 @@ impl HighpMemory for FfiHighpMemory {
 
     #[inline(always)]
     fn gradient_2stop(&self, grad2_id: usize) -> ([f32; 4], [f32; 4]) {
-        self.grads2.get(grad2_id)
+        unsafe { *self.grads2.get_unchecked(grad2_id) }
     }
 
     // ---- Tables, Perlin, Sampler, Mipmap, DecalXY, Matrices, TransferFn ----
 
     #[inline(always)]
     fn table_lookup(&self, table_id: usize, channel: usize, idx: u32) -> u8 {
-        let t = self.tables.get(table_id);
+        let t = unsafe { *self.tables.get_unchecked(table_id) };
         let p = match channel {
             0 => t.r,
             1 => t.g,
@@ -1063,7 +2302,7 @@ impl HighpMemory for FfiHighpMemory {
 
     #[inline(always)]
     fn perlin_params(&self, perlin_id: usize) -> PerlinNoiseParams {
-        let p = self.perlins.get(perlin_id);
+        let p = unsafe { *self.perlins.get_unchecked(perlin_id) };
         PerlinNoiseParams {
             is_fractal: p.noise_type == 0,
             base_frequency_x: p.base_frequency_x,
@@ -1077,77 +2316,65 @@ impl HighpMemory for FfiHighpMemory {
 
     #[inline(always)]
     fn perlin_lattice(&self, perlin_id: usize, idx: u8) -> u8 {
-        let p = self.perlins.get(perlin_id).lattice_selector;
+        let p = unsafe { (*self.perlins.get_unchecked(perlin_id)).lattice_selector };
         unsafe { *p.add(idx as usize) }
     }
 
     #[inline(always)]
     fn perlin_noise_u32(&self, perlin_id: usize, channel: usize, idx: u8) -> u32 {
-        let base = self.perlins.get(perlin_id).noise_data as *const u32;
+        let base = unsafe { (*self.perlins.get_unchecked(perlin_id)).noise_data as *const u32 };
         unsafe { ptr::read_unaligned(base.add(channel * 256 + idx as usize)) }
     }
 
     #[inline(always)]
     fn sampler_load(&self, sampler_id: usize, field: SamplerField) -> [f32; HIGHP_N] {
-        let ptr = Self::sampler_field_ptr(self.samplers.get(sampler_id), field);
-        let mut out = [0.0f32; HIGHP_N];
-        unsafe {
-            ptr::copy_nonoverlapping(ptr, out.as_mut_ptr(), HIGHP_N);
-        }
-        out
+        let ptr = Self::sampler_field_ptr(unsafe { *self.samplers.get_unchecked(sampler_id) }, field);
+        unsafe { ptr::read_unaligned(ptr as *const [f32; HIGHP_N]) }
     }
 
     #[inline(always)]
     fn sampler_store(&mut self, sampler_id: usize, field: SamplerField, val: [f32; HIGHP_N]) {
-        let ptr = Self::sampler_field_ptr(self.samplers.get(sampler_id), field);
-        unsafe {
-            ptr::copy_nonoverlapping(val.as_ptr(), ptr, HIGHP_N);
-        }
+        let ptr = Self::sampler_field_ptr(unsafe { *self.samplers.get_unchecked(sampler_id) }, field);
+        unsafe { ptr::write_unaligned(ptr as *mut [f32; HIGHP_N], val) }
     }
 
     #[inline(always)]
     fn sampler_weights(&self, sampler_id: usize) -> [f32; 16] {
-        let s = self.samplers.get(sampler_id);
+        let s = unsafe { *self.samplers.get_unchecked(sampler_id) };
         unsafe { (*s).weights }
     }
 
     #[inline(always)]
     fn mipmap_load(&self, mipmap_id: usize, field: MipmapField) -> [f32; HIGHP_N] {
-        let ptr = Self::mipmap_field_ptr(self.mipmaps.get(mipmap_id), field);
-        let mut out = [0.0f32; HIGHP_N];
-        unsafe {
-            ptr::copy_nonoverlapping(ptr, out.as_mut_ptr(), HIGHP_N);
-        }
-        out
+        let ptr = Self::mipmap_field_ptr(unsafe { *self.mipmaps.get_unchecked(mipmap_id) }, field);
+        unsafe { ptr::read_unaligned(ptr as *const [f32; HIGHP_N]) }
     }
 
     #[inline(always)]
     fn mipmap_store(&mut self, mipmap_id: usize, field: MipmapField, val: [f32; HIGHP_N]) {
-        let ptr = Self::mipmap_field_ptr(self.mipmaps.get(mipmap_id), field);
-        unsafe {
-            ptr::copy_nonoverlapping(val.as_ptr(), ptr, HIGHP_N);
-        }
+        let ptr = Self::mipmap_field_ptr(unsafe { *self.mipmaps.get_unchecked(mipmap_id) }, field);
+        unsafe { ptr::write_unaligned(ptr as *mut [f32; HIGHP_N], val) }
     }
 
     #[inline(always)]
     fn mipmap_params(&self, mipmap_id: usize) -> (f32, f32, f32) {
-        let m = self.mipmaps.get(mipmap_id);
+        let m = unsafe { *self.mipmaps.get_unchecked(mipmap_id) };
         unsafe { ((*m).scale_x, (*m).scale_y, (*m).lower_weight) }
     }
 
     #[inline(always)]
     fn decal_xy_params(&self, decal_id: usize) -> (f32, f32, f32, f32) {
-        self.decals.get(decal_id)
+        unsafe { *self.decals.get_unchecked(decal_id) }
     }
 
     #[inline(always)]
     fn matrix_f32(&self, mat_id: usize) -> [f32; 20] {
-        self.matrices.get(mat_id)
+        unsafe { *self.matrices.get_unchecked(mat_id) }
     }
 
     #[inline(always)]
     fn transfer_fn(&self, tf_id: usize) -> TransferFn {
-        self.tfs.get(tf_id)
+        unsafe { *self.tfs.get_unchecked(tf_id) }
     }
 
     // ---- Stage callback (`CallbackCtx`) ----
@@ -1161,7 +2388,7 @@ impl HighpMemory for FfiHighpMemory {
         b: &mut [f32; HIGHP_N],
         a: &mut [f32; HIGHP_N],
     ) {
-        let cb = self.callbacks.get(cb_id);
+        let cb = unsafe { *self.callbacks.get_unchecked(cb_id) };
         if cb.is_null() {
             return;
         }
@@ -1187,30 +2414,783 @@ impl HighpMemory for FfiHighpMemory {
         }
     }
 
-    // ---- Unified slot & scratch memory ----
+    // ---- Unified slot & scratch memory (zero-branch flat-slice + cached active_base_ptr) ----
 
     #[inline(always)]
     fn load_slot(&self, ptr_id: usize, byte_off: usize) -> [u32; HIGHP_N] {
-        let p = self.slot_ptrs.get(ptr_id).wrapping_add(byte_off);
-        let mut out = [0u32; HIGHP_N];
-        unsafe {
-            ptr::copy_nonoverlapping(p, out.as_mut_ptr() as *mut u8, HIGHP_N * 4);
-        }
-        out
+        let p = unsafe { (*self.slot_ptrs.get_unchecked(ptr_id)).wrapping_add(byte_off) };
+        unsafe { ptr::read_unaligned(p as *const [u32; HIGHP_N]) }
     }
 
     #[inline(always)]
     fn store_slot(&mut self, ptr_id: usize, byte_off: usize, val: [u32; HIGHP_N]) {
-        let p = self.slot_ptrs.get(ptr_id).wrapping_add(byte_off);
-        unsafe {
-            ptr::copy_nonoverlapping(val.as_ptr() as *const u8, p, HIGHP_N * 4);
-        }
+        let p = unsafe { (*self.slot_ptrs.get_unchecked(ptr_id)).wrapping_add(byte_off) };
+        unsafe { ptr::write_unaligned(p as *mut [u32; HIGHP_N], val) }
+    }
+
+    #[inline(always)]
+    fn load_slot_f32(&self, ptr_id: usize, byte_off: usize) -> [f32; HIGHP_N] {
+        let p = unsafe { (*self.slot_ptrs.get_unchecked(ptr_id)).wrapping_add(byte_off) };
+        unsafe { ptr::read_unaligned(p as *const [f32; HIGHP_N]) }
+    }
+
+    #[inline(always)]
+    fn store_slot_f32(&mut self, ptr_id: usize, byte_off: usize, val: [f32; HIGHP_N]) {
+        let p = unsafe { (*self.slot_ptrs.get_unchecked(ptr_id)).wrapping_add(byte_off) };
+        unsafe { ptr::write_unaligned(p as *mut [f32; HIGHP_N], val) }
+    }
+
+    #[inline(always)]
+    fn load_slot_i32(&self, ptr_id: usize, byte_off: usize) -> [i32; HIGHP_N] {
+        let p = unsafe { (*self.slot_ptrs.get_unchecked(ptr_id)).wrapping_add(byte_off) };
+        unsafe { ptr::read_unaligned(p as *const [i32; HIGHP_N]) }
+    }
+
+    #[inline(always)]
+    fn store_slot_i32(&mut self, ptr_id: usize, byte_off: usize, val: [i32; HIGHP_N]) {
+        let p = unsafe { (*self.slot_ptrs.get_unchecked(ptr_id)).wrapping_add(byte_off) };
+        unsafe { ptr::write_unaligned(p as *mut [i32; HIGHP_N], val) }
     }
 
     #[inline(always)]
     fn load_scalar_u32(&self, ptr_id: usize, byte_off: usize) -> u32 {
-        let p = self.slot_ptrs.get(ptr_id).wrapping_add(byte_off) as *const u32;
+        let p = unsafe { (*self.slot_ptrs.get_unchecked(ptr_id)).wrapping_add(byte_off) }
+            as *const u32;
         unsafe { ptr::read_unaligned(p) }
+    }
+
+    #[inline(always)]
+    fn set_base_ptr(&mut self, base_id: usize) {
+        self.active_base_ptr = unsafe { *self.slot_ptrs.get_unchecked(base_id) };
+    }
+
+    #[inline(always)]
+    fn load_base_slot(&self, _base_id: usize, byte_off: usize) -> [u32; HIGHP_N] {
+        let p = self.active_base_ptr.wrapping_add(byte_off);
+        unsafe { ptr::read_unaligned(p as *const [u32; HIGHP_N]) }
+    }
+
+    #[inline(always)]
+    fn store_base_slot(&mut self, _base_id: usize, byte_off: usize, val: [u32; HIGHP_N]) {
+        let p = self.active_base_ptr.wrapping_add(byte_off);
+        unsafe { ptr::write_unaligned(p as *mut [u32; HIGHP_N], val) }
+    }
+
+    #[inline(always)]
+    fn load_base_slot_f32(&self, _base_id: usize, byte_off: usize) -> [f32; HIGHP_N] {
+        let p = self.active_base_ptr.wrapping_add(byte_off);
+        unsafe { ptr::read_unaligned(p as *const [f32; HIGHP_N]) }
+    }
+
+    #[inline(always)]
+    fn store_base_slot_f32(&mut self, _base_id: usize, byte_off: usize, val: [f32; HIGHP_N]) {
+        let p = self.active_base_ptr.wrapping_add(byte_off);
+        unsafe { ptr::write_unaligned(p as *mut [f32; HIGHP_N], val) }
+    }
+
+    #[inline(always)]
+    fn load_base_slot_i32(&self, _base_id: usize, byte_off: usize) -> [i32; HIGHP_N] {
+        let p = self.active_base_ptr.wrapping_add(byte_off);
+        unsafe { ptr::read_unaligned(p as *const [i32; HIGHP_N]) }
+    }
+
+    #[inline(always)]
+    fn store_base_slot_i32(&mut self, _base_id: usize, byte_off: usize, val: [i32; HIGHP_N]) {
+        let p = self.active_base_ptr.wrapping_add(byte_off);
+        unsafe { ptr::write_unaligned(p as *mut [i32; HIGHP_N], val) }
+    }
+
+    #[inline(always)]
+    fn load_base_scalar_u32(&self, _base_id: usize, byte_off: usize) -> u32 {
+        let p = self.active_base_ptr.wrapping_add(byte_off) as *const u32;
+        unsafe { ptr::read_unaligned(p) }
+    }
+
+    #[inline(always)]
+    fn copy_base_slots_unmasked(
+        &mut self,
+        _base_id: usize,
+        dst_off: usize,
+        src_off: usize,
+        count: u8,
+    ) {
+        let base = self.active_base_ptr;
+        #[cfg(target_arch = "x86_64")]
+        if USE_AVX2 {
+            unsafe { copy_base_slots_unmasked_avx2(base, dst_off, src_off, count) };
+            return;
+        }
+        let s = base.wrapping_add(src_off);
+        let d = base.wrapping_add(dst_off);
+        unsafe {
+            match count {
+                1 => {
+                    let v0 = ptr::read_unaligned(s as *const [u32; HIGHP_N]);
+                    ptr::write_unaligned(d as *mut [u32; HIGHP_N], v0);
+                }
+                2 => {
+                    let v0 = ptr::read_unaligned(s as *const [u32; HIGHP_N]);
+                    let v1 = ptr::read_unaligned(s.wrapping_add(SLOT_BYTES) as *const [u32; HIGHP_N]);
+                    ptr::write_unaligned(d as *mut [u32; HIGHP_N], v0);
+                    ptr::write_unaligned(d.wrapping_add(SLOT_BYTES) as *mut [u32; HIGHP_N], v1);
+                }
+                3 => {
+                    let v0 = ptr::read_unaligned(s as *const [u32; HIGHP_N]);
+                    let v1 = ptr::read_unaligned(s.wrapping_add(SLOT_BYTES) as *const [u32; HIGHP_N]);
+                    let v2 = ptr::read_unaligned(
+                        s.wrapping_add(2 * SLOT_BYTES) as *const [u32; HIGHP_N],
+                    );
+                    ptr::write_unaligned(d as *mut [u32; HIGHP_N], v0);
+                    ptr::write_unaligned(d.wrapping_add(SLOT_BYTES) as *mut [u32; HIGHP_N], v1);
+                    ptr::write_unaligned(d.wrapping_add(2 * SLOT_BYTES) as *mut [u32; HIGHP_N], v2);
+                }
+                4 => {
+                    let v0 = ptr::read_unaligned(s as *const [u32; HIGHP_N]);
+                    let v1 = ptr::read_unaligned(s.wrapping_add(SLOT_BYTES) as *const [u32; HIGHP_N]);
+                    let v2 = ptr::read_unaligned(
+                        s.wrapping_add(2 * SLOT_BYTES) as *const [u32; HIGHP_N],
+                    );
+                    let v3 = ptr::read_unaligned(
+                        s.wrapping_add(3 * SLOT_BYTES) as *const [u32; HIGHP_N],
+                    );
+                    ptr::write_unaligned(d as *mut [u32; HIGHP_N], v0);
+                    ptr::write_unaligned(d.wrapping_add(SLOT_BYTES) as *mut [u32; HIGHP_N], v1);
+                    ptr::write_unaligned(d.wrapping_add(2 * SLOT_BYTES) as *mut [u32; HIGHP_N], v2);
+                    ptr::write_unaligned(d.wrapping_add(3 * SLOT_BYTES) as *mut [u32; HIGHP_N], v3);
+                }
+                _ => {
+                    for k in 0..(count as usize) {
+                        let off = k * SLOT_BYTES;
+                        let v = ptr::read_unaligned(s.wrapping_add(off) as *const [u32; HIGHP_N]);
+                        ptr::write_unaligned(d.wrapping_add(off) as *mut [u32; HIGHP_N], v);
+                    }
+                }
+            }
+        }
+    }
+
+    #[inline(always)]
+    fn copy_base_slots_masked(
+        &mut self,
+        _base_id: usize,
+        dst_off: usize,
+        src_off: usize,
+        count: u8,
+        mask: &[f32; HIGHP_N],
+    ) {
+        let base = self.active_base_ptr;
+        #[cfg(target_arch = "x86_64")]
+        if USE_AVX2 {
+            unsafe { copy_base_slots_masked_avx2(base, dst_off, src_off, count, mask) };
+            return;
+        }
+        #[inline(always)]
+        unsafe fn blend_slot(s: *const u8, d: *mut u8, off: usize, mask: &[f32; HIGHP_N]) {
+            let sv = ptr::read_unaligned(s.wrapping_add(off) as *const [u32; HIGHP_N]);
+            let mut dv = ptr::read_unaligned(d.wrapping_add(off) as *const [u32; HIGHP_N]);
+            for i in 0..HIGHP_N {
+                if (mask[i].to_bits() as i32) < 0 {
+                    dv[i] = sv[i];
+                }
+            }
+            ptr::write_unaligned(d.wrapping_add(off) as *mut [u32; HIGHP_N], dv);
+        }
+
+        let s = base.wrapping_add(src_off);
+        let d = base.wrapping_add(dst_off);
+        unsafe {
+            for k in 0..(count as usize) {
+                blend_slot(s, d, k * SLOT_BYTES, mask);
+            }
+        }
+    }
+
+    #[inline(always)]
+    fn swizzle_base_slots(
+        &mut self,
+        _base_id: usize,
+        dst_off: usize,
+        offsets: [u8; 4],
+        count: u8,
+    ) {
+        let base = self.active_base_ptr;
+        #[cfg(target_arch = "x86_64")]
+        if USE_AVX2 {
+            unsafe { swizzle_base_slots_avx2(base, dst_off, offsets, count) };
+            return;
+        }
+        let d = base.wrapping_add(dst_off);
+        unsafe {
+            match count {
+                1 => {
+                    let s0 = ptr::read_unaligned(
+                        d.wrapping_add(offsets[0] as usize) as *const [u32; HIGHP_N],
+                    );
+                    ptr::write_unaligned(d as *mut [u32; HIGHP_N], s0);
+                }
+                2 => {
+                    let s0 = ptr::read_unaligned(
+                        d.wrapping_add(offsets[0] as usize) as *const [u32; HIGHP_N],
+                    );
+                    let s1 = ptr::read_unaligned(
+                        d.wrapping_add(offsets[1] as usize) as *const [u32; HIGHP_N],
+                    );
+                    ptr::write_unaligned(d as *mut [u32; HIGHP_N], s0);
+                    ptr::write_unaligned(d.wrapping_add(SLOT_BYTES) as *mut [u32; HIGHP_N], s1);
+                }
+                3 => {
+                    let s0 = ptr::read_unaligned(
+                        d.wrapping_add(offsets[0] as usize) as *const [u32; HIGHP_N],
+                    );
+                    let s1 = ptr::read_unaligned(
+                        d.wrapping_add(offsets[1] as usize) as *const [u32; HIGHP_N],
+                    );
+                    let s2 = ptr::read_unaligned(
+                        d.wrapping_add(offsets[2] as usize) as *const [u32; HIGHP_N],
+                    );
+                    ptr::write_unaligned(d as *mut [u32; HIGHP_N], s0);
+                    ptr::write_unaligned(d.wrapping_add(SLOT_BYTES) as *mut [u32; HIGHP_N], s1);
+                    ptr::write_unaligned(d.wrapping_add(2 * SLOT_BYTES) as *mut [u32; HIGHP_N], s2);
+                }
+                4 => {
+                    let s0 = ptr::read_unaligned(
+                        d.wrapping_add(offsets[0] as usize) as *const [u32; HIGHP_N],
+                    );
+                    let s1 = ptr::read_unaligned(
+                        d.wrapping_add(offsets[1] as usize) as *const [u32; HIGHP_N],
+                    );
+                    let s2 = ptr::read_unaligned(
+                        d.wrapping_add(offsets[2] as usize) as *const [u32; HIGHP_N],
+                    );
+                    let s3 = ptr::read_unaligned(
+                        d.wrapping_add(offsets[3] as usize) as *const [u32; HIGHP_N],
+                    );
+                    ptr::write_unaligned(d as *mut [u32; HIGHP_N], s0);
+                    ptr::write_unaligned(d.wrapping_add(SLOT_BYTES) as *mut [u32; HIGHP_N], s1);
+                    ptr::write_unaligned(d.wrapping_add(2 * SLOT_BYTES) as *mut [u32; HIGHP_N], s2);
+                    ptr::write_unaligned(d.wrapping_add(3 * SLOT_BYTES) as *mut [u32; HIGHP_N], s3);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    #[inline(always)]
+    fn copy_base_immutables_unmasked(
+        &mut self,
+        _base_id: usize,
+        dst_off: usize,
+        src_off: usize,
+        count: u8,
+    ) {
+        let base = self.active_base_ptr;
+        #[cfg(target_arch = "x86_64")]
+        if USE_AVX2 {
+            unsafe { copy_base_immutables_unmasked_avx2(base, dst_off, src_off, count) };
+            return;
+        }
+        let s = base.wrapping_add(src_off) as *const u32;
+        let d = base.wrapping_add(dst_off);
+        unsafe {
+            for k in 0..(count as usize) {
+                let v = ptr::read_unaligned(s.add(k));
+                ptr::write_unaligned(
+                    d.wrapping_add(k * SLOT_BYTES) as *mut [u32; HIGHP_N],
+                    [v; HIGHP_N],
+                );
+            }
+        }
+    }
+
+    #[inline(always)]
+    fn splat_base_constant(&mut self, _base_id: usize, dst_off: usize, val: u32, count: u8) {
+        let base = self.active_base_ptr;
+        #[cfg(target_arch = "x86_64")]
+        if USE_AVX2 {
+            unsafe { splat_base_constant_avx2(base, dst_off, val, count) };
+            return;
+        }
+        let d = base.wrapping_add(dst_off);
+        let v = [val; HIGHP_N];
+        unsafe {
+            for k in 0..(count as usize) {
+                ptr::write_unaligned(
+                    d.wrapping_add(k * SLOT_BYTES) as *mut [u32; HIGHP_N],
+                    v,
+                );
+            }
+        }
+    }
+
+    #[inline(always)]
+    fn slot_binary_adj_f32(&mut self, ptr_id: usize, count: u8, op: HotFloatBinOp) {
+        #[cfg(target_arch = "x86_64")]
+        if USE_AVX2 {
+            let p = unsafe { *self.slot_ptrs.get_unchecked(ptr_id) } as *mut f32;
+            unsafe { slot_binary_adj_f32_avx2(p, count, op) };
+            return;
+        }
+        let n = count as usize;
+        let delta = n * SLOT_BYTES;
+        let p = unsafe { *self.slot_ptrs.get_unchecked(ptr_id) };
+        for k in 0..n {
+            let off = k * SLOT_BYTES;
+            let mut d = unsafe { ptr::read_unaligned(p.wrapping_add(off) as *const [u32; HIGHP_N]) };
+            let s = unsafe {
+                ptr::read_unaligned(p.wrapping_add(off + delta) as *const [u32; HIGHP_N])
+            };
+            match op {
+                HotFloatBinOp::Add => {
+                    for i in 0..HIGHP_N {
+                        d[i] = (f32::from_bits(d[i]) + f32::from_bits(s[i])).to_bits();
+                    }
+                }
+                HotFloatBinOp::Sub => {
+                    for i in 0..HIGHP_N {
+                        d[i] = (f32::from_bits(d[i]) - f32::from_bits(s[i])).to_bits();
+                    }
+                }
+                HotFloatBinOp::Mul => {
+                    for i in 0..HIGHP_N {
+                        d[i] = (f32::from_bits(d[i]) * f32::from_bits(s[i])).to_bits();
+                    }
+                }
+                HotFloatBinOp::Div => {
+                    for i in 0..HIGHP_N {
+                        d[i] = (f32::from_bits(d[i]) / f32::from_bits(s[i])).to_bits();
+                    }
+                }
+                HotFloatBinOp::Min => {
+                    for i in 0..HIGHP_N {
+                        let a = f32::from_bits(d[i]);
+                        let b = f32::from_bits(s[i]);
+                        d[i] = (if a < b { a } else { b }).to_bits();
+                    }
+                }
+                HotFloatBinOp::Max => {
+                    for i in 0..HIGHP_N {
+                        let a = f32::from_bits(d[i]);
+                        let b = f32::from_bits(s[i]);
+                        d[i] = (if a > b { a } else { b }).to_bits();
+                    }
+                }
+                HotFloatBinOp::Cmplt => {
+                    for i in 0..HIGHP_N {
+                        d[i] = if f32::from_bits(d[i]) < f32::from_bits(s[i]) {
+                            u32::MAX
+                        } else {
+                            0
+                        };
+                    }
+                }
+                HotFloatBinOp::Cmple => {
+                    for i in 0..HIGHP_N {
+                        d[i] = if f32::from_bits(d[i]) <= f32::from_bits(s[i]) {
+                            u32::MAX
+                        } else {
+                            0
+                        };
+                    }
+                }
+                HotFloatBinOp::Cmpeq => {
+                    for i in 0..HIGHP_N {
+                        d[i] = if f32::from_bits(d[i]) == f32::from_bits(s[i]) {
+                            u32::MAX
+                        } else {
+                            0
+                        };
+                    }
+                }
+                HotFloatBinOp::Cmpne => {
+                    for i in 0..HIGHP_N {
+                        d[i] = if f32::from_bits(d[i]) != f32::from_bits(s[i]) {
+                            u32::MAX
+                        } else {
+                            0
+                        };
+                    }
+                }
+            }
+            unsafe { ptr::write_unaligned(p.wrapping_add(off) as *mut [u32; HIGHP_N], d) };
+        }
+    }
+
+    #[inline(always)]
+    fn slot_binary_imm_f32(&mut self, _base_id: usize, dst_off: usize, val: u32, op: HotFloatBinOp) {
+        let d_ptr = self.active_base_ptr.wrapping_add(dst_off) as *mut f32;
+        #[cfg(target_arch = "x86_64")]
+        if USE_AVX2 {
+            unsafe { slot_binary_imm_f32_avx2(d_ptr, val, op) };
+            return;
+        }
+        let s = f32::from_bits(val);
+        let mut d = unsafe { ptr::read_unaligned(d_ptr as *const [u32; HIGHP_N]) };
+        match op {
+            HotFloatBinOp::Add => {
+                for i in 0..HIGHP_N {
+                    d[i] = (f32::from_bits(d[i]) + s).to_bits();
+                }
+            }
+            HotFloatBinOp::Sub => {
+                for i in 0..HIGHP_N {
+                    d[i] = (f32::from_bits(d[i]) - s).to_bits();
+                }
+            }
+            HotFloatBinOp::Mul => {
+                for i in 0..HIGHP_N {
+                    d[i] = (f32::from_bits(d[i]) * s).to_bits();
+                }
+            }
+            HotFloatBinOp::Div => {
+                for i in 0..HIGHP_N {
+                    d[i] = (f32::from_bits(d[i]) / s).to_bits();
+                }
+            }
+            HotFloatBinOp::Min => {
+                for i in 0..HIGHP_N {
+                    let a = f32::from_bits(d[i]);
+                    d[i] = (if a < s { a } else { s }).to_bits();
+                }
+            }
+            HotFloatBinOp::Max => {
+                for i in 0..HIGHP_N {
+                    let a = f32::from_bits(d[i]);
+                    d[i] = (if a > s { a } else { s }).to_bits();
+                }
+            }
+            HotFloatBinOp::Cmplt => {
+                for i in 0..HIGHP_N {
+                    d[i] = if f32::from_bits(d[i]) < s { u32::MAX } else { 0 };
+                }
+            }
+            HotFloatBinOp::Cmple => {
+                for i in 0..HIGHP_N {
+                    d[i] = if f32::from_bits(d[i]) <= s { u32::MAX } else { 0 };
+                }
+            }
+            HotFloatBinOp::Cmpeq => {
+                for i in 0..HIGHP_N {
+                    d[i] = if f32::from_bits(d[i]) == s { u32::MAX } else { 0 };
+                }
+            }
+            HotFloatBinOp::Cmpne => {
+                for i in 0..HIGHP_N {
+                    d[i] = if f32::from_bits(d[i]) != s { u32::MAX } else { 0 };
+                }
+            }
+        }
+        unsafe { ptr::write_unaligned(d_ptr as *mut [u32; HIGHP_N], d) };
+    }
+
+    #[inline(always)]
+    fn slot_binary_adj_i32(&mut self, ptr_id: usize, op: HotIntBinOp) {
+        let p = unsafe { *self.slot_ptrs.get_unchecked(ptr_id) } as *mut i32;
+        #[cfg(target_arch = "x86_64")]
+        if USE_AVX2 {
+            unsafe { slot_binary_adj_i32_avx2(p, op) };
+            return;
+        }
+        let mut d = unsafe { ptr::read_unaligned(p as *const [u32; HIGHP_N]) };
+        let s = unsafe { ptr::read_unaligned(p.add(HIGHP_N) as *const [u32; HIGHP_N]) };
+        match op {
+            HotIntBinOp::Add => {
+                for i in 0..HIGHP_N {
+                    d[i] = (d[i] as i32).wrapping_add(s[i] as i32) as u32;
+                }
+            }
+            HotIntBinOp::Sub => {
+                for i in 0..HIGHP_N {
+                    d[i] = (d[i] as i32).wrapping_sub(s[i] as i32) as u32;
+                }
+            }
+            HotIntBinOp::Mul => {
+                for i in 0..HIGHP_N {
+                    d[i] = (d[i] as i32).wrapping_mul(s[i] as i32) as u32;
+                }
+            }
+            HotIntBinOp::And => {
+                for i in 0..HIGHP_N {
+                    d[i] &= s[i];
+                }
+            }
+            HotIntBinOp::Or => {
+                for i in 0..HIGHP_N {
+                    d[i] |= s[i];
+                }
+            }
+            HotIntBinOp::Xor => {
+                for i in 0..HIGHP_N {
+                    d[i] ^= s[i];
+                }
+            }
+            HotIntBinOp::Cmplt => {
+                for i in 0..HIGHP_N {
+                    d[i] = if (d[i] as i32) < (s[i] as i32) { u32::MAX } else { 0 };
+                }
+            }
+            HotIntBinOp::Cmple => {
+                for i in 0..HIGHP_N {
+                    d[i] = if (d[i] as i32) <= (s[i] as i32) { u32::MAX } else { 0 };
+                }
+            }
+            HotIntBinOp::Cmpeq => {
+                for i in 0..HIGHP_N {
+                    d[i] = if d[i] == s[i] { u32::MAX } else { 0 };
+                }
+            }
+            HotIntBinOp::Cmpne => {
+                for i in 0..HIGHP_N {
+                    d[i] = if d[i] != s[i] { u32::MAX } else { 0 };
+                }
+            }
+        }
+        unsafe { ptr::write_unaligned(p as *mut [u32; HIGHP_N], d) };
+    }
+
+    #[inline(always)]
+    fn slot_binary_imm_i32(&mut self, _base_id: usize, dst_off: usize, val: u32, op: HotIntBinOp) {
+        let d_ptr = self.active_base_ptr.wrapping_add(dst_off) as *mut i32;
+        #[cfg(target_arch = "x86_64")]
+        if USE_AVX2 {
+            unsafe { slot_binary_imm_i32_avx2(d_ptr, val, op) };
+            return;
+        }
+        let mut d = unsafe { ptr::read_unaligned(d_ptr as *const [u32; HIGHP_N]) };
+        match op {
+            HotIntBinOp::Add => {
+                for i in 0..HIGHP_N {
+                    d[i] = (d[i] as i32).wrapping_add(val as i32) as u32;
+                }
+            }
+            HotIntBinOp::Sub => {
+                for i in 0..HIGHP_N {
+                    d[i] = (d[i] as i32).wrapping_sub(val as i32) as u32;
+                }
+            }
+            HotIntBinOp::Mul => {
+                for i in 0..HIGHP_N {
+                    d[i] = (d[i] as i32).wrapping_mul(val as i32) as u32;
+                }
+            }
+            HotIntBinOp::And => {
+                for i in 0..HIGHP_N {
+                    d[i] &= val;
+                }
+            }
+            HotIntBinOp::Or => {
+                for i in 0..HIGHP_N {
+                    d[i] |= val;
+                }
+            }
+            HotIntBinOp::Xor => {
+                for i in 0..HIGHP_N {
+                    d[i] ^= val;
+                }
+            }
+            HotIntBinOp::Cmplt => {
+                for i in 0..HIGHP_N {
+                    d[i] = if (d[i] as i32) < (val as i32) { u32::MAX } else { 0 };
+                }
+            }
+            HotIntBinOp::Cmple => {
+                for i in 0..HIGHP_N {
+                    d[i] = if (d[i] as i32) <= (val as i32) { u32::MAX } else { 0 };
+                }
+            }
+            HotIntBinOp::Cmpeq => {
+                for i in 0..HIGHP_N {
+                    d[i] = if d[i] == val { u32::MAX } else { 0 };
+                }
+            }
+            HotIntBinOp::Cmpne => {
+                for i in 0..HIGHP_N {
+                    d[i] = if d[i] != val { u32::MAX } else { 0 };
+                }
+            }
+        }
+        unsafe { ptr::write_unaligned(d_ptr as *mut [u32; HIGHP_N], d) };
+    }
+
+    #[inline(always)]
+    fn slot_unary_f32(&mut self, ptr_id: usize, count: u8, op: HotFloatUnaryOp) {
+        let p = unsafe { *self.slot_ptrs.get_unchecked(ptr_id) } as *mut f32;
+        #[cfg(target_arch = "x86_64")]
+        if USE_AVX2 {
+            unsafe { slot_unary_f32_avx2(p, count, op) };
+            return;
+        }
+        for k in 0..(count as usize) {
+            let slot_p = unsafe { p.add(k * HIGHP_N) };
+            match op {
+                HotFloatUnaryOp::Floor => {
+                    let mut v = unsafe { ptr::read_unaligned(slot_p as *const [f32; HIGHP_N]) };
+                    for i in 0..HIGHP_N {
+                        v[i] = v[i].floor();
+                    }
+                    unsafe { ptr::write_unaligned(slot_p as *mut [f32; HIGHP_N], v) };
+                }
+                HotFloatUnaryOp::Ceil => {
+                    let mut v = unsafe { ptr::read_unaligned(slot_p as *const [f32; HIGHP_N]) };
+                    for i in 0..HIGHP_N {
+                        v[i] = v[i].ceil();
+                    }
+                    unsafe { ptr::write_unaligned(slot_p as *mut [f32; HIGHP_N], v) };
+                }
+                HotFloatUnaryOp::Sqrt => {
+                    let mut v = unsafe { ptr::read_unaligned(slot_p as *const [f32; HIGHP_N]) };
+                    for i in 0..HIGHP_N {
+                        v[i] = v[i].sqrt();
+                    }
+                    unsafe { ptr::write_unaligned(slot_p as *mut [f32; HIGHP_N], v) };
+                }
+                HotFloatUnaryOp::Invsqrt => {
+                    let v = unsafe { ptr::read_unaligned(slot_p as *const [f32; HIGHP_N]) };
+                    let r = self.rsqrt_8(v);
+                    unsafe { ptr::write_unaligned(slot_p as *mut [f32; HIGHP_N], r) };
+                }
+                HotFloatUnaryOp::CastToFloatFromInt => {
+                    let src = unsafe { ptr::read_unaligned(slot_p as *const [i32; HIGHP_N]) };
+                    let mut out = [0.0f32; HIGHP_N];
+                    for i in 0..HIGHP_N {
+                        out[i] = src[i] as f32;
+                    }
+                    unsafe { ptr::write_unaligned(slot_p as *mut [f32; HIGHP_N], out) };
+                }
+            }
+        }
+    }
+
+    #[inline(always)]
+    fn slot_mix_f32(&mut self, ptr_id: usize, count: u8) {
+        let p = unsafe { *self.slot_ptrs.get_unchecked(ptr_id) } as *mut f32;
+        #[cfg(target_arch = "x86_64")]
+        if USE_AVX2 {
+            unsafe { slot_mix_f32_avx2(p, count) };
+            return;
+        }
+        let n = count as usize;
+        let delta = n * HIGHP_N;
+        for k in 0..n {
+            let off = k * HIGHP_N;
+            let a = unsafe { ptr::read_unaligned(p.add(off) as *const [f32; HIGHP_N]) };
+            let x = unsafe { ptr::read_unaligned(p.add(off + delta) as *const [f32; HIGHP_N]) };
+            let y = unsafe { ptr::read_unaligned(p.add(off + 2 * delta) as *const [f32; HIGHP_N]) };
+            let mut out = [0.0f32; HIGHP_N];
+            for i in 0..HIGHP_N {
+                out[i] = (y[i] - x[i]).mul_add(a[i], x[i]);
+            }
+            unsafe { ptr::write_unaligned(p.add(off) as *mut [f32; HIGHP_N], out) };
+        }
+    }
+
+    #[inline(always)]
+    fn slot_dot_f32(&mut self, ptr_id: usize, count: u8) {
+        let p = unsafe { *self.slot_ptrs.get_unchecked(ptr_id) } as *mut f32;
+        #[cfg(target_arch = "x86_64")]
+        if USE_AVX2 {
+            unsafe { slot_dot_f32_avx2(p, count) };
+            return;
+        }
+        match count {
+            2 => {
+                let a0 = unsafe { ptr::read_unaligned(p as *const [f32; HIGHP_N]) };
+                let a1 = unsafe { ptr::read_unaligned(p.add(HIGHP_N) as *const [f32; HIGHP_N]) };
+                let b0 = unsafe { ptr::read_unaligned(p.add(2 * HIGHP_N) as *const [f32; HIGHP_N]) };
+                let b1 = unsafe { ptr::read_unaligned(p.add(3 * HIGHP_N) as *const [f32; HIGHP_N]) };
+                let mut out = [0.0f32; HIGHP_N];
+                for i in 0..HIGHP_N {
+                    out[i] = a0[i].mul_add(b0[i], a1[i] * b1[i]);
+                }
+                unsafe { ptr::write_unaligned(p as *mut [f32; HIGHP_N], out) };
+            }
+            3 => {
+                let a0 = unsafe { ptr::read_unaligned(p as *const [f32; HIGHP_N]) };
+                let a1 = unsafe { ptr::read_unaligned(p.add(HIGHP_N) as *const [f32; HIGHP_N]) };
+                let a2 = unsafe { ptr::read_unaligned(p.add(2 * HIGHP_N) as *const [f32; HIGHP_N]) };
+                let b0 = unsafe { ptr::read_unaligned(p.add(3 * HIGHP_N) as *const [f32; HIGHP_N]) };
+                let b1 = unsafe { ptr::read_unaligned(p.add(4 * HIGHP_N) as *const [f32; HIGHP_N]) };
+                let b2 = unsafe { ptr::read_unaligned(p.add(5 * HIGHP_N) as *const [f32; HIGHP_N]) };
+                let mut out = [0.0f32; HIGHP_N];
+                for i in 0..HIGHP_N {
+                    out[i] = a0[i].mul_add(b0[i], a1[i].mul_add(b1[i], a2[i] * b2[i]));
+                }
+                unsafe { ptr::write_unaligned(p as *mut [f32; HIGHP_N], out) };
+            }
+            _ => {
+                let a0 = unsafe { ptr::read_unaligned(p as *const [f32; HIGHP_N]) };
+                let a1 = unsafe { ptr::read_unaligned(p.add(HIGHP_N) as *const [f32; HIGHP_N]) };
+                let a2 = unsafe { ptr::read_unaligned(p.add(2 * HIGHP_N) as *const [f32; HIGHP_N]) };
+                let a3 = unsafe { ptr::read_unaligned(p.add(3 * HIGHP_N) as *const [f32; HIGHP_N]) };
+                let b0 = unsafe { ptr::read_unaligned(p.add(4 * HIGHP_N) as *const [f32; HIGHP_N]) };
+                let b1 = unsafe { ptr::read_unaligned(p.add(5 * HIGHP_N) as *const [f32; HIGHP_N]) };
+                let b2 = unsafe { ptr::read_unaligned(p.add(6 * HIGHP_N) as *const [f32; HIGHP_N]) };
+                let b3 = unsafe { ptr::read_unaligned(p.add(7 * HIGHP_N) as *const [f32; HIGHP_N]) };
+                let mut out = [0.0f32; HIGHP_N];
+                for i in 0..HIGHP_N {
+                    out[i] = a0[i].mul_add(
+                        b0[i],
+                        a1[i].mul_add(b1[i], a2[i].mul_add(b2[i], a3[i] * b3[i])),
+                    );
+                }
+                unsafe { ptr::write_unaligned(p as *mut [f32; HIGHP_N], out) };
+            }
+        }
+    }
+
+    #[inline(always)]
+    fn fast_copy_8888_rows(
+        &mut self,
+        x0: usize,
+        y0: usize,
+        xlimit: usize,
+        ylimit: usize,
+        src: usize,
+        dst: usize,
+        swap_rb: bool,
+    ) {
+        let src_ctx = unsafe { *self.mems.get_unchecked(src) };
+        let dst_ctx = unsafe { *self.mems.get_unchecked(dst) };
+        #[cfg(target_arch = "x86_64")]
+        if USE_AVX2 {
+            unsafe {
+                if swap_rb {
+                    fast_copy_8888_rows_avx2::<true>(src_ctx, dst_ctx, x0, y0, xlimit, ylimit);
+                } else {
+                    fast_copy_8888_rows_avx2::<false>(src_ctx, dst_ctx, x0, y0, xlimit, ylimit);
+                }
+            }
+            return;
+        }
+        unsafe { fast_copy_8888_rows_scalar(src_ctx, dst_ctx, x0, y0, xlimit, ylimit, swap_rb) };
+    }
+
+    #[inline(always)]
+    fn fast_unpremul_8888_rows(
+        &mut self,
+        x0: usize,
+        y0: usize,
+        xlimit: usize,
+        ylimit: usize,
+        src: usize,
+        dst: usize,
+        swap_rb: bool,
+    ) {
+        let src_ctx = unsafe { *self.mems.get_unchecked(src) };
+        let dst_ctx = unsafe { *self.mems.get_unchecked(dst) };
+        #[cfg(target_arch = "x86_64")]
+        if USE_AVX2 {
+            unsafe {
+                if swap_rb {
+                    fast_unpremul_8888_rows_avx2::<true>(src_ctx, dst_ctx, x0, y0, xlimit, ylimit);
+                } else {
+                    fast_unpremul_8888_rows_avx2::<false>(src_ctx, dst_ctx, x0, y0, xlimit, ylimit);
+                }
+            }
+            return;
+        }
+        unsafe {
+            fast_unpremul_8888_rows_scalar(src_ctx, dst_ctx, x0, y0, xlimit, ylimit, swap_rb);
+        }
     }
 
     #[inline(always)]
@@ -1220,7 +3200,8 @@ impl HighpMemory for FfiHighpMemory {
         byte_off: usize,
         indices: &[u32; HIGHP_N],
     ) -> [u32; HIGHP_N] {
-        let base = self.slot_ptrs.get(ptr_id).wrapping_add(byte_off) as *const u32;
+        let base = unsafe { (*self.slot_ptrs.get_unchecked(ptr_id)).wrapping_add(byte_off) }
+            as *const u32;
         let mut out = [0u32; HIGHP_N];
         unsafe {
             for i in 0..HIGHP_N {
@@ -1239,7 +3220,8 @@ impl HighpMemory for FfiHighpMemory {
         vals: &[u32; HIGHP_N],
         mask: &[i32; HIGHP_N],
     ) {
-        let base = self.slot_ptrs.get(ptr_id).wrapping_add(byte_off) as *mut u32;
+        let base = unsafe { (*self.slot_ptrs.get_unchecked(ptr_id)).wrapping_add(byte_off) }
+            as *mut u32;
         unsafe {
             for i in 0..HIGHP_N {
                 if mask[i] < 0 {
@@ -1253,22 +3235,22 @@ impl HighpMemory for FfiHighpMemory {
 
     #[inline(always)]
     fn shuffle_desc(&self, shuffle_id: usize) -> ShuffleDesc {
-        self.shuffles.get(shuffle_id)
+        unsafe { *self.shuffles.get_unchecked(shuffle_id) }
     }
 
     #[inline(always)]
     fn swizzle_copy_desc(&self, swiz_id: usize) -> SwizzleCopyDesc {
-        self.swizzle_copies.get(swiz_id)
+        unsafe { *self.swizzle_copies.get_unchecked(swiz_id) }
     }
 
     #[inline(always)]
     fn indirect_desc(&self, indirect_id: usize) -> IndirectDesc {
-        self.indirects.get(indirect_id)
+        unsafe { *self.indirects.get_unchecked(indirect_id) }
     }
 
     #[inline(always)]
     fn trace_var_desc(&self, tv_id: usize) -> TraceVarDesc {
-        self.trace_vars.get(tv_id)
+        unsafe { *self.trace_vars.get_unchecked(tv_id) }
     }
 
     // ---- Tail pointer & SkSL TraceHook ----
@@ -1284,7 +3266,7 @@ impl HighpMemory for FfiHighpMemory {
 
     #[inline(always)]
     fn read_tail(&self, tail_id: usize) -> u8 {
-        let p = self.tail_ptrs.get(tail_id);
+        let p = unsafe { *self.tail_ptrs.get_unchecked(tail_id) };
         if p.is_null() {
             0xFF
         } else {
@@ -1294,7 +3276,7 @@ impl HighpMemory for FfiHighpMemory {
 
     #[inline(always)]
     fn trace_line(&mut self, hook_id: usize, line_num: i32) {
-        let hook = self.trace_hooks.get(hook_id);
+        let hook = unsafe { *self.trace_hooks.get_unchecked(hook_id) };
         if !hook.is_null() {
             if let Some(f) = self.trace_fns.line {
                 unsafe { f(hook, line_num) };
@@ -1304,7 +3286,7 @@ impl HighpMemory for FfiHighpMemory {
 
     #[inline(always)]
     fn trace_var(&mut self, hook_id: usize, slot: i32, val: i32) {
-        let hook = self.trace_hooks.get(hook_id);
+        let hook = unsafe { *self.trace_hooks.get_unchecked(hook_id) };
         if !hook.is_null() {
             if let Some(f) = self.trace_fns.var {
                 unsafe { f(hook, slot, val) };
@@ -1314,7 +3296,7 @@ impl HighpMemory for FfiHighpMemory {
 
     #[inline(always)]
     fn trace_enter(&mut self, hook_id: usize, fn_idx: i32) {
-        let hook = self.trace_hooks.get(hook_id);
+        let hook = unsafe { *self.trace_hooks.get_unchecked(hook_id) };
         if !hook.is_null() {
             if let Some(f) = self.trace_fns.enter {
                 unsafe { f(hook, fn_idx) };
@@ -1324,7 +3306,7 @@ impl HighpMemory for FfiHighpMemory {
 
     #[inline(always)]
     fn trace_exit(&mut self, hook_id: usize, fn_idx: i32) {
-        let hook = self.trace_hooks.get(hook_id);
+        let hook = unsafe { *self.trace_hooks.get_unchecked(hook_id) };
         if !hook.is_null() {
             if let Some(f) = self.trace_fns.exit {
                 unsafe { f(hook, fn_idx) };
@@ -1334,7 +3316,7 @@ impl HighpMemory for FfiHighpMemory {
 
     #[inline(always)]
     fn trace_scope(&mut self, hook_id: usize, delta: i32) {
-        let hook = self.trace_hooks.get(hook_id);
+        let hook = unsafe { *self.trace_hooks.get_unchecked(hook_id) };
         if !hook.is_null() {
             if let Some(f) = self.trace_fns.scope {
                 unsafe { f(hook, delta) };
@@ -1360,7 +3342,7 @@ unsafe fn unpack_ctx<T: Copy>(ctx: *mut c_void) -> T {
 }
 
 #[inline]
-unsafe fn read_mem_ctx(ctx: *mut c_void, mem: &mut FfiHighpMemory) -> Option<usize> {
+unsafe fn read_mem_ctx(ctx: *mut c_void, mem: &mut FfiHighpBuilder) -> Option<usize> {
     if ctx.is_null() {
         return None;
     }
@@ -1370,7 +3352,7 @@ unsafe fn read_mem_ctx(ctx: *mut c_void, mem: &mut FfiHighpMemory) -> Option<usi
 }
 
 #[inline]
-unsafe fn read_gather_ctx(ctx: *mut c_void, mem: &mut FfiHighpMemory) -> Option<usize> {
+unsafe fn read_gather_ctx(ctx: *mut c_void, mem: &mut FfiHighpBuilder) -> Option<usize> {
     if ctx.is_null() {
         return None;
     }
@@ -1380,7 +3362,7 @@ unsafe fn read_gather_ctx(ctx: *mut c_void, mem: &mut FfiHighpMemory) -> Option<
 }
 
 #[inline]
-unsafe fn read_grad_ctx(ctx: *mut c_void, mem: &mut FfiHighpMemory) -> Option<usize> {
+unsafe fn read_grad_ctx(ctx: *mut c_void, mem: &mut FfiHighpBuilder) -> Option<usize> {
     if ctx.is_null() {
         return None;
     }
@@ -1390,7 +3372,7 @@ unsafe fn read_grad_ctx(ctx: *mut c_void, mem: &mut FfiHighpMemory) -> Option<us
 }
 
 #[inline]
-unsafe fn read_matrix(ctx: *mut c_void, len: usize, mem: &mut FfiHighpMemory) -> Option<usize> {
+unsafe fn read_matrix(ctx: *mut c_void, len: usize, mem: &mut FfiHighpBuilder) -> Option<usize> {
     if ctx.is_null() {
         return None;
     }
@@ -1400,7 +3382,7 @@ unsafe fn read_matrix(ctx: *mut c_void, len: usize, mem: &mut FfiHighpMemory) ->
 }
 
 #[inline]
-unsafe fn read_tf(ctx: *mut c_void, mem: &mut FfiHighpMemory) -> Option<usize> {
+unsafe fn read_tf(ctx: *mut c_void, mem: &mut FfiHighpBuilder) -> Option<usize> {
     if ctx.is_null() {
         return None;
     }
@@ -1417,7 +3399,7 @@ unsafe fn read_tf(ctx: *mut c_void, mem: &mut FfiHighpMemory) -> Option<usize> {
 }
 
 #[inline]
-fn reg_ptr(ctx: *mut c_void, mem: &mut FfiHighpMemory) -> Option<usize> {
+fn reg_ptr(ctx: *mut c_void, mem: &mut FfiHighpBuilder) -> Option<usize> {
     if ctx.is_null() {
         return None;
     }
@@ -1481,8 +3463,8 @@ pub unsafe extern "C" fn skia_rs_raster_opts_highp_run(
         ptr::read_unaligned(trace_fns)
     };
 
-    let mut stages: SmallList<HighpStage, 64> = SmallList::new(HighpStage::Clear);
-    let mut mem = FfiHighpMemory::new(tail_ptr, tfns);
+    let mut stages: SmallList<HighpStage, 64> = SmallList::new();
+    let mut mem = FfiHighpBuilder::new();
 
     let mut i = 0usize;
     loop {
@@ -2647,5 +4629,16 @@ pub unsafe extern "C" fn skia_rs_raster_opts_highp_run(
         stages.push(stage);
     }
 
-    run_pipeline(x0, y0, xlimit, ylimit, stages.as_slice(), &mut mem);
+    #[cfg(target_arch = "x86_64")]
+    {
+        if std::arch::is_x86_feature_detected!("avx2")
+            && std::arch::is_x86_feature_detected!("fma")
+        {
+            let mut exec_mem = mem.build::<true>(tail_ptr, tfns);
+            run_pipeline_avx2(x0, y0, xlimit, ylimit, stages.as_slice(), &mut exec_mem);
+            return;
+        }
+    }
+    let mut exec_mem = mem.build::<false>(tail_ptr, tfns);
+    run_pipeline(x0, y0, xlimit, ylimit, stages.as_slice(), &mut exec_mem);
 }

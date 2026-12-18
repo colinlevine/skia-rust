@@ -229,10 +229,6 @@ ExecutorType& runtime_sync_trivial_executor() {
     return *executor;
 }
 
-void runtime_sync_task_group_borrow(void* ctx) {
-    static_cast<SkFunctionalExecutor*>(ctx)->borrow();
-}
-
 using RuntimeSyncListenerArray = skia_private::STArray<1, sk_sp<SkIDChangeListener>>;
 
 bool runtime_sync_id_listener_should_deregister(void* ctx, size_t idx) {
@@ -267,7 +263,9 @@ void SkSpinlock::contendedAcquire() {
 // ============================================================================
 
 SkSemaphore::~SkSemaphore() {
-    skia_rs_runtime_sync_semaphore_free(reinterpret_cast<RuntimeSyncSemaphore*>(fOSSemaphore));
+    if (fOSSemaphore) {
+        skia_rs_runtime_sync_semaphore_free(reinterpret_cast<RuntimeSyncSemaphore*>(fOSSemaphore));
+    }
 }
 
 void SkSemaphore::osSignal(int n) {
@@ -377,6 +375,24 @@ void SkSharedMutex::assertHeldShared() const {
 
 #else
 
+// Bit-packed atomic counts matching upstream `src/core/SkSharedMutex.cpp`:
+// - [0..9]   Shared: active shared lock holders.
+// - [10..19] WaitingExclusive: threads holding or waiting for an exclusive lock.
+// - [20..29] WaitingShared: readers blocked behind an exclusive lock.
+static constexpr int kRuntimeSyncSharedMutexLogThreadCount = 10;
+
+enum : int32_t {
+    kRuntimeSyncSharedOffset           = (0 * kRuntimeSyncSharedMutexLogThreadCount),
+    kRuntimeSyncWaitingExclusiveOffset = (1 * kRuntimeSyncSharedMutexLogThreadCount),
+    kRuntimeSyncWaitingSharedOffset    = (2 * kRuntimeSyncSharedMutexLogThreadCount),
+    kRuntimeSyncSharedMask =
+            ((1 << kRuntimeSyncSharedMutexLogThreadCount) - 1) << kRuntimeSyncSharedOffset,
+    kRuntimeSyncWaitingExclusiveMask = ((1 << kRuntimeSyncSharedMutexLogThreadCount) - 1)
+                                       << kRuntimeSyncWaitingExclusiveOffset,
+    kRuntimeSyncWaitingSharedMask =
+            ((1 << kRuntimeSyncSharedMutexLogThreadCount) - 1) << kRuntimeSyncWaitingSharedOffset,
+};
+
 SkSharedMutex::SkSharedMutex() : fQueueCounts(0) {
     RUNTIME_SYNC_ANNOTATE_RWLOCK_CREATE(this);
 }
@@ -386,8 +402,14 @@ SkSharedMutex::~SkSharedMutex() {
 }
 
 void SkSharedMutex::acquire() {
-    if (skia_rs_runtime_sync_shared_mutex_fast_acquire(
-                reinterpret_cast<int32_t*>(&fQueueCounts))) {
+    // Increment the count of exclusive queue waiters.
+    int32_t oldQueueCounts = fQueueCounts.fetch_add(1 << kRuntimeSyncWaitingExclusiveOffset,
+                                                    std::memory_order_acquire);
+
+    // If there are no other exclusive waiters and no shared threads are running then run,
+    // else wait on the Rust-backed semaphore.
+    if ((oldQueueCounts & kRuntimeSyncWaitingExclusiveMask) > 0 ||
+        (oldQueueCounts & kRuntimeSyncSharedMask) > 0) {
         fExclusiveQueue.wait();
     }
     RUNTIME_SYNC_ANNOTATE_RWLOCK_ACQUIRED(this, 1);
@@ -395,18 +417,55 @@ void SkSharedMutex::acquire() {
 
 void SkSharedMutex::release() {
     RUNTIME_SYNC_ANNOTATE_RWLOCK_RELEASED(this, 1);
-    int32_t wake = skia_rs_runtime_sync_shared_mutex_fast_release(
-            reinterpret_cast<int32_t*>(&fQueueCounts));
-    if (wake > 0) {
-        fSharedQueue.signal(wake);
-    } else if (wake < 0) {
+
+    int32_t oldQueueCounts = fQueueCounts.load(std::memory_order_relaxed);
+    int32_t waitingShared;
+    int32_t newQueueCounts;
+    do {
+        newQueueCounts = oldQueueCounts;
+
+        // Decrement exclusive waiters.
+        newQueueCounts -= 1 << kRuntimeSyncWaitingExclusiveOffset;
+
+        // The number of threads waiting to acquire a shared lock.
+        waitingShared =
+                (oldQueueCounts & kRuntimeSyncWaitingSharedMask) >> kRuntimeSyncWaitingSharedOffset;
+
+        // If there are any, move all shared waiters to active shared readers.
+        if (waitingShared > 0) {
+            newQueueCounts &= ~kRuntimeSyncWaitingSharedMask;
+            newQueueCounts |= waitingShared << kRuntimeSyncSharedOffset;
+        }
+    } while (!fQueueCounts.compare_exchange_strong(oldQueueCounts, newQueueCounts,
+                                                   std::memory_order_release,
+                                                   std::memory_order_relaxed));
+
+    if (waitingShared > 0) {
+        // Run all waiting shared readers.
+        fSharedQueue.signal(waitingShared);
+    } else if ((newQueueCounts & kRuntimeSyncWaitingExclusiveMask) > 0) {
+        // Run a single exclusive waiter.
         fExclusiveQueue.signal();
     }
 }
 
 void SkSharedMutex::acquireShared() {
-    if (skia_rs_runtime_sync_shared_mutex_fast_acquire_shared(
-                reinterpret_cast<int32_t*>(&fQueueCounts))) {
+    int32_t oldQueueCounts = fQueueCounts.load(std::memory_order_relaxed);
+    int32_t newQueueCounts;
+    do {
+        newQueueCounts = oldQueueCounts;
+        // If there are waiting exclusives then this shared lock waits, else it runs.
+        if ((newQueueCounts & kRuntimeSyncWaitingExclusiveMask) > 0) {
+            newQueueCounts += 1 << kRuntimeSyncWaitingSharedOffset;
+        } else {
+            newQueueCounts += 1 << kRuntimeSyncSharedOffset;
+        }
+    } while (!fQueueCounts.compare_exchange_strong(oldQueueCounts, newQueueCounts,
+                                                   std::memory_order_acquire,
+                                                   std::memory_order_relaxed));
+
+    // If there are waiting exclusives, wait until the exclusive holder releases.
+    if ((newQueueCounts & kRuntimeSyncWaitingExclusiveMask) > 0) {
         fSharedQueue.wait();
     }
     RUNTIME_SYNC_ANNOTATE_RWLOCK_ACQUIRED(this, 0);
@@ -414,8 +473,15 @@ void SkSharedMutex::acquireShared() {
 
 void SkSharedMutex::releaseShared() {
     RUNTIME_SYNC_ANNOTATE_RWLOCK_RELEASED(this, 0);
-    if (skia_rs_runtime_sync_shared_mutex_fast_release_shared(
-                reinterpret_cast<int32_t*>(&fQueueCounts))) {
+
+    // Decrement the shared count.
+    int32_t oldQueueCounts =
+            fQueueCounts.fetch_sub(1 << kRuntimeSyncSharedOffset, std::memory_order_release);
+
+    // If shared count is going to zero (old count == 1) and there are exclusive waiters,
+    // wake a single exclusive waiter.
+    if (((oldQueueCounts & kRuntimeSyncSharedMask) >> kRuntimeSyncSharedOffset) == 1 &&
+        (oldQueueCounts & kRuntimeSyncWaitingExclusiveMask) > 0) {
         fExclusiveQueue.signal();
     }
 }
@@ -529,25 +595,23 @@ template class SK_API SkExecutorBase<SkExecutorCallbackWork>;
 SkTaskGroup::SkTaskGroup(SkFunctionalExecutor& executor) : fPending(0), fExecutor(executor) {}
 
 void SkTaskGroup::add(std::function<void()> work, int workList) {
-    skia_rs_runtime_sync_task_group_begin(reinterpret_cast<int32_t*>(&fPending));
+    fPending.fetch_add(+1, std::memory_order_relaxed);
     fExecutor->add(
             [this, originalWork{std::move(work)}] {
                 originalWork();
-                skia_rs_runtime_sync_task_group_finish(reinterpret_cast<int32_t*>(&fPending));
+                fPending.fetch_add(-1, std::memory_order_release);
             },
             workList);
 }
 
 bool SkTaskGroup::done() const {
-    return skia_rs_runtime_sync_task_group_is_done(
-            reinterpret_cast<const int32_t*>(&fPending));
+    return fPending.load(std::memory_order_acquire) == 0;
 }
 
 void SkTaskGroup::wait() {
-    skia_rs_runtime_sync_task_group_wait(
-            reinterpret_cast<const int32_t*>(&fPending),
-            runtime_sync_task_group_borrow,
-            &(fExecutor.get()));
+    while (!this->done()) {
+        fExecutor->borrow();
+    }
 }
 
 // ============================================================================

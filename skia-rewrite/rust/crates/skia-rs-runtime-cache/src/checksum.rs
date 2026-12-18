@@ -94,27 +94,74 @@ pub fn hash32(data: &[u8], seed: u32) -> u32 {
     hash64(data, seed as u64) as u32
 }
 
+#[inline]
+fn wyr8_words(w0: u32, w1: u32) -> u64 {
+    #[cfg(target_endian = "little")]
+    {
+        (w0 as u64) | ((w1 as u64) << 32)
+    }
+    #[cfg(target_endian = "big")]
+    {
+        ((w0 as u64) << 32) | (w1 as u64)
+    }
+}
+
+/// 64-bit wyhash directly over a slice of native-endian `u32` words, producing
+/// bit-identical results to `hash64` over the native-endian byte representation
+/// without copying into a temporary buffer.
+pub fn hash64_words(words: &[u32], mut seed: u64) -> u64 {
+    let n = words.len();
+    let len = n * 4;
+    seed ^= wymix(seed ^ WYP[0], WYP[1]);
+    let (a, b): (u64, u64);
+
+    if n <= 4 {
+        if n > 0 {
+            let off_w = n >> 1;
+            let end_w = n - 1;
+            a = ((words[0] as u64) << 32) | (words[off_w] as u64);
+            b = ((words[end_w] as u64) << 32) | (words[end_w - off_w] as u64);
+        } else {
+            a = 0;
+            b = 0;
+        }
+    } else {
+        let mut p = words;
+        let mut rem = n;
+        if rem > 12 {
+            let mut see1 = seed;
+            let mut see2 = seed;
+            while rem > 12 {
+                seed = wymix(wyr8_words(p[0], p[1]) ^ WYP[1], wyr8_words(p[2], p[3]) ^ seed);
+                see1 = wymix(wyr8_words(p[4], p[5]) ^ WYP[2], wyr8_words(p[6], p[7]) ^ see1);
+                see2 = wymix(wyr8_words(p[8], p[9]) ^ WYP[3], wyr8_words(p[10], p[11]) ^ see2);
+                p = &p[12..];
+                rem -= 12;
+            }
+            seed ^= see1 ^ see2;
+        }
+        while rem > 4 {
+            seed = wymix(wyr8_words(p[0], p[1]) ^ WYP[1], wyr8_words(p[2], p[3]) ^ seed);
+            rem -= 4;
+            p = &p[4..];
+        }
+        let tail = n - 4;
+        a = wyr8_words(words[tail], words[tail + 1]);
+        b = wyr8_words(words[tail + 2], words[tail + 3]);
+    }
+
+    let a = a ^ WYP[1];
+    let b = b ^ seed;
+    let (lo, hi) = wymum(a, b);
+    wymix(lo ^ WYP[0] ^ (len as u64), hi ^ WYP[1])
+}
+
 /// 32-bit wyhash of a slice of native-endian `u32` words.
 ///
-/// Uses a stack buffer for typical resource cache keys (<= 32 words / 128 bytes)
-/// to avoid heap allocation on the hot path.
+/// Hashes `&[u32]` directly without stack or heap byte-buffer copies.
+#[inline]
 pub fn hash32_words(words: &[u32], seed: u32) -> u32 {
-    const STACK_WORDS: usize = 32;
-    if words.len() <= STACK_WORDS {
-        let mut buf = [0u8; STACK_WORDS * 4];
-        for (i, &w) in words.iter().enumerate() {
-            let b = w.to_ne_bytes();
-            let off = i * 4;
-            buf[off..off + 4].copy_from_slice(&b);
-        }
-        hash32(&buf[..words.len() * 4], seed)
-    } else {
-        let mut buf = Vec::with_capacity(words.len() * 4);
-        for &w in words {
-            buf.extend_from_slice(&w.to_ne_bytes());
-        }
-        hash32(&buf, seed)
-    }
+    hash64_words(words, seed as u64) as u32
 }
 
 #[cfg(test)]
@@ -132,7 +179,7 @@ mod tests {
 
     #[test]
     fn hash32_words_matches_byte_hash_stack_and_heap() {
-        for word_len in [0usize, 1, 2, 4, 8, 32, 33, 64] {
+        for word_len in 0usize..=80 {
             let words: Vec<u32> = (0..word_len)
                 .map(|i| (i as u32).wrapping_mul(0x9e37_79b9) ^ 0xa5a5_5a5a)
                 .collect();
@@ -140,8 +187,13 @@ mod tests {
             for &w in &words {
                 bytes.extend_from_slice(&w.to_ne_bytes());
             }
-            assert_eq!(hash32_words(&words, 0), hash32(&bytes, 0));
-            assert_eq!(hash32_words(&words, 99), hash32(&bytes, 99));
+            assert_eq!(hash64_words(&words, 0), hash64(&bytes, 0), "len={word_len}");
+            assert_eq!(hash32_words(&words, 0), hash32(&bytes, 0), "len={word_len}");
+            assert_eq!(
+                hash32_words(&words, 99),
+                hash32(&bytes, 99),
+                "len={word_len}"
+            );
         }
     }
 }

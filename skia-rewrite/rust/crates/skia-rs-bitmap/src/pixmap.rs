@@ -522,6 +522,65 @@ pub fn pixmap_get_color4f(ct: ColorType, at: AlphaType, pixel: &[u8], is_bgra: b
     }
 }
 
+#[inline]
+fn and_u8_row(row: &[u8]) -> u8 {
+    let mut acc = [0xFFu8; 32];
+    let mut chunks = row.chunks_exact(32);
+    for chunk in &mut chunks {
+        for (lane, &b) in acc.iter_mut().zip(chunk.iter()) {
+            *lane &= b;
+        }
+    }
+    let mut c = 0xFFu8;
+    for &a in &acc {
+        c &= a;
+    }
+    for &b in chunks.remainder() {
+        c &= b;
+    }
+    c
+}
+
+#[inline]
+fn and_u16_row(row: &[u8]) -> u16 {
+    let mut acc = [!0u16; 16];
+    let mut chunks = row.chunks_exact(32);
+    for chunk in &mut chunks {
+        for (lane, px) in acc.iter_mut().zip(chunk.chunks_exact(2)) {
+            *lane &= u16::from_ne_bytes([px[0], px[1]]);
+        }
+    }
+    let mut c = !0u16;
+    for &a in &acc {
+        c &= a;
+    }
+    for px in chunks.remainder().chunks_exact(2) {
+        c &= u16::from_ne_bytes([px[0], px[1]]);
+    }
+    c
+}
+
+#[inline]
+fn and_u32_row(row: &[u8]) -> u32 {
+    let mut acc = [!0u32; 8];
+    let mut chunks = row.chunks_exact(32);
+    for chunk in &mut chunks {
+        acc[0] &= u32::from_ne_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+        acc[1] &= u32::from_ne_bytes([chunk[4], chunk[5], chunk[6], chunk[7]]);
+        acc[2] &= u32::from_ne_bytes([chunk[8], chunk[9], chunk[10], chunk[11]]);
+        acc[3] &= u32::from_ne_bytes([chunk[12], chunk[13], chunk[14], chunk[15]]);
+        acc[4] &= u32::from_ne_bytes([chunk[16], chunk[17], chunk[18], chunk[19]]);
+        acc[5] &= u32::from_ne_bytes([chunk[20], chunk[21], chunk[22], chunk[23]]);
+        acc[6] &= u32::from_ne_bytes([chunk[24], chunk[25], chunk[26], chunk[27]]);
+        acc[7] &= u32::from_ne_bytes([chunk[28], chunk[29], chunk[30], chunk[31]]);
+    }
+    let mut c = (acc[0] & acc[1]) & (acc[2] & acc[3]) & (acc[4] & acc[5]) & (acc[6] & acc[7]);
+    for px in chunks.remainder().chunks_exact(4) {
+        c &= u32::from_ne_bytes([px[0], px[1], px[2], px[3]]);
+    }
+    c
+}
+
 /// Exact port of `SkPixmap::computeIsOpaque()`.
 pub fn pixmap_compute_is_opaque(
     ct: ColorType,
@@ -535,36 +594,46 @@ pub fn pixmap_compute_is_opaque(
 
     match ct {
         ColorType::Alpha8 => {
-            let mut a = 0xFFu8;
-            for y in 0..h {
-                let row = &pixels[y * row_bytes..];
-                for &v in &row[..w] {
-                    a &= v;
+            if row_bytes == w {
+                for strip in pixels[..h * w].chunks(4096) {
+                    if and_u8_row(strip) != 0xFF {
+                        return false;
+                    }
                 }
-                if a != 0xFF {
-                    return false;
+            } else {
+                for y in 0..h {
+                    let row = &pixels[y * row_bytes..y * row_bytes + w];
+                    if and_u8_row(row) != 0xFF {
+                        return false;
+                    }
                 }
             }
             true
         }
         ColorType::A16Unorm => {
-            let mut a = 0xFFFFu16;
-            for y in 0..h {
-                let row = &pixels[y * row_bytes..];
-                for x in 0..w {
-                    a &= read_u16_ne(&row[x * 2..x * 2 + 2]);
+            let row_len = w * 2;
+            if row_bytes == row_len {
+                for strip in pixels[..h * row_len].chunks(4096) {
+                    if and_u16_row(strip) != 0xFFFF {
+                        return false;
+                    }
                 }
-                if a != 0xFFFF {
-                    return false;
+            } else {
+                for y in 0..h {
+                    let row = &pixels[y * row_bytes..y * row_bytes + row_len];
+                    if and_u16_row(row) != 0xFFFF {
+                        return false;
+                    }
                 }
             }
             true
         }
         ColorType::A16Float => {
+            let row_len = w * 2;
             for y in 0..h {
-                let row = &pixels[y * row_bytes..];
-                for x in 0..w {
-                    if read_u16_ne(&row[x * 2..x * 2 + 2]) < SK_HALF_1 {
+                let row = &pixels[y * row_bytes..y * row_bytes + row_len];
+                for px in row.chunks_exact(2) {
+                    if u16::from_ne_bytes([px[0], px[1]]) < SK_HALF_1 {
                         return false;
                     }
                 }
@@ -586,36 +655,47 @@ pub fn pixmap_compute_is_opaque(
         | ColorType::Bgr101010xXr
         | ColorType::R8Unorm => true,
         ColorType::Argb4444 => {
-            let mut c = 0xFFFFu16;
-            for y in 0..h {
-                let row = &pixels[y * row_bytes..];
-                for x in 0..w {
-                    c &= read_u16_ne(&row[x * 2..x * 2 + 2]);
+            let row_len = w * 2;
+            if row_bytes == row_len {
+                for strip in pixels[..h * row_len].chunks(4096) {
+                    if (and_u16_row(strip) & 0xF) != 0xF {
+                        return false;
+                    }
                 }
-                if (c & 0xF) != 0xF {
-                    return false;
+            } else {
+                for y in 0..h {
+                    let row = &pixels[y * row_bytes..y * row_bytes + row_len];
+                    if (and_u16_row(row) & 0xF) != 0xF {
+                        return false;
+                    }
                 }
             }
             true
         }
         ColorType::Bgra8888 | ColorType::Rgba8888 | ColorType::Srgba8888 => {
-            let mut c = !0u32;
-            for y in 0..h {
-                let row = &pixels[y * row_bytes..];
-                for x in 0..w {
-                    c &= read_u32_ne(&row[x * 4..x * 4 + 4]);
+            let row_len = w * 4;
+            if row_bytes == row_len {
+                for strip in pixels[..h * row_len].chunks(4096) {
+                    if (and_u32_row(strip) >> 24) != 0xFF {
+                        return false;
+                    }
                 }
-                if (c >> 24) != 0xFF {
-                    return false;
+            } else {
+                for y in 0..h {
+                    let row = &pixels[y * row_bytes..y * row_bytes + row_len];
+                    if (and_u32_row(row) >> 24) != 0xFF {
+                        return false;
+                    }
                 }
             }
             true
         }
         ColorType::RgbaF16Norm | ColorType::RgbaF16 => {
+            let row_len = w * 8;
             for y in 0..h {
-                let row = &pixels[y * row_bytes..];
-                for x in 0..w {
-                    if read_u16_ne(&row[x * 8 + 6..x * 8 + 8]) < SK_HALF_1 {
+                let row = &pixels[y * row_bytes..y * row_bytes + row_len];
+                for px in row.chunks_exact(8) {
+                    if u16::from_ne_bytes([px[6], px[7]]) < SK_HALF_1 {
                         return false;
                     }
                 }
@@ -623,10 +703,11 @@ pub fn pixmap_compute_is_opaque(
             true
         }
         ColorType::RgbaF32 => {
+            let row_len = w * 16;
             for y in 0..h {
-                let row = &pixels[y * row_bytes..];
-                for x in 0..w {
-                    if read_f32_ne(&row[x * 16 + 12..x * 16 + 16]) < 1.0_f32 {
+                let row = &pixels[y * row_bytes..y * row_bytes + row_len];
+                for px in row.chunks_exact(16) {
+                    if f32::from_ne_bytes([px[12], px[13], px[14], px[15]]) < 1.0_f32 {
                         return false;
                     }
                 }
@@ -634,24 +715,30 @@ pub fn pixmap_compute_is_opaque(
             true
         }
         ColorType::Rgba1010102 | ColorType::Bgra1010102 => {
-            let mut c = !0u32;
-            for y in 0..h {
-                let row = &pixels[y * row_bytes..];
-                for x in 0..w {
-                    c &= read_u32_ne(&row[x * 4..x * 4 + 4]);
+            let row_len = w * 4;
+            if row_bytes == row_len {
+                for strip in pixels[..h * row_len].chunks(4096) {
+                    if (and_u32_row(strip) >> 30) != 0b11 {
+                        return false;
+                    }
                 }
-                if (c >> 30) != 0b11 {
-                    return false;
+            } else {
+                for y in 0..h {
+                    let row = &pixels[y * row_bytes..y * row_bytes + row_len];
+                    if (and_u32_row(row) >> 30) != 0b11 {
+                        return false;
+                    }
                 }
             }
             true
         }
         ColorType::Bgra10101010Xr => {
             const K_ONE: u64 = 510 + 384;
+            let row_len = w * 8;
             for y in 0..h {
-                let row = &pixels[y * row_bytes..];
-                for x in 0..w {
-                    if (read_u64_ne(&row[x * 8..x * 8 + 8]) >> 54) < K_ONE {
+                let row = &pixels[y * row_bytes..y * row_bytes + row_len];
+                for px in row.chunks_exact(8) {
+                    if (read_u64_ne(px) >> 54) < K_ONE {
                         return false;
                     }
                 }
@@ -659,11 +746,12 @@ pub fn pixmap_compute_is_opaque(
             true
         }
         ColorType::Rgba10x6 => {
-            let mut acc = 0xFFC0u16;
+            let row_len = w * 8;
             for y in 0..h {
-                let row = &pixels[y * row_bytes..];
-                for x in 0..w {
-                    acc &= (read_u64_ne(&row[x * 8..x * 8 + 8]) >> 48) as u16;
+                let row = &pixels[y * row_bytes..y * row_bytes + row_len];
+                let mut acc = 0xFFC0u16;
+                for px in row.chunks_exact(8) {
+                    acc &= (read_u64_ne(px) >> 48) as u16;
                 }
                 if acc != 0xFFC0 {
                     return false;
@@ -672,11 +760,12 @@ pub fn pixmap_compute_is_opaque(
             true
         }
         ColorType::R16G16B16A16Unorm => {
-            let mut acc = 0xFFFFu16;
+            let row_len = w * 8;
             for y in 0..h {
-                let row = &pixels[y * row_bytes..];
-                for x in 0..w {
-                    acc &= (read_u64_ne(&row[x * 8..x * 8 + 8]) >> 48) as u16;
+                let row = &pixels[y * row_bytes..y * row_bytes + row_len];
+                let mut acc = 0xFFFFu16;
+                for px in row.chunks_exact(8) {
+                    acc &= (read_u64_ne(px) >> 48) as u16;
                 }
                 if acc != 0xFFFF {
                     return false;
@@ -982,5 +1071,77 @@ mod tests {
         assert_eq!(buf1[0], 0);
         assert_eq!(&buf1[8 + 1..8 + 4], &[0xAB, 0xAB, 0xAB]);
         assert_eq!(&buf1[16 + 1..16 + 4], &[0xAB, 0xAB, 0xAB]);
+    }
+
+    #[test]
+    fn pixmap_compute_is_opaque_simd_chunks_and_padding() {
+        // Test 8888 across widths covering 0, sub-chunk, exact 8-px chunk, chunk+tail, and >4096-byte strips.
+        for &(w, h, pad_bytes) in &[
+            (0i32, 0i32, 0usize),
+            (1, 1, 0),
+            (7, 3, 0),
+            (8, 2, 0),
+            (9, 2, 0),
+            (33, 5, 12),
+            (257, 10, 0), // 257 * 10 * 4 = 10280 bytes (> 2 strips of 4096)
+        ] {
+            let row_bytes = (w as usize) * 4 + pad_bytes;
+            let mut buf = vec![0u8; (h as usize) * row_bytes];
+            for y in 0..(h as usize) {
+                for x in 0..(w as usize) {
+                    let px = 0xFF00_0000u32 | (((x as u32) & 0xFF) << 16) | (((y as u32) & 0xFF) << 8) | 0x5A;
+                    let off = y * row_bytes + x * 4;
+                    buf[off..off + 4].copy_from_slice(&px.to_ne_bytes());
+                }
+                // Padding bytes remain 0x00 — must NOT cause false negative!
+            }
+            for ct in [ColorType::Bgra8888, ColorType::Rgba8888, ColorType::Srgba8888] {
+                assert!(pixmap_compute_is_opaque(ct, w, h, row_bytes, &buf));
+            }
+            if w > 0 && h > 0 {
+                // Flip a single pixel's alpha to 0xFE at first, middle, and last pixel positions.
+                let positions = [
+                    (0usize, 0usize),
+                    ((w as usize) / 2, (h as usize) / 2),
+                    ((w as usize) - 1, (h as usize) - 1),
+                ];
+                for (px_x, px_y) in positions {
+                    let off = px_y * row_bytes + px_x * 4;
+                    let orig = u32::from_ne_bytes([buf[off], buf[off + 1], buf[off + 2], buf[off + 3]]);
+                    let semi = (orig & 0x00FF_FFFF) | 0xFE00_0000;
+                    buf[off..off + 4].copy_from_slice(&semi.to_ne_bytes());
+                    assert!(!pixmap_compute_is_opaque(ColorType::Bgra8888, w, h, row_bytes, &buf));
+                    buf[off..off + 4].copy_from_slice(&orig.to_ne_bytes());
+                }
+            }
+        }
+
+        // Alpha8 with padded rows and >32-byte width
+        let (w, h, rb) = (45usize, 3usize, 64usize);
+        let mut a8 = vec![0u8; h * rb];
+        for y in 0..h {
+            a8[y * rb..y * rb + w].fill(0xFF);
+        }
+        assert!(pixmap_compute_is_opaque(ColorType::Alpha8, w as i32, h as i32, rb, &a8));
+        a8[2 * rb + w - 1] = 0xFE;
+        assert!(!pixmap_compute_is_opaque(ColorType::Alpha8, w as i32, h as i32, rb, &a8));
+
+        // Rgba1010102 with >32-byte width and tail
+        let mut px10 = Vec::with_capacity(19 * 4);
+        for _ in 0..19 {
+            px10.extend_from_slice(&(0b11u32 << 30 | 0x1234_5678 & 0x3FFF_FFFF).to_ne_bytes());
+        }
+        assert!(pixmap_compute_is_opaque(ColorType::Rgba1010102, 19, 1, 19 * 4, &px10));
+        px10[18 * 4..19 * 4].copy_from_slice(&(0b10u32 << 30).to_ne_bytes());
+        assert!(!pixmap_compute_is_opaque(ColorType::Rgba1010102, 19, 1, 19 * 4, &px10));
+
+        // Argb4444 with >32-byte width and tail
+        let mut px4444 = Vec::with_capacity(21 * 2);
+        for _ in 0..21 {
+            px4444.extend_from_slice(&0x123Fu16.to_ne_bytes());
+        }
+        assert!(pixmap_compute_is_opaque(ColorType::Argb4444, 21, 1, 21 * 2, &px4444));
+        px4444[20 * 2..21 * 2].copy_from_slice(&0x123Eu16.to_ne_bytes());
+        assert!(!pixmap_compute_is_opaque(ColorType::Argb4444, 21, 1, 21 * 2, &px4444));
     }
 }

@@ -825,12 +825,27 @@ pub extern "C" fn skia_rs_utils_patch_fill_mesh(
 // 6. PolyUtils (`SkPolyUtils.cpp`)
 // ===========================================================================
 
-unsafe fn read_points(verts: *const UtilsPoint, size: i32) -> Vec<Point> {
+#[inline]
+unsafe fn with_points<R>(
+    verts: *const UtilsPoint,
+    size: i32,
+    f: impl FnOnce(&[Point]) -> R,
+) -> R {
     if verts.is_null() || size <= 0 {
-        return Vec::new();
+        return f(&[]);
     }
-    let s = slice::from_raw_parts(verts, size as usize);
-    s.iter().map(|&p| pt_from_ffi(p)).collect()
+    let n = size as usize;
+    let s = slice::from_raw_parts(verts, n);
+    if n <= 64 {
+        let mut stack_buf = [Point::ZERO; 64];
+        for (dst, &src) in stack_buf[..n].iter_mut().zip(s.iter()) {
+            *dst = pt_from_ffi(src);
+        }
+        f(&stack_buf[..n])
+    } else {
+        let heap_buf: Vec<Point> = s.iter().map(|&p| pt_from_ffi(p)).collect();
+        f(&heap_buf)
+    }
 }
 
 fn convert_poly_action(action: PolyOutputAction) -> UtilsPolyOutputAction {
@@ -843,20 +858,17 @@ fn convert_poly_action(action: PolyOutputAction) -> UtilsPolyOutputAction {
 
 #[no_mangle]
 pub extern "C" fn skia_rs_utils_poly_get_winding(verts: *const UtilsPoint, size: i32) -> i32 {
-    let pts = unsafe { read_points(verts, size) };
-    poly_utils::get_polygon_winding(&pts)
+    unsafe { with_points(verts, size, poly_utils::get_polygon_winding) }
 }
 
 #[no_mangle]
 pub extern "C" fn skia_rs_utils_poly_is_convex(verts: *const UtilsPoint, size: i32) -> bool {
-    let pts = unsafe { read_points(verts, size) };
-    poly_utils::is_convex_polygon(&pts)
+    unsafe { with_points(verts, size, poly_utils::is_convex_polygon) }
 }
 
 #[no_mangle]
 pub extern "C" fn skia_rs_utils_poly_is_simple(verts: *const UtilsPoint, size: i32) -> bool {
-    let pts = unsafe { read_points(verts, size) };
-    poly_utils::is_simple_polygon(&pts)
+    unsafe { with_points(verts, size, poly_utils::is_simple_polygon) }
 }
 
 #[no_mangle]
@@ -893,8 +905,7 @@ pub extern "C" fn skia_rs_utils_poly_inset_convex(
     size: i32,
     inset: f32,
 ) -> *mut UtilsPolyOffsetOut {
-    let pts = unsafe { read_points(verts, size) };
-    let res = poly_utils::inset_convex_polygon(&pts, inset);
+    let res = unsafe { with_points(verts, size, |pts| poly_utils::inset_convex_polygon(pts, inset)) };
     Box::into_raw(Box::new(UtilsPolyOffsetOut {
         success: res.success,
         action: convert_poly_action(res.action),
@@ -911,9 +922,12 @@ pub extern "C" fn skia_rs_utils_poly_offset_simple(
     offset: f32,
     want_indices: bool,
 ) -> *mut UtilsPolyOffsetOut {
-    let pts = unsafe { read_points(verts, size) };
     let rect = Rect::make_ltrb(bounds.left, bounds.top, bounds.right, bounds.bottom);
-    let res = poly_utils::offset_simple_polygon(&pts, rect, offset, want_indices);
+    let res = unsafe {
+        with_points(verts, size, |pts| {
+            poly_utils::offset_simple_polygon(pts, rect, offset, want_indices)
+        })
+    };
     Box::into_raw(Box::new(UtilsPolyOffsetOut {
         success: res.success,
         action: convert_poly_action(res.action),
@@ -995,13 +1009,16 @@ pub extern "C" fn skia_rs_utils_poly_triangulate(
     index_map: *const u16,
     size: i32,
 ) -> *mut UtilsTriangulateOut {
-    let pts = unsafe { read_points(verts, size) };
     let map = if index_map.is_null() || size <= 0 {
         &[]
     } else {
         unsafe { slice::from_raw_parts(index_map, size as usize) }
     };
-    let (success, indices) = poly_utils::triangulate_simple_polygon(&pts, map);
+    let (success, indices) = unsafe {
+        with_points(verts, size, |pts| {
+            poly_utils::triangulate_simple_polygon(pts, map)
+        })
+    };
     Box::into_raw(Box::new(UtilsTriangulateOut { success, indices }))
 }
 

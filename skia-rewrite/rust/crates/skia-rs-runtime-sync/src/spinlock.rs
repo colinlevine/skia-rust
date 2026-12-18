@@ -4,18 +4,36 @@ use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 /// Contended acquire spin-loop operating on a raw atomic byte lock flag
 /// (matching `SkSpinlock::contendedAcquire()` with `std::atomic<bool>`).
+///
+/// Uses TTAS (Test-and-Test-and-Set) so waiting cores spin on relaxed reads
+/// (keeping the cache line in MESI Shared state) rather than issuing `lock xchg`
+/// invalidation storms on every iteration.
 #[inline]
 pub fn contended_acquire_u8(locked: &AtomicU8) {
-    while locked.swap(1, Ordering::Acquire) != 0 {
-        std::hint::spin_loop();
+    loop {
+        while locked.load(Ordering::Relaxed) != 0 {
+            core::hint::spin_loop();
+        }
+        if locked.swap(1, Ordering::Acquire) == 0 {
+            return;
+        }
+        core::hint::spin_loop();
     }
 }
 
 /// Contended acquire spin-loop operating on a Rust `AtomicBool`.
+///
+/// Uses TTAS (Test-and-Test-and-Set) to avoid MESI cache-line invalidation storms.
 #[inline]
 pub fn contended_acquire_bool(locked: &AtomicBool) {
-    while locked.swap(true, Ordering::Acquire) {
-        std::hint::spin_loop();
+    loop {
+        while locked.load(Ordering::Relaxed) {
+            core::hint::spin_loop();
+        }
+        if !locked.swap(true, Ordering::Acquire) {
+            return;
+        }
+        core::hint::spin_loop();
     }
 }
 
@@ -147,5 +165,18 @@ mod tests {
             h.join().unwrap();
         }
         assert_eq!(counter.load(Ordering::SeqCst), 60_000);
+    }
+
+    #[test]
+    fn ttas_contended_acquire_direct_and_release() {
+        let u8_flag = AtomicU8::new(0);
+        contended_acquire_u8(&u8_flag);
+        assert_eq!(u8_flag.load(Ordering::SeqCst), 1);
+        u8_flag.store(0, Ordering::Release);
+
+        let bool_flag = AtomicBool::new(false);
+        contended_acquire_bool(&bool_flag);
+        assert!(bool_flag.load(Ordering::SeqCst));
+        bool_flag.store(false, Ordering::Release);
     }
 }

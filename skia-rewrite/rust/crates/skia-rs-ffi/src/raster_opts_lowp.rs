@@ -6,8 +6,11 @@
 //! executes inside `#![forbid(unsafe_code)]` `skia-rs-raster-opts-lowp`.
 
 use std::ffi::c_void;
+use std::mem::MaybeUninit;
 use std::ptr;
 
+#[cfg(target_arch = "x86_64")]
+use skia_rs_raster_opts_lowp::run_pipeline_avx2;
 use skia_rs_raster_opts_lowp::{
     has_lowp_op, run_pipeline, GatherDesc, LowpMemory, LowpOp, LowpStage, JUST_RETURN_TAG, LOWP_N,
     NUM_LOWP_OPS,
@@ -140,54 +143,98 @@ struct RasterOptsLowpCEmbossCtx {
 // ============================================================================
 
 struct SmallList<T: Copy, const CAP: usize> {
-    inline: [T; CAP],
+    inline: [MaybeUninit<T>; CAP],
     len: usize,
     overflow: Vec<T>,
 }
 
 impl<T: Copy, const CAP: usize> SmallList<T, CAP> {
-    #[inline]
-    fn new(default_val: T) -> Self {
+    #[inline(always)]
+    fn new() -> Self {
         Self {
-            inline: [default_val; CAP],
+            inline: [const { MaybeUninit::uninit() }; CAP],
             len: 0,
             overflow: Vec::new(),
         }
     }
 
-    #[inline]
+    #[inline(always)]
     fn push(&mut self, val: T) -> usize {
         if self.overflow.is_empty() {
             if self.len < CAP {
                 let id = self.len;
-                self.inline[id] = val;
+                self.inline[id].write(val);
                 self.len += 1;
                 return id;
             }
             self.overflow.reserve(CAP * 2);
-            self.overflow.extend_from_slice(&self.inline[..self.len]);
+            let slice = unsafe {
+                std::slice::from_raw_parts(self.inline.as_ptr() as *const T, self.len)
+            };
+            self.overflow.extend_from_slice(slice);
         }
         let id = self.overflow.len();
         self.overflow.push(val);
         id
     }
 
-    #[inline]
+    #[inline(always)]
     fn as_slice(&self) -> &[T] {
         if self.overflow.is_empty() {
-            &self.inline[..self.len]
+            unsafe { std::slice::from_raw_parts(self.inline.as_ptr() as *const T, self.len) }
         } else {
             &self.overflow
         }
     }
 
-    #[inline]
+    #[inline(always)]
     fn get(&self, idx: usize) -> T {
         if self.overflow.is_empty() {
-            self.inline[idx]
+            debug_assert!(idx < self.len);
+            unsafe { self.inline.get_unchecked(idx).assume_init() }
         } else {
             self.overflow[idx]
         }
+    }
+}
+
+// ============================================================================
+// Zero-`memcpy` inline fixed-size copy helper for `1..=LOWP_N` chunks & tails
+// ============================================================================
+
+const _: () = assert!(LOWP_N == 16);
+
+/// Copy `count` elements (`0..=16`, `ELEM_BYTES` bytes per element) using strictly
+/// compile-time constant transfer widths so LLVM emits inline SIMD/scalar loads/stores
+/// (`vmovdqu` / `movq` / `movl` / `movw` / `movb`) and never lowers to
+/// `call memcpy@GLIBC_2.14` + `vzeroupper`.
+#[inline(always)]
+unsafe fn copy_inline_16<const ELEM_BYTES: usize>(
+    mut src: *const u8,
+    mut dst: *mut u8,
+    count: usize,
+) {
+    if count >= LOWP_N {
+        ptr::copy_nonoverlapping(src, dst, LOWP_N * ELEM_BYTES);
+        return;
+    }
+    if count & 8 != 0 {
+        ptr::copy_nonoverlapping(src, dst, 8 * ELEM_BYTES);
+        src = src.add(8 * ELEM_BYTES);
+        dst = dst.add(8 * ELEM_BYTES);
+    }
+    if count & 4 != 0 {
+        ptr::copy_nonoverlapping(src, dst, 4 * ELEM_BYTES);
+        src = src.add(4 * ELEM_BYTES);
+        dst = dst.add(4 * ELEM_BYTES);
+    }
+    if count & 2 != 0 {
+        ptr::copy_nonoverlapping(src, dst, 2 * ELEM_BYTES);
+        src = src.add(2 * ELEM_BYTES);
+        dst = dst.add(2 * ELEM_BYTES);
+    }
+    if count & 1 != 0 {
+        ptr::copy_nonoverlapping(src, dst, ELEM_BYTES);
     }
 }
 
@@ -204,18 +251,18 @@ struct FfiLowpMemory {
 }
 
 impl FfiLowpMemory {
-    #[inline]
+    #[inline(always)]
     fn new(tail_ptr: *mut u8) -> Self {
         Self {
-            mems: SmallList::new(RasterOptsLowpCMemoryCtx::default()),
-            gathers: SmallList::new(RasterOptsLowpCGatherCtx::default()),
-            scratches: SmallList::new(ptr::null_mut()),
-            grads: SmallList::new(RasterOptsLowpCGradientCtx::default()),
+            mems: SmallList::new(),
+            gathers: SmallList::new(),
+            scratches: SmallList::new(),
+            grads: SmallList::new(),
             tail_ptr,
         }
     }
 
-    #[inline]
+    #[inline(always)]
     fn mem_ptr_at<T>(&self, mem_id: usize, dx: usize, dy: usize) -> *mut u8 {
         let ctx = self.mems.get(mem_id);
         let elem_offset = (dy as isize)
@@ -229,10 +276,10 @@ impl FfiLowpMemory {
 impl LowpMemory for FfiLowpMemory {
     #[inline(always)]
     fn load_u8(&self, mem_id: usize, dx: usize, dy: usize, count: usize, out: &mut [u16; LOWP_N]) {
-        let src = self.mem_ptr_at::<u8>(mem_id, dx, dy);
+        let src = self.mem_ptr_at::<u8>(mem_id, dx, dy) as *const u8;
         let mut tmp = [0u8; LOWP_N];
         unsafe {
-            ptr::copy_nonoverlapping(src, tmp.as_mut_ptr(), count);
+            copy_inline_16::<1>(src, tmp.as_mut_ptr(), count);
         }
         for i in 0..LOWP_N {
             out[i] = tmp[i] as u16;
@@ -247,7 +294,7 @@ impl LowpMemory for FfiLowpMemory {
             tmp[i] = vals[i].min(255) as u8;
         }
         unsafe {
-            ptr::copy_nonoverlapping(tmp.as_ptr(), dst, count);
+            copy_inline_16::<1>(tmp.as_ptr(), dst, count);
         }
     }
 
@@ -256,9 +303,9 @@ impl LowpMemory for FfiLowpMemory {
         if count < LOWP_N {
             *out = [0; LOWP_N];
         }
-        let src = self.mem_ptr_at::<u16>(mem_id, dx, dy);
+        let src = self.mem_ptr_at::<u16>(mem_id, dx, dy) as *const u8;
         unsafe {
-            ptr::copy_nonoverlapping(src, out.as_mut_ptr() as *mut u8, count * 2);
+            copy_inline_16::<2>(src, out.as_mut_ptr() as *mut u8, count);
         }
     }
 
@@ -273,7 +320,7 @@ impl LowpMemory for FfiLowpMemory {
     ) {
         let dst = self.mem_ptr_at::<u16>(mem_id, dx, dy);
         unsafe {
-            ptr::copy_nonoverlapping(vals.as_ptr() as *const u8, dst, count * 2);
+            copy_inline_16::<2>(vals.as_ptr() as *const u8, dst, count);
         }
     }
 
@@ -282,9 +329,9 @@ impl LowpMemory for FfiLowpMemory {
         if count < LOWP_N {
             *out = [0; LOWP_N];
         }
-        let src = self.mem_ptr_at::<u32>(mem_id, dx, dy);
+        let src = self.mem_ptr_at::<u32>(mem_id, dx, dy) as *const u8;
         unsafe {
-            ptr::copy_nonoverlapping(src, out.as_mut_ptr() as *mut u8, count * 4);
+            copy_inline_16::<4>(src, out.as_mut_ptr() as *mut u8, count);
         }
     }
 
@@ -299,7 +346,7 @@ impl LowpMemory for FfiLowpMemory {
     ) {
         let dst = self.mem_ptr_at::<u32>(mem_id, dx, dy);
         unsafe {
-            ptr::copy_nonoverlapping(vals.as_ptr() as *const u8, dst, count * 4);
+            copy_inline_16::<4>(vals.as_ptr() as *const u8, dst, count);
         }
     }
 
@@ -603,7 +650,7 @@ pub unsafe extern "C" fn skia_rs_raster_opts_lowp_run(
         return;
     }
 
-    let mut stages: SmallList<LowpStage, 32> = SmallList::new(LowpStage::Clear);
+    let mut stages: SmallList<LowpStage, 32> = SmallList::new();
     let mut mem = FfiLowpMemory::new(tail_ptr);
 
     let mut i = 0usize;
@@ -1015,5 +1062,14 @@ pub unsafe extern "C" fn skia_rs_raster_opts_lowp_run(
         stages.push(stage);
     }
 
+    #[cfg(target_arch = "x86_64")]
+    {
+        if std::arch::is_x86_feature_detected!("avx2")
+            && std::arch::is_x86_feature_detected!("fma")
+        {
+            run_pipeline_avx2(x0, y0, xlimit, ylimit, stages.as_slice(), &mut mem);
+            return;
+        }
+    }
     run_pipeline(x0, y0, xlimit, ylimit, stages.as_slice(), &mut mem);
 }

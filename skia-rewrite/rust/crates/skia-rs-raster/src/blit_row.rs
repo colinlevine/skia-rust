@@ -1,6 +1,11 @@
 //! Safe Rust port of `src/core/SkBlitRow_D32.cpp`, `src/core/SkBlitRow_opts.cpp`,
 //! and `src/opts/SkBlitRow_opts.h`.
 
+#[cfg(target_arch = "x86_64")]
+use core::arch::x86_64::*;
+
+#[cfg(target_arch = "x86_64")]
+use crate::memset::memset32_avx2;
 use crate::memset::memset32;
 
 /// Flags for `SkBlitRow::Factory32`.
@@ -174,6 +179,243 @@ pub fn color32(dst: &mut [u32], color: u32) {
         0 => {}
         255 => memset32(dst, color),
         _ => blit_row_color32(dst, color),
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[inline]
+#[target_feature(enable = "avx2")]
+pub(crate) fn load_u32x8(s: &[u32; 8]) -> __m256i {
+    _mm256_setr_epi32(
+        s[0] as i32,
+        s[1] as i32,
+        s[2] as i32,
+        s[3] as i32,
+        s[4] as i32,
+        s[5] as i32,
+        s[6] as i32,
+        s[7] as i32,
+    )
+}
+
+#[cfg(target_arch = "x86_64")]
+#[inline]
+#[target_feature(enable = "avx2")]
+pub(crate) fn store_u32x8(v: __m256i, d: &mut [u32; 8]) {
+    let lo = _mm256_castsi256_si128(v);
+    let hi = _mm256_extracti128_si256::<1>(v);
+    d[0] = _mm_extract_epi32::<0>(lo) as u32;
+    d[1] = _mm_extract_epi32::<1>(lo) as u32;
+    d[2] = _mm_extract_epi32::<2>(lo) as u32;
+    d[3] = _mm_extract_epi32::<3>(lo) as u32;
+    d[4] = _mm_extract_epi32::<0>(hi) as u32;
+    d[5] = _mm_extract_epi32::<1>(hi) as u32;
+    d[6] = _mm_extract_epi32::<2>(hi) as u32;
+    d[7] = _mm_extract_epi32::<3>(hi) as u32;
+}
+
+#[cfg(target_arch = "x86_64")]
+#[inline]
+#[target_feature(enable = "avx2")]
+pub(crate) fn load_u32x4(s: &[u32; 4]) -> __m128i {
+    _mm_setr_epi32(s[0] as i32, s[1] as i32, s[2] as i32, s[3] as i32)
+}
+
+#[cfg(target_arch = "x86_64")]
+#[inline]
+#[target_feature(enable = "avx2")]
+pub(crate) fn store_u32x4(v: __m128i, d: &mut [u32; 4]) {
+    d[0] = _mm_extract_epi32::<0>(v) as u32;
+    d[1] = _mm_extract_epi32::<1>(v) as u32;
+    d[2] = _mm_extract_epi32::<2>(v) as u32;
+    d[3] = _mm_extract_epi32::<3>(v) as u32;
+}
+
+/// AVX2-accelerated `SkOpts::blit_row_s32a_opaque` (8-wide AVX2 + 4-wide SSE2 + scalar tail).
+/// Bit-exact with `blit_row_s32a_opaque` and Skia's `SkPMSrcOver_AVX2`.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+pub fn blit_row_s32a_opaque_avx2(dst: &mut [u32], src: &[u32]) {
+    let n = dst.len().min(src.len());
+    let (dst8, dst_rem8) = dst[..n].as_chunks_mut::<8>();
+    let (src8, src_rem8) = src[..n].as_chunks::<8>();
+
+    if !dst8.is_empty() {
+        let mask_rb = _mm256_set1_epi32(0x00ff_00ff);
+        let c256 = _mm256_set1_epi16(256);
+        let shuf_a = _mm256_setr_epi8(
+            3, -1, 3, -1, 7, -1, 7, -1, 11, -1, 11, -1, 15, -1, 15, -1,
+            3, -1, 3, -1, 7, -1, 7, -1, 11, -1, 11, -1, 15, -1, 15, -1,
+        );
+        for (dc, sc) in dst8.iter_mut().zip(src8.iter()) {
+            let s = load_u32x8(sc);
+            let d = load_u32x8(dc);
+            let src_a_x2 = _mm256_shuffle_epi8(s, shuf_a);
+            let scale_x2 = _mm256_sub_epi16(c256, src_a_x2);
+            let rb = _mm256_srli_epi16::<8>(_mm256_mullo_epi16(
+                _mm256_and_si256(mask_rb, d),
+                scale_x2,
+            ));
+            let ga = _mm256_andnot_si256(
+                mask_rb,
+                _mm256_mullo_epi16(_mm256_srli_epi16::<8>(d), scale_x2),
+            );
+            let res = _mm256_adds_epu8(s, _mm256_or_si256(rb, ga));
+            store_u32x8(res, dc);
+        }
+    }
+
+    let (dst4, dst_rem4) = dst_rem8.as_chunks_mut::<4>();
+    let (src4, src_rem4) = src_rem8.as_chunks::<4>();
+    if !dst4.is_empty() {
+        let mask_rb = _mm_set1_epi32(0x00ff_00ff);
+        let c256 = _mm_set1_epi16(256);
+        let shuf_a = _mm_setr_epi8(3, -1, 3, -1, 7, -1, 7, -1, 11, -1, 11, -1, 15, -1, 15, -1);
+        for (dc, sc) in dst4.iter_mut().zip(src4.iter()) {
+            let s = load_u32x4(sc);
+            let d = load_u32x4(dc);
+            let src_a_x2 = _mm_shuffle_epi8(s, shuf_a);
+            let scale_x2 = _mm_sub_epi16(c256, src_a_x2);
+            let rb = _mm_srli_epi16::<8>(_mm_mullo_epi16(_mm_and_si128(mask_rb, d), scale_x2));
+            let ga = _mm_andnot_si128(
+                mask_rb,
+                _mm_mullo_epi16(_mm_srli_epi16::<8>(d), scale_x2),
+            );
+            let res = _mm_adds_epu8(s, _mm_or_si128(rb, ga));
+            store_u32x4(res, dc);
+        }
+    }
+
+    for (d, &s) in dst_rem4.iter_mut().zip(src_rem4.iter()) {
+        *d = pm_src_over(s, *d);
+    }
+}
+
+/// AVX2-accelerated `SkOpts::blit_row_color32` (8-wide AVX2 + 4-wide SSE2 + scalar tail).
+/// Bit-exact with `blit_row_color32`.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+pub fn blit_row_color32_avx2(dst: &mut [u32], color: u32) {
+    let inv_a = ((256u32 - (color >> 24)) & 0xFF) as i16;
+    let (dst8, dst_rem8) = dst.as_chunks_mut::<8>();
+
+    if !dst8.is_empty() {
+        let mask_rb = _mm256_set1_epi32(0x00ff_00ff);
+        let v_inv_a = _mm256_set1_epi16(inv_a);
+        let v_color = _mm256_set1_epi32(color as i32);
+        for dc in dst8 {
+            let d = load_u32x8(dc);
+            let rb = _mm256_srli_epi16::<8>(_mm256_mullo_epi16(
+                _mm256_and_si256(mask_rb, d),
+                v_inv_a,
+            ));
+            let ga = _mm256_andnot_si256(
+                mask_rb,
+                _mm256_mullo_epi16(_mm256_srli_epi16::<8>(d), v_inv_a),
+            );
+            let res = _mm256_add_epi8(v_color, _mm256_or_si256(rb, ga));
+            store_u32x8(res, dc);
+        }
+    }
+
+    let (dst4, dst_rem4) = dst_rem8.as_chunks_mut::<4>();
+    if !dst4.is_empty() {
+        let mask_rb = _mm_set1_epi32(0x00ff_00ff);
+        let v_inv_a = _mm_set1_epi16(inv_a);
+        let v_color = _mm_set1_epi32(color as i32);
+        for dc in dst4 {
+            let d = load_u32x4(dc);
+            let rb = _mm_srli_epi16::<8>(_mm_mullo_epi16(_mm_and_si128(mask_rb, d), v_inv_a));
+            let ga = _mm_andnot_si128(
+                mask_rb,
+                _mm_mullo_epi16(_mm_srli_epi16::<8>(d), v_inv_a),
+            );
+            let res = _mm_add_epi8(v_color, _mm_or_si128(rb, ga));
+            store_u32x4(res, dc);
+        }
+    }
+
+    if !dst_rem4.is_empty() {
+        blit_row_color32(dst_rem4, color);
+    }
+}
+
+/// AVX2-accelerated `SkBlitRow::Color32`.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+pub fn color32_avx2(dst: &mut [u32], color: u32) {
+    match color >> 24 {
+        0 => {}
+        255 => memset32_avx2(dst, color),
+        _ => blit_row_color32_avx2(dst, color),
+    }
+}
+
+/// AVX2-accelerated `blit_row_s32_blend` (`kGlobalAlpha_Flag32`, 8-wide AVX2 + 4-wide SSE2 + tail).
+/// Bit-exact with `blit_row_s32_blend`.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+pub fn blit_row_s32_blend_avx2(dst: &mut [u32], src: &[u32], alpha: u32) {
+    let n = dst.len().min(src.len());
+    let scale = alpha_255_to_256(alpha & 0xFF);
+    let inv = 256u32.wrapping_sub(scale);
+
+    let (dst8, dst_rem8) = dst[..n].as_chunks_mut::<8>();
+    let (src8, src_rem8) = src[..n].as_chunks::<8>();
+
+    if !dst8.is_empty() {
+        let mask_rb = _mm256_set1_epi32(0x00ff_00ff);
+        let v_scale = _mm256_set1_epi16(scale as i16);
+        let v_inv = _mm256_set1_epi16(inv as i16);
+        for (dc, sc) in dst8.iter_mut().zip(src8.iter()) {
+            let s = load_u32x8(sc);
+            let d = load_u32x8(dc);
+            let s_rb = _mm256_and_si256(mask_rb, s);
+            let d_rb = _mm256_and_si256(mask_rb, d);
+            let rb = _mm256_srli_epi16::<8>(_mm256_add_epi16(
+                _mm256_mullo_epi16(s_rb, v_scale),
+                _mm256_mullo_epi16(d_rb, v_inv),
+            ));
+            let s_ag = _mm256_srli_epi16::<8>(s);
+            let d_ag = _mm256_srli_epi16::<8>(d);
+            let ag = _mm256_andnot_si256(
+                mask_rb,
+                _mm256_add_epi16(
+                    _mm256_mullo_epi16(s_ag, v_scale),
+                    _mm256_mullo_epi16(d_ag, v_inv),
+                ),
+            );
+            store_u32x8(_mm256_or_si256(rb, ag), dc);
+        }
+    }
+
+    let (dst4, dst_rem4) = dst_rem8.as_chunks_mut::<4>();
+    let (src4, src_rem4) = src_rem8.as_chunks::<4>();
+    if !dst4.is_empty() {
+        let mask_rb = _mm_set1_epi32(0x00ff_00ff);
+        let v_scale = _mm_set1_epi16(scale as i16);
+        let v_inv = _mm_set1_epi16(inv as i16);
+        for (dc, sc) in dst4.iter_mut().zip(src4.iter()) {
+            let s = load_u32x4(sc);
+            let d = load_u32x4(dc);
+            let s_rb = _mm_and_si128(mask_rb, s);
+            let d_rb = _mm_and_si128(mask_rb, d);
+            let rb = _mm_srli_epi16::<8>(_mm_add_epi16(
+                _mm_mullo_epi16(s_rb, v_scale),
+                _mm_mullo_epi16(d_rb, v_inv),
+            ));
+            let s_ag = _mm_srli_epi16::<8>(s);
+            let d_ag = _mm_srli_epi16::<8>(d);
+            let ag = _mm_andnot_si128(
+                mask_rb,
+                _mm_add_epi16(_mm_mullo_epi16(s_ag, v_scale), _mm_mullo_epi16(d_ag, v_inv)),
+            );
+            store_u32x4(_mm_or_si128(rb, ag), dc);
+        }
+    }
+
+    for (d, &s) in dst_rem4.iter_mut().zip(src_rem4.iter()) {
+        *d = pm_lerp(s, *d, scale);
     }
 }
 

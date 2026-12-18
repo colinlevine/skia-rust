@@ -47,6 +47,7 @@
 #include "src/rust_bridge/gen/skia_rs_freetype.h"
 #include "src/sfnt/SkOTUtils.h"
 
+#include <cstdint>
 #include <cstring>
 #include <memory>
 #include <optional>
@@ -550,6 +551,7 @@ class SkTypeface_FreeType::FaceRec {
 public:
     std::unique_ptr<SkStreamAsset> fSkStream;
     FreeTypeFaceHandle* fHandle = nullptr;
+    FT_Face fFace = nullptr;
 
     static std::unique_ptr<FaceRec> Make(const SkTypeface_FreeType* typeface) {
         ft_bridge_mutex().assertHeld();
@@ -577,6 +579,7 @@ public:
         if (!rec->fHandle) {
             return nullptr;
         }
+        rec->fFace = static_cast<FT_Face>(skia_rs_freetype_face_raw(rec->fHandle));
         return rec;
     }
 
@@ -585,12 +588,11 @@ public:
         if (fHandle) {
             skia_rs_freetype_face_destroy(fHandle);
             fHandle = nullptr;
+            fFace = nullptr;
         }
     }
 
-    FT_Face face() const {
-        return static_cast<FT_Face>(skia_rs_freetype_face_raw(fHandle));
-    }
+    FT_Face face() const { return fFace; }
 
     SkSpan<SkColor> palette() const {
         size_t count = 0;
@@ -1257,12 +1259,19 @@ sk_sp<SkData> SkTypeface_FreeType::onCopyTableData(SkFontTableTag tag) const {
     if (!face) {
         return nullptr;
     }
-    FreeTypeBytes bytes{};
-    if (!skia_rs_freetype_copy_table_data(face, tag, &bytes)) {
+    const size_t len = skia_rs_freetype_get_table_data(face, tag, 0, SIZE_MAX, nullptr);
+    if (len == 0) {
         return nullptr;
     }
-    sk_sp<SkData> data = SkData::MakeWithCopy(bytes.ptr, bytes.len);
-    skia_rs_freetype_free_bytes(bytes);
+    sk_sp<SkData> data = SkData::MakeUninitialized(len);
+    if (!data) {
+        return nullptr;
+    }
+    const size_t loaded = skia_rs_freetype_get_table_data(
+            face, tag, 0, len, static_cast<uint8_t*>(data->writable_data()));
+    if (loaded != len) {
+        return nullptr;
+    }
     return data;
 }
 

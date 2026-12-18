@@ -106,12 +106,62 @@ impl From<RuntimeCacheCompressionType> for TextureCompressionType {
 // 1 & 2. SkDiscardableMemoryPool + SkDiscardableMemory_none
 // ============================================================================
 
+extern "C" {
+    fn malloc(size: usize) -> *mut c_void;
+    fn free(ptr: *mut c_void);
+}
+
+/// Uninitialized heap buffer allocated via C `malloc`/`free`.
+///
+/// Eliminates `vec.resize(bytes, 0)` zero-fill / page faults on multi-MB
+/// decoded bitmaps and blur masks before overwrite. All LRU, budget, and
+/// state-machine logic remains in `#![forbid(unsafe_code)]`
+/// `skia_rs_runtime_cache::discardable_pool`, which drops evicted `RawMallocBuf`
+/// instances after releasing its pool mutex.
+struct RawMallocBuf {
+    ptr: *mut c_void,
+}
+
+// SAFETY: `RawMallocBuf` exclusively owns its `malloc` allocation; moving it
+// between the pool and a `DiscardableBlock` transfers ownership without aliasing.
+unsafe impl Send for RawMallocBuf {}
+
+impl RawMallocBuf {
+    #[inline]
+    unsafe fn alloc_canfail(bytes: usize) -> Option<Self> {
+        let alloc_bytes = bytes.max(1);
+        let ptr = malloc(alloc_bytes);
+        if ptr.is_null() {
+            None
+        } else {
+            Some(Self { ptr })
+        }
+    }
+
+    #[inline]
+    fn as_ptr(&self) -> *mut c_void {
+        self.ptr
+    }
+}
+
+impl Drop for RawMallocBuf {
+    fn drop(&mut self) {
+        if !self.ptr.is_null() {
+            unsafe { free(self.ptr) };
+            self.ptr = ptr::null_mut();
+        }
+    }
+}
+
+type FfiDiscardablePool = DiscardableMemoryPool<RawMallocBuf>;
+type FfiDiscardableBlock = DiscardableBlock<RawMallocBuf>;
+
 /// Creates a new `DiscardableMemoryPool` with the given RAM `budget` in bytes.
 #[no_mangle]
 pub extern "C" fn skia_rs_runtime_cache_discardable_pool_new(
     budget: usize,
 ) -> *mut RuntimeCacheDiscardablePool {
-    let boxed = Box::new(DiscardableMemoryPool::new(budget));
+    let boxed = Box::new(FfiDiscardablePool::new_with_storage(budget));
     Box::into_raw(boxed) as *mut RuntimeCacheDiscardablePool
 }
 
@@ -122,7 +172,7 @@ pub unsafe extern "C" fn skia_rs_runtime_cache_discardable_pool_free(
     pool: *mut RuntimeCacheDiscardablePool,
 ) {
     if !pool.is_null() {
-        drop(Box::from_raw(pool as *mut Arc<DiscardableMemoryPool>));
+        drop(Box::from_raw(pool as *mut Arc<FfiDiscardablePool>));
     }
 }
 
@@ -141,17 +191,16 @@ pub unsafe extern "C" fn skia_rs_runtime_cache_discardable_pool_create(
     if pool.is_null() {
         return ptr::null_mut();
     }
-    let arc_pool = &*(pool as *const Arc<DiscardableMemoryPool>);
-    let Some(block) = arc_pool.create(bytes) else {
+    let Some(buf) = RawMallocBuf::alloc_canfail(bytes) else {
         return ptr::null_mut();
     };
-    let mut boxed = Box::new(block);
+    let data_ptr = buf.as_ptr();
+    let arc_pool = &*(pool as *const Arc<FfiDiscardablePool>);
+    let block = arc_pool.create_with_buf(bytes, buf);
     if !out_data.is_null() {
-        *out_data = boxed
-            .data_mut()
-            .map_or(ptr::null_mut(), |s| s.as_mut_ptr() as *mut c_void);
+        *out_data = data_ptr;
     }
-    Box::into_raw(boxed) as *mut RuntimeCacheDiscardableBlock
+    Box::into_raw(Box::new(block)) as *mut RuntimeCacheDiscardableBlock
 }
 
 /// Returns total bytes currently resident in `pool`.
@@ -162,7 +211,7 @@ pub unsafe extern "C" fn skia_rs_runtime_cache_discardable_pool_get_ram_used(
     if pool.is_null() {
         return 0;
     }
-    (*(pool as *const Arc<DiscardableMemoryPool>)).get_ram_used()
+    (*(pool as *const Arc<FfiDiscardablePool>)).get_ram_used()
 }
 
 /// Updates the RAM budget of `pool` and purges unlocked blocks if over budget.
@@ -172,7 +221,7 @@ pub unsafe extern "C" fn skia_rs_runtime_cache_discardable_pool_set_ram_budget(
     budget: usize,
 ) {
     if !pool.is_null() {
-        (*(pool as *const Arc<DiscardableMemoryPool>)).set_ram_budget(budget);
+        (*(pool as *const Arc<FfiDiscardablePool>)).set_ram_budget(budget);
     }
 }
 
@@ -184,7 +233,7 @@ pub unsafe extern "C" fn skia_rs_runtime_cache_discardable_pool_get_ram_budget(
     if pool.is_null() {
         return 0;
     }
-    (*(pool as *const Arc<DiscardableMemoryPool>)).get_ram_budget()
+    (*(pool as *const Arc<FfiDiscardablePool>)).get_ram_budget()
 }
 
 /// Purges all unlocked blocks in `pool`.
@@ -193,7 +242,7 @@ pub unsafe extern "C" fn skia_rs_runtime_cache_discardable_pool_dump(
     pool: *mut RuntimeCacheDiscardablePool,
 ) {
     if !pool.is_null() {
-        (*(pool as *const Arc<DiscardableMemoryPool>)).dump_pool();
+        (*(pool as *const Arc<FfiDiscardablePool>)).dump_pool();
     }
 }
 
@@ -205,7 +254,7 @@ pub unsafe extern "C" fn skia_rs_runtime_cache_discardable_pool_get_cache_hits(
     if pool.is_null() {
         return 0;
     }
-    (*(pool as *const Arc<DiscardableMemoryPool>)).get_cache_hits()
+    (*(pool as *const Arc<FfiDiscardablePool>)).get_cache_hits()
 }
 
 /// Returns the number of failed `lock()` calls recorded by `pool`.
@@ -216,7 +265,7 @@ pub unsafe extern "C" fn skia_rs_runtime_cache_discardable_pool_get_cache_misses
     if pool.is_null() {
         return 0;
     }
-    (*(pool as *const Arc<DiscardableMemoryPool>)).get_cache_misses()
+    (*(pool as *const Arc<FfiDiscardablePool>)).get_cache_misses()
 }
 
 /// Resets cache hit and miss counters on `pool` to zero.
@@ -225,7 +274,7 @@ pub unsafe extern "C" fn skia_rs_runtime_cache_discardable_pool_reset_cache_stat
     pool: *mut RuntimeCacheDiscardablePool,
 ) {
     if !pool.is_null() {
-        (*(pool as *const Arc<DiscardableMemoryPool>)).reset_cache_hits_and_misses();
+        (*(pool as *const Arc<FfiDiscardablePool>)).reset_cache_hits_and_misses();
     }
 }
 
@@ -235,7 +284,7 @@ pub unsafe extern "C" fn skia_rs_runtime_cache_discardable_block_free(
     block: *mut RuntimeCacheDiscardableBlock,
 ) {
     if !block.is_null() {
-        drop(Box::from_raw(block as *mut DiscardableBlock));
+        drop(Box::from_raw(block as *mut FfiDiscardableBlock));
     }
 }
 
@@ -252,12 +301,10 @@ pub unsafe extern "C" fn skia_rs_runtime_cache_discardable_block_lock(
     if block.is_null() {
         return false;
     }
-    let blk = &mut *(block as *mut DiscardableBlock);
+    let blk = &mut *(block as *mut FfiDiscardableBlock);
     if blk.lock() {
         if !out_data.is_null() {
-            *out_data = blk
-                .data_mut()
-                .map_or(ptr::null_mut(), |s| s.as_mut_ptr() as *mut c_void);
+            *out_data = blk.buf().map_or(ptr::null_mut(), RawMallocBuf::as_ptr);
         }
         true
     } else {
@@ -271,7 +318,7 @@ pub unsafe extern "C" fn skia_rs_runtime_cache_discardable_block_unlock(
     block: *mut RuntimeCacheDiscardableBlock,
 ) {
     if !block.is_null() {
-        (*(block as *mut DiscardableBlock)).unlock();
+        (*(block as *mut FfiDiscardableBlock)).unlock();
     }
 }
 

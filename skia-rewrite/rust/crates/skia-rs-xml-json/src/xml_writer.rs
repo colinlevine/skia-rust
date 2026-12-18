@@ -13,6 +13,36 @@ pub const XML_HEADER: &str = "<?xml version=\"1.0\" encoding=\"utf-8\" ?>";
 /// Matches `SkXMLStreamWriter::kNoPretty_Flag`.
 pub const FLAG_NO_PRETTY: u32 = 0x01;
 
+/// Fast scan for the first XML markup byte (`<`, `>`, or `&`).
+///
+/// Uses a branchless 16-byte chunk reduction so LLVM auto-vectorizes to SSE2/AVX2
+/// `pcmpeqb` on long SVG attributes (`d="M..."`, base64 data URIs), while keeping
+/// short attributes (< 16 bytes) free of overhead.
+#[inline]
+fn find_first_markup_byte(src: &[u8]) -> Option<usize> {
+    let mut offset = 0usize;
+    for chunk in src.chunks_exact(16) {
+        let mut hit = false;
+        for &b in chunk {
+            hit |= (b == b'<') | (b == b'>') | (b == b'&');
+        }
+        if hit {
+            for (i, &b) in chunk.iter().enumerate() {
+                if b == b'<' || b == b'>' || b == b'&' {
+                    return Some(offset + i);
+                }
+            }
+        }
+        offset += 16;
+    }
+    for (i, &b) in src[offset..].iter().enumerate() {
+        if b == b'<' || b == b'>' || b == b'&' {
+            return Some(offset + i);
+        }
+    }
+    None
+}
+
 /// Escapes XML markup characters matching `SkXMLWriter.cpp` (`escape_char` / `escape_markup`).
 ///
 /// Only `<` (`&lt;`), `>` (`&gt;`), and `&` (`&amp;`) are escaped — quotes (`"` and `'`) are
@@ -20,25 +50,37 @@ pub const FLAG_NO_PRETTY: u32 = 0x01;
 ///
 /// Returns `None` when no escaping is needed (zero-allocation fast path).
 pub fn escape_markup(src: &[u8]) -> Option<Vec<u8>> {
+    let first = find_first_markup_byte(src)?;
     let mut extra = 0usize;
-    for &b in src {
+    for &b in &src[first..] {
         extra += match b {
             b'<' | b'>' => 3, // 4 - 1
             b'&' => 4,        // 5 - 1
             _ => 0,
         };
     }
-    if extra == 0 {
-        return None;
-    }
     let mut out = Vec::with_capacity(src.len() + extra);
-    for &b in src {
-        match b {
-            b'<' => out.extend_from_slice(b"&lt;"),
-            b'>' => out.extend_from_slice(b"&gt;"),
-            b'&' => out.extend_from_slice(b"&amp;"),
-            _ => out.push(b),
+    let mut span_start = 0usize;
+    let mut i = first;
+    while i < src.len() {
+        let repl: &[u8] = match src[i] {
+            b'<' => b"&lt;",
+            b'>' => b"&gt;",
+            b'&' => b"&amp;",
+            _ => {
+                i += 1;
+                continue;
+            }
+        };
+        if span_start < i {
+            out.extend_from_slice(&src[span_start..i]);
         }
+        out.extend_from_slice(repl);
+        i += 1;
+        span_start = i;
+    }
+    if span_start < src.len() {
+        out.extend_from_slice(&src[span_start..]);
     }
     Some(out)
 }
@@ -315,12 +357,30 @@ mod tests {
 
     #[test]
     fn escape_markup_matches_skia() {
+        assert_eq!(escape_markup(b""), None);
         assert_eq!(escape_markup(b"plain text \"quotes\" 'apos'"), None);
         assert_eq!(
             escape_markup(b"a < b & c > d"),
             Some(b"a &lt; b &amp; c &gt; d".to_vec())
         );
         assert_eq!(escape_markup(b"<<<"), Some(b"&lt;&lt;&lt;".to_vec()));
+
+        // Exercise 16-byte chunk boundaries (clean and escaped at every boundary position).
+        let long_clean = b"M0 0 L100 200 C10 20 30 40 50 60 Z data:image/png;base64,iVBORw0KGgo=";
+        assert_eq!(escape_markup(long_clean), None);
+        for len in 1..=40 {
+            let clean = vec![b'x'; len];
+            assert_eq!(escape_markup(&clean), None);
+            for pos in [0, len / 2, len - 1] {
+                let mut with_lt = clean.clone();
+                with_lt[pos] = b'<';
+                let mut expected = Vec::with_capacity(len + 3);
+                expected.extend_from_slice(&clean[..pos]);
+                expected.extend_from_slice(b"&lt;");
+                expected.extend_from_slice(&clean[pos + 1..]);
+                assert_eq!(escape_markup(&with_lt), Some(expected));
+            }
+        }
     }
 
     #[test]

@@ -25,15 +25,6 @@
 #include "src/core/SkOptsTargets.h"
 #include "src/core/SkSwizzlePriv.h"
 
-#if !defined(SKIA_RUST_RASTER_OPTS_LOWP) || !defined(SKIA_RUST_RASTER_OPTS_HIGHP)
-#define SK_OPTS_TARGET SK_OPTS_TARGET_DEFAULT
-#include "src/opts/SkOpts_SetTarget.h"
-
-#include "src/opts/SkRasterPipeline_opts.h"  // IWYU pragma: keep
-
-#include "src/opts/SkOpts_RestoreTarget.h"
-#endif
-
 #include "src/rust_bridge/gen/skia_rs_raster.h"
 
 #include <array>
@@ -77,84 +68,19 @@ namespace SkOpts {
     // Keep safe Rust blit_row implementations active (do not overwrite with C++ SIMD opts).
     void Init_BlitRow() {}
 
-    // RasterPipeline stage dispatch tables (kept compatible with src/opts/SkOpts_*.cpp).
-#if !defined(SKIA_RUST_RASTER_OPTS_LOWP)
-    size_t raster_pipeline_lowp_stride  = SK_OPTS_NS::raster_pipeline_lowp_stride();
-#endif
-#if !defined(SKIA_RUST_RASTER_OPTS_HIGHP)
-    size_t raster_pipeline_highp_stride = SK_OPTS_NS::raster_pipeline_highp_stride();
-
-#define M(st) (StageFn)SK_OPTS_NS::st,
-    StageFn ops_highp[] = { SK_RASTER_PIPELINE_OPS_ALL(M) };
-    StageFn just_return_highp = (StageFn)SK_OPTS_NS::just_return;
-    void (*start_pipeline_highp)(size_t, size_t, size_t, size_t, SkRasterPipelineStage*,
-                                 SkSpan<SkRasterPipelineContexts::MemoryCtxPatch>,
-                                 uint8_t*) =
-            SK_OPTS_NS::start_pipeline;
-#undef M
-#else
-    void Init_RasterPipelineHighp();
-#endif
-
-#if !defined(SKIA_RUST_RASTER_OPTS_LOWP)
-#define M(st) (StageFn)SK_OPTS_NS::lowp::st,
-    StageFn ops_lowp[] = { SK_RASTER_PIPELINE_OPS_LOWP(M) };
-    StageFn just_return_lowp = (StageFn)SK_OPTS_NS::lowp::just_return;
-    void (*start_pipeline_lowp)(size_t, size_t, size_t, size_t, SkRasterPipelineStage*,
-                                SkSpan<SkRasterPipelineContexts::MemoryCtxPatch>,
-                                uint8_t*) =
-            SK_OPTS_NS::lowp::start_pipeline;
-#undef M
-#else
+    // RasterPipeline stage dispatch tables are unconditionally provided by
+    // safe Rust (`RasterOptsLowp_rust.cpp` and `RasterOptsHighp_rust.cpp`).
     void Init_RasterPipelineLowp();
-#endif
-
-#if !defined(SKIA_RUST_RASTER_OPTS_HIGHP)
-    // Each Init_foo() is defined in src/opts/SkOpts_foo.cpp.
-    void Init_ml3();
-    void Init_ml4();
-    void Init_lasx();
-#endif
+    void Init_RasterPipelineHighp();
 
     void Init() {
-#if !defined(SKIA_RUST_RASTER_OPTS_HIGHP)
-#if defined(SK_ENABLE_OPTIMIZE_SIZE)
-        // All Init_foo functions are omitted when optimizing for size
-#elif defined(SK_CPU_X86)
-#if SK_CPU_X64_LEVEL < SK_CPU_X64_LEVEL_AVX2
-        if (SkCpu::Supports(SkX64::ML3)) {
-            Init_ml3();
-        }
-#endif
-
-#if (SK_CPU_X64_LEVEL < SK_CPU_X64_LEVEL_ML4)
-#if defined(SK_ENABLE_AVX512_OPTS) && !defined(SK_DISABLE_AVX512_OPTS)
-        if (SkCpu::Supports(SkX64::ML4)) {
-            Init_ml4();
-        }
-#endif
-#endif
-
-#elif defined(SK_CPU_LOONGARCH)
-#if SK_CPU_LSX_LEVEL < SK_CPU_LSX_LEVEL_LASX
-        if (SkCpu::Supports(SkLoongArch::ASX)) {
-            Init_lasx();
-        }
-#endif
-#endif
-#endif
-
         SkOpts::Init_BitmapProcState();
         SkOpts::Init_BlitMask();
         SkOpts::Init_BlitRow();
         SkOpts::Init_Memset();
         SkOpts::Init_Swizzler();
-#if defined(SKIA_RUST_RASTER_OPTS_LOWP)
         SkOpts::Init_RasterPipelineLowp();
-#endif
-#if defined(SKIA_RUST_RASTER_OPTS_HIGHP)
         SkOpts::Init_RasterPipelineHighp();
-#endif
     }
 }  // namespace SkOpts
 

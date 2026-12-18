@@ -98,6 +98,7 @@ impl<W: WorkItem> SharedPool<W> {
         self.work_available.signal(1);
     }
 
+    #[inline]
     fn borrow(&self) -> bool {
         if self.allow_borrowing && self.work_available.try_wait() {
             match self.pop_next() {
@@ -113,7 +114,10 @@ impl<W: WorkItem> SharedPool<W> {
                 None => return false,
             }
         }
-        thread::yield_now();
+        // Match upstream `SkThreadPool::borrow()` 1:1: return immediately without
+        // `thread::yield_now()` (`sched_yield` storm) or `core::hint::spin_loop()`
+        // (`pause` triggers Intel VT-x PLE VMEXIT storms in tight `SkTaskGroup::wait()`
+        // loops under hypervisors such as WSL2 Hyper-V).
         false
     }
 }
@@ -192,6 +196,7 @@ impl<W: WorkItem> ThreadPool<W> {
 
     /// Attempts to borrow and execute one queued work item on the calling thread.
     /// Returns `true` if a work item was executed.
+    #[inline]
     pub fn borrow(&self) -> bool {
         self.shared.borrow()
     }

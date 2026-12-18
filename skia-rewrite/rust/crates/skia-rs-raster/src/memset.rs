@@ -18,6 +18,48 @@ pub fn memset64(dst: &mut [u64], value: u64) {
     dst.fill(value);
 }
 
+/// AVX2-accelerated fill of a slice of `u16` values (`16`-wide / 256-bit stores).
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+pub fn memset16_avx2(dst: &mut [u16], value: u16) {
+    let vec = [value; 16];
+    let (chunks, rem) = dst.as_chunks_mut::<16>();
+    for chunk in chunks {
+        *chunk = vec;
+    }
+    for slot in rem {
+        *slot = value;
+    }
+}
+
+/// AVX2-accelerated fill of a slice of `u32` values (`8`-wide / 256-bit stores).
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+pub fn memset32_avx2(dst: &mut [u32], value: u32) {
+    let vec = [value; 8];
+    let (chunks, rem) = dst.as_chunks_mut::<8>();
+    for chunk in chunks {
+        *chunk = vec;
+    }
+    for slot in rem {
+        *slot = value;
+    }
+}
+
+/// AVX2-accelerated fill of a slice of `u64` values (`4`-wide / 256-bit stores).
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+pub fn memset64_avx2(dst: &mut [u64], value: u64) {
+    let vec = [value; 4];
+    let (chunks, rem) = dst.as_chunks_mut::<4>();
+    for chunk in chunks {
+        *chunk = vec;
+    }
+    for slot in rem {
+        *slot = value;
+    }
+}
+
 /// Fill a 2D rectangle of `u16` values in a byte buffer (`SkOpts::rect_memset16`).
 pub fn rect_memset16_bytes(
     dst: &mut [u8],

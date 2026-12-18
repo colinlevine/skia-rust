@@ -65,17 +65,18 @@ int fm_custom_bridge_find_family_index(const SkFontMgr_Custom::Families& familie
     if (families.empty()) {
         return -1;
     }
-    TArray<SkString> ownedNames(families.size());
-    TArray<FontMgrLinuxStrSlice> slices(families.size());
-    for (int i = 0; i < families.size(); ++i) {
-        ownedNames.push_back(families[i]->getFamilyName());
-        slices.push_back(FontMgrLinuxStrSlice{
-            reinterpret_cast<const uint8_t*>(ownedNames.back().data()),
-            ownedNames.back().size(),
-        });
+    const int count = families.size();
+    AutoSTArray<16, SkString> ownedNames(count);
+    AutoSTArray<16, FontMgrLinuxStrSlice> slices(count);
+    for (int i = 0; i < count; ++i) {
+        ownedNames[i] = families[i]->getFamilyName();
+        slices[i] = FontMgrLinuxStrSlice{
+            reinterpret_cast<const uint8_t*>(ownedNames[i].data()),
+            ownedNames[i].size(),
+        };
     }
     return skia_rs_fontmgr_linux_find_custom_family(
-        slices.data(), static_cast<size_t>(slices.size()), familyName);
+        slices.data(), static_cast<size_t>(count), familyName);
 }
 
 SkFontStyleSet_Custom* fm_custom_bridge_find_family(SkFontMgr_Custom::Families& families,

@@ -362,8 +362,17 @@ pub unsafe extern "C" fn skia_rs_fontmgr_linux_match_style_css3(
         return -1;
     }
     let slice = slice::from_raw_parts(candidates, count);
-    let styles: Vec<FontStyle> = slice.iter().copied().map(FontStyle::from).collect();
-    match_style_css3(FontStyle::from(pattern), &styles).map_or(-1, |idx| idx as i32)
+    let pat = FontStyle::from(pattern);
+    if count <= 16 {
+        let mut stack_styles = [FontStyle::normal(); 16];
+        for (dst, &src) in stack_styles[..count].iter_mut().zip(slice.iter()) {
+            *dst = FontStyle::from(src);
+        }
+        match_style_css3(pat, &stack_styles[..count]).map_or(-1, |idx| idx as i32)
+    } else {
+        let styles: Vec<FontStyle> = slice.iter().copied().map(FontStyle::from).collect();
+        match_style_css3(pat, &styles).map_or(-1, |idx| idx as i32)
+    }
 }
 
 #[no_mangle]
@@ -432,16 +441,21 @@ pub unsafe extern "C" fn skia_rs_fontmgr_linux_find_custom_family(
         return -1;
     }
     let raw = slice::from_raw_parts(names, count);
-    let strs: Vec<&str> = raw
-        .iter()
-        .map(|s| str_from_raw(s.ptr, s.len))
-        .collect();
     let q = if query.is_null() {
         None
     } else {
         Some(CStr::from_ptr(query).to_str().unwrap_or(""))
     };
-    find_custom_family_index(&strs, q).map_or(-1, |idx| idx as i32)
+    if count <= 32 {
+        let mut stack_strs = [""; 32];
+        for (dst, s) in stack_strs[..count].iter_mut().zip(raw.iter()) {
+            *dst = str_from_raw(s.ptr, s.len);
+        }
+        find_custom_family_index(&stack_strs[..count], q).map_or(-1, |idx| idx as i32)
+    } else {
+        let strs: Vec<&str> = raw.iter().map(|s| str_from_raw(s.ptr, s.len)).collect();
+        find_custom_family_index(&strs, q).map_or(-1, |idx| idx as i32)
+    }
 }
 
 #[no_mangle]

@@ -1283,6 +1283,46 @@ pub enum TernaryOpKind {
     SmoothstepFloat,
 }
 
+/// Hot float binary op for specialized 1..=4 register-resident slot execution.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HotFloatBinOp {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Min,
+    Max,
+    Cmplt,
+    Cmple,
+    Cmpeq,
+    Cmpne,
+}
+
+/// Hot integer binary op for specialized register-resident slot execution.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HotIntBinOp {
+    Add,
+    Sub,
+    Mul,
+    And,
+    Or,
+    Xor,
+    Cmplt,
+    Cmple,
+    Cmpeq,
+    Cmpne,
+}
+
+/// Hot float unary op for specialized 1..=4 register-resident slot execution.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HotFloatUnaryOp {
+    Floor,
+    Ceil,
+    Sqrt,
+    Invsqrt,
+    CastToFloatFromInt,
+}
+
 /// Compact, decoded `highp` pipeline stage ready for `#![forbid(unsafe_code)]` execution.
 ///
 /// Large rarely-used parameter payloads (4x5 matrices, transfer functions, shuffles,

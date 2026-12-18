@@ -18,4 +18,6 @@ mod tests;
 
 pub use memory::{LowpMemory, SliceMemory};
 pub use ops::{has_lowp_op, GatherDesc, LowpOp, LowpStage, JUST_RETURN_TAG, LOWP_N, NUM_LOWP_OPS};
+#[cfg(target_arch = "x86_64")]
+pub use pipeline::run_pipeline_avx2;
 pub use pipeline::{run_chunk, run_pipeline, LowpRegs};

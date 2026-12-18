@@ -6,15 +6,17 @@
 use std::ptr;
 use std::slice;
 
+#[cfg(target_arch = "x86_64")]
+use skia_rs_skcms::{runtime_cpu_detection_enabled, transform_avx2};
 use skia_rs_skcms::{
     adapt_to_xyzd50, approximate_curve, approximately_equal_profiles, are_approximate_inverses,
     disable_runtime_cpu_detection, get_chad, get_input_channel_count, get_tag_by_index,
     get_tag_by_signature, get_wtpt, make_usable_as_destination,
     make_usable_as_destination_with_single_curve, max_roundtrip_error, parse_with_a2b_priority,
-    powf_ as powf_impl, primaries_to_xyzd50, transform, trcs_are_approximate_inverse, A2BRef, AlphaFormat,
-    B2ARef, CurveRef, DestinationUsability, Matrix3x3, Matrix3x4, ParsedA2B, ParsedB2A,
-    ParsedCurve, ParsedProfile, PixelBuffers, PixelFormat, ProfileRef, TransferFunction, CICP,
-    IDENTITY_3X3, IDENTITY_TRANSFER_FUNCTION, MAX_GRID_POINTS, MAX_TABLE_ENTRIES,
+    powf_ as powf_impl, primaries_to_xyzd50, transform, trcs_are_approximate_inverse, A2BRef,
+    AlphaFormat, B2ARef, CurveRef, DestinationUsability, Matrix3x3, Matrix3x4, ParsedA2B,
+    ParsedB2A, ParsedCurve, ParsedProfile, PixelBuffers, PixelFormat, ProfileRef, TransferFunction,
+    CICP, IDENTITY_3X3, IDENTITY_TRANSFER_FUNCTION, MAX_GRID_POINTS, MAX_TABLE_ENTRIES,
     SRGB_INVERSE_TRANSFER_FUNCTION, SRGB_TO_XYZD50, SRGB_TRANSFER_FUNCTION,
 };
 
@@ -1050,6 +1052,51 @@ pub unsafe extern "C" fn skcms_ApproximatelyEqualProfiles(
     approximately_equal_profiles(&a_ref, &b_ref)
 }
 
+#[inline]
+#[allow(clippy::too_many_arguments)]
+fn dispatch_transform<'a>(
+    buffers: PixelBuffers<'_>,
+    src_fmt: PixelFormat,
+    src_alpha: AlphaFormat,
+    src_profile: &'a ProfileRef<'a>,
+    dst_fmt: PixelFormat,
+    dst_alpha: AlphaFormat,
+    dst_profile: &'a ProfileRef<'a>,
+    same_profile: bool,
+    npixels: usize,
+) -> bool {
+    #[cfg(target_arch = "x86_64")]
+    {
+        if runtime_cpu_detection_enabled() && std::is_x86_feature_detected!("avx2") {
+            // SAFETY: AVX2 support was verified at runtime above.
+            return unsafe {
+                transform_avx2(
+                    buffers,
+                    src_fmt,
+                    src_alpha,
+                    src_profile,
+                    dst_fmt,
+                    dst_alpha,
+                    dst_profile,
+                    same_profile,
+                    npixels,
+                )
+            };
+        }
+    }
+    transform(
+        buffers,
+        src_fmt,
+        src_alpha,
+        src_profile,
+        dst_fmt,
+        dst_alpha,
+        dst_profile,
+        same_profile,
+        npixels,
+    )
+}
+
 #[no_mangle]
 #[allow(non_snake_case)]
 pub unsafe extern "C" fn skcms_Transform(
@@ -1110,7 +1157,7 @@ pub unsafe extern "C" fn skcms_Transform(
 
     if npixels == 0 {
         let mut empty = [];
-        return transform(
+        return dispatch_transform(
             PixelBuffers::Separate {
                 src: &[],
                 dst: &mut empty,
@@ -1128,7 +1175,7 @@ pub unsafe extern "C" fn skcms_Transform(
 
     if (dst as *const u8) == src {
         let buf = slice::from_raw_parts_mut(dst, src_bytes);
-        transform(
+        dispatch_transform(
             PixelBuffers::InPlace(buf),
             s_fmt,
             s_alpha,
@@ -1148,7 +1195,7 @@ pub unsafe extern "C" fn skcms_Transform(
         if src_start < dst_end && dst_start < src_end {
             let src_copy = slice::from_raw_parts(src, src_bytes).to_vec();
             let dst_slice = slice::from_raw_parts_mut(dst, dst_bytes);
-            transform(
+            dispatch_transform(
                 PixelBuffers::Separate {
                     src: &src_copy,
                     dst: dst_slice,
@@ -1165,7 +1212,7 @@ pub unsafe extern "C" fn skcms_Transform(
         } else {
             let src_slice = slice::from_raw_parts(src, src_bytes);
             let dst_slice = slice::from_raw_parts_mut(dst, dst_bytes);
-            transform(
+            dispatch_transform(
                 PixelBuffers::Separate {
                     src: src_slice,
                     dst: dst_slice,

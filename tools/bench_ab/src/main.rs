@@ -57,6 +57,7 @@ const DEFAULT_SWEEP_TAGS: &[&str] = &[
     "phase4-complete",
     "phase5-complete",
     "phase5.5-complete",
+    "phase6a-complete",
 ];
 
 const EXTERNAL_SYMLINK_PATHS: &[&str] = &[

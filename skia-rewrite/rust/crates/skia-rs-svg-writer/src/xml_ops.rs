@@ -99,17 +99,60 @@ impl XmlOpList {
             }
         }
 
-        fn escape_attr_value(val: &str) -> String {
-            let mut escaped = String::with_capacity(val.len());
-            for ch in val.chars() {
-                match ch {
-                    '<' => escaped.push_str("&lt;"),
-                    '>' => escaped.push_str("&gt;"),
-                    '&' => escaped.push_str("&amp;"),
-                    _ => escaped.push(ch),
+        fn push_escaped_attr_value(out: &mut String, val: &str) {
+            let bytes = val.as_bytes();
+            let mut first = None;
+            let mut offset = 0usize;
+            for chunk in bytes.chunks_exact(16) {
+                let mut hit = false;
+                for &b in chunk {
+                    hit |= (b == b'<') | (b == b'>') | (b == b'&');
+                }
+                if hit {
+                    for (i, &b) in chunk.iter().enumerate() {
+                        if b == b'<' || b == b'>' || b == b'&' {
+                            first = Some(offset + i);
+                            break;
+                        }
+                    }
+                    break;
+                }
+                offset += 16;
+            }
+            if first.is_none() {
+                for (i, &b) in bytes[offset..].iter().enumerate() {
+                    if b == b'<' || b == b'>' || b == b'&' {
+                        first = Some(offset + i);
+                        break;
+                    }
                 }
             }
-            escaped
+            let Some(first) = first else {
+                out.push_str(val);
+                return;
+            };
+            let mut span_start = 0usize;
+            let mut i = first;
+            while i < bytes.len() {
+                let repl = match bytes[i] {
+                    b'<' => "&lt;",
+                    b'>' => "&gt;",
+                    b'&' => "&amp;",
+                    _ => {
+                        i += 1;
+                        continue;
+                    }
+                };
+                if span_start < i {
+                    out.push_str(&val[span_start..i]);
+                }
+                out.push_str(repl);
+                i += 1;
+                span_start = i;
+            }
+            if span_start < bytes.len() {
+                out.push_str(&val[span_start..]);
+            }
         }
 
         let mut out = String::new();
@@ -139,7 +182,7 @@ impl XmlOpList {
                     out.push(' ');
                     out.push_str(name);
                     out.push_str("=\"");
-                    out.push_str(&escape_attr_value(value));
+                    push_escaped_attr_value(&mut out, value);
                     out.push('"');
                 }
                 XmlOp::AttrS32 { name, value } => {

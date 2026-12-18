@@ -89,7 +89,9 @@ void* sk_realloc_throw(void* addr, size_t size) {
 }
 
 void sk_free(void* p) {
-    skia_rs_runtime_alloc_free(p);
+    if (p) {
+        skia_rs_runtime_alloc_free(p);
+    }
 }
 
 void* sk_malloc_flags(size_t size, unsigned flags) {
@@ -236,7 +238,9 @@ SkTDStorage& SkTDStorage::operator=(SkTDStorage&& that) {
 }
 
 SkTDStorage::~SkTDStorage() {
-    skia_rs_runtime_alloc_td_destroy(reinterpret_cast<RuntimeAllocTDStorage*>(this));
+    if (fStorage) {
+        skia_rs_runtime_alloc_td_destroy(reinterpret_cast<RuntimeAllocTDStorage*>(this));
+    }
 }
 
 void SkTDStorage::reset() {
@@ -255,11 +259,18 @@ void SkTDStorage::swap(SkTDStorage& that) {
 
 void SkTDStorage::resize(int newSize) {
     SkASSERT(newSize >= 0);
+    if (newSize <= fCapacity) {
+        fSize = newSize;
+        return;
+    }
     skia_rs_runtime_alloc_td_resize(reinterpret_cast<RuntimeAllocTDStorage*>(this), newSize);
 }
 
 void SkTDStorage::reserve(int newCapacity) {
     SkASSERT(newCapacity >= 0);
+    if (newCapacity <= fCapacity) {
+        return;
+    }
     skia_rs_runtime_alloc_td_reserve(reinterpret_cast<RuntimeAllocTDStorage*>(this), newCapacity);
 }
 
@@ -294,10 +305,27 @@ void SkTDStorage::append() {
 
 void SkTDStorage::append(int count) {
     SkASSERT(count >= 0);
+    if (count >= 0 && fCapacity - fSize >= count) {
+        fSize += count;
+        return;
+    }
     skia_rs_runtime_alloc_td_append_count(reinterpret_cast<RuntimeAllocTDStorage*>(this), count);
 }
 
 void* SkTDStorage::append(const void* src, int count) {
+    SkASSERT(count >= 0);
+    if (count >= 0 && fCapacity - fSize >= count) {
+        const int oldSize = fSize;
+        fSize += count;
+        if (!fStorage) {
+            return nullptr;
+        }
+        void* dst = this->address(oldSize);
+        if (count > 0 && src != nullptr) {
+            std::memcpy(dst, src, this->bytes(count));
+        }
+        return dst;
+    }
     return this->insert(fSize, count, src);
 }
 
@@ -381,7 +409,7 @@ SkArenaAlloc::SkArenaAlloc(char* block, size_t size, size_t firstHeapAllocation)
         , fCursor{block}
         , fEnd{block + SkToU32(size)}
         , fFibonacciProgression{SkToU32(size), SkToU32(firstHeapAllocation)} {
-    if (!skia_rs_runtime_alloc_arena_initial_block_valid(size, sizeof(Footer))) {
+    if (size < sizeof(Footer)) {
         fEnd = fCursor = fDtorCursor = nullptr;
     }
 
@@ -403,8 +431,10 @@ void SkArenaAlloc::installFooter(FooterAction* action, uint32_t padding) {
 }
 
 char* SkArenaAlloc::SkipPod(char* footerEnd) {
-    return reinterpret_cast<char*>(skia_rs_runtime_alloc_arena_skip_pod(
-            reinterpret_cast<uint8_t*>(footerEnd), sizeof(Footer)));
+    char* objEnd = footerEnd - (sizeof(Footer) + sizeof(uint32_t));
+    uint32_t skip;
+    std::memcpy(&skip, objEnd, sizeof(uint32_t));
+    return objEnd - skip;
 }
 
 void SkArenaAlloc::RunDtorsOnBlock(char* footerEnd) {
@@ -497,10 +527,8 @@ void SkArenaAllocWithReset::reset() {
 }
 
 bool SkArenaAllocWithReset::isEmpty() {
-    return skia_rs_runtime_alloc_arena_is_empty(
-            reinterpret_cast<uintptr_t>(this->cursor()),
-            reinterpret_cast<uintptr_t>(fFirstBlock),
-            sizeof(Footer));
+    return this->cursor() == nullptr ||
+           (fFirstBlock != nullptr && this->cursor() == fFirstBlock + sizeof(Footer));
 }
 
 // SkFibonacci47 is the first 47 Fibonacci numbers. Fib(47) is the largest value less than 2 ^ 32.
@@ -589,8 +617,9 @@ size_t SkBlockAllocator::totalSpaceInUse() const {
 SkBlockAllocator::Block* SkBlockAllocator::findOwningBlock(const void* p) {
     uintptr_t ptr = reinterpret_cast<uintptr_t>(p);
     for (Block* b : this->rblocks()) {
-        if (skia_rs_runtime_alloc_block_contains_ptr(
-                    reinterpret_cast<uintptr_t>(b), kDataStart, b->fSize, ptr)) {
+        uintptr_t lowerBound = reinterpret_cast<uintptr_t>(b) + kDataStart;
+        uintptr_t upperBound = reinterpret_cast<uintptr_t>(b) + b->fSize;
+        if (lowerBound <= ptr && ptr < upperBound) {
             SkASSERT(b->fSentinel == kAssignedMarker);
             return b;
         }
@@ -846,13 +875,30 @@ SkDeque::Iter::Iter(const SkDeque& d, IterStart startLoc) {
 }
 
 void* SkDeque::Iter::next() {
-    return skia_rs_runtime_alloc_deque_iter_next(
-            reinterpret_cast<RuntimeAllocDequeIter*>(this));
+    char* pos = fPos;
+    if (pos) {
+        char* next = pos + fElemSize;
+        if (next != fCurBlock->fEnd) {
+            fPos = next;
+            return pos;
+        }
+        return skia_rs_runtime_alloc_deque_iter_next(
+                reinterpret_cast<RuntimeAllocDequeIter*>(this));
+    }
+    return nullptr;
 }
 
 void* SkDeque::Iter::prev() {
-    return skia_rs_runtime_alloc_deque_iter_prev(
-            reinterpret_cast<RuntimeAllocDequeIter*>(this));
+    char* pos = fPos;
+    if (pos) {
+        if (pos > fCurBlock->fBegin) {
+            fPos = pos - fElemSize;
+            return pos;
+        }
+        return skia_rs_runtime_alloc_deque_iter_prev(
+                reinterpret_cast<RuntimeAllocDequeIter*>(this));
+    }
+    return nullptr;
 }
 
 void SkDeque::Iter::reset(const SkDeque& d, IterStart startLoc) {

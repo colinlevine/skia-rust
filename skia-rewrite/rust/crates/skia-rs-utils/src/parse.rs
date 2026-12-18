@@ -113,7 +113,6 @@ pub fn count_sep(bytes: &[u8], separator: u8) -> i32 {
 /// Port of `SkParse::FindHex(const char str[], uint32_t* value)`.
 /// Returns `(value, consumed_offset)` where `consumed_offset` points to the trailing NUL or whitespace.
 pub fn find_hex(bytes: &[u8]) -> Option<(u32, usize)> {
-    let bytes = trim_at_nul(bytes);
     let mut i = skip_ws_offset(bytes);
     if i >= bytes.len() || !is_hex(bytes[i]) {
         return None;
@@ -134,7 +133,7 @@ pub fn find_hex(bytes: &[u8]) -> Option<(u32, usize)> {
         i += 1;
     }
 
-    if i == bytes.len() || is_ws(bytes[i]) {
+    if i == bytes.len() || bytes[i] == 0 || is_ws(bytes[i]) {
         Some((n, i))
     } else {
         None
@@ -144,7 +143,6 @@ pub fn find_hex(bytes: &[u8]) -> Option<(u32, usize)> {
 /// Port of `SkParse::FindS32(const char str[], int32_t* value)`.
 /// Returns `(value, consumed_offset)`.
 pub fn find_s32(bytes: &[u8]) -> Option<(i32, usize)> {
-    let bytes = trim_at_nul(bytes);
     let mut i = skip_ws_offset(bytes);
     if i >= bytes.len() {
         return None;
@@ -452,7 +450,6 @@ fn parse_c_strtod(bytes: &[u8]) -> Option<(f64, usize)> {
 /// Port of `SkParse::FindScalar(const char str[], SkScalar* value)`.
 /// Returns `(value, consumed_offset)`.
 pub fn find_scalar(bytes: &[u8]) -> Option<(f32, usize)> {
-    let bytes = trim_at_nul(bytes);
     let ws = skip_ws_offset(bytes);
     let (v, consumed) = parse_c_strtod(&bytes[ws..])?;
     Some((v as f32, ws + consumed))
@@ -461,7 +458,6 @@ pub fn find_scalar(bytes: &[u8]) -> Option<(f32, usize)> {
 /// Port of `SkParse::FindScalars(const char str[], SkScalar value[], int count)`.
 /// Returns `Some(consumed_offset)` on success.
 pub fn find_scalars(bytes: &[u8], mut out: Option<&mut [f32]>, count: usize) -> Option<usize> {
-    let bytes = trim_at_nul(bytes);
     if count == 0 {
         return Some(0);
     }
@@ -594,5 +590,32 @@ mod tests {
         assert_eq!(find_list(b"gamma", b"alpha,beta,gamma"), 2);
         assert_eq!(find_list(b"delta", b"alpha,beta,gamma"), -1);
         assert_eq!(find_list(b"", b",a"), 0);
+    }
+
+    #[test]
+    fn test_embedded_nul_termination() {
+        assert_eq!(find_hex(b"  ff\0rest"), Some((0xFF, 4)));
+        assert_eq!(find_hex(b"  \0ff"), None);
+        assert_eq!(find_hex(b"ffg\0rest"), None);
+
+        assert_eq!(find_s32(b"  -42\099"), Some((-42, 5)));
+        assert_eq!(find_s32(b"  \042"), None);
+        assert_eq!(find_s32(b"-\042"), None);
+
+        assert_eq!(find_scalar(b"  1.5\0e2"), Some((1.5, 5)));
+        assert_eq!(find_scalar(b"  \01.5"), None);
+        assert_eq!(find_scalar(b"0x1\0.8p2"), Some((1.0, 3)));
+    }
+
+    #[test]
+    fn test_embedded_nul_in_scalars_and_nan() {
+        let (v, l) = find_scalar(b"NaN(ab\0c)").unwrap();
+        assert!(v.is_nan());
+        assert_eq!(l, 3);
+
+        let mut vals = [0.0f32; 2];
+        assert_eq!(find_scalars(b"1.0, 2.0\0, 3.0", Some(&mut vals), 2), Some(8));
+        assert_eq!(vals, [1.0, 2.0]);
+        assert_eq!(find_scalars(b"1.0, \0, 2.0", Some(&mut vals), 2), None);
     }
 }

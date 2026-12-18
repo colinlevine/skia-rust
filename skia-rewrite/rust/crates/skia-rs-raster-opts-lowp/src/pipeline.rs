@@ -35,6 +35,8 @@ pub struct LowpRegs {
 }
 
 /// Execute a compiled `lowp` pipeline over the 2D rectangle `[x0, xlimit) x [y0, ylimit)`.
+#[cold]
+#[inline(never)]
 pub fn run_pipeline<M: LowpMemory>(
     x0: usize,
     y0: usize,
@@ -46,26 +48,571 @@ pub fn run_pipeline<M: LowpMemory>(
     if x0 >= xlimit || y0 >= ylimit || stages.is_empty() {
         return;
     }
-
+    if try_run_fast_lowp(x0, y0, xlimit, ylimit, stages, mem) {
+        return;
+    }
     for dy in y0..ylimit {
         let mut dx = x0;
-        while dx + LOWP_N <= xlimit {
+        while dx < xlimit {
+            let count = (xlimit - dx).min(LOWP_N);
+            let is_tail = count < LOWP_N;
+            if is_tail {
+                mem.set_tail(count as u8);
+            }
             let mut regs = LowpRegs::default();
-            run_chunk(dx, dy, LOWP_N, stages, mem, &mut regs);
-            dx += LOWP_N;
-        }
-        let tail = xlimit - dx;
-        if tail > 0 {
-            mem.set_tail(tail as u8);
-            let mut regs = LowpRegs::default();
-            run_chunk(dx, dy, tail, stages, mem, &mut regs);
-            mem.set_tail(0xFF);
+            run_chunk(dx, dy, count, stages, mem, &mut regs);
+            if is_tail {
+                mem.set_tail(0xFF);
+            }
+            dx += count;
         }
     }
 }
 
+/// AVX2+FMA fast path matching upstream `SkOpts_ml3.cpp` (`-march=haswell`),
+/// dispatched at runtime via `is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma")`.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2,fma")]
+pub fn run_pipeline_avx2<M: LowpMemory>(
+    x0: usize,
+    y0: usize,
+    xlimit: usize,
+    ylimit: usize,
+    stages: &[LowpStage],
+    mem: &mut M,
+) {
+    if x0 >= xlimit || y0 >= ylimit || stages.is_empty() {
+        return;
+    }
+    if try_run_fast_lowp(x0, y0, xlimit, ylimit, stages, mem) {
+        return;
+    }
+    for dy in y0..ylimit {
+        let mut dx = x0;
+        while dx < xlimit {
+            let count = (xlimit - dx).min(LOWP_N);
+            let is_tail = count < LOWP_N;
+            if is_tail {
+                mem.set_tail(count as u8);
+            }
+            let mut regs = LowpRegs::default();
+            for &stage in stages {
+                match stage {
+                    LowpStage::BilerpClamp8888 { gather_id } => {
+                        let x = join_f32(&regs.r, &regs.g);
+                        let y = join_f32(&regs.b, &regs.a);
+                        bilerp_clamp_8888_avx2::<false, _>(mem, gather_id, &x, &y, count, &mut regs);
+                    }
+                    LowpStage::BilerpClamp8888UniformY { gather_id } => {
+                        let x = join_f32(&regs.r, &regs.g);
+                        let y = join_f32(&regs.b, &regs.a);
+                        bilerp_clamp_8888_avx2::<true, _>(mem, gather_id, &x, &y, count, &mut regs);
+                    }
+                    other => exec_stage(other, dx, dy, count, mem, &mut regs),
+                }
+            }
+            if is_tail {
+                mem.set_tail(0xFF);
+            }
+            dx += count;
+        }
+    }
+}
+
+#[inline(always)]
+fn const_color_stage(stage: LowpStage) -> Option<[u16; 4]> {
+    match stage {
+        LowpStage::UniformColor(rgba) => Some(rgba),
+        LowpStage::BlackColor => Some([0, 0, 0, 255]),
+        LowpStage::WhiteColor => Some([255, 255, 255, 255]),
+        _ => None,
+    }
+}
+
+#[inline(always)]
+fn pack_const_8888(rgba: [u16; 4]) -> u32 {
+    (rgba[0].min(255) as u32)
+        | ((rgba[1].min(255) as u32) << 8)
+        | ((rgba[2].min(255) as u32) << 16)
+        | ((rgba[3].min(255) as u32) << 24)
+}
+
+macro_rules! fast_rect {
+    ($x0:expr, $y0:expr, $xlimit:expr, $ylimit:expr, $mem:expr, |$dx:ident, $dy:ident, $count:ident| $body:block) => {{
+        let x0 = $x0;
+        let y0 = $y0;
+        let xlimit = $xlimit;
+        let ylimit = $ylimit;
+        for $dy in y0..ylimit {
+            let mut $dx = x0;
+            while $dx + LOWP_N <= xlimit {
+                let $count = LOWP_N;
+                $body
+                $dx += LOWP_N;
+            }
+            let $count = xlimit - $dx;
+            if $count > 0 {
+                $body
+            }
+        }
+        if (xlimit - x0) % LOWP_N != 0 {
+            $mem.set_tail(0xFF);
+        }
+    }};
+}
+
+#[inline(always)]
+fn fast_const_store_8888<M: LowpMemory>(
+    x0: usize,
+    y0: usize,
+    xlimit: usize,
+    ylimit: usize,
+    mem: &mut M,
+    mem_id: usize,
+    rgba: [u16; 4],
+) {
+    let raw = [pack_const_8888(rgba); LOWP_N];
+    fast_rect!(x0, y0, xlimit, ylimit, mem, |dx, dy, count| {
+        mem.store_u32(mem_id, dx, dy, count, &raw);
+    });
+}
+
+#[inline(always)]
+fn fast_const_srcover_8888<M: LowpMemory>(
+    x0: usize,
+    y0: usize,
+    xlimit: usize,
+    ylimit: usize,
+    mem: &mut M,
+    dst_id: usize,
+    out_id: usize,
+    rgba: [u16; 4],
+) {
+    let (sr, sg, sb, sa) = (rgba[0], rgba[1], rgba[2], rgba[3]);
+    if sa == 255 {
+        fast_const_store_8888(x0, y0, xlimit, ylimit, mem, out_id, rgba);
+        return;
+    }
+    let ia = inv(sa);
+    fast_rect!(x0, y0, xlimit, ylimit, mem, |dx, dy, count| {
+        let mut raw = [0u32; LOWP_N];
+        mem.load_u32(dst_id, dx, dy, count, &mut raw);
+        let (mut dr, mut dg, mut db, mut da) =
+            ([0u16; LOWP_N], [0u16; LOWP_N], [0u16; LOWP_N], [0u16; LOWP_N]);
+        from_8888(&raw, &mut dr, &mut dg, &mut db, &mut da);
+        for i in 0..LOWP_N {
+            dr[i] = sr.wrapping_add(div255_accurate(dr[i].wrapping_mul(ia)));
+            dg[i] = sg.wrapping_add(div255_accurate(dg[i].wrapping_mul(ia)));
+            db[i] = sb.wrapping_add(div255_accurate(db[i].wrapping_mul(ia)));
+            da[i] = sa.wrapping_add(div255_accurate(da[i].wrapping_mul(ia)));
+        }
+        to_8888(&dr, &dg, &db, &da, &mut raw);
+        mem.store_u32(out_id, dx, dy, count, &raw);
+    });
+}
+
+#[inline(always)]
+fn fast_const_srcover_rgba_8888<M: LowpMemory>(
+    x0: usize,
+    y0: usize,
+    xlimit: usize,
+    ylimit: usize,
+    mem: &mut M,
+    mem_id: usize,
+    rgba: [u16; 4],
+) {
+    let (sr, sg, sb, sa) = (rgba[0], rgba[1], rgba[2], rgba[3]);
+    if sa == 255 {
+        fast_const_store_8888(x0, y0, xlimit, ylimit, mem, mem_id, rgba);
+        return;
+    }
+    let ia = inv(sa);
+    fast_rect!(x0, y0, xlimit, ylimit, mem, |dx, dy, count| {
+        let mut raw = [0u32; LOWP_N];
+        mem.load_u32(mem_id, dx, dy, count, &mut raw);
+        let (mut dr, mut dg, mut db, mut da) =
+            ([0u16; LOWP_N], [0u16; LOWP_N], [0u16; LOWP_N], [0u16; LOWP_N]);
+        from_8888(&raw, &mut dr, &mut dg, &mut db, &mut da);
+        for i in 0..LOWP_N {
+            dr[i] = sr.wrapping_add(div255(dr[i].wrapping_mul(ia)));
+            dg[i] = sg.wrapping_add(div255(dg[i].wrapping_mul(ia)));
+            db[i] = sb.wrapping_add(div255(db[i].wrapping_mul(ia)));
+            da[i] = sa.wrapping_add(div255(da[i].wrapping_mul(ia)));
+        }
+        to_8888(&dr, &dg, &db, &da, &mut raw);
+        mem.store_u32(mem_id, dx, dy, count, &raw);
+    });
+}
+
+/// Tight register-resident fast paths for the most frequent 2D/Lottie/SVG/PDF `lowp` pipelines.
+/// Uses the exact same `math::*` primitives as `exec_stage` for 100% bit-exact parity.
+#[inline(always)]
+fn try_run_fast_lowp<M: LowpMemory>(
+    x0: usize,
+    y0: usize,
+    xlimit: usize,
+    ylimit: usize,
+    stages: &[LowpStage],
+    mem: &mut M,
+) -> bool {
+    // Constant-color fills and blends (`UniformColor`, `BlackColor`, `WhiteColor`),
+    // with optional leading `Clamp01` (emitted by Skia right after color stages).
+    if let Some(mut rgba) = stages.first().copied().and_then(const_color_stage) {
+        let mut rest = &stages[1..];
+        if matches!(rest.first(), Some(LowpStage::Clamp01)) {
+            rgba = [
+                rgba[0].min(255),
+                rgba[1].min(255),
+                rgba[2].min(255),
+                rgba[3].min(255),
+            ];
+            rest = &rest[1..];
+        }
+        match rest {
+            [LowpStage::Load8888Dst { mem_id: dst_id }, LowpStage::SrcOver, LowpStage::Store8888 { mem_id: out_id }]
+            | [LowpStage::Load8888Dst { mem_id: dst_id }, LowpStage::SrcOver, LowpStage::Clamp01, LowpStage::Store8888 { mem_id: out_id }] =>
+            {
+                fast_const_srcover_8888(x0, y0, xlimit, ylimit, mem, *dst_id, *out_id, rgba);
+                return true;
+            }
+            [LowpStage::Scale1Float(f), LowpStage::Load8888Dst { mem_id: dst_id }, LowpStage::SrcOver, LowpStage::Store8888 { mem_id: out_id }]
+            | [LowpStage::Scale1Float(f), LowpStage::Load8888Dst { mem_id: dst_id }, LowpStage::SrcOver, LowpStage::Clamp01, LowpStage::Store8888 { mem_id: out_id }] =>
+            {
+                let c = from_float(*f);
+                let scaled = [
+                    div255(rgba[0].wrapping_mul(c)),
+                    div255(rgba[1].wrapping_mul(c)),
+                    div255(rgba[2].wrapping_mul(c)),
+                    div255(rgba[3].wrapping_mul(c)),
+                ];
+                fast_const_srcover_8888(x0, y0, xlimit, ylimit, mem, *dst_id, *out_id, scaled);
+                return true;
+            }
+            [LowpStage::ScaleU8 { mem_id: mask_id }, LowpStage::Load8888Dst { mem_id: dst_id }, LowpStage::SrcOver, LowpStage::Store8888 { mem_id: out_id }]
+            | [LowpStage::ScaleU8 { mem_id: mask_id }, LowpStage::Load8888Dst { mem_id: dst_id }, LowpStage::SrcOver, LowpStage::Clamp01, LowpStage::Store8888 { mem_id: out_id }] =>
+            {
+                let (sr, sg, sb, sa) = (rgba[0], rgba[1], rgba[2], rgba[3]);
+                let (mask_id, dst_id, out_id) = (*mask_id, *dst_id, *out_id);
+                fast_rect!(x0, y0, xlimit, ylimit, mem, |dx, dy, count| {
+                    let mut cov = [0u16; LOWP_N];
+                    let mut raw = [0u32; LOWP_N];
+                    mem.load_u8(mask_id, dx, dy, count, &mut cov);
+                    mem.load_u32(dst_id, dx, dy, count, &mut raw);
+                    let (mut dr, mut dg, mut db, mut da) =
+                        ([0u16; LOWP_N], [0u16; LOWP_N], [0u16; LOWP_N], [0u16; LOWP_N]);
+                    from_8888(&raw, &mut dr, &mut dg, &mut db, &mut da);
+                    for i in 0..LOWP_N {
+                        let ci = cov[i];
+                        let r = div255(sr.wrapping_mul(ci));
+                        let g = div255(sg.wrapping_mul(ci));
+                        let b = div255(sb.wrapping_mul(ci));
+                        let a = div255(sa.wrapping_mul(ci));
+                        let ia = inv(a);
+                        dr[i] = r.wrapping_add(div255_accurate(dr[i].wrapping_mul(ia)));
+                        dg[i] = g.wrapping_add(div255_accurate(dg[i].wrapping_mul(ia)));
+                        db[i] = b.wrapping_add(div255_accurate(db[i].wrapping_mul(ia)));
+                        da[i] = a.wrapping_add(div255_accurate(da[i].wrapping_mul(ia)));
+                    }
+                    to_8888(&dr, &dg, &db, &da, &mut raw);
+                    mem.store_u32(out_id, dx, dy, count, &raw);
+                });
+                return true;
+            }
+            [LowpStage::Load8888Dst { mem_id: dst_id }, LowpStage::LerpU8 { mem_id: mask_id }, LowpStage::Store8888 { mem_id: out_id }]
+            | [LowpStage::Load8888Dst { mem_id: dst_id }, LowpStage::LerpU8 { mem_id: mask_id }, LowpStage::Clamp01, LowpStage::Store8888 { mem_id: out_id }] =>
+            {
+                let (sr, sg, sb, sa) = (rgba[0], rgba[1], rgba[2], rgba[3]);
+                let (dst_id, mask_id, out_id) = (*dst_id, *mask_id, *out_id);
+                fast_rect!(x0, y0, xlimit, ylimit, mem, |dx, dy, count| {
+                    let mut cov = [0u16; LOWP_N];
+                    let mut raw = [0u32; LOWP_N];
+                    mem.load_u32(dst_id, dx, dy, count, &mut raw);
+                    mem.load_u8(mask_id, dx, dy, count, &mut cov);
+                    let (mut dr, mut dg, mut db, mut da) =
+                        ([0u16; LOWP_N], [0u16; LOWP_N], [0u16; LOWP_N], [0u16; LOWP_N]);
+                    from_8888(&raw, &mut dr, &mut dg, &mut db, &mut da);
+                    for i in 0..LOWP_N {
+                        let c = cov[i];
+                        dr[i] = lerp(dr[i], sr, c);
+                        dg[i] = lerp(dg[i], sg, c);
+                        db[i] = lerp(db[i], sb, c);
+                        da[i] = lerp(da[i], sa, c);
+                    }
+                    to_8888(&dr, &dg, &db, &da, &mut raw);
+                    mem.store_u32(out_id, dx, dy, count, &raw);
+                });
+                return true;
+            }
+            [LowpStage::Load8888Dst { mem_id: dst_id }, LowpStage::Lerp1Float(f), LowpStage::Store8888 { mem_id: out_id }]
+            | [LowpStage::Load8888Dst { mem_id: dst_id }, LowpStage::Lerp1Float(f), LowpStage::Clamp01, LowpStage::Store8888 { mem_id: out_id }] =>
+            {
+                let c = from_float(*f);
+                let ic = inv(c);
+                let src_r = rgba[0].wrapping_mul(c);
+                let src_g = rgba[1].wrapping_mul(c);
+                let src_b = rgba[2].wrapping_mul(c);
+                let src_a = rgba[3].wrapping_mul(c);
+                let (dst_id, out_id) = (*dst_id, *out_id);
+                fast_rect!(x0, y0, xlimit, ylimit, mem, |dx, dy, count| {
+                    let mut raw = [0u32; LOWP_N];
+                    mem.load_u32(dst_id, dx, dy, count, &mut raw);
+                    let (mut dr, mut dg, mut db, mut da) =
+                        ([0u16; LOWP_N], [0u16; LOWP_N], [0u16; LOWP_N], [0u16; LOWP_N]);
+                    from_8888(&raw, &mut dr, &mut dg, &mut db, &mut da);
+                    for i in 0..LOWP_N {
+                        dr[i] = div255(dr[i].wrapping_mul(ic).wrapping_add(src_r));
+                        dg[i] = div255(dg[i].wrapping_mul(ic).wrapping_add(src_g));
+                        db[i] = div255(db[i].wrapping_mul(ic).wrapping_add(src_b));
+                        da[i] = div255(da[i].wrapping_mul(ic).wrapping_add(src_a));
+                    }
+                    to_8888(&dr, &dg, &db, &da, &mut raw);
+                    mem.store_u32(out_id, dx, dy, count, &raw);
+                });
+                return true;
+            }
+            [LowpStage::SrcOverRgba8888 { mem_id }] => {
+                fast_const_srcover_rgba_8888(x0, y0, xlimit, ylimit, mem, *mem_id, rgba);
+                return true;
+            }
+            [LowpStage::Scale1Float(f), LowpStage::SrcOverRgba8888 { mem_id }] => {
+                let c = from_float(*f);
+                let scaled = [
+                    div255(rgba[0].wrapping_mul(c)),
+                    div255(rgba[1].wrapping_mul(c)),
+                    div255(rgba[2].wrapping_mul(c)),
+                    div255(rgba[3].wrapping_mul(c)),
+                ];
+                fast_const_srcover_rgba_8888(x0, y0, xlimit, ylimit, mem, *mem_id, scaled);
+                return true;
+            }
+            [LowpStage::ScaleU8 { mem_id: mask_id }, LowpStage::SrcOverRgba8888 { mem_id: dst_id }] => {
+                let (sr, sg, sb, sa) = (rgba[0], rgba[1], rgba[2], rgba[3]);
+                let (mask_id, dst_id) = (*mask_id, *dst_id);
+                fast_rect!(x0, y0, xlimit, ylimit, mem, |dx, dy, count| {
+                    let mut cov = [0u16; LOWP_N];
+                    let mut raw = [0u32; LOWP_N];
+                    mem.load_u8(mask_id, dx, dy, count, &mut cov);
+                    mem.load_u32(dst_id, dx, dy, count, &mut raw);
+                    let (mut dr, mut dg, mut db, mut da) =
+                        ([0u16; LOWP_N], [0u16; LOWP_N], [0u16; LOWP_N], [0u16; LOWP_N]);
+                    from_8888(&raw, &mut dr, &mut dg, &mut db, &mut da);
+                    for i in 0..LOWP_N {
+                        let ci = cov[i];
+                        let r = div255(sr.wrapping_mul(ci));
+                        let g = div255(sg.wrapping_mul(ci));
+                        let b = div255(sb.wrapping_mul(ci));
+                        let a = div255(sa.wrapping_mul(ci));
+                        let ia = inv(a);
+                        dr[i] = r.wrapping_add(div255(dr[i].wrapping_mul(ia)));
+                        dg[i] = g.wrapping_add(div255(dg[i].wrapping_mul(ia)));
+                        db[i] = b.wrapping_add(div255(db[i].wrapping_mul(ia)));
+                        da[i] = a.wrapping_add(div255(da[i].wrapping_mul(ia)));
+                    }
+                    to_8888(&dr, &dg, &db, &da, &mut raw);
+                    mem.store_u32(dst_id, dx, dy, count, &raw);
+                });
+                return true;
+            }
+            [LowpStage::Store8888 { mem_id }] => {
+                fast_const_store_8888(x0, y0, xlimit, ylimit, mem, *mem_id, rgba);
+                return true;
+            }
+            _ => {}
+        }
+    }
+
+    // `Load8888` blit, swizzle, opaque-force, and `SrcOver` pipelines.
+    if let Some(&LowpStage::Load8888 { mem_id: src_id }) = stages.first() {
+        let mut rest = &stages[1..];
+        if matches!(rest.first(), Some(LowpStage::Clamp01)) {
+            rest = &rest[1..];
+        }
+        match rest {
+            [LowpStage::Store8888 { mem_id: dst_id }] => {
+                let dst_id = *dst_id;
+                fast_rect!(x0, y0, xlimit, ylimit, mem, |dx, dy, count| {
+                    let mut raw = [0u32; LOWP_N];
+                    mem.load_u32(src_id, dx, dy, count, &mut raw);
+                    mem.store_u32(dst_id, dx, dy, count, &raw);
+                });
+                return true;
+            }
+            [LowpStage::SwapRb, LowpStage::Store8888 { mem_id: dst_id }] => {
+                let dst_id = *dst_id;
+                fast_rect!(x0, y0, xlimit, ylimit, mem, |dx, dy, count| {
+                    let mut raw = [0u32; LOWP_N];
+                    mem.load_u32(src_id, dx, dy, count, &mut raw);
+                    for p in &mut raw {
+                        let v = *p;
+                        *p = (v & 0xff00_ff00)
+                            | ((v & 0x00ff_0000) >> 16)
+                            | ((v & 0x0000_00ff) << 16);
+                    }
+                    mem.store_u32(dst_id, dx, dy, count, &raw);
+                });
+                return true;
+            }
+            [LowpStage::ForceOpaque, LowpStage::Store8888 { mem_id: dst_id }] => {
+                let dst_id = *dst_id;
+                fast_rect!(x0, y0, xlimit, ylimit, mem, |dx, dy, count| {
+                    let mut raw = [0u32; LOWP_N];
+                    mem.load_u32(src_id, dx, dy, count, &mut raw);
+                    for p in &mut raw {
+                        *p |= 0xff00_0000;
+                    }
+                    mem.store_u32(dst_id, dx, dy, count, &raw);
+                });
+                return true;
+            }
+            [LowpStage::SwapRb, LowpStage::ForceOpaque, LowpStage::Store8888 { mem_id: dst_id }]
+            | [LowpStage::ForceOpaque, LowpStage::SwapRb, LowpStage::Store8888 { mem_id: dst_id }] =>
+            {
+                let dst_id = *dst_id;
+                fast_rect!(x0, y0, xlimit, ylimit, mem, |dx, dy, count| {
+                    let mut raw = [0u32; LOWP_N];
+                    mem.load_u32(src_id, dx, dy, count, &mut raw);
+                    for p in &mut raw {
+                        let v = *p;
+                        *p = (v & 0x0000_ff00)
+                            | ((v & 0x00ff_0000) >> 16)
+                            | ((v & 0x0000_00ff) << 16)
+                            | 0xff00_0000;
+                    }
+                    mem.store_u32(dst_id, dx, dy, count, &raw);
+                });
+                return true;
+            }
+            [LowpStage::Load8888Dst { mem_id: dst_id }, LowpStage::SrcOver, LowpStage::Store8888 { mem_id: out_id }]
+            | [LowpStage::Load8888Dst { mem_id: dst_id }, LowpStage::SrcOver, LowpStage::Clamp01, LowpStage::Store8888 { mem_id: out_id }] =>
+            {
+                let (dst_id, out_id) = (*dst_id, *out_id);
+                fast_rect!(x0, y0, xlimit, ylimit, mem, |dx, dy, count| {
+                    let mut sraw = [0u32; LOWP_N];
+                    let mut draw = [0u32; LOWP_N];
+                    mem.load_u32(src_id, dx, dy, count, &mut sraw);
+                    mem.load_u32(dst_id, dx, dy, count, &mut draw);
+                    let (mut sr, mut sg, mut sb, mut sa) =
+                        ([0u16; LOWP_N], [0u16; LOWP_N], [0u16; LOWP_N], [0u16; LOWP_N]);
+                    let (mut dr, mut dg, mut db, mut da) =
+                        ([0u16; LOWP_N], [0u16; LOWP_N], [0u16; LOWP_N], [0u16; LOWP_N]);
+                    from_8888(&sraw, &mut sr, &mut sg, &mut sb, &mut sa);
+                    from_8888(&draw, &mut dr, &mut dg, &mut db, &mut da);
+                    for i in 0..LOWP_N {
+                        let ia = inv(sa[i]);
+                        sr[i] = sr[i].wrapping_add(div255_accurate(dr[i].wrapping_mul(ia)));
+                        sg[i] = sg[i].wrapping_add(div255_accurate(dg[i].wrapping_mul(ia)));
+                        sb[i] = sb[i].wrapping_add(div255_accurate(db[i].wrapping_mul(ia)));
+                        sa[i] = sa[i].wrapping_add(div255_accurate(da[i].wrapping_mul(ia)));
+                    }
+                    to_8888(&sr, &sg, &sb, &sa, &mut draw);
+                    mem.store_u32(out_id, dx, dy, count, &draw);
+                });
+                return true;
+            }
+            [LowpStage::SrcOverRgba8888 { mem_id: dst_id }] => {
+                let dst_id = *dst_id;
+                fast_rect!(x0, y0, xlimit, ylimit, mem, |dx, dy, count| {
+                    let mut sraw = [0u32; LOWP_N];
+                    let mut draw = [0u32; LOWP_N];
+                    mem.load_u32(src_id, dx, dy, count, &mut sraw);
+                    mem.load_u32(dst_id, dx, dy, count, &mut draw);
+                    let (mut sr, mut sg, mut sb, mut sa) =
+                        ([0u16; LOWP_N], [0u16; LOWP_N], [0u16; LOWP_N], [0u16; LOWP_N]);
+                    let (mut dr, mut dg, mut db, mut da) =
+                        ([0u16; LOWP_N], [0u16; LOWP_N], [0u16; LOWP_N], [0u16; LOWP_N]);
+                    from_8888(&sraw, &mut sr, &mut sg, &mut sb, &mut sa);
+                    from_8888(&draw, &mut dr, &mut dg, &mut db, &mut da);
+                    for i in 0..LOWP_N {
+                        let ia = inv(sa[i]);
+                        sr[i] = sr[i].wrapping_add(div255(dr[i].wrapping_mul(ia)));
+                        sg[i] = sg[i].wrapping_add(div255(dg[i].wrapping_mul(ia)));
+                        sb[i] = sb[i].wrapping_add(div255(db[i].wrapping_mul(ia)));
+                        sa[i] = sa[i].wrapping_add(div255(da[i].wrapping_mul(ia)));
+                    }
+                    to_8888(&sr, &sg, &sb, &sa, &mut draw);
+                    mem.store_u32(dst_id, dx, dy, count, &draw);
+                });
+                return true;
+            }
+            _ => {}
+        }
+    }
+
+    // `LoadA8` and `LoadRg88` pixel-conversion fast paths (PDF/mask workloads).
+    match stages {
+        [LowpStage::LoadA8 { mem_id: src_id }, LowpStage::AlphaToGray, LowpStage::Store8888 { mem_id: dst_id }]
+        | [LowpStage::LoadA8 { mem_id: src_id }, LowpStage::Clamp01, LowpStage::AlphaToGray, LowpStage::Store8888 { mem_id: dst_id }]
+        | [LowpStage::LoadA8 { mem_id: src_id }, LowpStage::AlphaToGray, LowpStage::Clamp01, LowpStage::Store8888 { mem_id: dst_id }]
+        | [LowpStage::LoadA8 { mem_id: src_id }, LowpStage::AlphaToGray, LowpStage::SwapRb, LowpStage::Store8888 { mem_id: dst_id }]
+        | [LowpStage::LoadA8 { mem_id: src_id }, LowpStage::AlphaToGray, LowpStage::ForceOpaque, LowpStage::Store8888 { mem_id: dst_id }] =>
+        {
+            let (src_id, dst_id) = (*src_id, *dst_id);
+            fast_rect!(x0, y0, xlimit, ylimit, mem, |dx, dy, count| {
+                let mut a = [0u16; LOWP_N];
+                let mut raw = [0u32; LOWP_N];
+                mem.load_u8(src_id, dx, dy, count, &mut a);
+                for i in 0..LOWP_N {
+                    let v = a[i] as u32;
+                    raw[i] = v | (v << 8) | (v << 16) | 0xff00_0000;
+                }
+                mem.store_u32(dst_id, dx, dy, count, &raw);
+            });
+            true
+        }
+        [LowpStage::LoadA8 { mem_id: src_id }, LowpStage::Store8888 { mem_id: dst_id }]
+        | [LowpStage::LoadA8 { mem_id: src_id }, LowpStage::Clamp01, LowpStage::Store8888 { mem_id: dst_id }] =>
+        {
+            let (src_id, dst_id) = (*src_id, *dst_id);
+            fast_rect!(x0, y0, xlimit, ylimit, mem, |dx, dy, count| {
+                let mut a = [0u16; LOWP_N];
+                let mut raw = [0u32; LOWP_N];
+                mem.load_u8(src_id, dx, dy, count, &mut a);
+                for i in 0..LOWP_N {
+                    raw[i] = (a[i] as u32) << 24;
+                }
+                mem.store_u32(dst_id, dx, dy, count, &raw);
+            });
+            true
+        }
+        [LowpStage::LoadRg88 { mem_id: src_id }, LowpStage::Store8888 { mem_id: dst_id }]
+        | [LowpStage::LoadRg88 { mem_id: src_id }, LowpStage::Clamp01, LowpStage::Store8888 { mem_id: dst_id }]
+        | [LowpStage::LoadRg88 { mem_id: src_id }, LowpStage::ForceOpaque, LowpStage::Store8888 { mem_id: dst_id }] =>
+        {
+            let (src_id, dst_id) = (*src_id, *dst_id);
+            fast_rect!(x0, y0, xlimit, ylimit, mem, |dx, dy, count| {
+                let mut rg = [0u16; LOWP_N];
+                let mut raw = [0u32; LOWP_N];
+                mem.load_u16(src_id, dx, dy, count, &mut rg);
+                for i in 0..LOWP_N {
+                    raw[i] = (rg[i] as u32) | 0xff00_0000;
+                }
+                mem.store_u32(dst_id, dx, dy, count, &raw);
+            });
+            true
+        }
+        [LowpStage::LoadRg88 { mem_id: src_id }, LowpStage::SwapRb, LowpStage::Store8888 { mem_id: dst_id }]
+        | [LowpStage::LoadRg88 { mem_id: src_id }, LowpStage::SwapRb, LowpStage::ForceOpaque, LowpStage::Store8888 { mem_id: dst_id }]
+        | [LowpStage::LoadRg88 { mem_id: src_id }, LowpStage::ForceOpaque, LowpStage::SwapRb, LowpStage::Store8888 { mem_id: dst_id }] =>
+        {
+            let (src_id, dst_id) = (*src_id, *dst_id);
+            fast_rect!(x0, y0, xlimit, ylimit, mem, |dx, dy, count| {
+                let mut rg = [0u16; LOWP_N];
+                let mut raw = [0u32; LOWP_N];
+                mem.load_u16(src_id, dx, dy, count, &mut rg);
+                for i in 0..LOWP_N {
+                    let v = rg[i] as u32;
+                    raw[i] = ((v & 0xff) << 16) | (v & 0xff00) | 0xff00_0000;
+                }
+                mem.store_u32(dst_id, dx, dy, count, &raw);
+            });
+            true
+        }
+        _ => false,
+    }
+}
+
 /// Execute all `stages` for a single chunk of `count` (`1..=16`) pixels starting at `(dx, dy)`.
-#[inline]
+#[inline(always)]
 pub fn run_chunk<M: LowpMemory>(
     dx: usize,
     dy: usize,
@@ -954,15 +1501,23 @@ fn bilerp_lerp_y(top: u16, bottom: u16, ty: i16) -> u16 {
     blend >> 8
 }
 
+struct BilerpCorners {
+    tx: [i16; LOWP_N],
+    ty: [i16; LOWP_N],
+    tl: [u32; LOWP_N],
+    tr: [u32; LOWP_N],
+    bl: [u32; LOWP_N],
+    br: [u32; LOWP_N],
+}
+
 #[inline(always)]
-fn bilerp_clamp_8888_impl<const UNIFORM_Y: bool, M: LowpMemory>(
+fn bilerp_gather_corners<const UNIFORM_Y: bool, M: LowpMemory>(
     mem: &M,
     gather_id: usize,
     x: &[f32; LOWP_N],
     y: &[f32; LOWP_N],
     count: usize,
-    regs: &mut LowpRegs,
-) {
+) -> BilerpCorners {
     let desc = mem.gather_desc(gather_id);
     let w = ((desc.width - 1.0f32) as i32).max(0);
     let h = ((desc.height - 1.0f32) as i32).max(0);
@@ -1019,28 +1574,51 @@ fn bilerp_clamp_8888_impl<const UNIFORM_Y: bool, M: LowpMemory>(
         mem.gather_u32(gather_id, &ix_br, count, &mut br);
     }
 
-    let (mut lr, mut lg, mut lb, mut la) = ([0u16; LOWP_N], [0u16; LOWP_N], [0u16; LOWP_N], [0u16; LOWP_N]);
-    let (mut rr, mut rg, mut rb, mut ra) = ([0u16; LOWP_N], [0u16; LOWP_N], [0u16; LOWP_N], [0u16; LOWP_N]);
+    BilerpCorners {
+        tx,
+        ty,
+        tl,
+        tr,
+        bl,
+        br,
+    }
+}
 
-    from_8888(&tl, &mut lr, &mut lg, &mut lb, &mut la);
-    from_8888(&tr, &mut rr, &mut rg, &mut rb, &mut ra);
+#[inline(always)]
+fn bilerp_clamp_8888_impl<const UNIFORM_Y: bool, M: LowpMemory>(
+    mem: &M,
+    gather_id: usize,
+    x: &[f32; LOWP_N],
+    y: &[f32; LOWP_N],
+    count: usize,
+    regs: &mut LowpRegs,
+) {
+    let corners = bilerp_gather_corners::<UNIFORM_Y, _>(mem, gather_id, x, y, count);
+
+    let (mut lr, mut lg, mut lb, mut la) =
+        ([0u16; LOWP_N], [0u16; LOWP_N], [0u16; LOWP_N], [0u16; LOWP_N]);
+    let (mut rr, mut rg, mut rb, mut ra) =
+        ([0u16; LOWP_N], [0u16; LOWP_N], [0u16; LOWP_N], [0u16; LOWP_N]);
+
+    from_8888(&corners.tl, &mut lr, &mut lg, &mut lb, &mut la);
+    from_8888(&corners.tr, &mut rr, &mut rg, &mut rb, &mut ra);
     let mut top_r = [0u16; LOWP_N];
     let mut top_g = [0u16; LOWP_N];
     let mut top_b = [0u16; LOWP_N];
     let mut top_a = [0u16; LOWP_N];
     for i in 0..LOWP_N {
-        let txi = tx[i];
+        let txi = corners.tx[i];
         top_r[i] = bilerp_lerp_x(lr[i], rr[i], txi);
         top_g[i] = bilerp_lerp_x(lg[i], rg[i], txi);
         top_b[i] = bilerp_lerp_x(lb[i], rb[i], txi);
         top_a[i] = bilerp_lerp_x(la[i], ra[i], txi);
     }
 
-    from_8888(&bl, &mut lr, &mut lg, &mut lb, &mut la);
-    from_8888(&br, &mut rr, &mut rg, &mut rb, &mut ra);
+    from_8888(&corners.bl, &mut lr, &mut lg, &mut lb, &mut la);
+    from_8888(&corners.br, &mut rr, &mut rg, &mut rb, &mut ra);
     for i in 0..LOWP_N {
-        let txi = tx[i];
-        let tyi = ty[i];
+        let txi = corners.tx[i];
+        let tyi = corners.ty[i];
         let bot_r = bilerp_lerp_x(lr[i], rr[i], txi);
         let bot_g = bilerp_lerp_x(lg[i], rg[i], txi);
         let bot_b = bilerp_lerp_x(lb[i], rb[i], txi);
@@ -1050,6 +1628,149 @@ fn bilerp_clamp_8888_impl<const UNIFORM_Y: bool, M: LowpMemory>(
         regs.b[i] = bilerp_lerp_y(top_b[i], bot_b, tyi);
         regs.a[i] = bilerp_lerp_y(top_a[i], bot_a, tyi);
     }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+#[inline]
+fn i16x16_to_m256i(a: &[i16; LOWP_N]) -> core::arch::x86_64::__m256i {
+    core::arch::x86_64::_mm256_setr_epi16(
+        a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8], a[9], a[10], a[11], a[12], a[13],
+        a[14], a[15],
+    )
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+#[inline]
+fn u16x16_to_m256i(a: &[u16; LOWP_N]) -> core::arch::x86_64::__m256i {
+    core::arch::x86_64::_mm256_setr_epi16(
+        a[0] as i16,
+        a[1] as i16,
+        a[2] as i16,
+        a[3] as i16,
+        a[4] as i16,
+        a[5] as i16,
+        a[6] as i16,
+        a[7] as i16,
+        a[8] as i16,
+        a[9] as i16,
+        a[10] as i16,
+        a[11] as i16,
+        a[12] as i16,
+        a[13] as i16,
+        a[14] as i16,
+        a[15] as i16,
+    )
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+#[inline]
+fn m256i_to_u16x16(v: core::arch::x86_64::__m256i) -> [u16; LOWP_N] {
+    use core::arch::x86_64::_mm256_extract_epi16;
+    [
+        _mm256_extract_epi16::<0>(v) as u16,
+        _mm256_extract_epi16::<1>(v) as u16,
+        _mm256_extract_epi16::<2>(v) as u16,
+        _mm256_extract_epi16::<3>(v) as u16,
+        _mm256_extract_epi16::<4>(v) as u16,
+        _mm256_extract_epi16::<5>(v) as u16,
+        _mm256_extract_epi16::<6>(v) as u16,
+        _mm256_extract_epi16::<7>(v) as u16,
+        _mm256_extract_epi16::<8>(v) as u16,
+        _mm256_extract_epi16::<9>(v) as u16,
+        _mm256_extract_epi16::<10>(v) as u16,
+        _mm256_extract_epi16::<11>(v) as u16,
+        _mm256_extract_epi16::<12>(v) as u16,
+        _mm256_extract_epi16::<13>(v) as u16,
+        _mm256_extract_epi16::<14>(v) as u16,
+        _mm256_extract_epi16::<15>(v) as u16,
+    ]
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+#[inline]
+fn bilerp_lerp_x_vec(
+    left: core::arch::x86_64::__m256i,
+    right: core::arch::x86_64::__m256i,
+    tx: core::arch::x86_64::__m256i,
+) -> core::arch::x86_64::__m256i {
+    use core::arch::x86_64::{
+        _mm256_add_epi16, _mm256_mulhrs_epi16, _mm256_set1_epi16, _mm256_slli_epi16,
+        _mm256_srli_epi16, _mm256_sub_epi16,
+    };
+    let width = _mm256_slli_epi16::<7>(_mm256_sub_epi16(right, left));
+    let middle = _mm256_slli_epi16::<7>(_mm256_add_epi16(right, left));
+    let v2 = _mm256_add_epi16(
+        _mm256_add_epi16(_mm256_mulhrs_epi16(tx, width), middle),
+        _mm256_set1_epi16(1),
+    );
+    _mm256_srli_epi16::<1>(v2)
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+#[inline]
+fn bilerp_lerp_y_vec(
+    top: core::arch::x86_64::__m256i,
+    bottom: core::arch::x86_64::__m256i,
+    ty: core::arch::x86_64::__m256i,
+) -> core::arch::x86_64::__m256i {
+    use core::arch::x86_64::{
+        _mm256_add_epi16, _mm256_mulhrs_epi16, _mm256_set1_epi16, _mm256_srli_epi16,
+        _mm256_sub_epi16,
+    };
+    let width = _mm256_sub_epi16(bottom, top);
+    let middle = _mm256_add_epi16(bottom, top);
+    let blend = _mm256_add_epi16(
+        _mm256_add_epi16(_mm256_mulhrs_epi16(ty, width), middle),
+        _mm256_set1_epi16(0x80),
+    );
+    _mm256_srli_epi16::<8>(blend)
+}
+
+/// Safe AVX2+FMA `bilerp_clamp_8888` using `_mm256_mulhrs_epi16` (`VPMULHRSW`),
+/// bit-exact with [`bilerp_clamp_8888_impl`] and upstream `SkOpts_ml3.cpp`.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2,fma")]
+#[inline]
+fn bilerp_clamp_8888_avx2<const UNIFORM_Y: bool, M: LowpMemory>(
+    mem: &M,
+    gather_id: usize,
+    x: &[f32; LOWP_N],
+    y: &[f32; LOWP_N],
+    count: usize,
+    regs: &mut LowpRegs,
+) {
+    let corners = bilerp_gather_corners::<UNIFORM_Y, _>(mem, gather_id, x, y, count);
+    let tx_v = i16x16_to_m256i(&corners.tx);
+    let ty_v = i16x16_to_m256i(&corners.ty);
+
+    let (mut lr, mut lg, mut lb, mut la) =
+        ([0u16; LOWP_N], [0u16; LOWP_N], [0u16; LOWP_N], [0u16; LOWP_N]);
+    let (mut rr, mut rg, mut rb, mut ra) =
+        ([0u16; LOWP_N], [0u16; LOWP_N], [0u16; LOWP_N], [0u16; LOWP_N]);
+
+    from_8888(&corners.tl, &mut lr, &mut lg, &mut lb, &mut la);
+    from_8888(&corners.tr, &mut rr, &mut rg, &mut rb, &mut ra);
+    let top_r = bilerp_lerp_x_vec(u16x16_to_m256i(&lr), u16x16_to_m256i(&rr), tx_v);
+    let top_g = bilerp_lerp_x_vec(u16x16_to_m256i(&lg), u16x16_to_m256i(&rg), tx_v);
+    let top_b = bilerp_lerp_x_vec(u16x16_to_m256i(&lb), u16x16_to_m256i(&rb), tx_v);
+    let top_a = bilerp_lerp_x_vec(u16x16_to_m256i(&la), u16x16_to_m256i(&ra), tx_v);
+
+    from_8888(&corners.bl, &mut lr, &mut lg, &mut lb, &mut la);
+    from_8888(&corners.br, &mut rr, &mut rg, &mut rb, &mut ra);
+    let bot_r = bilerp_lerp_x_vec(u16x16_to_m256i(&lr), u16x16_to_m256i(&rr), tx_v);
+    let bot_g = bilerp_lerp_x_vec(u16x16_to_m256i(&lg), u16x16_to_m256i(&rg), tx_v);
+    let bot_b = bilerp_lerp_x_vec(u16x16_to_m256i(&lb), u16x16_to_m256i(&rb), tx_v);
+    let bot_a = bilerp_lerp_x_vec(u16x16_to_m256i(&la), u16x16_to_m256i(&ra), tx_v);
+
+    regs.r = m256i_to_u16x16(bilerp_lerp_y_vec(top_r, bot_r, ty_v));
+    regs.g = m256i_to_u16x16(bilerp_lerp_y_vec(top_g, bot_g, ty_v));
+    regs.b = m256i_to_u16x16(bilerp_lerp_y_vec(top_b, bot_b, ty_v));
+    regs.a = m256i_to_u16x16(bilerp_lerp_y_vec(top_a, bot_a, ty_v));
 }
 
 #[inline(always)]

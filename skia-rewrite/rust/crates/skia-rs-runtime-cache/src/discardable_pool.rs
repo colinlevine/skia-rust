@@ -6,13 +6,17 @@
 //! lifecycle semantics matching upstream Skia bit-for-bit.
 //!
 //! Ownership model (zero unsafe code, zero aliasing):
-//! - While a `DiscardableBlock` is **locked**, it exclusively owns its
-//!   `Box<[u8]>` backing buffer; the pool slot records `locked = true` and
+//! - While a `DiscardableBlock` is **locked**, it exclusively owns its backing
+//!   buffer `B` (default `Box<[u8]>`, or an uninitialized `malloc` buffer when
+//!   driven from the FFI boundary); the pool slot records `locked = true` and
 //!   tracks its byte usage and LRU list links, and `dump_down_to` never
 //!   evicts locked slots.
-//! - On `unlock()`, the block transfers its `Box<[u8]>` back into the pool
-//!   slot, marks `locked = false`, and runs `dump_down_to(budget)` from the
-//!   LRU tail to evict unlocked blocks until `used <= budget`.
+//! - On `unlock()`, the block transfers its buffer back into the pool slot,
+//!   marks `locked = false`, and runs `dump_down_to(budget)` from the LRU tail
+//!   to evict unlocked blocks until `used <= budget`.
+//! - All evicted or removed buffers are collected and dropped **after** the
+//!   pool mutex is released so `free()`/`munmap()` syscalls never contend with
+//!   other threads accessing the pool.
 //! - On `lock()`, the pool checks whether the slot still holds `Some(buf)`.
 //!   If purged (`None`), increments `cache_misses` and returns `false`.
 //!   Otherwise takes `buf` back out, marks `locked = true`, moves the slot to
@@ -24,10 +28,36 @@ use std::sync::{Arc, Mutex, OnceLock};
 /// `SK_DEFAULT_GLOBAL_DISCARDABLE_MEMORY_POOL_SIZE`.
 pub const DEFAULT_GLOBAL_DISCARDABLE_MEMORY_POOL_SIZE: usize = 128 * 1024 * 1024;
 
-struct BlockSlot {
-    /// Holds the backing bytes while unlocked and not purged.
+/// Inline-first collection of evicted buffers to be dropped after releasing
+/// the pool mutex, avoiding heap allocation when 0 or 1 buffer is evicted.
+struct EvictedBufs<B> {
+    first: Option<B>,
+    rest: Vec<B>,
+}
+
+impl<B> EvictedBufs<B> {
+    #[inline]
+    fn new() -> Self {
+        Self {
+            first: None,
+            rest: Vec::new(),
+        }
+    }
+
+    #[inline]
+    fn push(&mut self, buf: B) {
+        if self.first.is_none() {
+            self.first = Some(buf);
+        } else {
+            self.rest.push(buf);
+        }
+    }
+}
+
+struct BlockSlot<B> {
+    /// Holds the backing buffer while unlocked and not purged.
     /// `None` while locked (owned by `DiscardableBlock`) or after purge.
-    data: Option<Box<[u8]>>,
+    data: Option<B>,
     bytes: usize,
     locked: bool,
     in_list: bool,
@@ -35,18 +65,18 @@ struct BlockSlot {
     next: Option<usize>,
 }
 
-struct PoolInner {
+struct PoolInner<B> {
     budget: usize,
     used: usize,
     cache_hits: i32,
     cache_misses: i32,
-    slots: Vec<BlockSlot>,
+    slots: Vec<BlockSlot<B>>,
     free_list: Vec<usize>,
     head: Option<usize>,
     tail: Option<usize>,
 }
 
-impl PoolInner {
+impl<B> PoolInner<B> {
     fn new(budget: usize) -> Self {
         Self {
             budget,
@@ -123,10 +153,12 @@ impl PoolInner {
         self.slots[id].in_list = false;
     }
 
-    /// Evicts unlocked blocks starting from the LRU tail until `used <= budget`.
-    fn dump_down_to(&mut self, budget: usize) {
+    /// Evicts unlocked blocks starting from the LRU tail until `used <= budget`,
+    /// returning the evicted buffers so callers drop them after unlocking the mutex.
+    fn dump_down_to(&mut self, budget: usize) -> EvictedBufs<B> {
+        let mut evicted = EvictedBufs::new();
         if self.used <= budget {
-            return;
+            return evicted;
         }
         let mut cur = self.tail;
         while self.used > budget {
@@ -136,7 +168,9 @@ impl PoolInner {
             let prev = self.slots[id].prev;
             if !self.slots[id].locked {
                 debug_assert!(self.slots[id].data.is_some());
-                self.slots[id].data = None;
+                if let Some(buf) = self.slots[id].data.take() {
+                    evicted.push(buf);
+                }
                 let bytes = self.slots[id].bytes;
                 debug_assert!(self.used >= bytes);
                 self.used -= bytes;
@@ -144,6 +178,7 @@ impl PoolInner {
             }
             cur = prev;
         }
+        evicted
     }
 
     #[cfg(test)]
@@ -185,45 +220,44 @@ impl PoolInner {
 }
 
 /// Thread-safe discardable memory pool matching `SkDiscardableMemoryPool`.
-pub struct DiscardableMemoryPool {
-    inner: Mutex<PoolInner>,
+///
+/// Generic over the backing buffer type `B` (defaulting to `Box<[u8]>`) so the
+/// FFI layer can back blocks with uninitialized `malloc` buffers while all LRU,
+/// budget, and state-machine logic remains 100% `#![forbid(unsafe_code)]`.
+pub struct DiscardableMemoryPool<B = Box<[u8]>> {
+    inner: Mutex<PoolInner<B>>,
 }
 
-impl DiscardableMemoryPool {
-    /// Creates a new pool with the specified RAM `budget` in bytes.
-    pub fn new(budget: usize) -> Arc<Self> {
+impl<B> DiscardableMemoryPool<B> {
+    /// Creates a new pool with the specified RAM `budget` in bytes for custom storage `B`.
+    pub fn new_with_storage(budget: usize) -> Arc<Self> {
         Arc::new(Self {
             inner: Mutex::new(PoolInner::new(budget)),
         })
     }
 
-    /// Allocates and locks a new discardable block of `bytes` bytes.
-    /// Returns `None` if memory allocation fails (matching `sk_malloc_canfail`).
-    pub fn create(self: &Arc<Self>, bytes: usize) -> Option<DiscardableBlock> {
-        let mut vec = Vec::<u8>::new();
-        if vec.try_reserve_exact(bytes).is_err() {
-            return None;
-        }
-        vec.resize(bytes, 0);
-        let boxed = vec.into_boxed_slice();
-
-        let slot_id = {
+    /// Registers a caller-allocated buffer `buf` representing `bytes` bytes as a
+    /// new locked discardable block, evicting unlocked LRU blocks if over budget
+    /// and dropping evicted buffers after releasing the pool mutex.
+    pub fn create_with_buf(self: &Arc<Self>, bytes: usize, buf: B) -> DiscardableBlock<B> {
+        let (slot_id, evicted) = {
             let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             let id = inner.alloc_slot(bytes);
             inner.list_add_to_head(id);
             inner.used += bytes;
             let budget = inner.budget;
-            inner.dump_down_to(budget);
-            id
+            let evicted = inner.dump_down_to(budget);
+            (id, evicted)
         };
+        drop(evicted);
 
-        Some(DiscardableBlock {
+        DiscardableBlock {
             pool: Arc::clone(self),
             slot_id,
             locked: true,
-            buf: Some(boxed),
+            buf: Some(buf),
             bytes,
-        })
+        }
     }
 
     /// Returns the number of bytes currently held in the pool (locked + unlocked non-purged).
@@ -234,9 +268,12 @@ impl DiscardableMemoryPool {
 
     /// Updates the pool RAM budget and immediately evicts unlocked blocks if over budget.
     pub fn set_ram_budget(&self, budget: usize) {
-        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        inner.budget = budget;
-        inner.dump_down_to(budget);
+        let evicted = {
+            let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            inner.budget = budget;
+            inner.dump_down_to(budget)
+        };
+        drop(evicted);
     }
 
     /// Returns the current RAM budget in bytes.
@@ -247,8 +284,11 @@ impl DiscardableMemoryPool {
 
     /// Purges all unlocked blocks in the pool.
     pub fn dump_pool(&self) {
-        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        inner.dump_down_to(0);
+        let evicted = {
+            let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            inner.dump_down_to(0)
+        };
+        drop(evicted);
     }
 
     /// Number of successful `lock()` calls (matches `SK_LAZY_CACHE_STATS`).
@@ -270,7 +310,7 @@ impl DiscardableMemoryPool {
         inner.cache_misses = 0;
     }
 
-    fn lock_slot(&self, slot_id: usize) -> Option<Box<[u8]>> {
+    fn lock_slot(&self, slot_id: usize) -> Option<B> {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let Some(buf) = inner.slots[slot_id].data.take() else {
             inner.cache_misses += 1;
@@ -283,32 +323,58 @@ impl DiscardableMemoryPool {
         Some(buf)
     }
 
-    fn unlock_slot(&self, slot_id: usize, buf: Box<[u8]>) {
-        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        inner.slots[slot_id].data = Some(buf);
-        inner.slots[slot_id].locked = false;
-        let budget = inner.budget;
-        inner.dump_down_to(budget);
+    fn unlock_slot(&self, slot_id: usize, buf: B) {
+        let evicted = {
+            let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            inner.slots[slot_id].data = Some(buf);
+            inner.slots[slot_id].locked = false;
+            let budget = inner.budget;
+            inner.dump_down_to(budget)
+        };
+        drop(evicted);
     }
 
     fn remove_slot(&self, slot_id: usize) {
-        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        if inner.slots[slot_id].in_list {
-            let bytes = inner.slots[slot_id].bytes;
-            debug_assert!(inner.used >= bytes);
-            inner.used -= bytes;
-            inner.list_remove(slot_id);
-        }
-        inner.slots[slot_id].data = None;
-        inner.slots[slot_id].locked = false;
-        inner.slots[slot_id].bytes = 0;
-        inner.free_list.push(slot_id);
+        let removed = {
+            let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            if inner.slots[slot_id].in_list {
+                let bytes = inner.slots[slot_id].bytes;
+                debug_assert!(inner.used >= bytes);
+                inner.used -= bytes;
+                inner.list_remove(slot_id);
+            }
+            let old = inner.slots[slot_id].data.take();
+            inner.slots[slot_id].locked = false;
+            inner.slots[slot_id].bytes = 0;
+            inner.free_list.push(slot_id);
+            old
+        };
+        drop(removed);
     }
 
     #[cfg(test)]
     pub(crate) fn validate(&self) {
         let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         inner.validate();
+    }
+}
+
+impl DiscardableMemoryPool<Box<[u8]>> {
+    /// Creates a new pool with the specified RAM `budget` in bytes.
+    pub fn new(budget: usize) -> Arc<Self> {
+        Self::new_with_storage(budget)
+    }
+
+    /// Allocates and locks a new discardable block of `bytes` bytes.
+    /// Returns `None` if memory allocation fails (matching `sk_malloc_canfail`).
+    pub fn create(self: &Arc<Self>, bytes: usize) -> Option<DiscardableBlock<Box<[u8]>>> {
+        let mut vec = Vec::<u8>::new();
+        if vec.try_reserve_exact(bytes).is_err() {
+            return None;
+        }
+        vec.resize(bytes, 0);
+        let boxed = vec.into_boxed_slice();
+        Some(self.create_with_buf(bytes, boxed))
     }
 }
 
@@ -326,15 +392,15 @@ pub fn create_global_discardable_memory(bytes: usize) -> Option<DiscardableBlock
 }
 
 /// Individual discardable memory allocation belonging to a `DiscardableMemoryPool`.
-pub struct DiscardableBlock {
-    pool: Arc<DiscardableMemoryPool>,
+pub struct DiscardableBlock<B = Box<[u8]>> {
+    pool: Arc<DiscardableMemoryPool<B>>,
     slot_id: usize,
     locked: bool,
-    buf: Option<Box<[u8]>>,
+    buf: Option<B>,
     bytes: usize,
 }
 
-impl DiscardableBlock {
+impl<B> DiscardableBlock<B> {
     /// Attempts to lock the block. Returns `true` if the backing memory is still
     /// resident; returns `false` if it was purged while unlocked.
     pub fn lock(&mut self) -> bool {
@@ -375,6 +441,28 @@ impl DiscardableBlock {
         self.bytes
     }
 
+    /// Returns an immutable reference to the backing buffer if currently locked.
+    #[inline]
+    pub fn buf(&self) -> Option<&B> {
+        if self.locked {
+            self.buf.as_ref()
+        } else {
+            None
+        }
+    }
+
+    /// Returns a mutable reference to the backing buffer if currently locked.
+    #[inline]
+    pub fn buf_mut(&mut self) -> Option<&mut B> {
+        if self.locked {
+            self.buf.as_mut()
+        } else {
+            None
+        }
+    }
+}
+
+impl DiscardableBlock<Box<[u8]>> {
     /// Returns an immutable view of the backing bytes if currently locked.
     #[inline]
     pub fn data(&self) -> Option<&[u8]> {
@@ -396,7 +484,7 @@ impl DiscardableBlock {
     }
 }
 
-impl Drop for DiscardableBlock {
+impl<B> Drop for DiscardableBlock<B> {
     fn drop(&mut self) {
         // Drop local buffer (if caller violated contract and dropped while locked)
         // before returning the slot to the pool.
@@ -557,5 +645,63 @@ mod tests {
         let mut dm = create_global_discardable_memory(32).unwrap();
         dm.data_mut().unwrap().fill(0x55);
         dm.unlock();
+    }
+
+    #[test]
+    fn evicted_and_removed_buffers_drop_outside_pool_mutex() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        struct ReentrantDropBuf {
+            pool: Arc<DiscardableMemoryPool<ReentrantDropBuf>>,
+            drops: Arc<AtomicUsize>,
+        }
+
+        impl Drop for ReentrantDropBuf {
+            fn drop(&mut self) {
+                // Re-acquiring the pool mutex inside `Drop` would deadlock if
+                // the buffer were ever dropped while holding the pool mutex.
+                let _ = self.pool.get_ram_used();
+                self.drops.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+
+        let drops = Arc::new(AtomicUsize::new(0));
+        let pool: Arc<DiscardableMemoryPool<ReentrantDropBuf>> =
+            DiscardableMemoryPool::new_with_storage(150);
+
+        let make_buf = || ReentrantDropBuf {
+            pool: Arc::clone(&pool),
+            drops: Arc::clone(&drops),
+        };
+
+        // 1. Eviction triggered by `create_with_buf`
+        let mut a = pool.create_with_buf(100, make_buf());
+        a.unlock();
+        let mut b = pool.create_with_buf(100, make_buf());
+        assert_eq!(drops.load(Ordering::SeqCst), 1);
+
+        // 2. Eviction triggered by `unlock` after lowering budget
+        pool.set_ram_budget(50);
+        b.unlock();
+        assert_eq!(drops.load(Ordering::SeqCst), 2);
+
+        // 3. Eviction triggered by `set_ram_budget` and `dump_pool`
+        pool.set_ram_budget(300);
+        let mut c = pool.create_with_buf(100, make_buf());
+        let mut d = pool.create_with_buf(100, make_buf());
+        c.unlock();
+        d.unlock();
+        pool.set_ram_budget(100);
+        assert_eq!(drops.load(Ordering::SeqCst), 3);
+        pool.dump_pool();
+        assert_eq!(drops.load(Ordering::SeqCst), 4);
+
+        // 4. Removal triggered by dropping an unlocked resident block
+        pool.set_ram_budget(300);
+        let mut e = pool.create_with_buf(100, make_buf());
+        e.unlock();
+        drop(e);
+        assert_eq!(drops.load(Ordering::SeqCst), 5);
+        pool.validate();
     }
 }
