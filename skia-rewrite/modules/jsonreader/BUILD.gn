@@ -7,6 +7,6 @@ import("../../gn/skia.gni")
 
 skia_component("jsonreader") {
   import("jsonreader.gni")
-  sources = skia_jsonreader_sources + [ "../../src/rust_bridge/jsonreader_rust.cpp" ]
+  sources = skia_jsonreader_sources
   deps = [ "../..:skia" ]
 }

@@ -14,7 +14,7 @@ Phase 5 (PDF/SVG/Modules):     [####################]  18/18   modules (100.0%) 
 Phase 5.5 (Bridge Thinning):   [####################]  15/15   tasks   (100.0%) - Complete (phase5.5-complete)
 Phase 6A (Linux Runtime/Opts): [####################]  11/11   crates  (100.0%) - Complete (phase6a-complete, +6A-Perf)
 Phase 6B (Cross-Platform/Opt): [####################]  12/12   crates  (100.0%) - Complete (phase6-complete, +macOS/Metal CI)
-Phase 7 (Full Perf Pass):      [--------------------]   0/2    stages  (  0.0%) - Rough Draft
+Phase 7 (Parity/Demo/Perf):    [--------------------]   0/4    stages  (  0.0%) - 7A Planned, 7B/7C Draft, 7D Opt
 -----------------------------------------------------------------------------------------------------------
 Linux-Active Skia Rewrite:     [####################] 1261/1261 files  (100.0%) - 0 original Linux Skia .cpp left!
 Overall Skia Rewrite:          [####################] 1425/1425 files  (100.0%) - 107 Rust crates (627K LOC)
@@ -31,7 +31,7 @@ Overall Skia Rewrite:          [####################] 1425/1425 files  (100.0%) 
 >   - **SVG XML Writer (979 GMs):** **`-9.8%`** (`172.57s` vs `191.30s`) | **SVG DOM:** **`-9.3%`** (`-2.2%` RAM) | **PDF (979 GMs):** **`-1.2%`** | **Paragraph:** **`-0.0%`** (exact parity)
 >   - **Clean `libskia.a` `[full]` build:** **`-55.3%`** (`143.52s` vs `321.29s`, `2.24×` faster) | **`[cpu]`:** **`-46.2%`** (`134.44s`) | **`[full]` archive:** **`-61.6%`** (`555.58 MB` vs `1,448.11 MB`)
 >
-> Next: **Phase 7** (Full-codebase profiling & ambitious Rust-native optimization pass — rough draft in [`docs/phase7-perf.md`](docs/phase7-perf.md)).
+> Next: **Phase 7** (`7A` Upstream `.gni` embedder parity & live Skia `viewer` GUI demo → `7B` zero regressions → `7C` ambitious Rust-native perf wins → `7D` optional Chromium demo — see [`docs/phase7-perf.md`](docs/phase7-perf.md)).
 >
 > Master plan & roadmap: **[`PORTING.md`](PORTING.md)** | Phase 6 & `6A-Perf` log: **[`docs/phase6-runtime.md`](docs/phase6-runtime.md)** | Performance A/B report: **[`BENCHMARKS.md`](BENCHMARKS.md)**
 
@@ -45,7 +45,7 @@ Overall Skia Rewrite:          [####################] 1425/1425 files  (100.0%) 
 | **Phase 5.5** | C++ Bridge Thinning, Rust-Owned State & Build Optimization (`src/rust_bridge/`, `skia-rs-ffi`, `BUILD.gn`) | `15 / 15` checkpoints (`293.9K → 179.3K` LOC, `18` unity TUs) | — | **Complete** (`20,283/20,283`, `-55.1%` build, `-59.0%` archive, `phase5.5-complete`, [`BENCHMARKS.md`](BENCHMARKS.md)) |
 | **Phase 6A** | 100% Linux Core Runtime, FreeType, Utils & `SkRasterPipeline_opts` SIMD (`6A` + `6A-Perf`) | `80 / 80` files + `7.6K` L `SkRasterPipeline_opts.h` (`11/11` crates) | `5.6%` | **Complete** (`0` Linux Skia `.cpp` left, `-38.6%` GMs, `-26.0%` Lottie, `-56.0%` build, `phase6a-complete`, [`docs/phase6-runtime.md`](docs/phase6-runtime.md)) |
 | **Phase 6B** | Cross-platform (Win/Android/WASM/Apple) & optional/alt Linux backends *(incl. deferred files; retains 1 32-line VMA wrapper)* | `164 / 164` (`12/12` crates) | `11.5%` | **Complete** (`0` original Skia files left, macOS/Metal CI green [`168/168` live Metal GMs], `phase6-complete`, [`docs/phase6-runtime.md`](docs/phase6-runtime.md)) |
-| **Phase 7** | Full-codebase performance & profiling pass (`7A` zero regressions → `7B` ambitious Rust-native wins) | `0 / 2` stages | — | **Rough Draft** ([`docs/phase7-perf.md`](docs/phase7-perf.md)) |
+| **Phase 7** | Embedder `.gni` parity & `viewer` GUI demo (`7A`), zero regressions (`7B`), ambitious wins (`7C`), optional Chromium demo (`7D`) | `1 / 4` sub-phases (`7A` complete) | — | **`7A` Complete (`phase7a-complete`) / `7B`–`7C` Draft / `7D` Opt** ([`docs/phase7-perf.md`](docs/phase7-perf.md)) |
 
 ## How It's Being Ported
 
@@ -67,7 +67,7 @@ At a high level, every module follows the same loop:
 - [`BENCHMARKS.md`](BENCHMARKS.md) — Unified per-phase baseline-vs-Rust performance A/B results (`[full]`, `[cpu]`, `[ganesh]`, runtime, peak RSS, clean & incremental builds, binary/archive sizes).
 - [`docs/`](docs/) — Detailed per-phase dependency graphs, module trackers, and design/maintenance notes:
   - [`phase1-cpu.md`](docs/phase1-cpu.md), [`phase2-codecs.md`](docs/phase2-codecs.md), [`phase3-sksl.md`](docs/phase3-sksl.md), [`phase4-gpu.md`](docs/phase4-gpu.md), [`phase5-modules.md`](docs/phase5-modules.md), [`phase5.5-bridge-thinning.md`](docs/phase5.5-bridge-thinning.md), [`phase6-runtime.md`](docs/phase6-runtime.md)
-  - [`phase7-perf.md`](docs/phase7-perf.md) *(Rough Draft — post-rewrite full-codebase profiling & optimization pass)*
+  - [`phase7-perf.md`](docs/phase7-perf.md) *(`7A` Upstream `.gni` embedder parity & Skia `viewer` GUI demo; `7B`/`7C` profiling & optimization; `7D` optional Chromium demo)*
   - [`upstream-rolls.md`](docs/upstream-rolls.md) *(Hypothetical Proposition — periodic upstream Skia batch-roll workflow)*
 - [`baselines/`](baselines/) — Checked-in reference hash manifests generated from untouched `skia-baseline/` for Phases 2–5 (`phase2-dm/`, `phase3-sksl/`, `phase4-gpu/`, `phase5-modules/`).
 - [`tools/`](tools/) — Zero-dependency safe Rust verification, header generation, and benchmarking harnesses:

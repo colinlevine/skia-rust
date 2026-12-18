@@ -16,7 +16,7 @@ if (skia_enable_bentleyottmann) {
     import("bentleyottmann.gni")
     public_configs = [ ":public_config" ]
     public = bentleyottmann_public
-    sources = [ "../../src/rust_bridge/bentleyottmann_rust.cpp" ]
+    sources = bentleyottmann_sources
     deps = [ "../..:skia" ]
   }
 

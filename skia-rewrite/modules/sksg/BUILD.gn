@@ -13,7 +13,7 @@ skia_component("sksg") {
   check_includes = false
   import("sksg.gni")
   public_configs = [ ":public_config" ]
-  sources = skia_sksg_sources + [ "../../src/rust_bridge/sksg_rust.cpp" ]
+  sources = skia_sksg_sources
   configs = [ "../../:skia_private" ]
   deps = [
     "../..:pathops",

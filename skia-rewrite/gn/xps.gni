@@ -18,4 +18,5 @@ skia_xps_public = [ "$_include/docs/SkXPSDocument.h" ]
 #  //src/xps:core_srcs
 skia_xps_sources = [
   "$_src/xps/SkXPSDevice.h",
+  "$_src/rust_bridge/WinXps_rust.cpp",
 ]

@@ -20,7 +20,8 @@ cargo run --release --manifest-path tools/bench_ab/Cargo.toml -- --profile full 
 
 - **Pinned Upstream Skia:** `67badb88843a848541ffb57fb0e7a3fc88c48051` (`main`, `2026-11-25`)
 - **Rust Toolchain:** `1.100.0` (`rust-toolchain.toml`, `profile.release`: `opt-level = 3`, `lto = "thin"`, `codegen-units = 16`, `panic = "abort"`)
-- **Host:** `x86_64`, Linux, AVX2, 20 CPU cores, 15 GiB RAM
+- **Host:** `x86_64`, Linux (WSL2), AVX2, 20 CPU cores, 15 GiB RAM
+- **Note on GPU Testing (Software Drivers on Linux):** All Linux GPU verification and testing (`vk`, `grvk`, `grdawn_vk`, `gl`/`gles`) ran on Mesa's deterministic software drivers (`llvmpipe` for Vulkan/Graphite and `swrast`/EGL for OpenGL) on WSL2 — chosen intentionally for bit-exact parity testing without hardware GPU nondeterminism. Hardware GPU execution has been verified separately on real Apple Silicon (`Apple M1` Metal `mtl`/`grmtl` via macOS CI), while the `tools/bench_ab` runtime tables below measure CPU rendering, export (`PDF`/`SVG`/`Lottie`/`Paragraph`), compile times, and binary sizes.
 
 ### What `ninja libskia.a` Builds
 `libskia.a` is Skia's single combined core static library (everything a downstream app links for Skia itself). Running `ninja libskia.a` compiles all enabled Skia core/codec/SkSL/GPU/PDF sources plus the small bundled `third_party/` C dependencies `libskia.a` directly depends on (`freetype`, `zlib`, `libpng`, `libjpeg-turbo`, `libwebp`, `expat`, `wuffs`, `vulkanmemoryallocator`, ~15–20s total, identical on both Baseline and Rust). It **excludes** `gm/`, `tests/`, the `dm` test binary, and separate `modules/` archives (`libskottie.a`, `libskparagraph.a`, `libsvg.a`).

@@ -39,4 +39,6 @@ skia_pathops_sources = [
   "$_src/pathops/SkPathOpsTypes.h",
   "$_src/pathops/SkPathWriter.h",
   "$_src/pathops/SkReduceOrder.h",
+  "$_src/rust_bridge/SkPathOpsInternal_rust.cpp",
+  "$_src/rust_bridge/SkPathOps_rust.cpp",
 ]

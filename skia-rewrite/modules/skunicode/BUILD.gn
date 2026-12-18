@@ -51,7 +51,7 @@ if (skia_use_icu || skia_use_client_icu || skia_use_libgrapheme ||
       "../../:skia_private",
       "../../third_party/icu/config:no_cxx",
     ]
-    sources = skia_unicode_sources + [ "../../src/rust_bridge/skunicode_core_rust.cpp" ]
+    sources = skia_unicode_sources
     deps += [ "//:skia_rs_ffi" ]
   }
 
@@ -78,8 +78,7 @@ if (skia_use_icu || skia_use_client_icu || skia_use_libgrapheme ||
       if (!(skia_use_runtime_icu && (is_android || is_linux))) {
         sources = skia_unicode_icu_bidi_sources +
                   skia_unicode_bidi_full_sources +
-                  skia_unicode_icu_sources +
-                  [ "../../src/rust_bridge/skunicode_icu_rust.cpp" ]
+                  skia_unicode_icu_sources
         deps += [
           "//:skia_rs_ffi",
           "//third_party/icu",
@@ -88,7 +87,7 @@ if (skia_use_icu || skia_use_client_icu || skia_use_libgrapheme ||
         sources = skia_unicode_icu_bidi_sources
         sources += skia_unicode_bidi_full_sources
         sources += skia_unicode_icu_sources
-        sources += [ "../../src/rust_bridge/UnicodeIcuRuntime_rust.cpp" ]
+        sources += skia_unicode_runtime_icu_sources
         deps += [ "//:skia_rs_ffi" ]
         defines += [ "SK_UNICODE_RUNTIME_ICU_AVAILABLE" ]
         deps += [ "//third_party/icu:headers" ]
@@ -123,10 +122,8 @@ if (skia_use_icu || skia_use_client_icu || skia_use_libgrapheme ||
       ]
 
       sources = skia_unicode_icu_bidi_sources
-      sources += [
-        "../../src/rust_bridge/BidiIcuSubset_rust.cpp",
-        "../../src/rust_bridge/UnicodeClient_rust.cpp",
-      ]
+      sources += skia_unicode_bidi_subset_sources
+      sources += skia_unicode_client_icu_sources
       deps += [ "//:skia_rs_ffi" ]
       deps += [ skia_icu_bidi_third_party_dir ]
     }
@@ -159,10 +156,8 @@ if (skia_use_icu || skia_use_client_icu || skia_use_libgrapheme ||
       ]
 
       sources = skia_unicode_icu_bidi_sources
-      sources += [
-        "../../src/rust_bridge/BidiIcuSubset_rust.cpp",
-        "../../src/rust_bridge/UnicodeBidi_rust.cpp",
-      ]
+      sources += skia_unicode_bidi_subset_sources
+      sources += skia_unicode_bidi_sources
       deps += [ "//:skia_rs_ffi" ]
       deps += [ skia_icu_bidi_third_party_dir ]
     }
@@ -189,10 +184,8 @@ if (skia_use_icu || skia_use_client_icu || skia_use_libgrapheme ||
       ]
 
       sources = skia_unicode_icu_bidi_sources
-      sources += [
-        "../../src/rust_bridge/BidiIcuSubset_rust.cpp",
-        "../../src/rust_bridge/UnicodeLibgrapheme_rust.cpp",
-      ]
+      sources += skia_unicode_bidi_subset_sources
+      sources += skia_unicode_libgrapheme_sources
       deps += [ "//:skia_rs_ffi" ]
       deps += [
         skia_icu_bidi_third_party_dir,
@@ -214,7 +207,7 @@ if (skia_use_icu || skia_use_client_icu || skia_use_libgrapheme ||
         "../../third_party/icu/config:no_cxx",
       ]
 
-      sources = [ "../../src/rust_bridge/UnicodeIcu4x_rust.cpp" ]
+      sources = skia_unicode_icu4x_sources
       deps += [
         "//:skia_rs_ffi",
         "//third_party/icu4x",
@@ -243,10 +236,8 @@ if (skia_use_icu || skia_use_client_icu || skia_use_libgrapheme ||
       ]
       frameworks = [ "CoreFoundation.framework" ]
       sources = skia_unicode_icu_bidi_sources
-      sources += [
-        "../../src/rust_bridge/BidiIcuSubset_rust.cpp",
-        "../../src/rust_bridge/AppleUnicode_rust.cpp",
-      ]
+      sources += skia_unicode_bidi_subset_sources
+      sources += skia_unicode_apple_sources
       deps += [
         "//:skia_rs_ffi",
         skia_icu_bidi_third_party_dir,

@@ -341,7 +341,7 @@ optional("fontmgr_android") {
   ]
   public_defines = [ "SK_FONTMGR_ANDROID_AVAILABLE" ]
   public = skia_ports_fontmgr_android_public
-  sources = [ "src/rust_bridge/FontMgrAndroid_rust.cpp" ]
+  sources = skia_ports_fontmgr_android_sources
   sources_for_tests = [ "tests/FontMgrAndroidParserTest.cpp" ]
 }
 
@@ -369,7 +369,7 @@ optional("fontmgr_custom") {
       skia_enable_fontmgr_custom_embedded || skia_enable_fontmgr_custom_empty
 
   deps = [ ":typeface_freetype" ]
-  sources = [ "src/rust_bridge/FontMgrCustom_rust.cpp" ]
+  sources = skia_ports_fontmgr_custom_sources
 }
 
 optional("fontmgr_custom_directory") {
@@ -418,7 +418,7 @@ optional("fontmgr_fontconfig") {
   public_deps = [ "//third_party:fontconfig" ]
   public = skia_ports_fontmgr_fontconfig_public
   deps = [ ":typeface_proxy" ]
-  sources = [ "src/rust_bridge/FontMgrFontConfig_rust.cpp" ]
+  sources = skia_ports_fontmgr_fontconfig_sources
   sources_for_tests = [ "tests/FontMgrFontConfigTest.cpp" ]
 }
 
@@ -437,7 +437,7 @@ optional("fontmgr_FontConfigInterface") {
   public_defines = [ "SK_FONTMGR_FCI_AVAILABLE" ]
   deps = [ "//third_party:fontconfig" ]
   public = skia_ports_fci_public
-  sources = [ "src/rust_bridge/FontConfigInterface_rust.cpp" ]
+  sources = skia_ports_fci_sources
   sources_for_tests = [ "tests/FCITest.cpp" ]
 }
 
@@ -458,7 +458,7 @@ optional("fontmgr_mac_ct") {
     "SK_FONTMGR_CORETEXT_AVAILABLE",
   ]
   public = skia_ports_fontmgr_coretext_public
-  sources = [ "src/rust_bridge/AppleCoreText_rust.cpp" ]
+  sources = skia_ports_fontmgr_coretext_sources
   sources_for_tests = [ "tests/TypefaceMacTest.cpp" ]
 
   if (is_mac) {
@@ -489,7 +489,7 @@ optional("fontmgr_win") {
     "SK_FONTMGR_DIRECTWRITE_AVAILABLE",
   ]
   public = skia_ports_windows_fonts_public
-  sources = [ "src/rust_bridge/WinFontDWrite_rust.cpp" ]
+  sources = skia_ports_windows_fonts_sources
   if (skia_dwritecore_sdk != "") {
     defines = [ "DWRITE_CORE" ]
     if (is_win && is_clang) {
@@ -512,7 +512,7 @@ optional("fontmgr_win_gdi") {
   enabled = skia_enable_fontmgr_win_gdi
   public_defines = [ "SK_FONTMGR_GDI_AVAILABLE" ]
   public = skia_ports_windows_fonts_public
-  sources = [ "src/rust_bridge/WinFontGdi_rust.cpp" ]
+  sources = skia_ports_fonthost_win_sources
   libs = [ "Gdi32.lib" ]
 }
 
@@ -877,17 +877,13 @@ optional("gpu_shared") {
   sources = skia_shared_gpu_sources
   sources += skia_sksl_pipeline_sources
   sources += skia_sksl_codegen_sources
-  sources += [
-    # Phase 3 & 4A unconditional safe Rust GPU shared/SkSL/tess/text unity bridge TU (:gpu_shared)
-    "src/rust_bridge/unity/unity_gpu_shared.cpp",
-  ]
   if (skia_use_dawn) {
     public_defines += [ "SK_DAWN" ]
     public_deps += [ "//third_party/dawn" ]
   }
 
   if (skia_use_direct3d) {
-    sources += [ "src/rust_bridge/SkSLOptCodegen_rust.cpp" ]
+    sources += skia_sksl_hlsl_sources
     deps += [ "//third_party/spirv-cross:spirv_cross" ]
   }
 
@@ -902,22 +898,15 @@ optional("gpu_shared") {
       sources += skia_vma_sources
       public_deps += [ "src/gpu/vk/vulkanmemoryallocator" ]
     }
-    sources += [
-      # Phase 4A shared Vulkan unity bridge TU
-      "src/rust_bridge/unity/unity_gpu_vk_shared.cpp",
-    ]
-    if (skia_use_vma) {
-      sources += [ "src/rust_bridge/GpuVkVma_rust.cpp" ]
-    }
   }
 
   if (skia_use_metal) {
     public_defines += [ "SK_METAL" ]
-    sources += skia_shared_mtl_sources + [ "src/rust_bridge/MtlShared_rust.mm" ]
+    sources += skia_shared_mtl_sources
   }
 
   if (is_android) {
-    sources += [ "src/rust_bridge/AndroidGpuShared_rust.cpp" ]
+    sources += skia_shared_android_sources
   }
 }
 
@@ -938,19 +927,12 @@ optional("gpu") {
 
   public = skia_gpu_public
   sources = skia_ganesh_private
-
-  sources += [
-    # Phase 4A unconditional safe Rust backend-independent Ganesh unity bridge TUs
-    "src/rust_bridge/unity/unity_ganesh_core.cpp",
-    "src/rust_bridge/unity/unity_ganesh_ops.cpp",
-    "src/rust_bridge/unity/unity_ganesh_surface.cpp",
-  ]
   libs = []
   frameworks = []
 
   if (is_android) {
     public += skia_gpu_android_private_hdrs
-    sources += skia_gpu_android_private + [ "src/rust_bridge/AndroidGanesh_rust.cpp" ]
+    sources += skia_gpu_android_private
 
     # this lib is required to link against AHardwareBuffer
     if (defined(ndk_api) && ndk_api >= 26) {
@@ -994,19 +976,11 @@ optional("gpu") {
     }
     public += skia_gpu_gl_public
     sources += skia_gpu_gl_private
-    sources += [
-      # Phase 4A Ganesh OpenGL unity bridge TU
-      "src/rust_bridge/unity/unity_ganesh_gl.cpp",
-    ]
   }
 
   if (skia_use_vulkan) {
     public += skia_gpu_vk_public
     sources += skia_gpu_vk_private
-    sources += [
-      # Phase 4A Ganesh Vulkan unity bridge TU
-      "src/rust_bridge/unity/unity_ganesh_vk.cpp",
-    ]
     configs += [ ":use_skia_vulkan_headers" ]
   }
 
@@ -1014,10 +988,7 @@ optional("gpu") {
     public_defines += [ "SK_DIRECT3D" ]
     deps += [ "//third_party/d3d12allocator" ]
     public += skia_ganesh_d3d_public
-    sources += skia_ganesh_d3d_private + [
-      "src/rust_bridge/GaneshD3dCore_rust.cpp",
-      "src/rust_bridge/GaneshD3dGpu_rust.cpp",
-    ]
+    sources += skia_ganesh_d3d_private
     if (skia_enable_direct3d_debug_layer) {
       public_defines += [ "SK_ENABLE_D3D_DEBUG_LAYER" ]
     }
@@ -1032,11 +1003,7 @@ optional("gpu") {
   if (skia_use_metal) {
     public_defines += [ "SK_METAL" ]
     public += skia_gpu_metal_public
-    sources += skia_gpu_metal_private + [
-      "src/rust_bridge/GaneshMtlCore_rust.mm",
-      "src/rust_bridge/GaneshMtlGpu_rust.mm",
-      "src/rust_bridge/GaneshMtlSurface_rust.mm",
-    ]
+    sources += skia_gpu_metal_private
     sources += skia_gpu_metal_cpp
     if (skia_enable_metal_debug_info) {
       public_defines += [ "SK_ENABLE_MTL_DEBUG_INFO" ]
@@ -1104,7 +1071,7 @@ optional("jpeg_encode") {
     "//third_party/libjpeg-turbo:libjpeg",
   ]
   public = skia_encode_jpeg_public
-  sources = skia_encode_jpeg_srcs + [ "src/rust_bridge/SkJpegEncoder_rust.cpp" ]
+  sources = skia_encode_jpeg_srcs
 
   if (skia_use_jpeg_gainmaps) {
     deps += [ ":jpeg_mpf" ]
@@ -1144,15 +1111,15 @@ optional("graphite") {
   sources += skia_sksl_graphite_modules_sources
 
   if (is_android) {
-    sources += skia_graphite_android_private + [ "src/rust_bridge/AndroidGraphite_rust.cpp" ]
+    sources += skia_graphite_android_private
   }
 
   if (skia_enable_vello_shaders) {
-    sources += skia_graphite_vello_sources + [ "src/rust_bridge/GraphiteVello_rust.cpp" ]
+    sources += skia_graphite_vello_sources
   }
 
   if (skia_enable_sparse_strips) {
-    sources += skia_graphite_sparse_strips_sources + [ "src/rust_bridge/GraphiteSparseStrips_rust.cpp" ]
+    sources += skia_graphite_sparse_strips_sources
     public_defines += [ "SK_ENABLE_SPARSE_STRIPS" ]
   }
 
@@ -1163,7 +1130,7 @@ optional("graphite") {
   if (skia_use_metal) {
     public_defines += [ "SK_METAL" ]
     public += skia_graphite_mtl_public
-    sources += skia_graphite_mtl_sources + [ "src/rust_bridge/GraphiteMtl_rust.mm" ]
+    sources += skia_graphite_mtl_sources
     if (skia_enable_metal_debug_info) {
       public_defines += [ "SK_ENABLE_MTL_DEBUG_INFO" ]
     }
@@ -1182,7 +1149,7 @@ optional("graphite") {
       sources += skia_graphite_vk_precompile_sources
     }
     if (is_debug) {
-      sources += [ "src/rust_bridge/SkSLOptCodegen_rust.cpp" ]
+      sources += skia_sksl_validate_spirv_sources
       deps += [
         "//third_party/externals/spirv-tools:spvtools",
 
@@ -1198,34 +1165,18 @@ optional("graphite") {
   if (is_debug) {
     public_defines += [ "SK_PIPELINE_LIFETIME_LOGGING" ]
   }
-  sources += [
-    # Phase 4B Graphite core/render unity bridge TUs (precompile guarded by SK_ENABLE_PRECOMPILE)
-    "src/rust_bridge/unity/unity_graphite_core.cpp",
-    "src/rust_bridge/unity/unity_graphite_render.cpp",
-  ]
-  if (skia_use_vulkan) {
-    sources += [ "src/rust_bridge/unity/unity_graphite_vk.cpp" ]
-  }
-  if (skia_use_dawn) {
-    sources += [ "src/rust_bridge/unity/unity_graphite_dawn.cpp" ]
-  }
 }
 
 skia_source_set("pathops") {
   configs = skia_library_configs
   public = skia_pathops_public
   sources = skia_pathops_sources
-  sources += [
-    "src/rust_bridge/SkPathOpsInternal_rust.cpp",
-    "src/rust_bridge/SkPathOps_rust.cpp",
-  ]
   deps = [ ":core" ]
 }
 
 skia_source_set("clipstack_utils") {
   configs = skia_library_configs
   sources = skia_clipstack_utils_sources
-  sources += [ "src/rust_bridge/SkClipStackUtils_rust.cpp" ]
   deps = [
     ":core",
     ":pathops",
@@ -1242,10 +1193,7 @@ optional("pdf") {
     "//third_party/zlib",
   ]
   public = skia_pdf_public
-  sources = skia_pdf_sources + [
-    "src/rust_bridge/pdf_core_rust.cpp",
-    "src/rust_bridge/pdf_device_rust.cpp",
-  ]
+  sources = skia_pdf_sources
   deps += [ ":skia_rs_ffi" ]
   sources_when_disabled = []
   if (skia_pdf_subset_harfbuzz) {
@@ -1273,7 +1221,7 @@ optional("xps") {
     ":pathops",
   ]
   public = skia_xps_public
-  sources = skia_xps_sources + [ "src/rust_bridge/WinXps_rust.cpp" ]
+  sources = skia_xps_sources
 }
 
 optional("png_decode_common") {
@@ -1287,10 +1235,7 @@ optional("png_decode_common") {
     defines += [ "SK_CODEC_DECODES_PNG_WITH_RUST" ]
   }
   public = skia_codec_png_public
-  sources = [
-    "src/rust_bridge/SkIcoCodec_rust.cpp",
-    "src/rust_bridge/SkPngCodecBase_rust.cpp",
-  ] + skia_codec_png_base
+  sources = skia_codec_png_base
 }
 
 optional("png_decode_libpng") {
@@ -1305,7 +1250,7 @@ optional("png_decode_libpng") {
     ":png_decode_common",
     "//third_party/libpng",
   ]
-  sources = skia_codec_libpng_srcs + [ "src/rust_bridge/SkPngCodec_rust.cpp" ]
+  sources = skia_codec_libpng_srcs
 
   # Export this so fiddles could decode png using libpng
   public = skia_codec_libpng_public
@@ -1313,7 +1258,7 @@ optional("png_decode_libpng") {
 
 optional("png_encode_common") {
   enabled = skia_use_libpng_encode || skia_use_rust_png_encode
-  sources = skia_encode_png_base + [ "src/rust_bridge/SkPngEncoderBase_rust.cpp" ]
+  sources = skia_encode_png_base
 }
 
 optional("png_encode_libpng") {
@@ -1328,7 +1273,7 @@ optional("png_encode_libpng") {
     ":png_encode_common",
     "//third_party/libpng",
   ]
-  sources = skia_encode_libpng_srcs + [ "src/rust_bridge/SkPngEncoder_rust.cpp" ]
+  sources = skia_encode_libpng_srcs
 }
 
 optional("raw") {
@@ -1353,7 +1298,7 @@ optional("typeface_freetype") {
 
   public_defines = [ "SK_TYPEFACE_FACTORY_FREETYPE" ]
   deps = [ "//third_party/freetype2" ]
-  sources = [ "src/rust_bridge/FreeType_rust.cpp" ]
+  sources = skia_ports_freetype_sources
   sources_for_tests = [ "tests/FontScanner_FreeTypeTest.cpp" ]
 }
 
@@ -1691,7 +1636,7 @@ optional("typeface_fontations") {
   } else {
     assert(!enabled, "Fontations requires a PNG decoder")
   }
-  sources = skia_ports_typeface_fontations_sources + [ "src/rust_bridge/FontationsOpt_rust.cpp" ]
+  sources = skia_ports_typeface_fontations_sources
   sources_for_tests = [
     "tests/FontationsTest.cpp",
     "tests/FontationsFtCompTest.cpp",
@@ -1975,7 +1920,7 @@ optional("webp_encode") {
     ":core",
     "//third_party/libwebp",
   ]
-  sources = [ "src/rust_bridge/SkWebpEncoder_rust.cpp" ]
+  sources = skia_encode_webp_srcs
 }
 
 optional("wuffs") {
@@ -2000,11 +1945,8 @@ optional("xml") {
     ":core",
     "//third_party/expat",
   ]
-  sources = skia_xml_sources + [
-    "src/rust_bridge/xml_rust.cpp",
-    "src/rust_bridge/SkXmp_rust.cpp",
-    "src/rust_bridge/svg_writer_rust.cpp",
-  ]
+  sources = skia_xml_sources
+  sources += skia_codec_xmp
   sources += skia_svg_writer_sources
   sources += skia_svg_writer_public
 
@@ -2186,21 +2128,6 @@ skia_source_set("core") {
   ]
 
   public_deps += [ ":skia_rs_ffi" ]
-
-  sources += [
-    # Phase 1, 3 & 6A unconditional safe Rust unity bridge TUs (:core)
-    "src/rust_bridge/unity/unity_core_geom_color.cpp",
-    "src/rust_bridge/unity/unity_core_path_effects.cpp",
-    "src/rust_bridge/unity/unity_core_bitmap_picture.cpp",
-    "src/rust_bridge/unity/unity_core_canvas_raster_text.cpp",
-    "src/rust_bridge/unity/unity_core_runtime.cpp",
-  ]
-  if (is_mac || is_ios) {
-    # Compiled standalone on Apple platforms so MacTypes.h `struct Rect`
-    # (via SkTypeface_mac_ct.h -> CoreFoundation) cannot collide with
-    # skia_rs_canvas.h `struct Rect` inside unity_core_canvas_raster_text.cpp.
-    sources += [ "src/rust_bridge/SkTypeface_rust.cpp" ]
-  }
 }
 
 skia_component("skia") {
@@ -2264,39 +2191,22 @@ skia_component("skia") {
 
   sources = []
   sources += skia_utils_private
-  sources += [
-    "src/rust_bridge/AppleUtilsMac_rust.cpp",
-    "src/rust_bridge/WinUtils_rust.cpp",
-  ]
   sources += skia_utils_chromium
   sources += skia_effects_sources
   sources += skia_colorfilters_sources
   sources += skia_effects_imagefilter_sources
-  sources += [
-    # Phase 1 unconditional safe Rust effects/utils unity bridge TU (:skia)
-    "src/rust_bridge/unity/unity_skia_effects.cpp",
-  ]
   sources += skia_codec_shared
   sources += skia_codec_decode_bmp
   sources += skia_encode_srcs
   sources += skia_sksl_core_sources
   sources += skia_sksl_core_module_sources
   sources += skia_sksl_tracing_sources
-  sources += [
-    # Phase 3 unconditional safe Rust SkSL & SkRuntimeEffect unity bridge TU (:skia)
-    "src/rust_bridge/unity/unity_skia_sksl.cpp",
-  ]
   sources += skia_ports_sources
   sources += skia_android_core_srcs
-  sources += [
-    # Phase 2 & 6A unconditional safe Rust codec, runtime, SFNT & utils unity bridge TUs (:skia)
-    "src/rust_bridge/unity/unity_skia_codecs.cpp",
-    "src/rust_bridge/unity/unity_skia_runtime_utils.cpp",
-  ]
 
   # TODO(fmalita): remove from skia_utils_private after clients are migrated to
   # skia_clipstack_utils_sources
-  sources -= skia_clipstack_utils_sources
+  sources -= [ "//src/utils/SkClipStackUtils.h" ]
 
   defines = []
   libs = []
@@ -3123,7 +3033,7 @@ if (skia_enable_tools) {
         }
         if (skia_use_vulkan) {
           sources += skia_gpu_vk_chromium_public
-          sources += [ "src/rust_bridge/GaneshVkSecondaryCB_rust.cpp" ]
+          sources += skia_gpu_vk_chromium_private
         }
       }
       if (skia_enable_precompile) {
