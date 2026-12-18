@@ -14,13 +14,13 @@ Phase 5 (PDF/SVG/Modules):     [####################]  18/18   modules (100.0%) 
 Phase 5.5 (Bridge Thinning):   [####################]  15/15   tasks   (100.0%) - Complete (phase5.5-complete)
 Phase 6A (Linux Runtime/Opts): [####################]  11/11   crates  (100.0%) - Complete (phase6a-complete, +6A-Perf)
 Phase 6B (Cross-Platform/Opt): [####################]  12/12   crates  (100.0%) - Complete (phase6-complete, +macOS/Metal CI)
-Phase 7 (Parity/Demo/Perf):    [--------------------]   0/4    stages  (  0.0%) - 7A Planned, 7B/7C Draft, 7D Opt
+Phase 7 (Parity/Demo/Perf):    [#####---------------]   1/4    stages  ( 25.0%) - 7A Complete (phase7a-complete), 7B In Progress, 7C Planned, 7D Opt
 -----------------------------------------------------------------------------------------------------------
 Linux-Active Skia Rewrite:     [####################] 1261/1261 files  (100.0%) - 0 original Linux Skia .cpp left!
 Overall Skia Rewrite:          [####################] 1425/1425 files  (100.0%) - 107 Rust crates (627K LOC)
 ```
 
-> **Current Milestone:** **Phase 6 Complete (`phase6-complete`) — 100.0% of Skia (`1,425 / 1,425` implementation files) is now safe Rust!**
+> **Current Milestone:** **Phase 7A Complete (`phase7a-complete`) — 100.0% of Skia (`1,425 / 1,425` implementation files) is safe Rust, with 1:1 upstream `.gni` embedder parity & live Skia `viewer` visual verification!**
 >
 > Zero original Skia `.cpp` or `.mm` implementation files remain anywhere in `src/` or `modules/` (retaining only the 32-line `#define VMA_IMPLEMENTATION` third-party header wrapper `VulkanMemoryAllocatorWrapper.cpp`), backed by **`106` `#![forbid(unsafe_code)]` crates** + feature-gated `skia-rs-ffi` (**`107` crates**, `626,796` LOC, `2,552/2,552` Rust tests `-D warnings`, `0` external deps), **`108` auto-generated FFI headers** (`6,453` `extern "C"` fns, `0` hand-written), and `20` `-g1` unity bridge TUs.
 > - **Linux bit-exact parity:** **`20,283 / 20,283`** bit-exact hashes across Phases 1–5 + all `2,656` CPU, `685` Ganesh, and `552` Graphite tests + GN compile checks on available Linux optional bridges.
@@ -31,7 +31,7 @@ Overall Skia Rewrite:          [####################] 1425/1425 files  (100.0%) 
 >   - **SVG XML Writer (979 GMs):** **`-9.8%`** (`172.57s` vs `191.30s`) | **SVG DOM:** **`-9.3%`** (`-2.2%` RAM) | **PDF (979 GMs):** **`-1.2%`** | **Paragraph:** **`-0.0%`** (exact parity)
 >   - **Clean `libskia.a` `[full]` build:** **`-55.3%`** (`143.52s` vs `321.29s`, `2.24×` faster) | **`[cpu]`:** **`-46.2%`** (`134.44s`) | **`[full]` archive:** **`-61.6%`** (`555.58 MB` vs `1,448.11 MB`)
 >
-> Next: **Phase 7** (`7A` Upstream `.gni` embedder parity & live Skia `viewer` GUI demo → `7B` zero regressions → `7C` ambitious Rust-native perf wins → `7D` optional Chromium demo — see [`docs/phase7-perf.md`](docs/phase7-perf.md)).
+> In Progress: **Sub-Phase `7B`** (`11` tasks, `9 -> 2` DAG eliminating every remaining CPU/RSS/size/GPU regression) → **Sub-Phase `7C`** (Planned — `11` tasks, `9 -> 2` DAG ambitious Rust-native perf wins) → **Sub-Phase `7D`** (Optional Chromium demo — see [`docs/phase7-perf.md`](docs/phase7-perf.md)).
 >
 > Master plan & roadmap: **[`PORTING.md`](PORTING.md)** | Phase 6 & `6A-Perf` log: **[`docs/phase6-runtime.md`](docs/phase6-runtime.md)** | Performance A/B report: **[`BENCHMARKS.md`](BENCHMARKS.md)**
 
@@ -45,7 +45,7 @@ Overall Skia Rewrite:          [####################] 1425/1425 files  (100.0%) 
 | **Phase 5.5** | C++ Bridge Thinning, Rust-Owned State & Build Optimization (`src/rust_bridge/`, `skia-rs-ffi`, `BUILD.gn`) | `15 / 15` checkpoints (`293.9K → 179.3K` LOC, `18` unity TUs) | — | **Complete** (`20,283/20,283`, `-55.1%` build, `-59.0%` archive, `phase5.5-complete`, [`BENCHMARKS.md`](BENCHMARKS.md)) |
 | **Phase 6A** | 100% Linux Core Runtime, FreeType, Utils & `SkRasterPipeline_opts` SIMD (`6A` + `6A-Perf`) | `80 / 80` files + `7.6K` L `SkRasterPipeline_opts.h` (`11/11` crates) | `5.6%` | **Complete** (`0` Linux Skia `.cpp` left, `-38.6%` GMs, `-26.0%` Lottie, `-56.0%` build, `phase6a-complete`, [`docs/phase6-runtime.md`](docs/phase6-runtime.md)) |
 | **Phase 6B** | Cross-platform (Win/Android/WASM/Apple) & optional/alt Linux backends *(incl. deferred files; retains 1 32-line VMA wrapper)* | `164 / 164` (`12/12` crates) | `11.5%` | **Complete** (`0` original Skia files left, macOS/Metal CI green [`168/168` live Metal GMs], `phase6-complete`, [`docs/phase6-runtime.md`](docs/phase6-runtime.md)) |
-| **Phase 7** | Embedder `.gni` parity & `viewer` GUI demo (`7A`), zero regressions (`7B`), ambitious wins (`7C`), optional Chromium demo (`7D`) | `1 / 4` sub-phases (`7A` complete; `7B` `11` & `7C` `11` planned) | — | **`7A` Complete (`phase7a-complete`) / `7B`–`7C` Planned / `7D` Opt** ([`docs/phase7-perf.md`](docs/phase7-perf.md)) |
+| **Phase 7** | Embedder `.gni` parity & `viewer` GUI demo (`7A`), zero regressions (`7B`), ambitious wins (`7C`), optional Chromium demo (`7D`) | `1 / 4` sub-phases (`7A` complete; `7B` `11` in progress, `7C` `11` planned) | — | **`7A` Complete (`phase7a-complete`) / `7B` In Progress / `7C` Planned / `7D` Opt** ([`docs/phase7-perf.md`](docs/phase7-perf.md)) |
 
 ## How It's Being Ported
 
