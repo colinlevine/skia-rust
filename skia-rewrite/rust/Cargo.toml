@@ -95,6 +95,18 @@ members = [
     "crates/skia-rs-raster-opts-lowp",
     "crates/skia-rs-fontmgr-linux",
     "crates/skia-rs-raster-opts-highp",
+    "crates/skia-rs-fontconfig-linux-opt",
+    "crates/skia-rs-opt-backends",
+    "crates/skia-rs-win-ports",
+    "crates/skia-rs-win-xps",
+    "crates/skia-rs-ganesh-d3d-core",
+    "crates/skia-rs-ganesh-d3d-gpu",
+    "crates/skia-rs-android-ndk",
+    "crates/skia-rs-wasm-canvaskit",
+    "crates/skia-rs-apple-ports",
+    "crates/skia-rs-mtl-shared",
+    "crates/skia-rs-ganesh-mtl-gpu",
+    "crates/skia-rs-graphite-mtl",
     "crates/skia-rs-ffi",
 ]
 

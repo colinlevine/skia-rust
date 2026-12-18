@@ -3,6 +3,7 @@
 # Use of this source code is governed by a BSD-style license that can be
 # found in the LICENSE file.
 import("../../gn/skia.gni")
+import("../../gn/skia_rust.gni")
 import("../../gn/toolchain/wasm.gni")
 import("canvaskit.gni")
 
@@ -94,7 +95,10 @@ action("create_notomono_cpp") {
 }
 
 skia_wasm_lib("canvaskit") {
-  deps = [ "../..:skia" ]
+  deps = [
+    "../..:skia",
+    "//:skia_rs_ffi",
+  ]
   if (skia_canvaskit_enable_paragraph) {
     deps += [
       "../../modules/skparagraph:skparagraph",
@@ -117,40 +121,68 @@ skia_wasm_lib("canvaskit") {
   if (skia_canvaskit_enable_embedded_font) {
     deps += [ ":create_notomono_cpp" ]
   }
+  if (skia_canvaskit_include_viewer) {
+    defines += [ "CK_ENABLE_VIEWER" ]
+  }
+  if (skia_canvaskit_enable_debugger) {
+    defines += [ "CK_ENABLE_DEBUGGER" ]
+  }
   if (skia_canvaskit_enable_pathops) {
     deps += [ "../..:pathops" ]
   }
-  sources = [
-    "WasmCommon.h",
-    "canvaskit_bindings.cpp",
-  ]
+  sources = [ "WasmCommon.h" ]
+  if (skia_rust_wasm_canvaskit) {
+    sources += [ "../../src/rust_bridge/CanvasKitCore_rust.cpp" ]
+  } else {
+    sources += [ "canvaskit_bindings.cpp" ]
+  }
   if (skia_canvaskit_enable_paragraph) {
-    sources += [
-      "paragraph_bindings.cpp",
-      "paragraph_bindings_gen.cpp",
-    ]
+    if (skia_rust_wasm_canvaskit) {
+      sources += [ "../../src/rust_bridge/CanvasKitParagraph_rust.cpp" ]
+    } else {
+      sources += [
+        "paragraph_bindings.cpp",
+        "paragraph_bindings_gen.cpp",
+      ]
+    }
   }
   if (skia_canvaskit_enable_bidi) {
-    sources += [
-      "bidi_bindings.cpp",
-      "bidi_bindings_gen.cpp",
-      "bidi_c_api.h",
-    ]
+    sources += [ "bidi_c_api.h" ]
+    if (skia_rust_wasm_canvaskit) {
+      sources += [ "../../src/rust_bridge/CanvasKitBidi_rust.cpp" ]
+    } else {
+      sources += [
+        "bidi_bindings.cpp",
+        "bidi_bindings_gen.cpp",
+      ]
+    }
   }
   if (skia_enable_skottie) {
     sources += [
       "../../modules/skottie/utils/SkottieUtils.cpp",
       "../../modules/skottie/utils/TextEditor.cpp",
       "../../modules/skresources/src/SkResources.cpp",
-      "skottie_bindings.cpp",
     ]
+    if (skia_rust_wasm_canvaskit) {
+      sources += [ "../../src/rust_bridge/CanvasKitSkottie_rust.cpp" ]
+    } else {
+      sources += [ "skottie_bindings.cpp" ]
+    }
+  }
+  if (skia_canvaskit_include_viewer || skia_canvaskit_enable_debugger) {
+    if (skia_rust_wasm_canvaskit) {
+      sources += [ "../../src/rust_bridge/CanvasKitTools_rust.cpp" ]
+    }
   }
   if (skia_canvaskit_include_viewer) {
-    sources += [ "viewer_bindings.cpp" ]
-    # TODO(kjlubick): remove this
+    if (!skia_rust_wasm_canvaskit) {
+      sources += [ "viewer_bindings.cpp" ]
+    }
   }
   if (skia_canvaskit_enable_debugger) {
-    sources += [ "debugger_bindings.cpp" ]
+    if (!skia_rust_wasm_canvaskit) {
+      sources += [ "debugger_bindings.cpp" ]
+    }
     deps += [ ":debugger" ]
   }
   if (skia_canvaskit_enable_embedded_font) {
@@ -268,6 +300,12 @@ skia_wasm_lib("canvaskit") {
     ]
   }
 
+  if (skia_canvaskit_include_viewer) {
+    defines += [ "CK_ENABLE_VIEWER" ]
+  }
+  if (skia_canvaskit_enable_debugger) {
+    defines += [ "CK_ENABLE_DEBUGGER" ]
+  }
   if (skia_canvaskit_enable_pathops) {
     ldflags += [
       "--pre-js",
@@ -397,6 +435,12 @@ skia_wasm_lib("canvaskit") {
     }
   }
 
+  if (skia_canvaskit_include_viewer) {
+    defines += [ "CK_ENABLE_VIEWER" ]
+  }
+  if (skia_canvaskit_enable_debugger) {
+    defines += [ "CK_ENABLE_DEBUGGER" ]
+  }
   if (skia_canvaskit_enable_pathops) {
     defines += [ "CK_INCLUDE_PATHOPS" ]
   }
@@ -422,13 +466,16 @@ if (skia_use_bidi) {
   skia_wasm_lib("skbidi") {
     deps = [
       "../..:skia",
+      "//:skia_rs_ffi",
       "../../modules/skunicode:skunicode_bidi",
       "../../modules/skunicode:skunicode_core",
     ]
-    sources = [
-      "bidi_c_api.cpp",
-      "bidi_c_api.h",
-    ]
+    sources = [ "bidi_c_api.h" ]
+    if (skia_rust_wasm_canvaskit) {
+      sources += [ "../../src/rust_bridge/CanvasKitBidi_rust.cpp" ]
+    } else {
+      sources += [ "bidi_c_api.cpp" ]
+    }
 
     ldflags = []
     if (is_debug) {
@@ -477,6 +524,7 @@ if (skia_use_bidi) {
       "SK_FORCE_8_BYTE_ALIGNMENT",
       "EMSCRIPTEN_HAS_UNBOUND_TYPE_NAMES=0",
       "CK_ENABLE_BIDI",
+      "CK_BIDI_C_API_ONLY",
       "SK_UNICODE_BIDI_IMPLEMENTATION",
     ]
     if (is_debug) {

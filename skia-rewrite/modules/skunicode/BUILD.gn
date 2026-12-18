@@ -4,6 +4,7 @@
 # found in the LICENSE file.
 
 import("../../gn/skia.gni")
+import("../../gn/skia_rust.gni")
 import("../../third_party/icu/icu.gni")
 import("skunicode.gni")
 
@@ -88,7 +89,12 @@ if (skia_use_icu || skia_use_client_icu || skia_use_libgrapheme ||
         sources = skia_unicode_icu_bidi_sources
         sources += skia_unicode_bidi_full_sources
         sources += skia_unicode_icu_sources
-        sources += skia_unicode_runtime_icu_sources
+        if (skia_rust_opt_backends) {
+          sources += [ "../../src/rust_bridge/UnicodeIcuRuntime_rust.cpp" ]
+          deps += [ "//:skia_rs_ffi" ]
+        } else {
+          sources += skia_unicode_runtime_icu_sources
+        }
         defines += [ "SK_UNICODE_RUNTIME_ICU_AVAILABLE" ]
         deps += [ "//third_party/icu:headers" ]
       }
@@ -122,8 +128,16 @@ if (skia_use_icu || skia_use_client_icu || skia_use_libgrapheme ||
       ]
 
       sources = skia_unicode_icu_bidi_sources
-      sources += skia_unicode_bidi_subset_sources
-      sources += skia_unicode_client_icu_sources
+      if (skia_rust_opt_backends) {
+        sources += [
+          "../../src/rust_bridge/BidiIcuSubset_rust.cpp",
+          "../../src/rust_bridge/UnicodeClient_rust.cpp",
+        ]
+        deps += [ "//:skia_rs_ffi" ]
+      } else {
+        sources += skia_unicode_bidi_subset_sources
+        sources += skia_unicode_client_icu_sources
+      }
       deps += [ skia_icu_bidi_third_party_dir ]
     }
   }
@@ -155,8 +169,16 @@ if (skia_use_icu || skia_use_client_icu || skia_use_libgrapheme ||
       ]
 
       sources = skia_unicode_icu_bidi_sources
-      sources += skia_unicode_bidi_subset_sources
-      sources += skia_unicode_bidi_sources
+      if (skia_rust_opt_backends) {
+        sources += [
+          "../../src/rust_bridge/BidiIcuSubset_rust.cpp",
+          "../../src/rust_bridge/UnicodeBidi_rust.cpp",
+        ]
+        deps += [ "//:skia_rs_ffi" ]
+      } else {
+        sources += skia_unicode_bidi_subset_sources
+        sources += skia_unicode_bidi_sources
+      }
       deps += [ skia_icu_bidi_third_party_dir ]
     }
   }
@@ -182,9 +204,17 @@ if (skia_use_icu || skia_use_client_icu || skia_use_libgrapheme ||
       ]
 
       sources = skia_unicode_icu_bidi_sources
-      sources += skia_unicode_bidi_subset_sources
+      if (skia_rust_opt_backends) {
+        sources += [
+          "../../src/rust_bridge/BidiIcuSubset_rust.cpp",
+          "../../src/rust_bridge/UnicodeLibgrapheme_rust.cpp",
+        ]
+        deps += [ "//:skia_rs_ffi" ]
+      } else {
+        sources += skia_unicode_bidi_subset_sources
 
-      sources += skia_unicode_libgrapheme_sources
+        sources += skia_unicode_libgrapheme_sources
+      }
       deps += [
         skia_icu_bidi_third_party_dir,
         skia_libgrapheme_third_party_dir,
@@ -205,7 +235,12 @@ if (skia_use_icu || skia_use_client_icu || skia_use_libgrapheme ||
         "../../third_party/icu/config:no_cxx",
       ]
 
-      sources = skia_unicode_icu4x_sources
+      if (skia_rust_opt_backends) {
+        sources = [ "../../src/rust_bridge/UnicodeIcu4x_rust.cpp" ]
+        deps += [ "//:skia_rs_ffi" ]
+      } else {
+        sources = skia_unicode_icu4x_sources
+      }
 
       deps += [ "//third_party/icu4x" ]
     }
@@ -232,8 +267,19 @@ if (skia_use_icu || skia_use_client_icu || skia_use_libgrapheme ||
       ]
       frameworks = [ "CoreFoundation.framework" ]
       sources = skia_unicode_icu_bidi_sources
-      sources += skia_unicode_bidi_subset_sources
-      sources += skia_unicode_apple_sources
+      if (skia_rust_opt_backends) {
+        sources += [ "../../src/rust_bridge/BidiIcuSubset_rust.cpp" ]
+      } else {
+        sources += skia_unicode_bidi_subset_sources
+      }
+      if (skia_rust_apple_ports) {
+        sources += [ "../../src/rust_bridge/AppleUnicode_rust.cpp" ]
+      } else {
+        sources += skia_unicode_apple_sources
+      }
+      if (skia_rust_opt_backends || skia_rust_apple_ports) {
+        deps += [ "//:skia_rs_ffi" ]
+      }
       deps += [ skia_icu_bidi_third_party_dir ]
     }
   }

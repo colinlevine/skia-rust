@@ -66,9 +66,11 @@ float SkAudioPlayer::setVolume(float v) {
     return fVolume;
 }
 
+#if !defined(SK_AUDIOPLAYER_CUSTOM_MAKE)
 std::unique_ptr<SkAudioPlayer> SkAudioPlayer::Make(sk_sp<SkData> /* src */) {
     if (skia_rs_audio_default_backend_available()) {
         return nullptr;
     }
     return nullptr;
 }
+#endif

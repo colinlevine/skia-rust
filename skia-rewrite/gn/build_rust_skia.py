@@ -44,37 +44,39 @@ def main() -> int:
     if res.returncode != 0:
         return res.returncode
 
-    built_lib = os.path.join(target_dir, "release", "libskia_rs_ffi.a")
+    lib_name = "skia_rs_ffi.lib" if sys.platform == "win32" else "libskia_rs_ffi.a"
+    built_lib = os.path.join(target_dir, "release", lib_name)
     os.makedirs(os.path.dirname(output), exist_ok=True)
     shutil.copy2(built_lib, output)
 
-    # Localize weak math/compiler_builtins symbols in the Rust staticlib so they
-    # cannot shadow glibc libm symbols (e.g. cbrtf) when linked into C++ binaries.
-    nm_res = subprocess.run(
-        ["nm", "-g", "--defined-only", "--format=posix", output],
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    weak_syms: set[str] = set()
-    for line in nm_res.stdout.splitlines():
-        parts = line.split()
-        if (
-            len(parts) >= 2
-            and parts[1] == "W"
-            and not parts[0].startswith(("skia_rs_", "skcms_", "powf_"))
-        ):
-            weak_syms.add(parts[0])
-    if weak_syms:
-        sym_file = output + ".localize_syms"
-        with open(sym_file, "w", encoding="utf-8") as f:
-            for sym in sorted(weak_syms):
-                f.write(sym + "\n")
-        subprocess.run(
-            ["objcopy", f"--localize-symbols={sym_file}", output],
+    # On Linux ELF, localize weak math/compiler_builtins symbols in the Rust staticlib
+    # so they cannot shadow glibc libm symbols (e.g. cbrtf) when linked into C++ binaries.
+    if sys.platform.startswith("linux") and shutil.which("nm") and shutil.which("objcopy"):
+        nm_res = subprocess.run(
+            ["nm", "-g", "--defined-only", "--format=posix", output],
+            capture_output=True,
+            text=True,
             check=True,
         )
-        os.remove(sym_file)
+        weak_syms: set[str] = set()
+        for line in nm_res.stdout.splitlines():
+            parts = line.split()
+            if (
+                len(parts) >= 2
+                and parts[1] == "W"
+                and not parts[0].startswith(("skia_rs_", "skcms_", "powf_"))
+            ):
+                weak_syms.add(parts[0])
+        if weak_syms:
+            sym_file = output + ".localize_syms"
+            with open(sym_file, "w", encoding="utf-8") as f:
+                for sym in sorted(weak_syms):
+                    f.write(sym + "\n")
+            subprocess.run(
+                ["objcopy", f"--localize-symbols={sym_file}", output],
+                check=True,
+            )
+            os.remove(sym_file)
 
     # Convert Cargo's depfile to reference Ninja's output path.
     cargo_dep = os.path.join(target_dir, "release", "libskia_rs_ffi.d")

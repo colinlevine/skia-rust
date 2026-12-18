@@ -21,6 +21,14 @@ freetype = []
 dawn = []
 vulkan = []
 gl = []
+fontconfig = ["dep:skia-rs-fontconfig-linux-opt"]
+opt_backends = ["dep:skia-rs-opt-backends"]
+win_ports = ["dep:skia-rs-win-ports", "dep:skia-rs-win-xps"]
+d3d = ["dep:skia-rs-ganesh-d3d-core", "dep:skia-rs-ganesh-d3d-gpu"]
+android_ndk = ["dep:skia-rs-android-ndk"]
+canvaskit = ["dep:skia-rs-wasm-canvaskit"]
+apple_ports = ["dep:skia-rs-apple-ports"]
+mtl = ["dep:skia-rs-mtl-shared", "dep:skia-rs-ganesh-mtl-gpu", "dep:skia-rs-graphite-mtl"]
 
 [dependencies]
 skia-rs-math = { path = "../skia-rs-math" }
@@ -117,3 +125,15 @@ skia-rs-raster-opts-lowp = { path = "../skia-rs-raster-opts-lowp" }
 skia-rs-freetype = { path = "../skia-rs-freetype" }
 skia-rs-fontmgr-linux = { path = "../skia-rs-fontmgr-linux" }
 skia-rs-raster-opts-highp = { path = "../skia-rs-raster-opts-highp" }
+skia-rs-fontconfig-linux-opt = { path = "../skia-rs-fontconfig-linux-opt", optional = true }
+skia-rs-opt-backends = { path = "../skia-rs-opt-backends", optional = true }
+skia-rs-win-ports = { path = "../skia-rs-win-ports", optional = true }
+skia-rs-win-xps = { path = "../skia-rs-win-xps", optional = true }
+skia-rs-ganesh-d3d-core = { path = "../skia-rs-ganesh-d3d-core", optional = true }
+skia-rs-ganesh-d3d-gpu = { path = "../skia-rs-ganesh-d3d-gpu", optional = true }
+skia-rs-android-ndk = { path = "../skia-rs-android-ndk", optional = true }
+skia-rs-wasm-canvaskit = { path = "../skia-rs-wasm-canvaskit", optional = true }
+skia-rs-apple-ports = { path = "../skia-rs-apple-ports", optional = true }
+skia-rs-mtl-shared = { path = "../skia-rs-mtl-shared", optional = true }
+skia-rs-ganesh-mtl-gpu = { path = "../skia-rs-ganesh-mtl-gpu", optional = true }
+skia-rs-graphite-mtl = { path = "../skia-rs-graphite-mtl", optional = true }

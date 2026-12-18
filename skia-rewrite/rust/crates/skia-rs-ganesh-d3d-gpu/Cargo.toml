@@ -1,0 +1,9 @@
+[package]
+name = "skia-rs-ganesh-d3d-gpu"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Safe Rust implementation of Skia Ganesh Direct3D 12 GPU execution (command lists, command signatures, pipeline state & builder, data manager, ops render pass, render target, resource provider, GPU submission/fence tracking, semaphores)"
+
+[dependencies]
+skia-rs-ganesh-d3d-core = { path = "../skia-rs-ganesh-d3d-core" }

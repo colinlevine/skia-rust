@@ -16,7 +16,18 @@
 #   - Phase 6A (Linux core runtime, FreeType, FontMgr & full lowp/highp RasterPipeline opts, 11/11 modules, 80 C++ files removed): unconditional.
 #     Use git tag `phase6a-pre-cleanup` if per-module Phase 6A C++/Rust toggles are ever needed.
 #
-# Active Phase 6B (cross-platform & optional backends) toggles will be added here when Sub-Phase 6B begins.
-
+# Active Sub-Phase 6B (cross-platform & optional backends) per-module toggles:
 declare_args() {
+  skia_rust_fontconfig_opt = true
+  skia_rust_opt_backends = true
+  skia_rust_win_ports = true
+  skia_rust_win_xps = true
+  skia_rust_ganesh_d3d_core = true
+  skia_rust_ganesh_d3d_gpu = true
+  skia_rust_android_ndk = true
+  skia_rust_wasm_canvaskit = true
+  skia_rust_apple_ports = true
+  skia_rust_mtl_shared = true
+  skia_rust_ganesh_mtl_gpu = true
+  skia_rust_graphite_mtl = true
 }

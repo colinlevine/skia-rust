@@ -953,7 +953,7 @@ void SkPDFEmitType1Font(const SkPDFFont& pdfFont, SkPDFDocument* doc) {
     }
     emit_and_free(doc, skia_rs_pdf_font_serialize_type1(
             descRef.fValue, info != nullptr, info ? u8_ptr(info->fPostScriptName.c_str()) : nullptr,
-            info ? info->fPostScriptName.size() : 0, SkToU16(pdfFont.strike().fPath.fUnitsPerEM),
+            info ? info->fPostScriptName.size() : 0, static_cast<uint16_t>(pdfFont.strike().fPath.fUnitsPerEM),
             advs.data(), advs.size(), slices.data(), slices.size()), pdfFont.indirectReference());
 }
 

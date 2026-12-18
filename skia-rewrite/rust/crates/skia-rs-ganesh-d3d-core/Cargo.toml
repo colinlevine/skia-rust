@@ -1,0 +1,6 @@
+[package]
+name = "skia-rs-ganesh-d3d-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Safe Rust implementation of Skia Ganesh Direct3D 12 core (caps, DXGI formats, resource state transitions, descriptor managers, root signature, backend surface metadata)"

@@ -1,0 +1,8 @@
+[package]
+name = "skia-rs-win-xps"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+skia-rs-win-ports = { path = "../skia-rs-win-ports" }
