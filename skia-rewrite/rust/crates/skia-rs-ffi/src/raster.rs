@@ -94,16 +94,10 @@ unsafe fn walk_anti_runs<T>(
 // SkMemset_opts.cpp
 // ============================================================================
 
+#[cfg(target_arch = "x86_64")]
 #[inline]
 fn has_avx2() -> bool {
-    #[cfg(target_arch = "x86_64")]
-    {
-        std::is_x86_feature_detected!("avx2")
-    }
-    #[cfg(not(target_arch = "x86_64"))]
-    {
-        false
-    }
+    std::is_x86_feature_detected!("avx2")
 }
 
 #[no_mangle]
