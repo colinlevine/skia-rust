@@ -59,14 +59,13 @@ jobs:
             skia_use_apple_unicode = true
             skia_use_dawn = false
             skia_use_vulkan = false
-            skia_use_system_freetype2 = false
           '
 
       - name: Build dm, audioplayer, skunicode_apple, and compile-check AppleExecPath_rust.cpp
         working-directory: skia-rewrite
         run: |
           export PATH="$PWD/third_party/ninja:$PATH"
-          ninja -k 20 -C out/Mac dm modules/audioplayer:audioplayer modules/skunicode:skunicode_apple
+          ninja -C out/Mac dm modules/audioplayer:audioplayer modules/skunicode:skunicode_apple
           clang++ -std=c++20 -fno-exceptions -fno-rtti -Wall -Wextra -I. -DSK_BUILD_FOR_MAC -c src/rust_bridge/AppleExecPath_rust.cpp -o out/Mac/AppleExecPath_rust.o
           echo "--- Checking original Skia C++/Obj-C++ files in libskia.a ---"
           ninja -C out/Mac -t inputs libskia.a | grep -E '^(../../)?(src|modules)/.*\.(cpp|mm)$' | grep -v 'rust_bridge' || echo "ZERO_ORIGINAL_SKIA_FILES"
