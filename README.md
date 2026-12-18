@@ -45,7 +45,7 @@ Overall Skia Rewrite:          [####################] 1425/1425 files  (100.0%) 
 | **Phase 5.5** | C++ Bridge Thinning, Rust-Owned State & Build Optimization (`src/rust_bridge/`, `skia-rs-ffi`, `BUILD.gn`) | `15 / 15` checkpoints (`293.9K → 179.3K` LOC, `18` unity TUs) | — | **Complete** (`20,283/20,283`, `-55.1%` build, `-59.0%` archive, `phase5.5-complete`, [`BENCHMARKS.md`](BENCHMARKS.md)) |
 | **Phase 6A** | 100% Linux Core Runtime, FreeType, Utils & `SkRasterPipeline_opts` SIMD (`6A` + `6A-Perf`) | `80 / 80` files + `7.6K` L `SkRasterPipeline_opts.h` (`11/11` crates) | `5.6%` | **Complete** (`0` Linux Skia `.cpp` left, `-38.6%` GMs, `-26.0%` Lottie, `-56.0%` build, `phase6a-complete`, [`docs/phase6-runtime.md`](docs/phase6-runtime.md)) |
 | **Phase 6B** | Cross-platform (Win/Android/WASM/Apple) & optional/alt Linux backends *(incl. deferred files; retains 1 32-line VMA wrapper)* | `164 / 164` (`12/12` crates) | `11.5%` | **Complete** (`0` original Skia files left, macOS/Metal CI green [`168/168` live Metal GMs], `phase6-complete`, [`docs/phase6-runtime.md`](docs/phase6-runtime.md)) |
-| **Phase 7** | Embedder `.gni` parity & `viewer` GUI demo (`7A`), zero regressions (`7B`), ambitious wins (`7C`), optional Chromium demo (`7D`) | `1 / 4` sub-phases (`7A` complete) | — | **`7A` Complete (`phase7a-complete`) / `7B`–`7C` Draft / `7D` Opt** ([`docs/phase7-perf.md`](docs/phase7-perf.md)) |
+| **Phase 7** | Embedder `.gni` parity & `viewer` GUI demo (`7A`), zero regressions (`7B`), ambitious wins (`7C`), optional Chromium demo (`7D`) | `1 / 4` sub-phases (`7A` complete; `7B` `11` & `7C` `11` planned) | — | **`7A` Complete (`phase7a-complete`) / `7B`–`7C` Planned / `7D` Opt** ([`docs/phase7-perf.md`](docs/phase7-perf.md)) |
 
 ## How It's Being Ported
 
