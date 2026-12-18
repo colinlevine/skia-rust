@@ -213,11 +213,13 @@ Three parallel deep-dive subagents (`SIGPROF` 1–2 kHz sampling, `--wrap` stage
 ## Sub-Phase 6B: Cross-Platform & Optional / Alternate Backends *(12 unique `rust-porter-p6b` subagents + 1 coordinator, 2 DAG-maximized waves: `8 → 4`)*
 
 ### Verification Tiers (Strict Honesty Policy)
-| Tier | Scope | Verification Standard |
+| Tier | Scope | Concrete Verification Standard |
 |---|---|---|
-| **Tier 1 — Linux Optional/Alt** | `P6B.1`, `P6B.2` (`35` files, `10,172` LOC) | `cargo test --workspace` (`-D warnings`) + Linux GN optional-flag compile/link checks where system headers exist (`libfontconfig-dev`, `libx11-dev`/GLX, etc.) |
-| **Tier 2 — Windows / Android / WASM** | `P6B.3`–`P6B.8` (`74` files, `28,943` LOC) | `100%` pure-Rust crate logic compiled & unit-tested on Linux (`cargo test`); C++ platform bridges verified `$0` locally (WSL2/Windows host MSVC, Android NDK, `emsdk`) — never spend CI minutes here |
-| **Tier 3 — Apple (macOS / iOS)** | `P6B.9`–`P6B.12` (`55` files, `16,802` LOC) | `100%` pure-Rust crate logic compiled & unit-tested on Linux (`cargo test`); at the very end of `6B`, **prompt the user first** before adding/triggering a single manual `workflow_dispatch` GitHub Actions `macos-14` (free public-repo) verification job for the Objective-C++ `.mm`/CoreText/CoreGraphics/Metal bridges |
+| **Tier 1 — Linux Optional/Alt** | `P6B.1`, `P6B.2` (`35` files, `10,172` LOC) | `100%` pure-Rust `cargo test --workspace` (`-D warnings`) + Linux GN optional-flag compile/link checks where system headers exist (`libfontconfig`, `GLX`/`X11`, `SkSL` optional codegen, `Vello`/`SparseStrips`, alt `SkUnicode`) |
+| **Tier 2a — Windows (Win32 / DirectWrite / XPS / D3D12)** | `P6B.3`–`P6B.6` (`45` files, `18,705` LOC) | `100%` pure-Rust `cargo test --workspace` (`-D warnings`) on Linux + **local `$0` Windows verification via existing Visual Studio / MSVC (`cl.exe` + Windows SDK) on the Windows host from WSL2** (compile-check + run Windows bridges locally; zero CI) |
+| **Tier 2b — WASM / CanvasKit** | `P6B.8` (`13` files, `6,478` LOC) | `100%` pure-Rust `cargo test --workspace` (`-D warnings`) on Linux + **local `$0` Emscripten (`emsdk` installed in `/tmp/emsdk`, never touching `skia-baseline/`) compile-check (`em++`) + Node.js v20 smoke test** (if not installed, explicitly labeled `pure-Rust verified; Embind C++ glue compile-unverified`; zero CI) |
+| **Tier 2c — Android NDK / AHardwareBuffer** | `P6B.7` (`16` files, `3,760` LOC) | `100%` pure-Rust `cargo test --workspace` (`-D warnings`) on Linux + **local `$0` Android NDK `aarch64-linux-android31-clang++` cross-compile check** (no emulator needed to verify C++ bridge compilation & NDK headers; runtime execution explicitly labeled `untested without Android device/emulator`; zero CI) |
+| **Tier 3 — Apple (macOS / iOS / Metal)** | `P6B.9`–`P6B.12` (`55` files, `16,802` LOC) | `100%` pure-Rust `cargo test --workspace` (`-D warnings`) on Linux + **single manual `workflow_dispatch` GitHub Actions `macos-14` job** (free `$0.00` public-repo standard Apple Silicon runner, zero artifact uploads, hard timeout) compiling, linking, and testing CoreText/CoreGraphics/Metal `.mm` bridges on real macOS |
 
 ### Layer 0B — Cross-Platform Scaffolding (Coordinator)
 | # | Module / Crate | GN Flag | Scope & Deliverables | Depends On | Parallel Group | Status |
