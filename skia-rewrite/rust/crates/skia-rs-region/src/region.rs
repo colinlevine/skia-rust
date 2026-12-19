@@ -120,87 +120,103 @@ pub fn skip_entire_scanline(runs: &[i32], offset: usize) -> usize {
 /// Matches `SkRegion::RunHead::findScanline(int y)`.
 /// Returns the index in `runs` of the scanline (starting at its Bottom-Y) containing `y`.
 /// Caller must ensure `y` is within the region's vertical bounds `[runs[0], bounds.bottom)`.
+#[inline]
 pub fn find_scanline_offset(runs: &[i32], y: i32) -> usize {
-    let mut idx = 1; // skip top-Y
-    loop {
-        let bottom = runs[idx];
+    let mut idx = 1usize; // skip top-Y
+    while let Some(&[bottom, intervals, ..]) = runs.get(idx..) {
         debug_assert!(bottom < RUN_TYPE_SENTINEL);
         if y < bottom {
             return idx;
         }
-        idx = skip_entire_scanline(runs, idx);
+        idx += 3 + (intervals as usize) * 2;
     }
+    idx
 }
 
 /// Checks whether a complex region's `runs` contains `(x, y)` (assuming `bounds.contains(x, y)`).
+#[inline]
 pub fn complex_runs_contains_xy(runs: &[i32], x: i32, y: i32) -> bool {
-    let mut idx = find_scanline_offset(runs, y) + 2; // skip Bottom and IntervalCount
-    loop {
-        let left = runs[idx];
-        if x < left {
+    let scanline = find_scanline_offset(runs, y);
+    let Some(&[_, intervals_i32, ..]) = runs.get(scanline..) else {
+        return false;
+    };
+    let pair_start = scanline + 2;
+    let pair_end = pair_start + (intervals_i32 as usize) * 2;
+    let Some(pairs) = runs.get(pair_start..pair_end) else {
+        return false;
+    };
+    for pair in pairs.chunks_exact(2) {
+        if x < pair[0] {
             return false;
         }
-        if x < runs[idx + 1] {
+        if x < pair[1] {
             return true;
         }
-        idx += 2;
     }
-}
-
-fn scanline_contains_range(runs: &[i32], scanline: usize, left: i32, right: i32) -> bool {
-    let mut idx = scanline + 2; // skip Bottom and IntervalCount
-    loop {
-        let run_left = runs[idx];
-        if left < run_left {
-            return false;
-        }
-        if right <= runs[idx + 1] {
-            return true;
-        }
-        idx += 2;
-    }
+    false
 }
 
 /// Checks whether a complex region's `runs` completely contains `r` (assuming `bounds.contains(r)`).
+#[inline]
 pub fn complex_runs_contains_rect(runs: &[i32], r: IRect) -> bool {
-    let mut scanline = find_scanline_offset(runs, r.top);
-    loop {
-        if !scanline_contains_range(runs, scanline, r.left, r.right) {
+    let mut idx = find_scanline_offset(runs, r.top);
+    let left = r.left;
+    let right = r.right;
+    let bottom = r.bottom;
+    while let Some(&[scan_bot, intervals_i32, ..]) = runs.get(idx..) {
+        let pair_start = idx + 2;
+        let pair_end = pair_start + (intervals_i32 as usize) * 2;
+        let Some(pairs) = runs.get(pair_start..pair_end) else {
+            return false;
+        };
+        let mut found = false;
+        for pair in pairs.chunks_exact(2) {
+            if left < pair[0] {
+                return false;
+            }
+            if right <= pair[1] {
+                found = true;
+                break;
+            }
+        }
+        if !found {
             return false;
         }
-        if r.bottom <= runs[scanline] {
+        if bottom <= scan_bot {
             return true;
         }
-        scanline = skip_entire_scanline(runs, scanline);
+        idx = pair_end + 1;
     }
-}
-
-fn scanline_intersects_range(runs: &[i32], scanline: usize, left: i32, right: i32) -> bool {
-    let mut idx = scanline + 2; // skip Bottom and IntervalCount
-    loop {
-        let run_left = runs[idx];
-        if right <= run_left {
-            return false;
-        }
-        if left < runs[idx + 1] {
-            return true;
-        }
-        idx += 2;
-    }
+    false
 }
 
 /// Checks whether a complex region's `runs` intersects `sect` (where `sect = bounds ∩ r` is non-empty).
+#[inline]
 pub fn complex_runs_intersects_rect(runs: &[i32], sect: IRect) -> bool {
-    let mut scanline = find_scanline_offset(runs, sect.top);
-    loop {
-        if scanline_intersects_range(runs, scanline, sect.left, sect.right) {
-            return true;
+    let mut idx = find_scanline_offset(runs, sect.top);
+    let left = sect.left;
+    let right = sect.right;
+    let bottom = sect.bottom;
+    while let Some(&[scan_bot, intervals_i32, ..]) = runs.get(idx..) {
+        let pair_start = idx + 2;
+        let pair_end = pair_start + (intervals_i32 as usize) * 2;
+        let Some(pairs) = runs.get(pair_start..pair_end) else {
+            return false;
+        };
+        for pair in pairs.chunks_exact(2) {
+            if right <= pair[0] {
+                break;
+            }
+            if left < pair[1] {
+                return true;
+            }
         }
-        if sect.bottom <= runs[scanline] {
+        if bottom <= scan_bot {
             return false;
         }
-        scanline = skip_entire_scanline(runs, scanline);
+        idx = pair_end + 1;
     }
+    false
 }
 
 /// Matches `pin_offset_s32` in `SkRegion.cpp`.
@@ -287,6 +303,7 @@ pub fn translate_runs_in_place(runs: &mut [i32], dx: i32, dy: i32) {
 }
 
 /// Matches `SkRegion::RunHead::computeRunBounds`.
+#[inline]
 pub fn compute_run_bounds(runs: &[i32]) -> RunBoundsInfo {
     let mut idx = 0usize;
     let top = runs[idx];
@@ -460,6 +477,70 @@ pub fn validate_runs(
     true
 }
 
+/// Outcome of normalizing an owned `Vec<i32>` of runs in-place without reallocating.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum NormalizedInPlace {
+    Empty,
+    Rect(IRect),
+    Complex {
+        bounds: IRect,
+        y_span_count: i32,
+        interval_count: i32,
+    },
+}
+
+/// Trims leading/trailing empty spans in-place inside `runs` and compacts into `runs[0..new_len]`
+/// without allocating a second `Vec`.
+#[inline]
+pub fn normalize_runs_vec_in_place(runs: &mut Vec<i32>) -> NormalizedInPlace {
+    let mut start = 0usize;
+    let mut stop = runs.len();
+    if stop <= 2 {
+        return NormalizedInPlace::Empty;
+    }
+
+    if stop > RECT_REGION_RUNS {
+        // Leading empty span?
+        if runs[start + 3] == RUN_TYPE_SENTINEL {
+            let prev_bot = runs[start + 1];
+            start += 3;
+            runs[start] = prev_bot;
+        }
+        // Trailing empty span?
+        if stop - start >= 5 && runs[stop - 5] == RUN_TYPE_SENTINEL {
+            runs[stop - 4] = RUN_TYPE_SENTINEL;
+            stop -= 3;
+        }
+    }
+
+    let trimmed = &runs[start..stop];
+    if let Some(rect) = runs_are_a_rect(trimmed) {
+        if rect.is_empty()
+            || rect.right == RUN_TYPE_SENTINEL
+            || rect.bottom == RUN_TYPE_SENTINEL
+        {
+            return NormalizedInPlace::Empty;
+        }
+        return NormalizedInPlace::Rect(rect);
+    }
+
+    let info = compute_run_bounds(trimmed);
+    if info.bounds.is_empty() {
+        return NormalizedInPlace::Empty;
+    }
+
+    if start > 0 {
+        runs.copy_within(start..stop, 0);
+    }
+    runs.truncate(stop - start);
+
+    NormalizedInPlace::Complex {
+        bounds: info.bounds,
+        y_span_count: info.y_span_count,
+        interval_count: info.interval_count,
+    }
+}
+
 /// Trims leading/trailing empty spans in-place inside `runs`, matching `SkRegion::setRuns`.
 /// Returns `NormalizedRuns`.
 pub fn normalize_runs(runs: &mut [i32]) -> NormalizedRuns {
@@ -508,73 +589,176 @@ pub fn normalize_runs(runs: &mut [i32]) -> NormalizedRuns {
 }
 
 // ---------------------------------------------------------------------------
-// Boolean operation engine (`spanRec`, `operate_on_span`, `RgnOper`, `operate`)
+// Boolean operation engine (specialized two-pointer span merges + `RgnOper`)
 // ---------------------------------------------------------------------------
 
-struct SpanRec<'a> {
-    a_runs: &'a [i32],
-    b_runs: &'a [i32],
-    a_idx: usize,
-    b_idx: usize,
-    a_left: i32,
-    a_rite: i32,
-    b_left: i32,
-    b_rite: i32,
-    left: i32,
-    rite: i32,
-    inside: u8,
+#[inline]
+fn merge_union_into(a: &[i32], b: &[i32], out: &mut [i32]) -> usize {
+    debug_assert!(!a.is_empty() && !b.is_empty());
+    let (mut ai, mut bi, mut cur_l, mut cur_r) = if a[0] <= b[0] {
+        (2usize, 0usize, a[0], a[1])
+    } else {
+        (0usize, 2usize, b[0], b[1])
+    };
+    let mut dst = out.chunks_exact_mut(2);
+    let mut out_len = 0usize;
+
+    while ai + 1 < a.len() && bi + 1 < b.len() {
+        let (nl, nr) = if a[ai] <= b[bi] {
+            let p = (a[ai], a[ai + 1]);
+            ai += 2;
+            p
+        } else {
+            let p = (b[bi], b[bi + 1]);
+            bi += 2;
+            p
+        };
+        if nl <= cur_r {
+            if nr > cur_r {
+                cur_r = nr;
+            }
+        } else {
+            if let Some(slot) = dst.next() {
+                slot[0] = cur_l;
+                slot[1] = cur_r;
+                out_len += 2;
+            }
+            cur_l = nl;
+            cur_r = nr;
+        }
+    }
+
+    for pair in a[ai..].chunks_exact(2) {
+        if pair[0] <= cur_r {
+            if pair[1] > cur_r {
+                cur_r = pair[1];
+            }
+        } else {
+            if let Some(slot) = dst.next() {
+                slot[0] = cur_l;
+                slot[1] = cur_r;
+                out_len += 2;
+            }
+            cur_l = pair[0];
+            cur_r = pair[1];
+        }
+    }
+
+    for pair in b[bi..].chunks_exact(2) {
+        if pair[0] <= cur_r {
+            if pair[1] > cur_r {
+                cur_r = pair[1];
+            }
+        } else {
+            if let Some(slot) = dst.next() {
+                slot[0] = cur_l;
+                slot[1] = cur_r;
+                out_len += 2;
+            }
+            cur_l = pair[0];
+            cur_r = pair[1];
+        }
+    }
+
+    if let Some(slot) = dst.next() {
+        slot[0] = cur_l;
+        slot[1] = cur_r;
+        out_len += 2;
+    }
+    out_len
 }
 
-impl<'a> SpanRec<'a> {
-    #[inline]
-    fn read_pair(runs: &[i32], idx: &mut usize) -> (i32, i32) {
-        let l = runs[*idx];
-        *idx += 1;
-        if l == RUN_TYPE_SENTINEL {
-            (RUN_TYPE_SENTINEL, RUN_TYPE_SENTINEL)
+#[inline]
+fn merge_intersect_into(a: &[i32], b: &[i32], out: &mut [i32]) -> usize {
+    let mut ai = 0usize;
+    let mut bi = 0usize;
+    let mut dst = out.chunks_exact_mut(2);
+    let mut out_len = 0usize;
+    while ai + 1 < a.len() && bi + 1 < b.len() {
+        let al = a[ai];
+        let ar = a[ai + 1];
+        let bl = b[bi];
+        let br = b[bi + 1];
+        let l = al.max(bl);
+        let r = ar.min(br);
+        if l < r {
+            if let Some(slot) = dst.next() {
+                slot[0] = l;
+                slot[1] = r;
+                out_len += 2;
+            }
+        }
+        if ar <= br {
+            ai += 2;
         } else {
-            let r = runs[*idx];
-            *idx += 1;
-            (l, r)
+            bi += 2;
         }
     }
+    out_len
+}
 
-    fn init(a_runs: &'a [i32], mut a_idx: usize, b_runs: &'a [i32], mut b_idx: usize) -> Self {
-        let (a_left, a_rite) = Self::read_pair(a_runs, &mut a_idx);
-        let (b_left, b_rite) = Self::read_pair(b_runs, &mut b_idx);
-        Self {
-            a_runs,
-            b_runs,
-            a_idx,
-            b_idx,
-            a_left,
-            a_rite,
-            b_left,
-            b_rite,
-            left: 0,
-            rite: 0,
-            inside: 0,
+#[inline]
+fn merge_difference_into(a: &[i32], b: &[i32], out: &mut [i32]) -> usize {
+    let mut ai = 0usize;
+    let mut bi = 0usize;
+    let mut dst = out.chunks_exact_mut(2);
+    let mut out_len = 0usize;
+    while ai + 1 < a.len() {
+        let mut al = a[ai];
+        let ar = a[ai + 1];
+        ai += 2;
+        while bi + 1 < b.len() && b[bi + 1] <= al {
+            bi += 2;
+        }
+        while bi + 1 < b.len() && b[bi] < ar {
+            let bl = b[bi];
+            let br = b[bi + 1];
+            if al < bl {
+                if let Some(slot) = dst.next() {
+                    slot[0] = al;
+                    slot[1] = bl;
+                    out_len += 2;
+                }
+            }
+            if br >= ar {
+                al = ar;
+                break;
+            }
+            al = br;
+            bi += 2;
+        }
+        if al < ar {
+            if let Some(slot) = dst.next() {
+                slot[0] = al;
+                slot[1] = ar;
+                out_len += 2;
+            }
         }
     }
+    out_len
+}
 
-    #[inline]
-    fn done(&self) -> bool {
-        self.a_left == RUN_TYPE_SENTINEL && self.b_left == RUN_TYPE_SENTINEL
-    }
+#[inline]
+fn merge_xor_into(a: &[i32], b: &[i32], out: &mut [i32]) -> usize {
+    let mut ai = 2usize;
+    let mut bi = 2usize;
+    let mut a_left = a[0];
+    let mut a_rite = a[1];
+    let mut b_left = b[0];
+    let mut b_rite = b[1];
 
-    #[inline]
-    fn next(&mut self) {
-        let mut a_flush = false;
-        let mut b_flush = false;
+    let mut dst = out.chunks_exact_mut(2);
+    let mut out_len = 0usize;
+    let mut has_open = false;
+    let mut cur_l = 0i32;
+    let mut cur_r = 0i32;
 
-        let mut a_left = self.a_left;
-        let mut a_rite = self.a_rite;
-        let mut b_left = self.b_left;
-        let mut b_rite = self.b_rite;
-
+    while a_left != RUN_TYPE_SENTINEL || b_left != RUN_TYPE_SENTINEL {
         let inside: u8;
         let left: i32;
         let mut rite: i32 = 0;
+        let mut a_flush = false;
+        let mut b_flush = false;
 
         if a_left < b_left {
             inside = 1;
@@ -612,145 +796,354 @@ impl<'a> SpanRec<'a> {
         }
 
         if a_flush {
-            let (l, r) = Self::read_pair(self.a_runs, &mut self.a_idx);
-            a_left = l;
-            a_rite = r;
+            if ai + 1 < a.len() {
+                a_left = a[ai];
+                a_rite = a[ai + 1];
+                ai += 2;
+            } else {
+                a_left = RUN_TYPE_SENTINEL;
+                a_rite = RUN_TYPE_SENTINEL;
+            }
         }
         if b_flush {
-            let (l, r) = Self::read_pair(self.b_runs, &mut self.b_idx);
-            b_left = l;
-            b_rite = r;
+            if bi + 1 < b.len() {
+                b_left = b[bi];
+                b_rite = b[bi + 1];
+                bi += 2;
+            } else {
+                b_left = RUN_TYPE_SENTINEL;
+                b_rite = RUN_TYPE_SENTINEL;
+            }
         }
 
-        self.a_left = a_left;
-        self.a_rite = a_rite;
-        self.b_left = b_left;
-        self.b_rite = b_rite;
-        self.left = left;
-        self.rite = rite;
-        self.inside = inside;
-    }
-}
-
-fn operate_on_span(
-    a_runs: &[i32],
-    a_idx: usize,
-    b_runs: &[i32],
-    b_idx: usize,
-    dst: &mut Vec<i32>,
-    dst_offset: usize,
-    min: u8,
-    max: u8,
-) -> usize {
-    dst.truncate(dst_offset);
-
-    let mut rec = SpanRec::init(a_runs, a_idx, b_runs, b_idx);
-    let mut first_interval = true;
-
-    while !rec.done() {
-        rec.next();
-        let left = rec.left;
-        let rite = rec.rite;
-
-        if rec.inside.wrapping_sub(min) <= max.wrapping_sub(min) && left < rite {
-            if first_interval || *dst.last().unwrap() < left {
-                dst.push(left);
-                dst.push(rite);
-                first_interval = false;
+        if inside != 3 && left < rite {
+            if !has_open {
+                cur_l = left;
+                cur_r = rite;
+                has_open = true;
+            } else if cur_r < left {
+                if let Some(slot) = dst.next() {
+                    slot[0] = cur_l;
+                    slot[1] = cur_r;
+                    out_len += 2;
+                }
+                cur_l = left;
+                cur_r = rite;
             } else {
-                *dst.last_mut().unwrap() = rite;
+                cur_r = rite;
             }
         }
     }
-    dst.push(RUN_TYPE_SENTINEL);
-    dst.len()
+
+    if has_open {
+        if let Some(slot) = dst.next() {
+            slot[0] = cur_l;
+            slot[1] = cur_r;
+            out_len += 2;
+        }
+    }
+    out_len
 }
 
-const OP_MIN_MAX: [(u8, u8); 4] = [
-    (1, 1), // Difference
-    (3, 3), // Intersect
-    (1, 3), // Union
-    (1, 2), // Xor
-];
+#[inline]
+fn spans_intersect_non_empty(a: &[i32], b: &[i32]) -> bool {
+    let mut ai = 0usize;
+    let mut bi = 0usize;
+    while ai + 1 < a.len() && bi + 1 < b.len() {
+        let ar = a[ai + 1];
+        let br = b[bi + 1];
+        if a[ai].max(b[bi]) < ar.min(br) {
+            return true;
+        }
+        if ar <= br {
+            ai += 2;
+        } else {
+            bi += 2;
+        }
+    }
+    false
+}
+
+#[inline]
+fn spans_difference_non_empty(a: &[i32], b: &[i32]) -> bool {
+    let mut ai = 0usize;
+    let mut bi = 0usize;
+    while ai + 1 < a.len() {
+        let mut al = a[ai];
+        let ar = a[ai + 1];
+        ai += 2;
+        while bi + 1 < b.len() && b[bi + 1] <= al {
+            bi += 2;
+        }
+        while bi + 1 < b.len() && b[bi] < ar {
+            if al < b[bi] {
+                return true;
+            }
+            let br = b[bi + 1];
+            if br >= ar {
+                al = ar;
+                break;
+            }
+            al = br;
+            bi += 2;
+        }
+        if al < ar {
+            return true;
+        }
+    }
+    false
+}
+
+#[inline]
+fn spans_xor_non_empty(a: &[i32], b: &[i32]) -> bool {
+    // Two canonical interval lists have empty XOR iff they are identical!
+    a != b
+}
 
 struct RgnOper<'a> {
-    min: u8,
-    max: u8,
+    op: RegionOp,
     array: &'a mut Vec<i32>,
+    scratch: Vec<i32>,
     prev_dst: usize,
     prev_len: usize,
     top: i32,
 }
 
 impl<'a> RgnOper<'a> {
+    #[inline]
     fn new(top: i32, array: &'a mut Vec<i32>, op: RegionOp) -> Self {
-        let (min, max) = OP_MIN_MAX[op as usize];
         array.clear();
         array.push(top); // slot 0: top
         Self {
-            min,
-            max,
+            op,
             array,
+            scratch: Vec::new(),
             prev_dst: 1,
             prev_len: 0,
             top,
         }
     }
 
-    fn add_span(&mut self, bottom: i32, a_runs: &[i32], a_idx: usize, b_runs: &[i32], b_idx: usize) {
-        let start = self.prev_dst + self.prev_len + 2;
-        if self.array.len() < start {
-            self.array.resize(start, 0);
-        }
-        let stop = operate_on_span(a_runs, a_idx, b_runs, b_idx, self.array, start, self.min, self.max);
-        let len = stop - start;
-        debug_assert!(len >= 1 && (len & 1) == 1);
-        debug_assert_eq!(self.array[stop - 1], RUN_TYPE_SENTINEL);
-
-        let same_as_prev = self.prev_len == len
-            && (len == 1
-                || self.array[self.prev_dst..self.prev_dst + len - 1]
-                    == self.array[start..start + len - 1]);
-
-        if same_as_prev {
+    #[inline]
+    fn add_empty_span(&mut self, bottom: i32) {
+        if self.prev_len == 1 {
             self.array[self.prev_dst - 2] = bottom;
-            self.array.truncate(self.prev_dst + self.prev_len);
-        } else if len == 1 && self.prev_len == 0 {
+        } else if self.prev_len == 0 {
             self.top = bottom;
-            self.array.truncate(1);
         } else {
-            self.array[start - 2] = bottom;
-            self.array[start - 1] = (len >> 1) as i32;
+            self.array.push(bottom);
+            self.array.push(0);
+            let start = self.array.len();
+            self.array.push(RUN_TYPE_SENTINEL);
+            self.prev_dst = start;
+            self.prev_len = 1;
+        }
+    }
+
+    #[inline]
+    fn commit_pairs(&mut self, bottom: i32, pairs: &[i32]) {
+        if pairs.is_empty() {
+            self.add_empty_span(bottom);
+            return;
+        }
+        let len = pairs.len() + 1;
+        if self.prev_len == len
+            && self.array[self.prev_dst..self.prev_dst + pairs.len()] == *pairs
+        {
+            self.array[self.prev_dst - 2] = bottom;
+            return;
+        }
+        self.array.reserve(pairs.len() + 3);
+        self.array.push(bottom);
+        self.array.push((pairs.len() >> 1) as i32);
+        let start = self.array.len();
+        self.array.extend_from_slice(pairs);
+        self.array.push(RUN_TYPE_SENTINEL);
+        self.prev_dst = start;
+        self.prev_len = len;
+    }
+
+    #[inline]
+    fn add_span_slices(&mut self, bottom: i32, a: &[i32], b: &[i32]) {
+        if a.is_empty() {
+            if b.is_empty() {
+                self.add_empty_span(bottom);
+            } else {
+                match self.op {
+                    RegionOp::Union | RegionOp::Xor => self.commit_pairs(bottom, b),
+                    RegionOp::Difference | RegionOp::Intersect => self.add_empty_span(bottom),
+                    _ => unreachable!(),
+                }
+            }
+            return;
+        }
+        if b.is_empty() {
+            match self.op {
+                RegionOp::Difference | RegionOp::Union | RegionOp::Xor => {
+                    self.commit_pairs(bottom, a)
+                }
+                RegionOp::Intersect => self.add_empty_span(bottom),
+                _ => unreachable!(),
+            }
+            return;
+        }
+
+        const STACK_CAP: usize = 64;
+        let max_out = a.len() + b.len();
+        if max_out <= STACK_CAP {
+            let mut stack_buf = [0i32; STACK_CAP];
+            let out_len = match self.op {
+                RegionOp::Union => merge_union_into(a, b, &mut stack_buf[..max_out]),
+                RegionOp::Intersect => merge_intersect_into(a, b, &mut stack_buf[..max_out]),
+                RegionOp::Difference => merge_difference_into(a, b, &mut stack_buf[..max_out]),
+                RegionOp::Xor => merge_xor_into(a, b, &mut stack_buf[..max_out]),
+                _ => unreachable!(),
+            };
+            self.commit_pairs(bottom, &stack_buf[..out_len]);
+        } else {
+            if self.scratch.len() < max_out {
+                self.scratch.resize(max_out, 0);
+            }
+            let out_len = match self.op {
+                RegionOp::Union => merge_union_into(a, b, &mut self.scratch[..max_out]),
+                RegionOp::Intersect => merge_intersect_into(a, b, &mut self.scratch[..max_out]),
+                RegionOp::Difference => merge_difference_into(a, b, &mut self.scratch[..max_out]),
+                RegionOp::Xor => merge_xor_into(a, b, &mut self.scratch[..max_out]),
+                _ => unreachable!(),
+            };
+            // Commit directly from self.scratch[..out_len]
+            if out_len == 0 {
+                self.add_empty_span(bottom);
+                return;
+            }
+            let pairs = &self.scratch[..out_len];
+            let len = out_len + 1;
+            if self.prev_len == len
+                && self.array[self.prev_dst..self.prev_dst + out_len] == *pairs
+            {
+                self.array[self.prev_dst - 2] = bottom;
+                return;
+            }
+            self.array.reserve(out_len + 3);
+            self.array.push(bottom);
+            self.array.push((out_len >> 1) as i32);
+            let start = self.array.len();
+            self.array.extend_from_slice(pairs);
+            self.array.push(RUN_TYPE_SENTINEL);
             self.prev_dst = start;
             self.prev_len = len;
         }
     }
 
+    #[inline]
     fn flush(self) -> usize {
         self.array[0] = self.top;
-        let end = self.prev_dst + self.prev_len;
-        self.array.truncate(end);
         self.array.push(RUN_TYPE_SENTINEL);
         self.array.len()
     }
-
-    #[inline]
-    fn is_empty(&self) -> bool {
-        self.prev_len == 0
-    }
 }
 
-#[inline]
-fn skip_intervals_from_x(runs: &[i32], x_idx: usize) -> usize {
-    let intervals = runs[x_idx - 1] as usize;
-    x_idx + intervals * 2 + 1
+/// Zero-allocation quick-exit boolean predicate matching `operate(..., quickExit = true)`.
+/// Returns `true` iff `a_runs <op> b_runs` is non-empty.
+pub fn operate_runs_quick_exit(a_runs: &[i32], b_runs: &[i32], op: RegionOp) -> bool {
+    let mut a_top = a_runs[0];
+    let mut a_bot = a_runs[1];
+    let mut a_cnt = a_runs[2] as usize;
+    let mut a_idx = 3usize;
+
+    let mut b_top = b_runs[0];
+    let mut b_bot = b_runs[1];
+    let mut b_cnt = b_runs[2] as usize;
+    let mut b_idx = 3usize;
+
+    while a_bot < RUN_TYPE_SENTINEL || b_bot < RUN_TYPE_SENTINEL {
+        let mut a_flush = false;
+        let mut b_flush = false;
+
+        if a_top < b_top {
+            if a_cnt > 0 && matches!(op, RegionOp::Difference | RegionOp::Union | RegionOp::Xor) {
+                return true;
+            }
+            if a_bot <= b_top {
+                a_flush = true;
+            } else {
+                a_top = b_top;
+            }
+        } else if b_top < a_top {
+            if b_cnt > 0 && matches!(op, RegionOp::Union | RegionOp::Xor) {
+                return true;
+            }
+            if b_bot <= a_top {
+                b_flush = true;
+            } else {
+                b_top = a_top;
+            }
+        } else {
+            let a_slice = &a_runs[a_idx..a_idx + a_cnt * 2];
+            let b_slice = &b_runs[b_idx..b_idx + b_cnt * 2];
+            let non_empty = match op {
+                RegionOp::Intersect => {
+                    !a_slice.is_empty()
+                        && !b_slice.is_empty()
+                        && spans_intersect_non_empty(a_slice, b_slice)
+                }
+                RegionOp::Difference => {
+                    !a_slice.is_empty()
+                        && (b_slice.is_empty() || spans_difference_non_empty(a_slice, b_slice))
+                }
+                RegionOp::Union => !a_slice.is_empty() || !b_slice.is_empty(),
+                RegionOp::Xor => spans_xor_non_empty(a_slice, b_slice),
+                _ => unreachable!(),
+            };
+            if non_empty {
+                return true;
+            }
+            if a_bot <= b_bot {
+                b_top = a_bot;
+                a_flush = true;
+            }
+            if b_bot <= a_bot {
+                a_top = b_bot;
+                b_flush = true;
+            }
+        }
+
+        if a_flush {
+            let next_hdr = a_idx + a_cnt * 2 + 1;
+            a_top = a_bot;
+            a_bot = a_runs[next_hdr];
+            if a_bot == RUN_TYPE_SENTINEL {
+                a_top = RUN_TYPE_SENTINEL;
+                a_cnt = 0;
+                a_idx = next_hdr + 1;
+            } else {
+                a_cnt = a_runs[next_hdr + 1] as usize;
+                a_idx = next_hdr + 2;
+            }
+        }
+        if b_flush {
+            let next_hdr = b_idx + b_cnt * 2 + 1;
+            b_top = b_bot;
+            b_bot = b_runs[next_hdr];
+            if b_bot == RUN_TYPE_SENTINEL {
+                b_top = RUN_TYPE_SENTINEL;
+                b_cnt = 0;
+                b_idx = next_hdr + 1;
+            } else {
+                b_cnt = b_runs[next_hdr + 1] as usize;
+                b_idx = next_hdr + 2;
+            }
+        }
+    }
+
+    false
 }
 
 /// Core boolean run-sweep engine matching `operate()` in `SkRegion.cpp`.
 ///
 /// `op` must be one of `Difference`, `Intersect`, `Union`, `Xor`.
-/// If `quick_exit` is true, returns `Ok(true)` immediately once any non-empty span is produced
-/// (and `Ok(false)` if the result is empty), leaving `dst` unspecified.
+/// If `quick_exit` is true, returns `true` immediately once any non-empty span is produced
+/// (and `false` if the result is empty), leaving `dst` unspecified.
 /// If `quick_exit` is false, populates `dst` with the resulting raw runs (to be passed to
 /// `normalize_runs`) and returns `true` iff `dst.len() > 2`.
 pub fn operate_runs(
@@ -760,35 +1153,41 @@ pub fn operate_runs(
     quick_exit: bool,
     dst: &mut Vec<i32>,
 ) -> bool {
-    const EMPTY_SCANLINE: [i32; 3] = [0, 0, RUN_TYPE_SENTINEL];
-    const SENTINEL_IDX: usize = 2;
+    if quick_exit {
+        return operate_runs_quick_exit(a_runs, b_runs, op);
+    }
+
+    let est_cap = (a_runs.len() + b_runs.len() + 32).max(128);
+    if dst.capacity() < est_cap {
+        dst.reserve(est_cap - dst.len());
+    }
 
     let mut a_top = a_runs[0];
     let mut a_bot = a_runs[1];
-    let mut a_idx = 3usize; // points to first interval (past top, bot, intervalCount)
+    let mut a_cnt = a_runs[2] as usize;
+    let mut a_idx = 3usize;
 
     let mut b_top = b_runs[0];
     let mut b_bot = b_runs[1];
+    let mut b_cnt = b_runs[2] as usize;
     let mut b_idx = 3usize;
 
     let mut oper = RgnOper::new(a_top.min(b_top), dst, op);
     let mut prev_bot = RUN_TYPE_SENTINEL;
 
     while a_bot < RUN_TYPE_SENTINEL || b_bot < RUN_TYPE_SENTINEL {
-        let mut run0_slice: &[i32] = &EMPTY_SCANLINE;
-        let mut run0_idx: usize = SENTINEL_IDX;
-        let mut run1_slice: &[i32] = &EMPTY_SCANLINE;
-        let mut run1_idx: usize = SENTINEL_IDX;
         let mut a_flush = false;
         let mut b_flush = false;
 
         let top: i32;
         let mut bot: i32 = 0;
+        let a_slice: &[i32];
+        let b_slice: &[i32];
 
         if a_top < b_top {
             top = a_top;
-            run0_slice = a_runs;
-            run0_idx = a_idx;
+            a_slice = &a_runs[a_idx..a_idx + a_cnt * 2];
+            b_slice = &[];
             if a_bot <= b_top {
                 bot = a_bot;
                 a_flush = true;
@@ -798,8 +1197,8 @@ pub fn operate_runs(
             }
         } else if b_top < a_top {
             top = b_top;
-            run1_slice = b_runs;
-            run1_idx = b_idx;
+            a_slice = &[];
+            b_slice = &b_runs[b_idx..b_idx + b_cnt * 2];
             if b_bot <= a_top {
                 bot = b_bot;
                 b_flush = true;
@@ -809,10 +1208,8 @@ pub fn operate_runs(
             }
         } else {
             top = a_top;
-            run0_slice = a_runs;
-            run0_idx = a_idx;
-            run1_slice = b_runs;
-            run1_idx = b_idx;
+            a_slice = &a_runs[a_idx..a_idx + a_cnt * 2];
+            b_slice = &b_runs[b_idx..b_idx + b_cnt * 2];
             if a_bot <= b_bot {
                 bot = a_bot;
                 b_top = a_bot;
@@ -826,34 +1223,34 @@ pub fn operate_runs(
         }
 
         if top > prev_bot {
-            oper.add_span(top, &EMPTY_SCANLINE, SENTINEL_IDX, &EMPTY_SCANLINE, SENTINEL_IDX);
+            oper.add_empty_span(top);
         }
-        oper.add_span(bot, run0_slice, run0_idx, run1_slice, run1_idx);
-
-        if quick_exit && !oper.is_empty() {
-            return true;
-        }
+        oper.add_span_slices(bot, a_slice, b_slice);
 
         if a_flush {
-            a_idx = skip_intervals_from_x(a_runs, a_idx);
+            let next_hdr = a_idx + a_cnt * 2 + 1;
             a_top = a_bot;
-            a_bot = a_runs[a_idx];
-            a_idx += 1;
+            a_bot = a_runs[next_hdr];
             if a_bot == RUN_TYPE_SENTINEL {
-                a_top = a_bot;
+                a_top = RUN_TYPE_SENTINEL;
+                a_cnt = 0;
+                a_idx = next_hdr + 1;
             } else {
-                a_idx += 1; // skip intervalCount
+                a_cnt = a_runs[next_hdr + 1] as usize;
+                a_idx = next_hdr + 2;
             }
         }
         if b_flush {
-            b_idx = skip_intervals_from_x(b_runs, b_idx);
+            let next_hdr = b_idx + b_cnt * 2 + 1;
             b_top = b_bot;
-            b_bot = b_runs[b_idx];
-            b_idx += 1;
+            b_bot = b_runs[next_hdr];
             if b_bot == RUN_TYPE_SENTINEL {
-                b_top = b_bot;
+                b_top = RUN_TYPE_SENTINEL;
+                b_cnt = 0;
+                b_idx = next_hdr + 1;
             } else {
-                b_idx += 1; // skip intervalCount
+                b_cnt = b_runs[next_hdr + 1] as usize;
+                b_idx = next_hdr + 2;
             }
         }
 
@@ -1209,31 +1606,30 @@ impl Region {
             Self::Empty => &[RUN_TYPE_SENTINEL],
         };
 
-        let mut buf = Vec::new();
-        let quick_exit = result.is_none();
-        let non_empty = operate_runs(a_runs, b_runs, op, quick_exit, &mut buf);
+        let Some(dst) = result.take() else {
+            return operate_runs_quick_exit(a_runs, b_runs, op);
+        };
 
-        if let Some(dst) = result.take() {
-            match normalize_runs(&mut buf) {
-                NormalizedRuns::Empty => dst.set_empty(),
-                NormalizedRuns::Rect(r) => dst.set_rect(r),
-                NormalizedRuns::Complex {
+        let mut buf = Vec::with_capacity((a_runs.len() + b_runs.len() + 32).max(64));
+        if !operate_runs(a_runs, b_runs, op, false, &mut buf) {
+            return dst.set_empty();
+        }
+        match normalize_runs_vec_in_place(&mut buf) {
+            NormalizedInPlace::Empty => dst.set_empty(),
+            NormalizedInPlace::Rect(r) => dst.set_rect(r),
+            NormalizedInPlace::Complex {
+                bounds,
+                y_span_count,
+                interval_count,
+            } => {
+                *dst = Self::Complex {
                     bounds,
                     y_span_count,
                     interval_count,
-                    runs,
-                } => {
-                    *dst = Self::Complex {
-                        bounds,
-                        y_span_count,
-                        interval_count,
-                        runs,
-                    };
-                    true
-                }
+                    runs: buf,
+                };
+                true
             }
-        } else {
-            non_empty
         }
     }
 
@@ -1306,25 +1702,33 @@ pub fn visit_complex_runs_spans<F: FnMut(IRect)>(runs: &[i32], mut visitor: F) {
 ///
 /// `offset` points to the next interval or X-sentinel.
 /// Updates `rect`, returns `Some(new_offset)` if another rect was found, or `None` when done.
+#[inline]
 pub fn complex_iter_next(runs: &[i32], mut offset: usize, rect: &mut IRect) -> Option<usize> {
-    if runs[offset] < RUN_TYPE_SENTINEL {
-        rect.left = runs[offset];
-        rect.right = runs[offset + 1];
+    let slice = runs.get(offset..)?;
+    if slice.len() >= 2 && slice[0] < RUN_TYPE_SENTINEL {
+        rect.left = slice[0];
+        rect.right = slice[1];
         Some(offset + 2)
     } else {
         offset += 1;
-        if runs[offset] < RUN_TYPE_SENTINEL {
-            let intervals = runs[offset + 1];
-            if intervals == 0 {
-                rect.top = runs[offset];
+        let next_sl = runs.get(offset..)?;
+        if next_sl.len() >= 2 && next_sl[0] < RUN_TYPE_SENTINEL {
+            if next_sl[1] == 0 {
+                rect.top = next_sl[0];
                 offset += 3;
+                let s = runs.get(offset..offset + 4)?;
+                rect.bottom = s[0];
+                rect.left = s[2];
+                rect.right = s[3];
+                Some(offset + 4)
             } else {
                 rect.top = rect.bottom;
+                let s = runs.get(offset..offset + 4)?;
+                rect.bottom = s[0];
+                rect.left = s[2];
+                rect.right = s[3];
+                Some(offset + 4)
             }
-            rect.bottom = runs[offset];
-            rect.left = runs[offset + 2];
-            rect.right = runs[offset + 3];
-            Some(offset + 4)
         } else {
             None
         }
@@ -1472,18 +1876,23 @@ impl<'a> Iterator for Cliperator<'a> {
 }
 
 /// Finds the initial interval offset for `SkRegion::Spanerator` in a complex run array.
+#[inline]
 pub fn complex_spanerator_init(runs: &[i32], y: i32, left: i32, right: i32) -> Option<usize> {
-    let mut idx = find_scanline_offset(runs, y) + 2;
-    loop {
-        if runs[idx] >= right {
+    let scanline = find_scanline_offset(runs, y);
+    let &[_, intervals_i32, ..] = runs.get(scanline..)? else {
+        return None;
+    };
+    let base = scanline + 2;
+    let pairs = runs.get(base..base + (intervals_i32 as usize) * 2)?;
+    for (i, pair) in pairs.chunks_exact(2).enumerate() {
+        if pair[0] >= right {
             return None;
         }
-        if runs[idx + 1] <= left {
-            idx += 2;
-            continue;
+        if pair[1] > left {
+            return Some(base + i * 2);
         }
-        return Some(idx);
     }
+    None
 }
 
 /// Safe Rust equivalent of `SkRegion::Spanerator`.
@@ -1816,5 +2225,143 @@ mod tests {
         assert_eq!(moved.bounds(), IRect::make_ltrb(100, -50, 130, -20));
         assert!(moved.contains_xy(105, -45));
         assert!(moved.contains_xy(125, -25));
+    }
+
+    #[test]
+    fn exhaustive_random_ops_and_queries_match_bitmap() {
+        const S: usize = 32;
+        let mut seed: u32 = 0x1234_5678;
+        let mut next_u = || -> u32 {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            seed
+        };
+
+        let make_random = |next_u: &mut dyn FnMut() -> u32, n: usize| -> (Region, [bool; S * S]) {
+            let mut rgn = Region::Empty;
+            let mut grid = [false; S * S];
+            for _ in 0..n {
+                let x = (next_u() % (S as u32)) as i32;
+                let y = (next_u() % (S as u32)) as i32;
+                let w = ((next_u() % 12) + 1) as i32;
+                let h = ((next_u() % 12) + 1) as i32;
+                let r = IRect::make_ltrb(x, y, (x + w).min(S as i32), (y + h).min(S as i32));
+                rgn.op_rect(r, RegionOp::Union);
+                for yy in r.top..r.bottom {
+                    for xx in r.left..r.right {
+                        grid[(yy as usize) * S + (xx as usize)] = true;
+                    }
+                }
+            }
+            (rgn, grid)
+        };
+
+        for _ in 0..200 {
+            let (a, ga) = make_random(&mut next_u, 6);
+            let (b, gb) = make_random(&mut next_u, 4);
+            assert!(a.is_valid());
+            assert!(b.is_valid());
+
+            for op in [
+                RegionOp::Difference,
+                RegionOp::Intersect,
+                RegionOp::Union,
+                RegionOp::Xor,
+                RegionOp::ReverseDifference,
+            ] {
+                let mut res = Region::Empty;
+                let non_empty = res.op_regions(&a, &b, op);
+                assert!(res.is_valid());
+                assert_eq!(non_empty, !res.is_empty());
+
+                let quick = Region::oper(&a, &b, op, None);
+                assert_eq!(quick, non_empty, "quick_exit mismatch for {op:?}");
+
+                let mut expected = [false; S * S];
+                let mut any_expected = false;
+                for i in 0..(S * S) {
+                    let v = match op {
+                        RegionOp::Difference => ga[i] && !gb[i],
+                        RegionOp::Intersect => ga[i] && gb[i],
+                        RegionOp::Union => ga[i] || gb[i],
+                        RegionOp::Xor => ga[i] ^ gb[i],
+                        RegionOp::ReverseDifference => gb[i] && !ga[i],
+                        RegionOp::Replace => gb[i],
+                    };
+                    expected[i] = v;
+                    any_expected |= v;
+                }
+                assert_eq!(non_empty, any_expected, "non_empty mismatch for {op:?}");
+
+                // Verify contains_xy + Iterator + Spanerator match expected grid
+                let mut iter_grid = [false; S * S];
+                for rect in res.iter() {
+                    assert!(res.contains_rect(rect));
+                    assert!(res.intersects_rect(rect));
+                    for yy in rect.top..rect.bottom {
+                        for xx in rect.left..rect.right {
+                            assert!(!iter_grid[(yy as usize) * S + (xx as usize)]);
+                            iter_grid[(yy as usize) * S + (xx as usize)] = true;
+                        }
+                    }
+                }
+                assert_eq!(iter_grid, expected, "iter mismatch for {op:?}");
+
+                for y in 0..(S as i32) {
+                    let mut sp = Spanerator::new(&res, y, 0, S as i32);
+                    let mut row_seen = [false; S];
+                    while let Some((l, r)) = sp.next_span() {
+                        for x in l..r {
+                            row_seen[x as usize] = true;
+                        }
+                    }
+                    for x in 0..(S as i32) {
+                        let exp = expected[(y as usize) * S + (x as usize)];
+                        assert_eq!(res.contains_xy(x, y), exp);
+                        assert_eq!(row_seen[x as usize], exp);
+                    }
+                }
+            }
+
+            // contains_region & intersects_region
+            let exp_contains = (0..(S * S)).all(|i| !gb[i] || ga[i]) && !a.is_empty() && !b.is_empty();
+            assert_eq!(a.contains_region(&b), exp_contains);
+            let exp_intersects = (0..(S * S)).any(|i| ga[i] && gb[i]);
+            assert_eq!(a.intersects_region(&b), exp_intersects);
+        }
+    }
+
+    #[test]
+    fn wide_scanline_over_stack_threshold() {
+        // 80 disjoint intervals on the same scanline -> exercises heap scratch path (>64 ints)
+        let mut rects_a = Vec::new();
+        let mut rects_b = Vec::new();
+        for i in 0..50 {
+            rects_a.push(IRect::make_ltrb(i * 4, 0, i * 4 + 2, 10));
+            rects_b.push(IRect::make_ltrb(i * 4 + 1, 0, i * 4 + 3, 10));
+        }
+        let mut ra = Region::Empty;
+        let mut rb = Region::Empty;
+        ra.set_rects(&rects_a);
+        rb.set_rects(&rects_b);
+
+        let mut u = Region::Empty;
+        assert!(u.op_regions(&ra, &rb, RegionOp::Union));
+        assert!(u.is_valid());
+        assert_eq!(u.compute_region_complexity(), 50);
+
+        let mut inter = Region::Empty;
+        assert!(inter.op_regions(&ra, &rb, RegionOp::Intersect));
+        assert!(inter.is_valid());
+        assert_eq!(inter.compute_region_complexity(), 50);
+
+        let mut diff = Region::Empty;
+        assert!(diff.op_regions(&ra, &rb, RegionOp::Difference));
+        assert!(diff.is_valid());
+        assert_eq!(diff.compute_region_complexity(), 50);
+
+        let mut xr = Region::Empty;
+        assert!(xr.op_regions(&ra, &rb, RegionOp::Xor));
+        assert!(xr.is_valid());
+        assert_eq!(xr.compute_region_complexity(), 100);
     }
 }

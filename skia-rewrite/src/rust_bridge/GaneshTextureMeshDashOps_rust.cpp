@@ -148,14 +148,6 @@ static void append_sk_string_cb(void* ctx, const char* ptr, size_t len) {
 static void append_frag_cb(void* ctx, const char* ptr, size_t len) {
     static_cast<GrGLSLFPFragmentBuilder*>(ctx)->codeAppend(ptr, len);
 }
-static void copy_tarray_u8_cb(void* ctx, const uint8_t* ptr, size_t len) {
-    auto* arr = static_cast<skia_private::TArray<uint8_t, true>*>(ctx);
-    arr->reset(SkToInt(len));
-    if (len > 0) { memcpy(arr->begin(), ptr, len); }
-}
-static void copy_vec_u8_cb(void* ctx, const uint8_t* ptr, size_t len) {
-    static_cast<std::vector<uint8_t>*>(ctx)->assign(ptr, ptr + len);
-}
 #ifndef SKIA_RS_U_FfiQuad_anonymous_to_ffi_quad_const_GrQuad_92728a
 #define SKIA_RS_U_FfiQuad_anonymous_to_ffi_quad_const_GrQuad_92728a
 static inline FfiQuad to_ffi_quad(const GrQuad& q) {
@@ -978,10 +970,19 @@ public: DEFINE_OP_CLASS_ID
         Geometry& installedGeo = fGeoData.push_back();
         installedGeo.fColor = color;
         fHasColors = SkToBool(colors);
+        size_t vertexStride = fHasColors ? 20 : 16;
+        if (static_cast<size_t>(spriteCount) > static_cast<size_t>(std::numeric_limits<int32_t>::max()) / (4 * vertexStride)) {
+            return;
+        }
+        size_t allocSize = static_cast<size_t>(spriteCount) * 4 * vertexStride;
+        installedGeo.fVerts.reset(SkToInt(allocSize));
         float bounds4[4] = {0, 0, 0, 0};
         if (!skia_rs_ganesh_ops_draw_atlas_build_vertices(color.vec(), static_cast<size_t>(spriteCount),
-                    reinterpret_cast<const float*>(xforms), reinterpret_cast<const float*>(rects), colors, bounds4,
-                    copy_tarray_u8_cb, &installedGeo.fVerts)) { return; }
+                    reinterpret_cast<const float*>(xforms), reinterpret_cast<const float*>(rects), colors,
+                    installedGeo.fVerts.begin(), allocSize, bounds4)) {
+            installedGeo.fVerts.clear();
+            return;
+        }
         fQuadCount = spriteCount;
         SkRect bounds = SkRect::MakeLTRB(bounds4[0], bounds4[1], bounds4[2], bounds4[3]);
         this->setTransformedBounds(bounds, viewMatrix, HasAABloat::kNo, IsHairline::kNo);
@@ -1613,8 +1614,8 @@ private: GrProgramInfo* programInfo() override { return fProgramInfo; }
         int firstVertex;
         std::tie(vertexBuffer, firstVertex) = fMeshes[0].gpuVB();
         if (!vertexBuffer) {
-            skgpu::VertexWriter verts = target->makeVertexWriter(vertexStride, fVertexCount, &vertexBuffer,
-                                                                 &firstVertex);
+            uint8_t* verts = static_cast<uint8_t*>(
+                    target->makeVertexSpace(vertexStride, fVertexCount, &vertexBuffer, &firstVertex));
             if (!verts) SK_UNLIKELY {
                 SKIA_LOG_E("Could not allocate vertices");
                 return false;
@@ -1773,27 +1774,28 @@ private: GrProgramInfo* programInfo() override { return fProgramInfo; }
             }
             return {};
         }
-        void writeVertices(skgpu::VertexWriter& writer, const SkMeshSpecification& spec, bool transform) const {
+        void writeVertices(uint8_t*& dst, const SkMeshSpecification& spec, bool transform) const {
             SkASSERT(!transform || this->isFromVertices());
             if (this->isFromVertices()) {
                 int vcount = fVertices->priv().vertexCount();
                 if (vcount > 0) {
                     float m9[9];
                     matrix_to_9(fViewMatrix, m9);
-                    std::vector<uint8_t> tmp(static_cast<size_t>(vcount) * spec.stride());
                     size_t written = skia_rs_ganesh_ops_draw_mesh_write_sk_vertices(static_cast<size_t>(vcount),
                             reinterpret_cast<const float*>(fVertices->priv().positions()),
                             fVertices->priv().hasColors() ? fVertices->priv().colors() : nullptr,
                             fVertices->priv().hasTexCoords()
                                     ? reinterpret_cast<const float*>(fVertices->priv().texCoords()) : nullptr,
-                            SkMeshSpecificationPriv::HasColors(spec), transform, m9, tmp.data());
-                    writer << skgpu::VertexWriter::Array(reinterpret_cast<const char*>(tmp.data()), written);
+                            SkMeshSpecificationPriv::HasColors(spec), transform, m9, dst);
+                    dst += written;
                 }
             } else {
                 const void* data = fMeshData.vb->peek();
                 if (data) {
                     auto vdata = SkTAddOffset<const char>(data, fMeshData.voffset);
-                    writer << skgpu::VertexWriter::Array(vdata, spec.stride() * fMeshData.vcount);
+                    size_t bytes = spec.stride() * fMeshData.vcount;
+                    memcpy(dst, vdata, bytes);
+                    dst += bytes;
                 }
             }
         }
@@ -1975,18 +1977,27 @@ private: friend class GrOp;
             ffiLines[i].parallel_scale = l.fParallelScale;
             ffiLines[i].perpendicular_scale = l.fPerpendicularScale;
         }
+        struct AllocCtx {
+            GrMeshDrawTarget* target;
+            size_t vertexStride;
+            GrSimpleMesh* mesh;
+        };
+        AllocCtx allocCtx{target, fProgramInfo->geomProc().vertexStride(), nullptr};
+        auto allocCb = [](void* raw, int32_t rectCount, size_t byteSize) -> uint8_t* {
+            auto* c = static_cast<AllocCtx*>(raw);
+            QuadHelper helper(c->target, c->vertexStride, rectCount);
+            void* verts = helper.vertices();
+            if (!verts) { return nullptr; }
+            SkASSERT(byteSize == static_cast<size_t>(rectCount) * 4 * c->vertexStride);
+            c->mesh = helper.mesh();
+            return static_cast<uint8_t*>(verts);
+        };
         int32_t totalRectCount = 0;
-        std::vector<uint8_t> vertBytes;
         if (!skia_rs_ganesh_ops_draw_dash_prepare_vertices(ffiLines.data(), static_cast<size_t>(instanceCount),
                     static_cast<int32_t>(this->cap()), static_cast<int32_t>(this->aaMode()), this->fullDash(),
-                    &totalRectCount, copy_vec_u8_cb, &vertBytes)) { return false; }
+                    &totalRectCount, allocCb, &allocCtx)) { return false; }
         if (!totalRectCount) { return true; }
-        QuadHelper helper(target, fProgramInfo->geomProc().vertexStride(), totalRectCount);
-        void* verts = helper.vertices();
-        if (!verts) { return false; }
-        SkASSERT(vertBytes.size() == static_cast<size_t>(totalRectCount) * 4 * fProgramInfo->geomProc().vertexStride());
-        memcpy(verts, vertBytes.data(), vertBytes.size());
-        fMesh = helper.mesh();
+        fMesh = allocCtx.mesh;
         return true;
     }
     bool onExecute(GrOpFlushState* flushState, const SkRect& chainBounds) override {

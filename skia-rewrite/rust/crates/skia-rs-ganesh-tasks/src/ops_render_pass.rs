@@ -156,6 +156,43 @@ pub struct IndexPatternDrawChunk {
     pub base_vertex: i32,
 }
 
+/// Invokes `f` for each chunk of `GrOpsRenderPass::drawIndexPattern` with zero heap allocation.
+/// Stops early and returns `false` if `f` returns `false`.
+pub fn for_each_index_pattern_draw<F>(
+    pattern_index_count: i32,
+    pattern_repeat_count: i32,
+    max_pattern_repetitions_in_index_buffer: i32,
+    pattern_vertex_count: i32,
+    base_vertex: i32,
+    mut f: F,
+) -> bool
+where
+    F: FnMut(IndexPatternDrawChunk) -> bool,
+{
+    if pattern_repeat_count <= 0 || max_pattern_repetitions_in_index_buffer <= 0 {
+        return true;
+    }
+    let mut base_repetition = 0;
+    while base_repetition < pattern_repeat_count {
+        let repeat_count =
+            (pattern_repeat_count - base_repetition).min(max_pattern_repetitions_in_index_buffer);
+        let draw_index_count = repeat_count * pattern_index_count;
+        let max_index_value = (pattern_vertex_count * repeat_count - 1) as u16;
+        let chunk = IndexPatternDrawChunk {
+            index_count: draw_index_count,
+            base_index: 0,
+            min_index_value: 0,
+            max_index_value,
+            base_vertex: pattern_vertex_count * base_repetition + base_vertex,
+        };
+        if !f(chunk) {
+            return false;
+        }
+        base_repetition += repeat_count;
+    }
+    true
+}
+
 /// Plans all `drawIndexed` calls required by `GrOpsRenderPass::drawIndexPattern`.
 pub fn plan_index_pattern_draws(
     pattern_index_count: i32,
@@ -165,24 +202,17 @@ pub fn plan_index_pattern_draws(
     base_vertex: i32,
 ) -> Vec<IndexPatternDrawChunk> {
     let mut chunks = Vec::new();
-    if pattern_repeat_count <= 0 || max_pattern_repetitions_in_index_buffer <= 0 {
-        return chunks;
-    }
-    let mut base_repetition = 0;
-    while base_repetition < pattern_repeat_count {
-        let repeat_count =
-            (pattern_repeat_count - base_repetition).min(max_pattern_repetitions_in_index_buffer);
-        let draw_index_count = repeat_count * pattern_index_count;
-        let max_index_value = (pattern_vertex_count * repeat_count - 1) as u16;
-        chunks.push(IndexPatternDrawChunk {
-            index_count: draw_index_count,
-            base_index: 0,
-            min_index_value: 0,
-            max_index_value,
-            base_vertex: pattern_vertex_count * base_repetition + base_vertex,
-        });
-        base_repetition += repeat_count;
-    }
+    for_each_index_pattern_draw(
+        pattern_index_count,
+        pattern_repeat_count,
+        max_pattern_repetitions_in_index_buffer,
+        pattern_vertex_count,
+        base_vertex,
+        |c| {
+            chunks.push(c);
+            true
+        },
+    );
     chunks
 }
 

@@ -11,7 +11,7 @@ use crate::{
     ieee_float_divide, matrix_map_point, matrix_map_radius, matrix_map_rect, matrix_map_vector,
     matrix_scale_x, matrix_scale_y, matrix_skew_x, matrix_skew_y, point_length, point_normalize,
     rect_outset, scalar_mod, scalar_nearly_equal, scalar_nearly_zero, tri_strip_corners,
-    PMColor4f, VertexBufWriter, SCALAR_NEARLY_ZERO, SCALAR_PI, SCALAR_SQRT2,
+    IndexSink, PMColor4f, VertexSink, SCALAR_NEARLY_ZERO, SCALAR_PI, SCALAR_SQRT2,
 };
 use skia_rs_geometry::{Matrix, Point, Rect};
 
@@ -637,7 +637,7 @@ pub fn circle_op_setup(
 }
 
 /// Emits one circle's vertices and indices for `CircleOp::onPrepareDraws`.
-pub fn circle_op_emit_circle(
+pub fn circle_op_emit_circle<W: VertexSink, I: IndexSink>(
     color: PMColor4f,
     wide_color: bool,
     inner_radius: f32,
@@ -653,8 +653,8 @@ pub fn circle_op_emit_circle(
     op_union_plane: bool,
     op_round_caps: bool,
     start_vertex: u16,
-    verts: &mut VertexBufWriter,
-    indices: &mut Vec<u16>,
+    verts: &mut W,
+    indices: &mut I,
 ) -> i32 {
     let norm_inner = inner_radius / outer_radius;
     let radii = Point::new(outer_radius, norm_inner);
@@ -673,7 +673,7 @@ pub fn circle_op_emit_circle(
         offset_clip_dist = 0.5 / half_width;
     }
 
-    let write_opt_attrs = |w: &mut VertexBufWriter| {
+    let write_opt_attrs = |w: &mut W| {
         if op_clip_plane {
             w.write_f32x3(clip_plane);
         }
@@ -714,9 +714,7 @@ pub fn circle_op_emit_circle(
             verts.write_point(radii);
             write_opt_attrs(verts);
         }
-        for &idx in &OVAL_STROKE_CIRCLE_INDICES {
-            indices.push(idx + start_vertex);
-        }
+        indices.extend_offset(&OVAL_STROKE_CIRCLE_INDICES, start_vertex);
         16
     } else {
         verts.write_point(center);
@@ -724,9 +722,7 @@ pub fn circle_op_emit_circle(
         verts.write_point(Point::ZERO);
         verts.write_point(radii);
         write_opt_attrs(verts);
-        for &idx in &OVAL_FILL_CIRCLE_INDICES {
-            indices.push(idx + start_vertex);
-        }
+        indices.extend_offset(&OVAL_FILL_CIRCLE_INDICES, start_vertex);
         9
     }
 }
@@ -817,7 +813,7 @@ pub fn dashed_circle_op_setup(
 }
 
 /// Emits 16 vertices + 48 indices for one dashed circle.
-pub fn dashed_circle_op_emit(
+pub fn dashed_circle_op_emit<W: VertexSink, I: IndexSink>(
     color: PMColor4f,
     wide_color: bool,
     outer_radius: f32,
@@ -828,8 +824,8 @@ pub fn dashed_circle_op_emit(
     phase_angle: f32,
     dev_bounds: Rect,
     start_vertex: u16,
-    verts: &mut VertexBufWriter,
-    indices: &mut Vec<u16>,
+    verts: &mut W,
+    indices: &mut I,
 ) -> i32 {
     let norm_inner = inner_radius / outer_radius;
     let mut reflect = false;
@@ -864,9 +860,7 @@ pub fn dashed_circle_op_emit(
         verts.write_f32(norm_inner);
         verts.write_f32x4(dash_params);
     }
-    for &idx in &OVAL_STROKE_CIRCLE_INDICES {
-        indices.push(idx + start_vertex);
-    }
+    indices.extend_offset(&OVAL_STROKE_CIRCLE_INDICES, start_vertex);
     16
 }
 
@@ -961,7 +955,7 @@ pub fn ellipse_op_setup(
 }
 
 /// Emits 4 vertices for one ellipse in `EllipseOp::onPrepareDraws`.
-pub fn ellipse_op_emit_quad(
+pub fn ellipse_op_emit_quad<W: VertexSink>(
     color: PMColor4f,
     wide_color: bool,
     x_radius: f32,
@@ -972,7 +966,7 @@ pub fn ellipse_op_emit_quad(
     stroked: bool,
     use_scale: bool,
     uses_msaa_surface: bool,
-    verts: &mut VertexBufWriter,
+    verts: &mut W,
 ) {
     let aa_bloat = if uses_msaa_surface { SCALAR_SQRT2 } else { 0.5 };
     let inv_radii = [
@@ -1104,7 +1098,7 @@ pub fn di_ellipse_op_setup(
 }
 
 /// Emits 4 vertices for one device-independent ellipse in `DIEllipseOp::onPrepareDraws`.
-pub fn di_ellipse_op_emit_quad(
+pub fn di_ellipse_op_emit_quad<W: VertexSink>(
     color: PMColor4f,
     wide_color: bool,
     x_radius: f32,
@@ -1117,7 +1111,7 @@ pub fn di_ellipse_op_emit_quad(
     style: DIEllipseStyle,
     use_scale: bool,
     uses_msaa_surface: bool,
-    verts: &mut VertexBufWriter,
+    verts: &mut W,
 ) {
     let aa_bloat = if uses_msaa_surface { SCALAR_SQRT2 } else { 0.5 };
     let draw_bounds = rect_outset(bounds, geo_dx * aa_bloat, geo_dy * aa_bloat);
@@ -1210,7 +1204,7 @@ pub fn circular_rrect_op_setup(
 }
 
 /// Emits 16 or 24 vertices + indices for one `CircularRRectOp` entry.
-pub fn circular_rrect_op_emit(
+pub fn circular_rrect_op_emit<W: VertexSink, I: IndexSink>(
     color: PMColor4f,
     wide_color: bool,
     inner_radius_in: f32,
@@ -1218,8 +1212,8 @@ pub fn circular_rrect_op_emit(
     bounds: Rect,
     rrect_type: OvalRRectType,
     start_vertex: u16,
-    verts: &mut VertexBufWriter,
-    indices: &mut Vec<u16>,
+    verts: &mut W,
+    indices: &mut I,
 ) -> i32 {
     let y_coords = [
         bounds.top,
@@ -1278,9 +1272,7 @@ pub fn circular_rrect_op_emit(
         }
     }
 
-    for &idx in oval_rrect_indices(rrect_type) {
-        indices.push(idx + start_vertex);
-    }
+    indices.extend_offset(oval_rrect_indices(rrect_type), start_vertex);
 
     oval_rrect_vert_count(rrect_type)
 }
@@ -1353,7 +1345,7 @@ pub fn elliptical_rrect_op_setup(
 }
 
 /// Emits 16 vertices for one `EllipticalRRectOp` entry.
-pub fn elliptical_rrect_op_emit(
+pub fn elliptical_rrect_op_emit<W: VertexSink>(
     color: PMColor4f,
     wide_color: bool,
     x_radius: f32,
@@ -1364,7 +1356,7 @@ pub fn elliptical_rrect_op_emit(
     stroked: bool,
     use_scale: bool,
     uses_msaa_surface: bool,
-    verts: &mut VertexBufWriter,
+    verts: &mut W,
 ) {
     let mut reciprocal_radii = [
         1.0 / x_radius,
@@ -1499,6 +1491,7 @@ pub fn factory_elliptical_rrect_params(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{SliceIndexWriter, SliceVertexWriter, VertexBufWriter};
 
     #[test]
     fn test_circle_setup_and_emission() {
@@ -1612,6 +1605,28 @@ mod tests {
         );
         assert_eq!(n, 24);
         assert_eq!(ib.len(), 72);
+
+        // Verify zero-alloc direct-slice writers produce identical bytes & indices
+        let mut raw_v = [0u8; 24 * 28];
+        let mut raw_i = [0u16; 72];
+        let mut sv = SliceVertexWriter::new(&mut raw_v);
+        let mut si = SliceIndexWriter::new(&mut raw_i);
+        assert_eq!(
+            circular_rrect_op_emit(
+                PMColor4f::WHITE,
+                false,
+                cr.inner_radius,
+                cr.outer_radius,
+                cr.dev_bounds,
+                cr.rrect_type,
+                0,
+                &mut sv,
+                &mut si,
+            ),
+            24
+        );
+        assert_eq!(sv.as_slice(), vb.as_slice());
+        assert_eq!(si.as_slice(), ib.as_slice());
 
         let er = elliptical_rrect_op_setup(
             Rect::from_ltrb(0.0, 0.0, 100.0, 80.0),

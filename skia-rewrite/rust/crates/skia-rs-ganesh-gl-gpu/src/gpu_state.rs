@@ -6,8 +6,6 @@
 //! helpers, copy / blit / resolve / mipmap / upload / readback / backend-texture planners,
 //! FBO workarounds, sync / timer-query / submit policies, and internal copy/mipmap SkSL generators.
 
-use std::collections::HashMap;
-
 use skia_rs_gpu_shared::blend::{blend_should_disable, BlendCoeff, BlendEquation};
 use skia_rs_gpu_shared::swizzle::Swizzle;
 
@@ -628,12 +626,17 @@ pub fn plan_bind_texture_params(
 }
 
 /// Safe Rust LRU sampler-object cache + per-unit binding state matching `GrGLGpu::SamplerObjectCache`.
+///
+/// Uses fixed `[u32; 32]` flat MRU-front cache arrays (zero `HashMap`, zero heap allocations for
+/// cache entries, fast L1 linear scan with 2-instruction MRU hit).
 #[derive(Debug)]
 pub struct SamplerObjectCacheState {
-    max_samplers: usize,
-    /// Ordered from MRU (front) to LRU (back): `(key, sampler_id)`.
-    lru: Vec<(u32, u32)>,
-    key_to_id: HashMap<u32, u32>,
+    /// Keys ordered from MRU (index 0) to LRU (index `len - 1`).
+    keys: [u32; Self::MAX_SAMPLERS],
+    /// Parallel GL sampler object IDs corresponding to `keys`.
+    ids: [u32; Self::MAX_SAMPLERS],
+    /// Number of active entries in `keys[..len]` / `ids[..len]`.
+    len: usize,
     unit_states: Vec<Option<u32>>,
 }
 
@@ -642,39 +645,66 @@ impl SamplerObjectCacheState {
 
     pub fn new(num_texture_units: usize) -> Self {
         Self {
-            max_samplers: Self::MAX_SAMPLERS,
-            lru: Vec::with_capacity(Self::MAX_SAMPLERS),
-            key_to_id: HashMap::with_capacity(Self::MAX_SAMPLERS),
+            keys: [0; Self::MAX_SAMPLERS],
+            ids: [0; Self::MAX_SAMPLERS],
+            len: 0,
             unit_states: vec![None; num_texture_units],
         }
     }
 
+    #[inline]
     pub fn lookup(&mut self, key: u32) -> Option<u32> {
-        let &id = self.key_to_id.get(&key)?;
-        if let Some(pos) = self.lru.iter().position(|&(k, _)| k == key) {
-            let entry = self.lru.remove(pos);
-            self.lru.insert(0, entry);
+        let len = self.len;
+        let mut i = 0;
+        while i < len {
+            if self.keys[i] == key {
+                let id = self.ids[i];
+                if i > 0 {
+                    self.keys.copy_within(0..i, 1);
+                    self.ids.copy_within(0..i, 1);
+                    self.keys[0] = key;
+                    self.ids[0] = id;
+                }
+                return Some(id);
+            }
+            i += 1;
         }
-        Some(id)
+        None
     }
 
-    /// Inserts `(key, sampler_id)`, returning an evicted `sampler_id` if capacity was exceeded.
+    /// Inserts `(key, sampler_id)`, returning an evicted `sampler_id` if capacity was exceeded
+    /// (or the previous `sampler_id` if `key` was already present).
     pub fn insert(&mut self, key: u32, sampler_id: u32) -> Option<u32> {
-        if let Some(old_id) = self.key_to_id.insert(key, sampler_id) {
-            if let Some(pos) = self.lru.iter().position(|&(k, _)| k == key) {
-                self.lru.remove(pos);
+        let len = self.len;
+        let mut i = 0;
+        while i < len {
+            if self.keys[i] == key {
+                let old_id = self.ids[i];
+                if i > 0 {
+                    self.keys.copy_within(0..i, 1);
+                    self.ids.copy_within(0..i, 1);
+                }
+                self.keys[0] = key;
+                self.ids[0] = sampler_id;
+                return Some(old_id);
             }
-            self.lru.insert(0, (key, sampler_id));
-            return Some(old_id);
+            i += 1;
         }
-        let evicted = if self.lru.len() >= self.max_samplers {
-            let (ev_key, ev_id) = self.lru.pop()?;
-            self.key_to_id.remove(&ev_key);
+        let evicted = if len >= Self::MAX_SAMPLERS {
+            let ev_id = self.ids[Self::MAX_SAMPLERS - 1];
+            self.keys.copy_within(0..Self::MAX_SAMPLERS - 1, 1);
+            self.ids.copy_within(0..Self::MAX_SAMPLERS - 1, 1);
             Some(ev_id)
         } else {
+            if len > 0 {
+                self.keys.copy_within(0..len, 1);
+                self.ids.copy_within(0..len, 1);
+            }
+            self.len = len + 1;
             None
         };
-        self.lru.insert(0, (key, sampler_id));
+        self.keys[0] = key;
+        self.ids[0] = sampler_id;
         evicted
     }
 
@@ -698,9 +728,8 @@ impl SamplerObjectCacheState {
     }
 
     pub fn clear_all_ids(&mut self) -> Vec<u32> {
-        let ids: Vec<u32> = self.lru.iter().map(|&(_, id)| id).collect();
-        self.lru.clear();
-        self.key_to_id.clear();
+        let ids = self.ids[..self.len].to_vec();
+        self.len = 0;
         self.invalidate_bindings();
         ids
     }
@@ -1604,6 +1633,13 @@ mod tests {
         // Touch key 0 so key 1 is LRU
         assert_eq!(cache.lookup(0), Some(100));
         assert_eq!(cache.insert(999, 500), Some(101));
+        assert_eq!(cache.lookup(1), None);
+        assert_eq!(cache.lookup(999), Some(500));
+        // Replace existing key returns previous id and keeps length bounded
+        assert_eq!(cache.insert(999, 501), Some(500));
+        assert_eq!(cache.lookup(999), Some(501));
+        assert_eq!(cache.clear_all_ids().len(), 32);
+        assert_eq!(cache.lookup(999), None);
 
         let mut tu = TextureUnitBindings::default();
         assert_eq!(tu.bound_id(GR_GL_TEXTURE_2D), Some(0));

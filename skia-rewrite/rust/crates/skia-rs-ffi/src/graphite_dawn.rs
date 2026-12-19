@@ -4184,32 +4184,49 @@ pub unsafe extern "C" fn skia_rs_graphite_dawn_bind_textures_and_samplers(
         } else {
             slice::from_raw_parts(tex_views, n)
         };
-        let (_fast, plan_entries) = command_queue::plan_bind_textures_and_samplers(
+        const STACK_CAP: usize = 16;
+        let mut stack_entries = [WGPUBindGroupEntry::default(); STACK_CAP];
+        let mut stack_len = 0usize;
+        let mut heap_entries: Vec<WGPUBindGroupEntry> = Vec::new();
+        let _fast = command_queue::for_each_bind_texture_and_sampler(
             num_cmd_tex_samplers,
             dst_read_strategy,
             static_slice,
+            |pe| {
+                let mut e = WGPUBindGroupEntry {
+                    binding: pe.binding,
+                    ..WGPUBindGroupEntry::default()
+                };
+                match pe.kind {
+                    0 => e.sampler = samplers_slice[pe.command_index as usize],
+                    1 => e.texture_view = views_slice[pe.command_index as usize],
+                    2 => e.sampler = dst_copy_sampler,
+                    3 => e.texture_view = dst_copy_tex_view,
+                    _ => {}
+                }
+                if heap_entries.is_empty() && stack_len < STACK_CAP {
+                    stack_entries[stack_len] = e;
+                    stack_len += 1;
+                } else {
+                    if heap_entries.is_empty() {
+                        heap_entries.reserve(STACK_CAP * 2);
+                        heap_entries.extend_from_slice(&stack_entries[..stack_len]);
+                    }
+                    heap_entries.push(e);
+                }
+            },
         );
-        let mut entries = Vec::with_capacity(plan_entries.len());
-        for pe in &plan_entries {
-            let mut e = WGPUBindGroupEntry {
-                binding: pe.binding,
-                ..WGPUBindGroupEntry::default()
-            };
-            match pe.kind {
-                0 => e.sampler = samplers_slice[pe.command_index as usize],
-                1 => e.texture_view = views_slice[pe.command_index as usize],
-                2 => e.sampler = dst_copy_sampler,
-                3 => e.texture_view = dst_copy_tex_view,
-                _ => {}
-            }
-            entries.push(e);
-        }
+        let entries_slice: &[WGPUBindGroupEntry] = if heap_entries.is_empty() {
+            &stack_entries[..stack_len]
+        } else {
+            &heap_entries
+        };
         let desc = WGPUBindGroupDescriptor {
             next_in_chain: ptr::null_mut(),
             label: WGPUStringView::EMPTY,
             layout: group_layout,
-            entry_count: entries.len(),
-            entries: entries.as_ptr(),
+            entry_count: entries_slice.len(),
+            entries: entries_slice.as_ptr(),
         };
         let bg = wgpuDeviceCreateBindGroup(device, &desc);
         wgpuRenderPassEncoderSetBindGroup(render_encoder, 1, bg, 0, ptr::null());
@@ -4250,8 +4267,10 @@ pub unsafe extern "C" fn skia_rs_graphite_dawn_bind_compute_dispatch(
         } else {
             slice::from_raw_parts(bindings, count)
         };
-        let mut entries = Vec::with_capacity(slice_in.len());
-        for b in slice_in {
+        const STACK_CAP: usize = 16;
+        let mut stack_entries = [WGPUBindGroupEntry::default(); STACK_CAP];
+        let mut heap_entries: Vec<WGPUBindGroupEntry> = Vec::new();
+        let make_entry = |b: &SkiaRsDawnComputeBinding| {
             let mut e = WGPUBindGroupEntry {
                 binding: b.binding,
                 ..WGPUBindGroupEntry::default()
@@ -4266,14 +4285,26 @@ pub unsafe extern "C" fn skia_rs_graphite_dawn_bind_compute_dispatch(
                 2 => e.sampler = b.handle,
                 _ => {}
             }
-            entries.push(e);
-        }
+            e
+        };
+        let entries_slice: &[WGPUBindGroupEntry] = if slice_in.len() <= STACK_CAP {
+            for (idx, b) in slice_in.iter().enumerate() {
+                stack_entries[idx] = make_entry(b);
+            }
+            &stack_entries[..slice_in.len()]
+        } else {
+            heap_entries.reserve(slice_in.len());
+            for b in slice_in {
+                heap_entries.push(make_entry(b));
+            }
+            &heap_entries
+        };
         let desc = WGPUBindGroupDescriptor {
             next_in_chain: ptr::null_mut(),
             label: WGPUStringView::EMPTY,
             layout: group_layout,
-            entry_count: entries.len(),
-            entries: entries.as_ptr(),
+            entry_count: entries_slice.len(),
+            entries: entries_slice.as_ptr(),
         };
         let bg = wgpuDeviceCreateBindGroup(device, &desc);
         wgpuComputePassEncoderSetBindGroup(compute_encoder, 0, bg, 0, ptr::null());

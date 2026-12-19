@@ -14,6 +14,7 @@
 #include "include/private/SkAssert.h"
 #include "include/private/SkAttributes.h"
 #include "include/private/SkLog.h"
+#include "include/private/SkTArray.h"
 #include "src/gpu/graphite/Caps.h"
 #include "src/gpu/graphite/ContextUtils.h"
 #include "src/gpu/graphite/RenderPassDesc.h"
@@ -39,7 +40,6 @@
 
 #include <cstdint>
 #include <limits>
-#include <vector>
 
 namespace {
 
@@ -674,7 +674,11 @@ bool DawnCommandBuffer::bindGraphicsPipeline(const GraphicsPipeline* graphicsPip
 
 void DawnCommandBuffer::bindUniformBuffer(const BindBufferInfo& info, UniformSlot slot) {
     SkASSERT(fActiveRenderPassEncoder);
-    fBoundUniforms[skia_rs_graphite_dawn_uniform_slot_to_index(static_cast<uint8_t>(slot))] = info;
+    unsigned int idx = (slot == UniformSlot::kStorage)
+            ? DawnGraphicsPipeline::kStorageBufferIndex
+            : DawnGraphicsPipeline::kCombinedUniformIndex;
+    SkASSERT(slot == UniformSlot::kCombinedUniforms || slot == UniformSlot::kStorage);
+    fBoundUniforms[idx] = info;
     fBoundUniformBuffersDirty = true;
 }
 
@@ -712,37 +716,44 @@ void DawnCommandBuffer::bindTextureAndSamplers(
         const DrawPass&, const DrawPassCommands::BindTexturesAndSamplers& command) {
     SkASSERT(fActiveRenderPassEncoder && fActiveGraphicsPipeline);
     const int n = command.fNumTexSamplers;
-    std::vector<uint8_t> isStatic(n, 0);
-#if !defined(__EMSCRIPTEN__)
-    for (int i = 0; i < n; ++i) {
-        const auto* tex =
-                static_cast<const DawnTexture*>(SK_UNSAFE_TODO(command.fTextures[i]->texture()));
-        isStatic[i] = DawnDescriptorIsValid(tex->dawnTextureInfo().fYcbcrVkDescriptor) ? 1 : 0;
-    }
-#endif
+    const bool hasDst = fActiveGraphicsPipeline->dstReadStrategy() == DstReadStrategy::kTextureCopy;
 
-    if (n == 1 && fActiveGraphicsPipeline->dstReadStrategy() != DstReadStrategy::kTextureCopy &&
-        !isStatic[0]) {
+    if (n == 1 && !hasDst) {
         const auto* tex = static_cast<const DawnTexture*>(command.fTextures[0]->texture());
-        const auto* sampler = this->getSampler(command, 0);
-        wgpu::BindGroup bg =
-                fResourceProvider->findOrCreateSingleTextureSamplerBindGroup(sampler, tex);
-        fActiveRenderPassEncoder.SetBindGroup(DawnGraphicsPipeline::kTextureBindGroupIndex, bg);
-        return;
+#if !defined(__EMSCRIPTEN__)
+        const bool isStatic0 = DawnDescriptorIsValid(tex->dawnTextureInfo().fYcbcrVkDescriptor);
+#else
+        const bool isStatic0 = false;
+#endif
+        if (!isStatic0) {
+            const auto* sampler = this->getSampler(command, 0);
+            wgpu::BindGroup bg =
+                    fResourceProvider->findOrCreateSingleTextureSamplerBindGroup(sampler, tex);
+            fActiveRenderPassEncoder.SetBindGroup(DawnGraphicsPipeline::kTextureBindGroupIndex, bg);
+            return;
+        }
     }
 
-    std::vector<void*> samplers(n, nullptr);
-    std::vector<void*> views(n, nullptr);
+    skia_private::STArray<8, uint8_t> isStatic;
+    skia_private::STArray<8, void*> samplers;
+    skia_private::STArray<8, void*> views;
+    isStatic.resize(n);
+    samplers.resize(n);
+    views.resize(n);
     for (int i = 0; i < n; ++i) {
-        const auto* s = this->getSampler(command, i);
-        samplers[i] = s ? s->dawnSampler().Get() : nullptr;
         const auto* t =
                 static_cast<const DawnTexture*>(SK_UNSAFE_TODO(command.fTextures[i]->texture()));
+#if !defined(__EMSCRIPTEN__)
+        isStatic[i] = DawnDescriptorIsValid(t->dawnTextureInfo().fYcbcrVkDescriptor) ? 1 : 0;
+#else
+        isStatic[i] = 0;
+#endif
+        const auto* s = this->getSampler(command, i);
+        samplers[i] = s ? s->dawnSampler().Get() : nullptr;
         views[i] = t->sampleTextureView().Get();
     }
 
     const auto& groupLayouts = fActiveGraphicsPipeline->dawnGroupLayouts();
-    const bool hasDst = fActiveGraphicsPipeline->dstReadStrategy() == DstReadStrategy::kTextureCopy;
     skia_rs_graphite_dawn_bind_textures_and_samplers(
             fSharedContext->device().Get(),
             fActiveRenderPassEncoder.Get(),
@@ -941,8 +952,8 @@ void DawnCommandBuffer::bindComputePipeline(const ComputePipeline* computePipeli
 void DawnCommandBuffer::bindDispatchResources(const DispatchGroup& group,
                                               const DispatchGroup::Dispatch& dispatch) {
     SkASSERT(fActiveComputePassEncoder && fActiveComputePipeline);
-    std::vector<SkiaRsDawnComputeBinding> bindings;
-    bindings.reserve(dispatch.fBindings.size());
+    skia_private::STArray<16, SkiaRsDawnComputeBinding> bindings;
+    bindings.reserve(static_cast<int>(dispatch.fBindings.size()));
     for (const ResourceBinding& b : dispatch.fBindings) {
         if (const BindBufferInfo* buf = std::get_if<BindBufferInfo>(&b.fResource)) {
             bindings.push_back({static_cast<uint32_t>(b.fIndex),
@@ -1028,7 +1039,7 @@ bool DawnCommandBuffer::onCopyBufferToTexture(const Buffer* buffer,
                                               const BufferTextureCopyData* copyData,
                                               int count) {
     SkASSERT(!fActiveRenderPassEncoder && !fActiveComputePassEncoder);
-    std::vector<SkiaRsDawnBufToTexCopy> copies;
+    skia_private::STArray<8, SkiaRsDawnBufToTexCopy> copies;
     copies.reserve(count);
     for (int i = 0; i < count; ++i) {
         const auto& c = SK_UNSAFE_TODO(copyData[i]);

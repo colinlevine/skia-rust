@@ -1317,8 +1317,13 @@ pub unsafe extern "C" fn skia_rs_sksl_rp_ir_new(
     trace_coord_y: i32,
     use_rsqrt_in_normalize: bool,
 ) -> *mut c_void {
+    let source = if has_debug_trace && write_trace_ops {
+        str_from_raw(source_ptr, source_len).to_string()
+    } else {
+        String::new()
+    };
     let ir = Box::new(IrProgram {
-        source: str_from_raw(source_ptr, source_len).to_string(),
+        source,
         has_debug_trace,
         write_trace_ops,
         trace_coord_x,
@@ -1346,10 +1351,15 @@ pub unsafe extern "C" fn skia_rs_sksl_rp_ir_add_type(
     let ir = &mut *(ir_ptr as *mut IrProgram);
     let d = *desc_ptr;
     let raw_fields = slice_from_raw(fields_ptr, fields_len);
+    let keep_debug_names = ir.has_debug_trace;
     let fields = raw_fields
         .iter()
         .map(|f| IrField {
-            name: str_from_raw(f.name_ptr, f.name_len).to_string(),
+            name: if keep_debug_names {
+                str_from_raw(f.name_ptr, f.name_len).to_string()
+            } else {
+                String::new()
+            },
             type_id: f.type_id,
         })
         .collect();
@@ -1364,7 +1374,7 @@ pub unsafe extern "C" fn skia_rs_sksl_rp_ir_add_type(
         rows: d.rows,
         slot_count: d.slot_count,
         fields,
-        description: str_from_raw(d.desc_ptr, d.desc_len).to_string(),
+        description: String::new(),
     });
     id
 }
@@ -1602,7 +1612,6 @@ pub unsafe extern "C" fn skia_rs_sksl_rp_ir_add_expr(
     let ir = &mut *(ir_ptr as *mut IrProgram);
     let d = *desc_ptr;
     let opt_id = |v: i32| if v >= 0 { Some(v as u32) } else { None };
-    let args = slice_from_raw(args_ptr, args_len).to_vec();
     let kind = match d.tag {
         0 => IrExprKind::Binary {
             left: d.i0 as u32,
@@ -1611,9 +1620,11 @@ pub unsafe extern "C" fn skia_rs_sksl_rp_ir_add_expr(
         },
         1 => IrExprKind::ChildCall {
             child_var_id: d.i0 as u32,
-            args,
+            args: slice_from_raw(args_ptr, args_len).to_vec(),
         },
-        2 => IrExprKind::ConstructorCompound { args },
+        2 => IrExprKind::ConstructorCompound {
+            args: slice_from_raw(args_ptr, args_len).to_vec(),
+        },
         3 => IrExprKind::ConstructorCast { arg: d.i0 as u32 },
         4 => IrExprKind::ConstructorDiagonalMatrix { arg: d.i0 as u32 },
         5 => IrExprKind::ConstructorMatrixResize { arg: d.i0 as u32 },
@@ -1629,7 +1640,7 @@ pub unsafe extern "C" fn skia_rs_sksl_rp_ir_add_expr(
                 .unwrap_or(IntrinsicKind::NotIntrinsic),
             func_id: opt_id(d.i0),
             call_site_id: d.i1 as u32,
-            args,
+            args: slice_from_raw(args_ptr, args_len).to_vec(),
         },
         10 => IrExprKind::Index {
             base: d.i0 as u32,

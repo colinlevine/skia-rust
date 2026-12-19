@@ -1,0 +1,9 @@
+{
+  local:
+    skia_rs_*;
+    skcms_*;
+    powf_*;
+    _R*;
+    rust_*;
+    __rust_*;
+};

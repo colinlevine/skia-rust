@@ -103,12 +103,9 @@ pub fn cpp_max_f32(a: f32, b: f32) -> f32 {
 /// Matches C++ `SkSignBitTo2sCompliment` / `SkFloatAs2sCompliment`.
 #[inline]
 pub fn float_as_2s_compliment(x: f32) -> i32 {
-    let mut bits = x.to_bits() as i32;
-    if bits < 0 {
-        bits &= 0x7FFF_FFFF;
-        bits = -bits;
-    }
-    bits
+    let bits = x.to_bits() as i32;
+    let sign = bits >> 31;
+    (bits ^ (sign & 0x7FFF_FFFF)).wrapping_sub(sign)
 }
 
 #[inline]

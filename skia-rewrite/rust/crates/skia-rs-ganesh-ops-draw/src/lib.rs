@@ -106,6 +106,58 @@ impl PMColor4f {
     }
 }
 
+/// Trait abstracting vertex byte emission (implemented by [`VertexBufWriter`] and
+/// zero-allocation [`SliceVertexWriter`]).
+pub trait VertexSink {
+    fn write_f32(&mut self, v: f32);
+    fn write_u32(&mut self, v: u32);
+    fn write_bytes(&mut self, bytes: &[u8]);
+
+    #[inline]
+    fn write_point(&mut self, p: Point) {
+        self.write_f32(p.x);
+        self.write_f32(p.y);
+    }
+
+    #[inline]
+    fn write_rect(&mut self, r: Rect) {
+        self.write_f32(r.left);
+        self.write_f32(r.top);
+        self.write_f32(r.right);
+        self.write_f32(r.bottom);
+    }
+
+    #[inline]
+    fn write_f32x2(&mut self, v: [f32; 2]) {
+        self.write_f32(v[0]);
+        self.write_f32(v[1]);
+    }
+
+    #[inline]
+    fn write_f32x3(&mut self, v: [f32; 3]) {
+        self.write_f32(v[0]);
+        self.write_f32(v[1]);
+        self.write_f32(v[2]);
+    }
+
+    #[inline]
+    fn write_f32x4(&mut self, v: [f32; 4]) {
+        self.write_f32(v[0]);
+        self.write_f32(v[1]);
+        self.write_f32(v[2]);
+        self.write_f32(v[3]);
+    }
+
+    #[inline]
+    fn write_color(&mut self, color: PMColor4f, wide: bool) {
+        if wide {
+            self.write_f32x4(color.to_array());
+        } else {
+            self.write_u32(color.to_bytes_rgba());
+        }
+    }
+}
+
 /// Safe little-endian byte buffer writer matching `skgpu::VertexWriter`.
 #[derive(Debug, Default)]
 pub struct VertexBufWriter {
@@ -200,6 +252,190 @@ impl VertexBufWriter {
     #[inline]
     pub fn is_empty(&self) -> bool {
         self.buf.is_empty()
+    }
+}
+
+impl VertexSink for VertexBufWriter {
+    #[inline]
+    fn write_f32(&mut self, v: f32) {
+        VertexBufWriter::write_f32(self, v);
+    }
+
+    #[inline]
+    fn write_u32(&mut self, v: u32) {
+        VertexBufWriter::write_u32(self, v);
+    }
+
+    #[inline]
+    fn write_bytes(&mut self, bytes: &[u8]) {
+        VertexBufWriter::write_bytes(self, bytes);
+    }
+}
+
+/// Zero-allocation direct-slice vertex writer writing straight into a caller-supplied
+/// (e.g., mapped GPU staging) `&mut [u8]` buffer.
+pub struct SliceVertexWriter<'a> {
+    buf: &'a mut [u8],
+    pos: usize,
+}
+
+impl<'a> SliceVertexWriter<'a> {
+    #[inline]
+    pub fn new(buf: &'a mut [u8]) -> Self {
+        Self { buf, pos: 0 }
+    }
+
+    #[inline]
+    pub fn written(&self) -> usize {
+        self.pos
+    }
+
+    #[inline]
+    pub fn as_slice(&self) -> &[u8] {
+        &self.buf[..self.pos]
+    }
+}
+
+impl VertexSink for SliceVertexWriter<'_> {
+    #[inline]
+    fn write_f32(&mut self, v: f32) {
+        let end = self.pos + 4;
+        self.buf[self.pos..end].copy_from_slice(&v.to_ne_bytes());
+        self.pos = end;
+    }
+
+    #[inline]
+    fn write_u32(&mut self, v: u32) {
+        let end = self.pos + 4;
+        self.buf[self.pos..end].copy_from_slice(&v.to_ne_bytes());
+        self.pos = end;
+    }
+
+    #[inline]
+    fn write_bytes(&mut self, bytes: &[u8]) {
+        let end = self.pos + bytes.len();
+        self.buf[self.pos..end].copy_from_slice(bytes);
+        self.pos = end;
+    }
+
+    #[inline]
+    fn write_point(&mut self, p: Point) {
+        let end = self.pos + 8;
+        let dst = &mut self.buf[self.pos..end];
+        dst[0..4].copy_from_slice(&p.x.to_ne_bytes());
+        dst[4..8].copy_from_slice(&p.y.to_ne_bytes());
+        self.pos = end;
+    }
+
+    #[inline]
+    fn write_rect(&mut self, r: Rect) {
+        let end = self.pos + 16;
+        let dst = &mut self.buf[self.pos..end];
+        dst[0..4].copy_from_slice(&r.left.to_ne_bytes());
+        dst[4..8].copy_from_slice(&r.top.to_ne_bytes());
+        dst[8..12].copy_from_slice(&r.right.to_ne_bytes());
+        dst[12..16].copy_from_slice(&r.bottom.to_ne_bytes());
+        self.pos = end;
+    }
+
+    #[inline]
+    fn write_f32x2(&mut self, v: [f32; 2]) {
+        let end = self.pos + 8;
+        let dst = &mut self.buf[self.pos..end];
+        dst[0..4].copy_from_slice(&v[0].to_ne_bytes());
+        dst[4..8].copy_from_slice(&v[1].to_ne_bytes());
+        self.pos = end;
+    }
+
+    #[inline]
+    fn write_f32x3(&mut self, v: [f32; 3]) {
+        let end = self.pos + 12;
+        let dst = &mut self.buf[self.pos..end];
+        dst[0..4].copy_from_slice(&v[0].to_ne_bytes());
+        dst[4..8].copy_from_slice(&v[1].to_ne_bytes());
+        dst[8..12].copy_from_slice(&v[2].to_ne_bytes());
+        self.pos = end;
+    }
+
+    #[inline]
+    fn write_f32x4(&mut self, v: [f32; 4]) {
+        let end = self.pos + 16;
+        let dst = &mut self.buf[self.pos..end];
+        dst[0..4].copy_from_slice(&v[0].to_ne_bytes());
+        dst[4..8].copy_from_slice(&v[1].to_ne_bytes());
+        dst[8..12].copy_from_slice(&v[2].to_ne_bytes());
+        dst[12..16].copy_from_slice(&v[3].to_ne_bytes());
+        self.pos = end;
+    }
+}
+
+/// Trait abstracting `u16` index emission (implemented by `Vec<u16>` and
+/// zero-allocation [`SliceIndexWriter`]).
+pub trait IndexSink {
+    fn push_index(&mut self, idx: u16);
+
+    #[inline]
+    fn extend_offset(&mut self, src: &[u16], base: u16) {
+        for &idx in src {
+            self.push_index(idx.wrapping_add(base));
+        }
+    }
+}
+
+impl IndexSink for Vec<u16> {
+    #[inline]
+    fn push_index(&mut self, idx: u16) {
+        self.push(idx);
+    }
+
+    #[inline]
+    fn extend_offset(&mut self, src: &[u16], base: u16) {
+        self.reserve(src.len());
+        for &idx in src {
+            self.push(idx.wrapping_add(base));
+        }
+    }
+}
+
+/// Zero-allocation direct-slice `u16` index writer writing straight into a caller-supplied
+/// (e.g., mapped GPU staging) `&mut [u16]` buffer.
+pub struct SliceIndexWriter<'a> {
+    buf: &'a mut [u16],
+    pos: usize,
+}
+
+impl<'a> SliceIndexWriter<'a> {
+    #[inline]
+    pub fn new(buf: &'a mut [u16]) -> Self {
+        Self { buf, pos: 0 }
+    }
+
+    #[inline]
+    pub fn written(&self) -> usize {
+        self.pos
+    }
+
+    #[inline]
+    pub fn as_slice(&self) -> &[u16] {
+        &self.buf[..self.pos]
+    }
+}
+
+impl IndexSink for SliceIndexWriter<'_> {
+    #[inline]
+    fn push_index(&mut self, idx: u16) {
+        self.buf[self.pos] = idx;
+        self.pos += 1;
+    }
+
+    #[inline]
+    fn extend_offset(&mut self, src: &[u16], base: u16) {
+        let end = self.pos + src.len();
+        let dst = &mut self.buf[self.pos..end];
+        for (d, &s) in dst.iter_mut().zip(src.iter()) {
+            *d = s.wrapping_add(base);
+        }
+        self.pos = end;
     }
 }
 

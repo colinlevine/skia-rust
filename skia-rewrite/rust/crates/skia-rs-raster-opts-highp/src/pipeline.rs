@@ -13,8 +13,9 @@ use crate::math::{
 };
 use crate::memory::HighpMemory;
 use crate::ops::{
-    BinaryOpKind, HighpStage, HotFloatBinOp, HotFloatUnaryOp, HotIntBinOp, MipmapField,
-    SamplerField, TernaryOpKind, TileParams, UnaryOpKind, HIGHP_N, SLOT_BYTES,
+    BinaryOpKind, GatherDesc, HighpStage, HotFloatBinOp, HotFloatUnaryOp, HotIntBinOp,
+    IndirectDesc, MipmapField, PerlinNoiseParams, SamplerField, ShuffleDesc, SwizzleCopyDesc,
+    TernaryOpKind, TileParams, TraceVarDesc, TransferFn, UnaryOpKind, HIGHP_N, SLOT_BYTES,
 };
 use crate::skrp_vm;
 
@@ -140,6 +141,482 @@ fn has_vm_ops(stages: &[HighpStage]) -> bool {
     false
 }
 
+/// Dynamic-dispatch adapter used by `#[cold]` stages and the x86_64 scalar fallback so
+/// cold/scalar code compiles ONCE without monomorphizing or inlining `FfiHighpMemory<USE_AVX2>`
+/// methods across every stage arm.
+struct DynHighpMem<'a>(&'a mut dyn HighpMemory);
+
+impl HighpMemory for DynHighpMem<'_> {
+    fn rcp_fast(&self, v: f32) -> f32 {
+        self.0.rcp_fast(v)
+    }
+    fn rcp_precise(&self, v: f32) -> f32 {
+        self.0.rcp_precise(v)
+    }
+    fn rsqrt(&self, v: f32) -> f32 {
+        self.0.rsqrt(v)
+    }
+    fn rcp_fast_8(&self, v: [f32; HIGHP_N]) -> [f32; HIGHP_N] {
+        self.0.rcp_fast_8(v)
+    }
+    fn rcp_precise_8(&self, v: [f32; HIGHP_N]) -> [f32; HIGHP_N] {
+        self.0.rcp_precise_8(v)
+    }
+    fn rsqrt_8(&self, v: [f32; HIGHP_N]) -> [f32; HIGHP_N] {
+        self.0.rsqrt_8(v)
+    }
+    fn load_u8(&self, mem_id: usize, dx: usize, dy: usize, count: usize, out: &mut [u8; HIGHP_N]) {
+        self.0.load_u8(mem_id, dx, dy, count, out);
+    }
+    fn store_u8(&mut self, mem_id: usize, dx: usize, dy: usize, count: usize, vals: &[u8; HIGHP_N]) {
+        self.0.store_u8(mem_id, dx, dy, count, vals);
+    }
+    fn load_u16(&self, mem_id: usize, dx: usize, dy: usize, count: usize, out: &mut [u16; HIGHP_N]) {
+        self.0.load_u16(mem_id, dx, dy, count, out);
+    }
+    fn store_u16(
+        &mut self,
+        mem_id: usize,
+        dx: usize,
+        dy: usize,
+        count: usize,
+        vals: &[u16; HIGHP_N],
+    ) {
+        self.0.store_u16(mem_id, dx, dy, count, vals);
+    }
+    fn load_u32(&self, mem_id: usize, dx: usize, dy: usize, count: usize, out: &mut [u32; HIGHP_N]) {
+        self.0.load_u32(mem_id, dx, dy, count, out);
+    }
+    fn store_u32(
+        &mut self,
+        mem_id: usize,
+        dx: usize,
+        dy: usize,
+        count: usize,
+        vals: &[u32; HIGHP_N],
+    ) {
+        self.0.store_u32(mem_id, dx, dy, count, vals);
+    }
+    fn load_u64(&self, mem_id: usize, dx: usize, dy: usize, count: usize, out: &mut [u64; HIGHP_N]) {
+        self.0.load_u64(mem_id, dx, dy, count, out);
+    }
+    fn load_u16x2(
+        &self,
+        mem_id: usize,
+        dx: usize,
+        dy: usize,
+        count: usize,
+        r: &mut [u16; HIGHP_N],
+        g: &mut [u16; HIGHP_N],
+    ) {
+        self.0.load_u16x2(mem_id, dx, dy, count, r, g);
+    }
+    fn store_u16x2(
+        &mut self,
+        mem_id: usize,
+        dx: usize,
+        dy: usize,
+        count: usize,
+        r: &[u16; HIGHP_N],
+        g: &[u16; HIGHP_N],
+    ) {
+        self.0.store_u16x2(mem_id, dx, dy, count, r, g);
+    }
+    fn load_u16x4(
+        &self,
+        mem_id: usize,
+        dx: usize,
+        dy: usize,
+        count: usize,
+        r: &mut [u16; HIGHP_N],
+        g: &mut [u16; HIGHP_N],
+        b: &mut [u16; HIGHP_N],
+        a: &mut [u16; HIGHP_N],
+    ) {
+        self.0.load_u16x4(mem_id, dx, dy, count, r, g, b, a);
+    }
+    fn store_u16x4(
+        &mut self,
+        mem_id: usize,
+        dx: usize,
+        dy: usize,
+        count: usize,
+        r: &[u16; HIGHP_N],
+        g: &[u16; HIGHP_N],
+        b: &[u16; HIGHP_N],
+        a: &[u16; HIGHP_N],
+    ) {
+        self.0.store_u16x4(mem_id, dx, dy, count, r, g, b, a);
+    }
+    fn load_f32x4(
+        &self,
+        mem_id: usize,
+        dx: usize,
+        dy: usize,
+        count: usize,
+        r: &mut [f32; HIGHP_N],
+        g: &mut [f32; HIGHP_N],
+        b: &mut [f32; HIGHP_N],
+        a: &mut [f32; HIGHP_N],
+    ) {
+        self.0.load_f32x4(mem_id, dx, dy, count, r, g, b, a);
+    }
+    fn store_f32x4(
+        &mut self,
+        mem_id: usize,
+        dx: usize,
+        dy: usize,
+        count: usize,
+        r: &[f32; HIGHP_N],
+        g: &[f32; HIGHP_N],
+        b: &[f32; HIGHP_N],
+        a: &[f32; HIGHP_N],
+    ) {
+        self.0.store_f32x4(mem_id, dx, dy, count, r, g, b, a);
+    }
+    fn gather_desc(&self, gather_id: usize) -> GatherDesc {
+        self.0.gather_desc(gather_id)
+    }
+    fn gather_u8(
+        &self,
+        gather_id: usize,
+        ix: &[u32; HIGHP_N],
+        count: usize,
+        out: &mut [u8; HIGHP_N],
+    ) {
+        self.0.gather_u8(gather_id, ix, count, out);
+    }
+    fn gather_u16(
+        &self,
+        gather_id: usize,
+        ix: &[u32; HIGHP_N],
+        count: usize,
+        out: &mut [u16; HIGHP_N],
+    ) {
+        self.0.gather_u16(gather_id, ix, count, out);
+    }
+    fn gather_u32(
+        &self,
+        gather_id: usize,
+        ix: &[u32; HIGHP_N],
+        count: usize,
+        out: &mut [u32; HIGHP_N],
+    ) {
+        self.0.gather_u32(gather_id, ix, count, out);
+    }
+    fn gather_u64(
+        &self,
+        gather_id: usize,
+        ix: &[u32; HIGHP_N],
+        count: usize,
+        out: &mut [u64; HIGHP_N],
+    ) {
+        self.0.gather_u64(gather_id, ix, count, out);
+    }
+    fn gather_f32x4(
+        &self,
+        gather_id: usize,
+        ix: &[u32; HIGHP_N],
+        count: usize,
+        r: &mut [f32; HIGHP_N],
+        g: &mut [f32; HIGHP_N],
+        b: &mut [f32; HIGHP_N],
+        a: &mut [f32; HIGHP_N],
+    ) {
+        self.0.gather_f32x4(gather_id, ix, count, r, g, b, a);
+    }
+    fn gradient_stop_count(&self, grad_id: usize) -> usize {
+        self.0.gradient_stop_count(grad_id)
+    }
+    fn gradient_t(&self, grad_id: usize, stop: usize) -> f32 {
+        self.0.gradient_t(grad_id, stop)
+    }
+    fn gradient_factor_bias(&self, grad_id: usize, idx: usize) -> ([f32; 4], [f32; 4]) {
+        self.0.gradient_factor_bias(grad_id, idx)
+    }
+    fn gradient_2stop(&self, grad2_id: usize) -> ([f32; 4], [f32; 4]) {
+        self.0.gradient_2stop(grad2_id)
+    }
+    fn table_lookup(&self, table_id: usize, channel: usize, idx: u32) -> u8 {
+        self.0.table_lookup(table_id, channel, idx)
+    }
+    fn perlin_params(&self, perlin_id: usize) -> PerlinNoiseParams {
+        self.0.perlin_params(perlin_id)
+    }
+    fn perlin_lattice(&self, perlin_id: usize, idx: u8) -> u8 {
+        self.0.perlin_lattice(perlin_id, idx)
+    }
+    fn perlin_noise_u32(&self, perlin_id: usize, channel: usize, idx: u8) -> u32 {
+        self.0.perlin_noise_u32(perlin_id, channel, idx)
+    }
+    fn sampler_load(&self, sampler_id: usize, field: SamplerField) -> [f32; HIGHP_N] {
+        self.0.sampler_load(sampler_id, field)
+    }
+    fn sampler_store(&mut self, sampler_id: usize, field: SamplerField, val: [f32; HIGHP_N]) {
+        self.0.sampler_store(sampler_id, field, val);
+    }
+    fn sampler_weights(&self, sampler_id: usize) -> [f32; 16] {
+        self.0.sampler_weights(sampler_id)
+    }
+    fn mipmap_load(&self, mipmap_id: usize, field: MipmapField) -> [f32; HIGHP_N] {
+        self.0.mipmap_load(mipmap_id, field)
+    }
+    fn mipmap_store(&mut self, mipmap_id: usize, field: MipmapField, val: [f32; HIGHP_N]) {
+        self.0.mipmap_store(mipmap_id, field, val);
+    }
+    fn mipmap_params(&self, mipmap_id: usize) -> (f32, f32, f32) {
+        self.0.mipmap_params(mipmap_id)
+    }
+    fn decal_xy_params(&self, decal_id: usize) -> (f32, f32, f32, f32) {
+        self.0.decal_xy_params(decal_id)
+    }
+    fn matrix_f32(&self, mat_id: usize) -> [f32; 20] {
+        self.0.matrix_f32(mat_id)
+    }
+    fn transfer_fn(&self, tf_id: usize) -> TransferFn {
+        self.0.transfer_fn(tf_id)
+    }
+    fn invoke_callback(
+        &mut self,
+        cb_id: usize,
+        r: &mut [f32; HIGHP_N],
+        g: &mut [f32; HIGHP_N],
+        b: &mut [f32; HIGHP_N],
+        a: &mut [f32; HIGHP_N],
+    ) {
+        self.0.invoke_callback(cb_id, r, g, b, a);
+    }
+    fn load_slot(&self, ptr_id: usize, byte_off: usize) -> [u32; HIGHP_N] {
+        self.0.load_slot(ptr_id, byte_off)
+    }
+    fn store_slot(&mut self, ptr_id: usize, byte_off: usize, val: [u32; HIGHP_N]) {
+        self.0.store_slot(ptr_id, byte_off, val);
+    }
+    fn load_slot_f32(&self, ptr_id: usize, byte_off: usize) -> [f32; HIGHP_N] {
+        self.0.load_slot_f32(ptr_id, byte_off)
+    }
+    fn store_slot_f32(&mut self, ptr_id: usize, byte_off: usize, val: [f32; HIGHP_N]) {
+        self.0.store_slot_f32(ptr_id, byte_off, val);
+    }
+    fn load_slot_i32(&self, ptr_id: usize, byte_off: usize) -> [i32; HIGHP_N] {
+        self.0.load_slot_i32(ptr_id, byte_off)
+    }
+    fn store_slot_i32(&mut self, ptr_id: usize, byte_off: usize, val: [i32; HIGHP_N]) {
+        self.0.store_slot_i32(ptr_id, byte_off, val);
+    }
+    fn load_scalar_u32(&self, ptr_id: usize, byte_off: usize) -> u32 {
+        self.0.load_scalar_u32(ptr_id, byte_off)
+    }
+    fn set_base_ptr(&mut self, base_id: usize) {
+        self.0.set_base_ptr(base_id);
+    }
+    fn load_base_slot(&self, base_id: usize, byte_off: usize) -> [u32; HIGHP_N] {
+        self.0.load_base_slot(base_id, byte_off)
+    }
+    fn store_base_slot(&mut self, base_id: usize, byte_off: usize, val: [u32; HIGHP_N]) {
+        self.0.store_base_slot(base_id, byte_off, val);
+    }
+    fn load_base_slot_f32(&self, base_id: usize, byte_off: usize) -> [f32; HIGHP_N] {
+        self.0.load_base_slot_f32(base_id, byte_off)
+    }
+    fn store_base_slot_f32(&mut self, base_id: usize, byte_off: usize, val: [f32; HIGHP_N]) {
+        self.0.store_base_slot_f32(base_id, byte_off, val);
+    }
+    fn load_base_slot_i32(&self, base_id: usize, byte_off: usize) -> [i32; HIGHP_N] {
+        self.0.load_base_slot_i32(base_id, byte_off)
+    }
+    fn store_base_slot_i32(&mut self, base_id: usize, byte_off: usize, val: [i32; HIGHP_N]) {
+        self.0.store_base_slot_i32(base_id, byte_off, val);
+    }
+    fn load_base_scalar_u32(&self, base_id: usize, byte_off: usize) -> u32 {
+        self.0.load_base_scalar_u32(base_id, byte_off)
+    }
+    fn copy_base_slots_unmasked(
+        &mut self,
+        base_id: usize,
+        dst_off: usize,
+        src_off: usize,
+        count: u8,
+    ) {
+        self.0.copy_base_slots_unmasked(base_id, dst_off, src_off, count);
+    }
+    fn copy_base_slots_masked(
+        &mut self,
+        base_id: usize,
+        dst_off: usize,
+        src_off: usize,
+        count: u8,
+        mask: &[f32; HIGHP_N],
+    ) {
+        self.0.copy_base_slots_masked(base_id, dst_off, src_off, count, mask);
+    }
+    fn swizzle_base_slots(
+        &mut self,
+        base_id: usize,
+        dst_off: usize,
+        offsets: [u8; 4],
+        count: u8,
+    ) {
+        self.0.swizzle_base_slots(base_id, dst_off, offsets, count);
+    }
+    fn copy_base_immutables_unmasked(
+        &mut self,
+        base_id: usize,
+        dst_off: usize,
+        src_off: usize,
+        count: u8,
+    ) {
+        self.0.copy_base_immutables_unmasked(base_id, dst_off, src_off, count);
+    }
+    fn splat_base_constant(&mut self, base_id: usize, dst_off: usize, val: u32, count: u8) {
+        self.0.splat_base_constant(base_id, dst_off, val, count);
+    }
+    fn slot_binary_adj_f32(&mut self, ptr_id: usize, count: u8, op: HotFloatBinOp) {
+        self.0.slot_binary_adj_f32(ptr_id, count, op);
+    }
+    fn slot_binary_imm_f32(&mut self, base_id: usize, dst_off: usize, val: u32, op: HotFloatBinOp) {
+        self.0.slot_binary_imm_f32(base_id, dst_off, val, op);
+    }
+    fn slot_binary_adj_i32(&mut self, ptr_id: usize, op: HotIntBinOp) {
+        self.0.slot_binary_adj_i32(ptr_id, op);
+    }
+    fn slot_binary_imm_i32(&mut self, base_id: usize, dst_off: usize, val: u32, op: HotIntBinOp) {
+        self.0.slot_binary_imm_i32(base_id, dst_off, val, op);
+    }
+    fn slot_unary_f32(&mut self, ptr_id: usize, count: u8, op: HotFloatUnaryOp) {
+        self.0.slot_unary_f32(ptr_id, count, op);
+    }
+    fn slot_mix_f32(&mut self, ptr_id: usize, count: u8) {
+        self.0.slot_mix_f32(ptr_id, count);
+    }
+    fn slot_dot_f32(&mut self, ptr_id: usize, count: u8) {
+        self.0.slot_dot_f32(ptr_id, count);
+    }
+    fn fast_copy_8888_rows(
+        &mut self,
+        x0: usize,
+        y0: usize,
+        xlimit: usize,
+        ylimit: usize,
+        src: usize,
+        dst: usize,
+        swap_rb: bool,
+    ) {
+        self.0.fast_copy_8888_rows(x0, y0, xlimit, ylimit, src, dst, swap_rb);
+    }
+    fn fast_unpremul_8888_rows(
+        &mut self,
+        x0: usize,
+        y0: usize,
+        xlimit: usize,
+        ylimit: usize,
+        src: usize,
+        dst: usize,
+        swap_rb: bool,
+    ) {
+        self.0.fast_unpremul_8888_rows(x0, y0, xlimit, ylimit, src, dst, swap_rb);
+    }
+    fn gather_slot_u32(
+        &self,
+        ptr_id: usize,
+        byte_off: usize,
+        indices: &[u32; HIGHP_N],
+    ) -> [u32; HIGHP_N] {
+        self.0.gather_slot_u32(ptr_id, byte_off, indices)
+    }
+    fn scatter_slot_masked_u32(
+        &mut self,
+        ptr_id: usize,
+        byte_off: usize,
+        indices: &[u32; HIGHP_N],
+        vals: &[u32; HIGHP_N],
+        mask: &[i32; HIGHP_N],
+    ) {
+        self.0.scatter_slot_masked_u32(ptr_id, byte_off, indices, vals, mask);
+    }
+    fn shuffle_desc(&self, shuffle_id: usize) -> ShuffleDesc {
+        self.0.shuffle_desc(shuffle_id)
+    }
+    fn swizzle_copy_desc(&self, swiz_id: usize) -> SwizzleCopyDesc {
+        self.0.swizzle_copy_desc(swiz_id)
+    }
+    fn indirect_desc(&self, indirect_id: usize) -> IndirectDesc {
+        self.0.indirect_desc(indirect_id)
+    }
+    fn trace_var_desc(&self, tv_id: usize) -> TraceVarDesc {
+        self.0.trace_var_desc(tv_id)
+    }
+    fn set_tail(&mut self, tail: u8) {
+        self.0.set_tail(tail);
+    }
+    fn read_tail(&self, tail_id: usize) -> u8 {
+        self.0.read_tail(tail_id)
+    }
+    fn trace_line(&mut self, hook_id: usize, line_num: i32) {
+        self.0.trace_line(hook_id, line_num);
+    }
+    fn trace_var(&mut self, hook_id: usize, slot: i32, val: i32) {
+        self.0.trace_var(hook_id, slot, val);
+    }
+    fn trace_enter(&mut self, hook_id: usize, fn_idx: i32) {
+        self.0.trace_enter(hook_id, fn_idx);
+    }
+    fn trace_exit(&mut self, hook_id: usize, fn_idx: i32) {
+        self.0.trace_exit(hook_id, fn_idx);
+    }
+    fn trace_scope(&mut self, hook_id: usize, delta: i32) {
+        self.0.trace_scope(hook_id, delta);
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn run_pipeline_scalar_dyn(
+    x0: usize,
+    y0: usize,
+    xlimit: usize,
+    ylimit: usize,
+    stages: &[HighpStage],
+    mem: &mut dyn HighpMemory,
+) {
+    let has_vm = has_vm_ops(stages);
+    let mut dmem = DynHighpMem(mem);
+    for dy in y0..ylimit {
+        let mut dx = x0;
+        while dx < xlimit {
+            let count = (xlimit - dx).min(HIGHP_N);
+            let is_tail = has_vm && count < HIGHP_N;
+            if is_tail {
+                dmem.set_tail(count as u8);
+            }
+            let mut regs = HighpRegs::default();
+            run_chunk_scalar_dyn(dx, dy, count, stages, &mut dmem, &mut regs);
+            if is_tail {
+                dmem.set_tail(0xFF);
+            }
+            dx += count;
+        }
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn run_chunk_scalar_dyn(
+    dx: usize,
+    dy: usize,
+    count: usize,
+    stages: &[HighpStage],
+    mem: &mut DynHighpMem<'_>,
+    regs: &mut HighpRegs,
+) {
+    let len = stages.len();
+    let mut pc = 0usize;
+    while pc < len {
+        let delta = exec_vm_or_raster_scalar_dyn(stages[pc], dx, dy, count, mem, regs);
+        pc = pc.wrapping_add_signed(delta);
+    }
+}
+
 /// Execute a compiled `highp` pipeline over the 2D rectangle `[x0, xlimit) x [y0, ylimit)`.
 #[cold]
 #[inline(never)]
@@ -154,13 +631,22 @@ pub fn run_pipeline<M: HighpMemory>(
     if x0 >= xlimit || y0 >= ylimit || stages.is_empty() {
         return;
     }
-    if try_run_fast_highp(x0, y0, xlimit, ylimit, stages, mem) {
-        return;
+    #[cfg(target_arch = "x86_64")]
+    {
+        // On x86_64, `run_pipeline_avx2` handles the active AVX2+FMA path. Keep the
+        // pre-Haswell scalar fallback ultra-compact via a single non-generic `dyn` loop.
+        run_pipeline_scalar_dyn(x0, y0, xlimit, ylimit, stages, mem);
     }
-    if has_vm_ops(stages) {
-        run_vm_pipeline_scalar(x0, y0, xlimit, ylimit, stages, mem);
-    } else {
-        run_raster_pipeline_scalar(x0, y0, xlimit, ylimit, stages, mem);
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        if try_run_fast_highp(x0, y0, xlimit, ylimit, stages, mem) {
+            return;
+        }
+        if has_vm_ops(stages) {
+            run_vm_pipeline_scalar(x0, y0, xlimit, ylimit, stages, mem);
+        } else {
+            run_raster_pipeline_scalar(x0, y0, xlimit, ylimit, stages, mem);
+        }
     }
 }
 
@@ -191,7 +677,7 @@ pub fn run_pipeline_avx2<M: HighpMemory>(
 
 /// Execute `stages` (including SkSL branches/loops) for a single chunk of `count` (`1..=8`)
 /// pixels starting at `(dx, dy)`.
-#[inline(always)]
+#[inline]
 pub fn run_chunk<M: HighpMemory>(
     dx: usize,
     dy: usize,
@@ -200,11 +686,19 @@ pub fn run_chunk<M: HighpMemory>(
     mem: &mut M,
     regs: &mut HighpRegs,
 ) {
-    let len = stages.len();
-    let mut pc = 0usize;
-    while pc < len {
-        let delta = exec_vm_or_raster_scalar(stages[pc], dx, dy, count, mem, regs);
-        pc = pc.wrapping_add_signed(delta);
+    #[cfg(target_arch = "x86_64")]
+    {
+        let mut dmem = DynHighpMem(mem);
+        run_chunk_scalar_dyn(dx, dy, count, stages, &mut dmem, regs);
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        let len = stages.len();
+        let mut pc = 0usize;
+        while pc < len {
+            let delta = exec_vm_or_raster_scalar(stages[pc], dx, dy, count, mem, regs);
+            pc = pc.wrapping_add_signed(delta);
+        }
     }
 }
 
@@ -212,7 +706,7 @@ pub fn run_chunk<M: HighpMemory>(
 // Pure raster pipeline loops (no SkRP VM switch bloat, no tail duplication!)
 // ============================================================================
 
-#[cold]
+#[cfg(not(target_arch = "x86_64"))]
 #[inline(never)]
 fn run_raster_pipeline_scalar<M: HighpMemory>(
     x0: usize,
@@ -228,8 +722,8 @@ fn run_raster_pipeline_scalar<M: HighpMemory>(
             let count = (xlimit - dx).min(HIGHP_N);
             let mut regs = HighpRegs::default();
             for &stage in stages {
-                if !exec_hot_raster_stage(stage, dx, dy, count, mem, &mut regs) {
-                    exec_cold_raster_stage_scalar(stage, dx, dy, count, mem, &mut regs);
+                if !exec_hot_raster_stage::<false, _>(stage, dx, dy, count, mem, &mut regs) {
+                    exec_cold_raster_stage_dyn(stage, dx, dy, count, mem, &mut regs);
                 }
             }
             dx += count;
@@ -254,8 +748,8 @@ fn run_raster_pipeline_avx2<M: HighpMemory>(
             let count = (xlimit - dx).min(HIGHP_N);
             let mut regs = HighpRegs::default();
             for &stage in stages {
-                if !exec_hot_raster_stage(stage, dx, dy, count, mem, &mut regs) {
-                    exec_cold_raster_stage_avx2(stage, dx, dy, count, mem, &mut regs);
+                if !exec_hot_raster_stage::<false, _>(stage, dx, dy, count, mem, &mut regs) {
+                    exec_cold_raster_stage_dyn(stage, dx, dy, count, mem, &mut regs);
                 }
             }
             dx += count;
@@ -478,6 +972,50 @@ mod vm_op {
 }
 
 const VM_STACK_INST_CAP: usize = 512;
+const VM_INST_SCRATCH_MAX_CAP: usize = 4096; // 4096 * 16 B = 64 KB cap per thread
+
+std::thread_local! {
+    static VM_INST_SCRATCH: std::cell::Cell<Vec<VmInst>> = const { std::cell::Cell::new(Vec::new()) };
+}
+
+struct VmInstScratchGuard(Vec<VmInst>);
+
+impl VmInstScratchGuard {
+    #[cold]
+    #[inline(never)]
+    fn take_compiled(stages: &[HighpStage]) -> Self {
+        let mut buf = VM_INST_SCRATCH
+            .try_with(|cell| cell.take())
+            .unwrap_or_default();
+        buf.clear();
+        buf.resize(stages.len(), VmInst::NOP);
+        compile_vm_insts_into(stages, &mut buf);
+        Self(buf)
+    }
+
+    #[inline(always)]
+    fn as_slice(&self) -> &[VmInst] {
+        &self.0
+    }
+}
+
+impl Drop for VmInstScratchGuard {
+    fn drop(&mut self) {
+        let mut buf = core::mem::take(&mut self.0);
+        buf.clear();
+        if buf.capacity() > VM_INST_SCRATCH_MAX_CAP {
+            buf.shrink_to(VM_INST_SCRATCH_MAX_CAP);
+        }
+        let _ = VM_INST_SCRATCH.try_with(|cell| {
+            let prev = cell.replace(buf);
+            if prev.capacity() > 0 {
+                // Rare re-entrancy case: keep whichever buffer has the larger capacity.
+                let cur = cell.take();
+                cell.set(if prev.capacity() > cur.capacity() { prev } else { cur });
+            }
+        });
+    }
+}
 
 #[inline(never)]
 fn compile_vm_stage(stage: &HighpStage) -> VmInst {
@@ -688,14 +1226,6 @@ fn compile_vm_insts_into(stages: &[HighpStage], out: &mut [VmInst]) {
     for (dst, stage) in out.iter_mut().zip(stages.iter()) {
         *dst = compile_vm_stage(stage);
     }
-}
-
-#[cold]
-#[inline(never)]
-fn compile_vm_insts_vec(stages: &[HighpStage]) -> Vec<VmInst> {
-    let mut out = vec![VmInst::NOP; stages.len()];
-    compile_vm_insts_into(stages, &mut out);
-    out
 }
 
 #[inline(always)]
@@ -1494,7 +2024,7 @@ fn run_vm_insts_loop<M: HighpMemory, F>(
     }
 }
 
-#[cold]
+#[cfg(not(target_arch = "x86_64"))]
 #[inline(never)]
 fn run_vm_insts_loop_scalar<M: HighpMemory>(
     x0: usize,
@@ -1517,7 +2047,7 @@ fn run_vm_insts_loop_scalar<M: HighpMemory>(
     );
 }
 
-#[cold]
+#[cfg(not(target_arch = "x86_64"))]
 #[inline(never)]
 fn run_vm_pipeline_scalar<M: HighpMemory>(
     x0: usize,
@@ -1528,13 +2058,13 @@ fn run_vm_pipeline_scalar<M: HighpMemory>(
     mem: &mut M,
 ) {
     let mut stack_buf = [VmInst::NOP; VM_STACK_INST_CAP];
-    let heap_buf: Vec<VmInst>;
+    let tls_guard: VmInstScratchGuard;
     let vm_insts: &[VmInst] = if stages.len() <= VM_STACK_INST_CAP {
         compile_vm_insts_into(stages, &mut stack_buf[..stages.len()]);
         &stack_buf[..stages.len()]
     } else {
-        heap_buf = compile_vm_insts_vec(stages);
-        &heap_buf
+        tls_guard = VmInstScratchGuard::take_compiled(stages);
+        tls_guard.as_slice()
     };
     run_vm_insts_loop_scalar(x0, y0, xlimit, ylimit, stages, vm_insts, mem);
 }
@@ -1577,17 +2107,18 @@ fn run_vm_pipeline_avx2<M: HighpMemory>(
     mem: &mut M,
 ) {
     let mut stack_buf = [VmInst::NOP; VM_STACK_INST_CAP];
-    let heap_buf: Vec<VmInst>;
+    let tls_guard: VmInstScratchGuard;
     let vm_insts: &[VmInst] = if stages.len() <= VM_STACK_INST_CAP {
         compile_vm_insts_into(stages, &mut stack_buf[..stages.len()]);
         &stack_buf[..stages.len()]
     } else {
-        heap_buf = compile_vm_insts_vec(stages);
-        &heap_buf
+        tls_guard = VmInstScratchGuard::take_compiled(stages);
+        tls_guard.as_slice()
     };
     run_vm_insts_loop_avx2(x0, y0, xlimit, ylimit, stages, vm_insts, mem);
 }
 
+#[cfg(not(target_arch = "x86_64"))]
 #[cold]
 #[inline(never)]
 fn exec_generic_vm_stage_scalar<M: HighpMemory>(
@@ -1769,13 +2300,67 @@ fn exec_generic_vm_stage_avx2<M: HighpMemory>(
         } => {
             skrp_vm::trace_scope(mem, mask_ptr_id, hook_id, delta);
         }
+        other @ (HighpStage::MoveSrcDst
+        | HighpStage::MoveDstSrc
+        | HighpStage::Clamp01
+        | HighpStage::ClampA01
+        | HighpStage::Premul
+        | HighpStage::Unpremul
+        | HighpStage::ForceOpaque
+        | HighpStage::SwapRb
+        | HighpStage::UniformColor(_)
+        | HighpStage::UniformColorDst(_)
+        | HighpStage::SeedShader
+        | HighpStage::Load8888 { .. }
+        | HighpStage::Load8888Dst { .. }
+        | HighpStage::Store8888 { .. }
+        | HighpStage::LoadF32 { .. }
+        | HighpStage::StoreF32 { .. }
+        | HighpStage::Scale1Float(_)
+        | HighpStage::ScaleU8 { .. }
+        | HighpStage::Lerp1Float(_)
+        | HighpStage::LerpU8 { .. }
+        | HighpStage::SrcOver
+        | HighpStage::SrcOverRgba8888 { .. }
+        | HighpStage::MatrixTranslate(_)
+        | HighpStage::MatrixScaleTranslate(_)
+        | HighpStage::Matrix2x3 { .. }) => {
+            exec_hot_raster_stage::<false, _>(other, dx, dy, count, mem, regs);
+        }
         other => {
-            if !exec_hot_raster_stage(other, dx, dy, count, mem, regs) {
-                exec_cold_raster_stage_avx2(other, dx, dy, count, mem, regs);
+            let mut dmem = DynHighpMem(mem);
+            if !exec_hot_raster_stage_scalar_dyn(other, dx, dy, count, &mut dmem, regs) {
+                exec_cold_raster_stage_dyn(other, dx, dy, count, dmem.0, regs);
             }
         }
     }
     1
+}
+
+#[cold]
+#[inline(never)]
+fn exec_hot_raster_stage_scalar_dyn(
+    stage: HighpStage,
+    dx: usize,
+    dy: usize,
+    count: usize,
+    mem: &mut DynHighpMem<'_>,
+    regs: &mut HighpRegs,
+) -> bool {
+    exec_hot_raster_stage::<true, _>(stage, dx, dy, count, mem, regs)
+}
+
+#[cold]
+#[inline(never)]
+fn exec_vm_or_raster_scalar_dyn(
+    stage: HighpStage,
+    dx: usize,
+    dy: usize,
+    count: usize,
+    mem: &mut DynHighpMem<'_>,
+    regs: &mut HighpRegs,
+) -> isize {
+    exec_vm_or_raster_scalar(stage, dx, dy, count, mem, regs)
 }
 
 #[inline(always)]
@@ -1943,8 +2528,18 @@ fn exec_vm_or_raster_scalar<M: HighpMemory>(
             delta,
         } => skrp_vm::trace_scope(mem, mask_ptr_id, hook_id, delta),
         _ => {
-            if !exec_hot_raster_stage(stage, dx, dy, count, mem, regs) {
-                exec_cold_raster_stage_scalar(stage, dx, dy, count, mem, regs);
+            #[cfg(target_arch = "x86_64")]
+            {
+                let mut dmem = DynHighpMem(mem);
+                if !exec_hot_raster_stage_scalar_dyn(stage, dx, dy, count, &mut dmem, regs) {
+                    exec_cold_raster_stage_dyn(stage, dx, dy, count, dmem.0, regs);
+                }
+            }
+            #[cfg(not(target_arch = "x86_64"))]
+            {
+                if !exec_hot_raster_stage::<false, _>(stage, dx, dy, count, mem, regs) {
+                    exec_cold_raster_stage_dyn(stage, dx, dy, count, mem, regs);
+                }
             }
         }
     }
@@ -2076,9 +2671,28 @@ fn gradient_lookup<M: HighpMemory>(
     }
 }
 
-#[inline(always)]
-fn highp_fixed_point<M: HighpMemory>(
-    mem: &mut M,
+#[cold]
+#[inline(never)]
+fn for_each_lane(n: usize, f: &mut dyn FnMut(usize)) {
+    for i in 0..n {
+        f(i);
+    }
+}
+
+macro_rules! highp_lanes {
+    ($cold:expr, |$i:ident| $body:block) => {
+        if $cold {
+            for_each_lane(HIGHP_N, &mut |$i| $body);
+        } else {
+            for $i in 0..HIGHP_N $body
+        }
+    };
+}
+
+#[cold]
+#[inline(never)]
+fn highp_fixed_point_dyn(
+    mem: &mut dyn HighpMemory,
     mem_id: usize,
     dx: usize,
     dy: usize,
@@ -2086,14 +2700,14 @@ fn highp_fixed_point<M: HighpMemory>(
     lane: &[f32; HIGHP_N],
 ) {
     let mut px = [0u32; HIGHP_N];
-    for i in 0..HIGHP_N {
+    for_each_lane(HIGHP_N, &mut |i| {
         let al = abs_f(lane[i]);
         let r2 = trunc_u32(al / 256.0) & 0xFF;
         let g2 = trunc_u32(al) & 0xFF;
         let b2 = trunc_u32(al * 256.0) & 0xFF;
         let a2 = to_unorm_simple(lane[i] * -256.0 * 256.0, 255);
         px[i] = r2 | (g2 << 8) | (b2 << 16) | (a2 << 24);
-    }
+    });
     mem.store_u32(mem_id, dx, dy, count, &px);
 }
 
@@ -2102,7 +2716,7 @@ fn highp_fixed_point<M: HighpMemory>(
 // ============================================================================
 
 #[inline(always)]
-fn exec_hot_raster_stage<M: HighpMemory>(
+fn exec_hot_raster_stage<const COLD_SCALAR: bool, M: HighpMemory>(
     stage: HighpStage,
     dx: usize,
     dy: usize,
@@ -2131,59 +2745,59 @@ fn exec_hot_raster_stage<M: HighpMemory>(
             core::mem::swap(&mut regs.a, &mut regs.da);
         }
         HighpStage::Clamp01 => {
-            for i in 0..HIGHP_N {
+            highp_lanes!(COLD_SCALAR, |i| {
                 regs.r[i] = clamp_01_f(regs.r[i]);
                 regs.g[i] = clamp_01_f(regs.g[i]);
                 regs.b[i] = clamp_01_f(regs.b[i]);
                 regs.a[i] = clamp_01_f(regs.a[i]);
-            }
+            });
         }
         HighpStage::ClampA01 => {
-            for i in 0..HIGHP_N {
+            highp_lanes!(COLD_SCALAR, |i| {
                 regs.a[i] = clamp_01_f(regs.a[i]);
-            }
+            });
         }
         HighpStage::ClampGamut => {
-            for i in 0..HIGHP_N {
+            highp_lanes!(COLD_SCALAR, |i| {
                 let a = min_f(max_f(regs.a[i], 0.0), 1.0);
                 regs.a[i] = a;
                 regs.r[i] = min_f(max_f(regs.r[i], 0.0), a);
                 regs.g[i] = min_f(max_f(regs.g[i], 0.0), a);
                 regs.b[i] = min_f(max_f(regs.b[i], 0.0), a);
-            }
+            });
         }
         HighpStage::Premul => {
-            for i in 0..HIGHP_N {
+            highp_lanes!(COLD_SCALAR, |i| {
                 let a = regs.a[i];
                 regs.r[i] *= a;
                 regs.g[i] *= a;
                 regs.b[i] *= a;
-            }
+            });
         }
         HighpStage::PremulDst => {
-            for i in 0..HIGHP_N {
+            highp_lanes!(COLD_SCALAR, |i| {
                 let da = regs.da[i];
                 regs.dr[i] *= da;
                 regs.dg[i] *= da;
                 regs.db[i] *= da;
-            }
+            });
         }
         HighpStage::Unpremul => {
-            for i in 0..HIGHP_N {
+            highp_lanes!(COLD_SCALAR, |i| {
                 let inv_a = 1.0 / regs.a[i];
                 let scale = if inv_a < f32::INFINITY { inv_a } else { 0.0 };
                 regs.r[i] *= scale;
                 regs.g[i] *= scale;
                 regs.b[i] *= scale;
-            }
+            });
         }
         HighpStage::UnpremulPolar => {
-            for i in 0..HIGHP_N {
+            highp_lanes!(COLD_SCALAR, |i| {
                 let inv_a = 1.0 / regs.a[i];
                 let scale = if inv_a < f32::INFINITY { inv_a } else { 0.0 };
                 regs.g[i] *= scale;
                 regs.b[i] *= scale;
-            }
+            });
         }
         HighpStage::ForceOpaque => {
             regs.a = [1.0; HIGHP_N];
@@ -2229,16 +2843,16 @@ fn exec_hot_raster_stage<M: HighpMemory>(
         HighpStage::SeedShader => {
             let fdx = (dx as i32) as f32;
             let fdy = (dy as i32) as f32 + 0.5;
-            for i in 0..HIGHP_N {
+            highp_lanes!(COLD_SCALAR, |i| {
                 regs.r[i] = fdx + SEED_IOTA[i];
                 regs.g[i] = fdy;
-            }
+            });
             regs.b = [1.0; HIGHP_N];
             regs.a = [0.0; HIGHP_N];
         }
         HighpStage::Dither(rate) => {
             let y0 = dy as u32;
-            for i in 0..HIGHP_N {
+            highp_lanes!(COLD_SCALAR, |i| {
                 let x = (dx as u32).wrapping_add(i as u32);
                 let y = y0 ^ x;
                 let m = ((y & 1) << 5)
@@ -2252,7 +2866,7 @@ fn exec_hot_raster_stage<M: HighpMemory>(
                 regs.r[i] = max_f(0.0, min_f(mad(d, rate, regs.r[i]), a));
                 regs.g[i] = max_f(0.0, min_f(mad(d, rate, regs.g[i]), a));
                 regs.b[i] = max_f(0.0, min_f(mad(d, rate, regs.b[i]), a));
-            }
+            });
         }
 
         // ---- Common pixel format loads / stores / gathers ----
@@ -2262,9 +2876,9 @@ fn exec_hot_raster_stage<M: HighpMemory>(
             regs.r = [0.0; HIGHP_N];
             regs.g = [0.0; HIGHP_N];
             regs.b = [0.0; HIGHP_N];
-            for i in 0..HIGHP_N {
+            highp_lanes!(COLD_SCALAR, |i| {
                 regs.a[i] = from_byte(px[i]);
-            }
+            });
         }
         HighpStage::LoadA8Dst { mem_id } => {
             let mut px = [0u8; HIGHP_N];
@@ -2272,9 +2886,9 @@ fn exec_hot_raster_stage<M: HighpMemory>(
             regs.dr = [0.0; HIGHP_N];
             regs.dg = [0.0; HIGHP_N];
             regs.db = [0.0; HIGHP_N];
-            for i in 0..HIGHP_N {
+            highp_lanes!(COLD_SCALAR, |i| {
                 regs.da[i] = from_byte(px[i]);
-            }
+            });
         }
         HighpStage::GatherA8 { gather_id } => {
             let desc = mem.gather_desc(gather_id);
@@ -2284,45 +2898,45 @@ fn exec_hot_raster_stage<M: HighpMemory>(
             regs.r = [0.0; HIGHP_N];
             regs.g = [0.0; HIGHP_N];
             regs.b = [0.0; HIGHP_N];
-            for i in 0..HIGHP_N {
+            highp_lanes!(COLD_SCALAR, |i| {
                 regs.a[i] = from_byte(px[i]);
-            }
+            });
         }
         HighpStage::StoreA8 { mem_id } => {
             let mut px = [0u8; HIGHP_N];
-            for i in 0..HIGHP_N {
+            highp_lanes!(COLD_SCALAR, |i| {
                 px[i] = to_unorm_simple(regs.a[i], 255) as u8;
-            }
+            });
             mem.store_u8(mem_id, dx, dy, count, &px);
         }
         HighpStage::StoreR8 { mem_id } => {
             let mut px = [0u8; HIGHP_N];
-            for i in 0..HIGHP_N {
+            highp_lanes!(COLD_SCALAR, |i| {
                 px[i] = to_unorm_simple(regs.r[i], 255) as u8;
-            }
+            });
             mem.store_u8(mem_id, dx, dy, count, &px);
         }
 
         HighpStage::Load565 { mem_id } => {
             let mut px = [0u16; HIGHP_N];
             mem.load_u16(mem_id, dx, dy, count, &mut px);
-            for i in 0..HIGHP_N {
+            highp_lanes!(COLD_SCALAR, |i| {
                 let (r, g, b) = from_565(px[i]);
                 regs.r[i] = r;
                 regs.g[i] = g;
                 regs.b[i] = b;
-            }
+            });
             regs.a = [1.0; HIGHP_N];
         }
         HighpStage::Load565Dst { mem_id } => {
             let mut px = [0u16; HIGHP_N];
             mem.load_u16(mem_id, dx, dy, count, &mut px);
-            for i in 0..HIGHP_N {
+            highp_lanes!(COLD_SCALAR, |i| {
                 let (r, g, b) = from_565(px[i]);
                 regs.dr[i] = r;
                 regs.dg[i] = g;
                 regs.db[i] = b;
-            }
+            });
             regs.da = [1.0; HIGHP_N];
         }
         HighpStage::Gather565 { gather_id } => {
@@ -2330,135 +2944,135 @@ fn exec_hot_raster_stage<M: HighpMemory>(
             let ix = compute_gather_indices(&desc, &regs.r, &regs.g, count);
             let mut px = [0u16; HIGHP_N];
             mem.gather_u16(gather_id, &ix, count, &mut px);
-            for i in 0..HIGHP_N {
+            highp_lanes!(COLD_SCALAR, |i| {
                 let (r, g, b) = from_565(px[i]);
                 regs.r[i] = r;
                 regs.g[i] = g;
                 regs.b[i] = b;
-            }
+            });
             regs.a = [1.0; HIGHP_N];
         }
         HighpStage::Store565 { mem_id } => {
             let mut px = [0u16; HIGHP_N];
-            for i in 0..HIGHP_N {
+            highp_lanes!(COLD_SCALAR, |i| {
                 px[i] = ((to_unorm_simple(regs.r[i], 31) << 11)
                     | (to_unorm_simple(regs.g[i], 63) << 5)
                     | to_unorm_simple(regs.b[i], 31)) as u16;
-            }
+            });
             mem.store_u16(mem_id, dx, dy, count, &px);
         }
 
         HighpStage::Load4444 { mem_id } => {
             let mut px = [0u16; HIGHP_N];
             mem.load_u16(mem_id, dx, dy, count, &mut px);
-            for i in 0..HIGHP_N {
+            highp_lanes!(COLD_SCALAR, |i| {
                 let (r, g, b, a) = from_4444(px[i]);
                 regs.r[i] = r;
                 regs.g[i] = g;
                 regs.b[i] = b;
                 regs.a[i] = a;
-            }
+            });
         }
         HighpStage::Load4444Dst { mem_id } => {
             let mut px = [0u16; HIGHP_N];
             mem.load_u16(mem_id, dx, dy, count, &mut px);
-            for i in 0..HIGHP_N {
+            highp_lanes!(COLD_SCALAR, |i| {
                 let (r, g, b, a) = from_4444(px[i]);
                 regs.dr[i] = r;
                 regs.dg[i] = g;
                 regs.db[i] = b;
                 regs.da[i] = a;
-            }
+            });
         }
         HighpStage::Gather4444 { gather_id } => {
             let desc = mem.gather_desc(gather_id);
             let ix = compute_gather_indices(&desc, &regs.r, &regs.g, count);
             let mut px = [0u16; HIGHP_N];
             mem.gather_u16(gather_id, &ix, count, &mut px);
-            for i in 0..HIGHP_N {
+            highp_lanes!(COLD_SCALAR, |i| {
                 let (r, g, b, a) = from_4444(px[i]);
                 regs.r[i] = r;
                 regs.g[i] = g;
                 regs.b[i] = b;
                 regs.a[i] = a;
-            }
+            });
         }
         HighpStage::Store4444 { mem_id } => {
             let mut px = [0u16; HIGHP_N];
-            for i in 0..HIGHP_N {
+            highp_lanes!(COLD_SCALAR, |i| {
                 px[i] = ((to_unorm_simple(regs.r[i], 15) << 12)
                     | (to_unorm_simple(regs.g[i], 15) << 8)
                     | (to_unorm_simple(regs.b[i], 15) << 4)
                     | to_unorm_simple(regs.a[i], 15)) as u16;
-            }
+            });
             mem.store_u16(mem_id, dx, dy, count, &px);
         }
 
         HighpStage::Load8888 { mem_id } => {
             let mut px = [0u32; HIGHP_N];
             mem.load_u32(mem_id, dx, dy, count, &mut px);
-            for i in 0..HIGHP_N {
+            highp_lanes!(COLD_SCALAR, |i| {
                 let (r, g, b, a) = from_8888(px[i]);
                 regs.r[i] = r;
                 regs.g[i] = g;
                 regs.b[i] = b;
                 regs.a[i] = a;
-            }
+            });
         }
         HighpStage::Load8888Dst { mem_id } => {
             let mut px = [0u32; HIGHP_N];
             mem.load_u32(mem_id, dx, dy, count, &mut px);
-            for i in 0..HIGHP_N {
+            highp_lanes!(COLD_SCALAR, |i| {
                 let (r, g, b, a) = from_8888(px[i]);
                 regs.dr[i] = r;
                 regs.dg[i] = g;
                 regs.db[i] = b;
                 regs.da[i] = a;
-            }
+            });
         }
         HighpStage::Gather8888 { gather_id } => {
             let desc = mem.gather_desc(gather_id);
             let ix = compute_gather_indices(&desc, &regs.r, &regs.g, count);
             let mut px = [0u32; HIGHP_N];
             mem.gather_u32(gather_id, &ix, count, &mut px);
-            for i in 0..HIGHP_N {
+            highp_lanes!(COLD_SCALAR, |i| {
                 let (r, g, b, a) = from_8888(px[i]);
                 regs.r[i] = r;
                 regs.g[i] = g;
                 regs.b[i] = b;
                 regs.a[i] = a;
-            }
+            });
         }
         HighpStage::Store8888 { mem_id } => {
             let mut px = [0u32; HIGHP_N];
-            for i in 0..HIGHP_N {
+            highp_lanes!(COLD_SCALAR, |i| {
                 px[i] = to_unorm_simple(regs.r[i], 255)
                     | (to_unorm_simple(regs.g[i], 255) << 8)
                     | (to_unorm_simple(regs.b[i], 255) << 16)
                     | (to_unorm_simple(regs.a[i], 255) << 24);
-            }
+            });
             mem.store_u32(mem_id, dx, dy, count, &px);
         }
 
         HighpStage::LoadRg88 { mem_id } => {
             let mut px = [0u16; HIGHP_N];
             mem.load_u16(mem_id, dx, dy, count, &mut px);
-            for i in 0..HIGHP_N {
+            highp_lanes!(COLD_SCALAR, |i| {
                 let (r, g) = from_88(px[i]);
                 regs.r[i] = r;
                 regs.g[i] = g;
-            }
+            });
             regs.b = [0.0; HIGHP_N];
             regs.a = [1.0; HIGHP_N];
         }
         HighpStage::LoadRg88Dst { mem_id } => {
             let mut px = [0u16; HIGHP_N];
             mem.load_u16(mem_id, dx, dy, count, &mut px);
-            for i in 0..HIGHP_N {
+            highp_lanes!(COLD_SCALAR, |i| {
                 let (r, g) = from_88(px[i]);
                 regs.dr[i] = r;
                 regs.dg[i] = g;
-            }
+            });
             regs.db = [0.0; HIGHP_N];
             regs.da = [1.0; HIGHP_N];
         }
@@ -2467,20 +3081,20 @@ fn exec_hot_raster_stage<M: HighpMemory>(
             let ix = compute_gather_indices(&desc, &regs.r, &regs.g, count);
             let mut px = [0u16; HIGHP_N];
             mem.gather_u16(gather_id, &ix, count, &mut px);
-            for i in 0..HIGHP_N {
+            highp_lanes!(COLD_SCALAR, |i| {
                 let (r, g) = from_88(px[i]);
                 regs.r[i] = r;
                 regs.g[i] = g;
-            }
+            });
             regs.b = [0.0; HIGHP_N];
             regs.a = [1.0; HIGHP_N];
         }
         HighpStage::StoreRg88 { mem_id } => {
             let mut px = [0u16; HIGHP_N];
-            for i in 0..HIGHP_N {
+            highp_lanes!(COLD_SCALAR, |i| {
                 px[i] = (to_unorm_simple(regs.r[i], 255) | (to_unorm_simple(regs.g[i], 255) << 8))
                     as u16;
-            }
+            });
             mem.store_u16(mem_id, dx, dy, count, &px);
         }
 
@@ -2490,12 +3104,12 @@ fn exec_hot_raster_stage<M: HighpMemory>(
             let mut bb = [0u16; HIGHP_N];
             let mut aa = [0u16; HIGHP_N];
             mem.load_u16x4(mem_id, dx, dy, count, &mut rr, &mut gg, &mut bb, &mut aa);
-            for i in 0..HIGHP_N {
+            highp_lanes!(COLD_SCALAR, |i| {
                 regs.r[i] = from_half(rr[i]);
                 regs.g[i] = from_half(gg[i]);
                 regs.b[i] = from_half(bb[i]);
                 regs.a[i] = from_half(aa[i]);
-            }
+            });
         }
         HighpStage::LoadF16Dst { mem_id } => {
             let mut rr = [0u16; HIGHP_N];
@@ -2503,37 +3117,37 @@ fn exec_hot_raster_stage<M: HighpMemory>(
             let mut bb = [0u16; HIGHP_N];
             let mut aa = [0u16; HIGHP_N];
             mem.load_u16x4(mem_id, dx, dy, count, &mut rr, &mut gg, &mut bb, &mut aa);
-            for i in 0..HIGHP_N {
+            highp_lanes!(COLD_SCALAR, |i| {
                 regs.dr[i] = from_half(rr[i]);
                 regs.dg[i] = from_half(gg[i]);
                 regs.db[i] = from_half(bb[i]);
                 regs.da[i] = from_half(aa[i]);
-            }
+            });
         }
         HighpStage::GatherF16 { gather_id } => {
             let desc = mem.gather_desc(gather_id);
             let ix = compute_gather_indices(&desc, &regs.r, &regs.g, count);
             let mut px = [0u64; HIGHP_N];
             mem.gather_u64(gather_id, &ix, count, &mut px);
-            for i in 0..HIGHP_N {
+            highp_lanes!(COLD_SCALAR, |i| {
                 let v = px[i];
                 regs.r[i] = from_half((v & 0xFFFF) as u16);
                 regs.g[i] = from_half(((v >> 16) & 0xFFFF) as u16);
                 regs.b[i] = from_half(((v >> 32) & 0xFFFF) as u16);
                 regs.a[i] = from_half(((v >> 48) & 0xFFFF) as u16);
-            }
+            });
         }
         HighpStage::StoreF16 { mem_id } => {
             let mut rr = [0u16; HIGHP_N];
             let mut gg = [0u16; HIGHP_N];
             let mut bb = [0u16; HIGHP_N];
             let mut aa = [0u16; HIGHP_N];
-            for i in 0..HIGHP_N {
+            highp_lanes!(COLD_SCALAR, |i| {
                 rr[i] = to_half(regs.r[i]);
                 gg[i] = to_half(regs.g[i]);
                 bb[i] = to_half(regs.b[i]);
                 aa[i] = to_half(regs.a[i]);
-            }
+            });
             mem.store_u16x4(mem_id, dx, dy, count, &rr, &gg, &bb, &aa);
         }
 
@@ -2581,95 +3195,95 @@ fn exec_hot_raster_stage<M: HighpMemory>(
         HighpStage::Load16161616 { mem_id } => {
             let mut px = [0u64; HIGHP_N];
             mem.load_u64(mem_id, dx, dy, count, &mut px);
-            for i in 0..HIGHP_N {
+            highp_lanes!(COLD_SCALAR, |i| {
                 let (r, g, b, a) = from_16161616(px[i]);
                 regs.r[i] = r;
                 regs.g[i] = g;
                 regs.b[i] = b;
                 regs.a[i] = a;
-            }
+            });
         }
         HighpStage::Load16161616Dst { mem_id } => {
             let mut px = [0u64; HIGHP_N];
             mem.load_u64(mem_id, dx, dy, count, &mut px);
-            for i in 0..HIGHP_N {
+            highp_lanes!(COLD_SCALAR, |i| {
                 let (r, g, b, a) = from_16161616(px[i]);
                 regs.dr[i] = r;
                 regs.dg[i] = g;
                 regs.db[i] = b;
                 regs.da[i] = a;
-            }
+            });
         }
         HighpStage::Gather16161616 { gather_id } => {
             let desc = mem.gather_desc(gather_id);
             let ix = compute_gather_indices(&desc, &regs.r, &regs.g, count);
             let mut px = [0u64; HIGHP_N];
             mem.gather_u64(gather_id, &ix, count, &mut px);
-            for i in 0..HIGHP_N {
+            highp_lanes!(COLD_SCALAR, |i| {
                 let (r, g, b, a) = from_16161616(px[i]);
                 regs.r[i] = r;
                 regs.g[i] = g;
                 regs.b[i] = b;
                 regs.a[i] = a;
-            }
+            });
         }
         HighpStage::Store16161616 { mem_id } => {
             let mut rr = [0u16; HIGHP_N];
             let mut gg = [0u16; HIGHP_N];
             let mut bb = [0u16; HIGHP_N];
             let mut aa = [0u16; HIGHP_N];
-            for i in 0..HIGHP_N {
+            highp_lanes!(COLD_SCALAR, |i| {
                 rr[i] = to_unorm_simple(regs.r[i], 65535) as u16;
                 gg[i] = to_unorm_simple(regs.g[i], 65535) as u16;
                 bb[i] = to_unorm_simple(regs.b[i], 65535) as u16;
                 aa[i] = to_unorm_simple(regs.a[i], 65535) as u16;
-            }
+            });
             mem.store_u16x4(mem_id, dx, dy, count, &rr, &gg, &bb, &aa);
         }
 
         HighpStage::Load1010102 { mem_id } => {
             let mut px = [0u32; HIGHP_N];
             mem.load_u32(mem_id, dx, dy, count, &mut px);
-            for i in 0..HIGHP_N {
+            highp_lanes!(COLD_SCALAR, |i| {
                 let (r, g, b, a) = from_1010102(px[i]);
                 regs.r[i] = r;
                 regs.g[i] = g;
                 regs.b[i] = b;
                 regs.a[i] = a;
-            }
+            });
         }
         HighpStage::Load1010102Dst { mem_id } => {
             let mut px = [0u32; HIGHP_N];
             mem.load_u32(mem_id, dx, dy, count, &mut px);
-            for i in 0..HIGHP_N {
+            highp_lanes!(COLD_SCALAR, |i| {
                 let (r, g, b, a) = from_1010102(px[i]);
                 regs.dr[i] = r;
                 regs.dg[i] = g;
                 regs.db[i] = b;
                 regs.da[i] = a;
-            }
+            });
         }
         HighpStage::Gather1010102 { gather_id } => {
             let desc = mem.gather_desc(gather_id);
             let ix = compute_gather_indices(&desc, &regs.r, &regs.g, count);
             let mut px = [0u32; HIGHP_N];
             mem.gather_u32(gather_id, &ix, count, &mut px);
-            for i in 0..HIGHP_N {
+            highp_lanes!(COLD_SCALAR, |i| {
                 let (r, g, b, a) = from_1010102(px[i]);
                 regs.r[i] = r;
                 regs.g[i] = g;
                 regs.b[i] = b;
                 regs.a[i] = a;
-            }
+            });
         }
         HighpStage::Store1010102 { mem_id } => {
             let mut px = [0u32; HIGHP_N];
-            for i in 0..HIGHP_N {
+            highp_lanes!(COLD_SCALAR, |i| {
                 px[i] = to_unorm_simple(regs.r[i], 1023)
                     | (to_unorm_simple(regs.g[i], 1023) << 10)
                     | (to_unorm_simple(regs.b[i], 1023) << 20)
                     | (to_unorm_simple(regs.a[i], 3) << 30);
-            }
+            });
             mem.store_u32(mem_id, dx, dy, count, &px);
         }
 
@@ -2680,10 +3294,10 @@ fn exec_hot_raster_stage<M: HighpMemory>(
             let cy = regs.g;
             let mut fx = [0.0f32; HIGHP_N];
             let mut fy = [0.0f32; HIGHP_N];
-            for i in 0..HIGHP_N {
+            highp_lanes!(COLD_SCALAR, |i| {
                 fx[i] = fract_f(cx[i] + 0.5);
                 fy[i] = fract_f(cy[i] + 0.5);
-            }
+            });
             regs.r = [0.0; HIGHP_N];
             regs.g = [0.0; HIGHP_N];
             regs.b = [0.0; HIGHP_N];
@@ -2693,14 +3307,14 @@ fn exec_hot_raster_stage<M: HighpMemory>(
                 for &px in &[-0.5f32, 0.5f32] {
                     let mut x = [0.0f32; HIGHP_N];
                     let mut y = [0.0f32; HIGHP_N];
-                    for i in 0..HIGHP_N {
+                    highp_lanes!(COLD_SCALAR, |i| {
                         x[i] = cx[i] + px;
                         y[i] = cy[i] + py;
-                    }
+                    });
                     let ix = compute_gather_indices(&desc, &x, &y, count);
                     let mut raw = [0u32; HIGHP_N];
                     mem.gather_u32(gather_id, &ix, count, &mut raw);
-                    for i in 0..HIGHP_N {
+                    highp_lanes!(COLD_SCALAR, |i| {
                         let (sr, sg, sb, sa) = from_8888(raw[i]);
                         let sx = if px > 0.0 { fx[i] } else { 1.0 - fx[i] };
                         let sy = if py > 0.0 { fy[i] } else { 1.0 - fy[i] };
@@ -2709,7 +3323,7 @@ fn exec_hot_raster_stage<M: HighpMemory>(
                         regs.g[i] = mad(sg, area, regs.g[i]);
                         regs.b[i] = mad(sb, area, regs.b[i]);
                         regs.a[i] = mad(sa, area, regs.a[i]);
-                    }
+                    });
                 }
             }
         }
@@ -2727,13 +3341,13 @@ fn exec_hot_raster_stage<M: HighpMemory>(
         HighpStage::Accumulate { sampler_id } => {
             let sx = mem.sampler_load(sampler_id, SamplerField::ScaleX);
             let sy = mem.sampler_load(sampler_id, SamplerField::ScaleY);
-            for i in 0..HIGHP_N {
+            highp_lanes!(COLD_SCALAR, |i| {
                 let scale = sx[i] * sy[i];
                 regs.dr[i] = mad(scale, regs.r[i], regs.dr[i]);
                 regs.dg[i] = mad(scale, regs.g[i], regs.dg[i]);
                 regs.db[i] = mad(scale, regs.b[i], regs.db[i]);
                 regs.da[i] = mad(scale, regs.a[i], regs.da[i]);
-            }
+            });
         }
 
         // ---- Register scratch load / store ----
@@ -2775,60 +3389,60 @@ fn exec_hot_raster_stage<M: HighpMemory>(
 
         // ---- Coverage scale / lerp ----
         HighpStage::Scale1Float(c) => {
-            for i in 0..HIGHP_N {
+            highp_lanes!(COLD_SCALAR, |i| {
                 regs.r[i] *= c;
                 regs.g[i] *= c;
                 regs.b[i] *= c;
                 regs.a[i] *= c;
-            }
+            });
         }
         HighpStage::ScaleU8 { mem_id } => {
             let mut px = [0u8; HIGHP_N];
             mem.load_u8(mem_id, dx, dy, count, &mut px);
-            for i in 0..HIGHP_N {
+            highp_lanes!(COLD_SCALAR, |i| {
                 let c = from_byte(px[i]);
                 regs.r[i] *= c;
                 regs.g[i] *= c;
                 regs.b[i] *= c;
                 regs.a[i] *= c;
-            }
+            });
         }
         HighpStage::ScaleNative { ptr_id } => {
             let c = mem.load_slot_f32(ptr_id, 0);
-            for i in 0..HIGHP_N {
+            highp_lanes!(COLD_SCALAR, |i| {
                 regs.r[i] *= c[i];
                 regs.g[i] *= c[i];
                 regs.b[i] *= c[i];
                 regs.a[i] *= c[i];
-            }
+            });
         }
         HighpStage::Lerp1Float(c) => {
-            for i in 0..HIGHP_N {
+            highp_lanes!(COLD_SCALAR, |i| {
                 regs.r[i] = lerp_f(regs.dr[i], regs.r[i], c);
                 regs.g[i] = lerp_f(regs.dg[i], regs.g[i], c);
                 regs.b[i] = lerp_f(regs.db[i], regs.b[i], c);
                 regs.a[i] = lerp_f(regs.da[i], regs.a[i], c);
-            }
+            });
         }
         HighpStage::LerpNative { ptr_id } => {
             let c = mem.load_slot_f32(ptr_id, 0);
-            for i in 0..HIGHP_N {
+            highp_lanes!(COLD_SCALAR, |i| {
                 regs.r[i] = lerp_f(regs.dr[i], regs.r[i], c[i]);
                 regs.g[i] = lerp_f(regs.dg[i], regs.g[i], c[i]);
                 regs.b[i] = lerp_f(regs.db[i], regs.b[i], c[i]);
                 regs.a[i] = lerp_f(regs.da[i], regs.a[i], c[i]);
-            }
+            });
         }
         HighpStage::LerpU8 { mem_id } => {
             let mut px = [0u8; HIGHP_N];
             mem.load_u8(mem_id, dx, dy, count, &mut px);
-            for i in 0..HIGHP_N {
+            highp_lanes!(COLD_SCALAR, |i| {
                 let c = from_byte(px[i]);
                 regs.r[i] = lerp_f(regs.dr[i], regs.r[i], c);
                 regs.g[i] = lerp_f(regs.dg[i], regs.g[i], c);
                 regs.b[i] = lerp_f(regs.db[i], regs.b[i], c);
                 regs.a[i] = lerp_f(regs.da[i], regs.a[i], c);
-            }
+            });
         }
 
         // ---- Common Porter-Duff & separable blend modes + fused srcover_rgba_8888 ----
@@ -2966,7 +3580,7 @@ fn exec_hot_raster_stage<M: HighpMemory>(
         HighpStage::SrcOverRgba8888 { mem_id } => {
             let mut dst = [0u32; HIGHP_N];
             mem.load_u32(mem_id, dx, dy, count, &mut dst);
-            for i in 0..HIGHP_N {
+            highp_lanes!(COLD_SCALAR, |i| {
                 let d = dst[i];
                 let dr = (d & 0xFF) as f32;
                 let dg = ((d >> 8) & 0xFF) as f32;
@@ -2991,126 +3605,126 @@ fn exec_hot_raster_stage<M: HighpMemory>(
                     | (to_unorm(ng, 1.0, 0.0, 255) << 8)
                     | (to_unorm(nb, 1.0, 0.0, 255) << 16)
                     | (to_unorm(na, 1.0, 0.0, 255) << 24);
-            }
+            });
             mem.store_u32(mem_id, dx, dy, count, &dst);
         }
 
         // ---- Matrices ----
         HighpStage::MatrixTranslate(m) => {
-            for i in 0..HIGHP_N {
+            highp_lanes!(COLD_SCALAR, |i| {
                 regs.r[i] += m[0];
                 regs.g[i] += m[1];
-            }
+            });
         }
         HighpStage::MatrixScaleTranslate(m) => {
-            for i in 0..HIGHP_N {
+            highp_lanes!(COLD_SCALAR, |i| {
                 regs.r[i] = mad(regs.r[i], m[0], m[2]);
                 regs.g[i] = mad(regs.g[i], m[1], m[3]);
-            }
+            });
         }
         HighpStage::Matrix2x3 { mat_id } => {
             let m = mem.matrix_f32(mat_id);
-            for i in 0..HIGHP_N {
+            highp_lanes!(COLD_SCALAR, |i| {
                 let x = regs.r[i];
                 let y = regs.g[i];
                 regs.r[i] = mad(x, m[0], mad(y, m[1], m[2]));
                 regs.g[i] = mad(x, m[3], mad(y, m[4], m[5]));
-            }
+            });
         }
         HighpStage::Matrix3x3 { mat_id } => {
             let m = mem.matrix_f32(mat_id);
-            for i in 0..HIGHP_N {
+            highp_lanes!(COLD_SCALAR, |i| {
                 let (r, g, b) = (regs.r[i], regs.g[i], regs.b[i]);
                 regs.r[i] = mad(r, m[0], mad(g, m[3], b * m[6]));
                 regs.g[i] = mad(r, m[1], mad(g, m[4], b * m[7]));
                 regs.b[i] = mad(r, m[2], mad(g, m[5], b * m[8]));
-            }
+            });
         }
         HighpStage::Matrix3x4 { mat_id } => {
             let m = mem.matrix_f32(mat_id);
-            for i in 0..HIGHP_N {
+            highp_lanes!(COLD_SCALAR, |i| {
                 let (r, g, b) = (regs.r[i], regs.g[i], regs.b[i]);
                 regs.r[i] = mad(r, m[0], mad(g, m[3], mad(b, m[6], m[9])));
                 regs.g[i] = mad(r, m[1], mad(g, m[4], mad(b, m[7], m[10])));
                 regs.b[i] = mad(r, m[2], mad(g, m[5], mad(b, m[8], m[11])));
-            }
+            });
         }
         HighpStage::Matrix4x5 { mat_id } => {
             let m = mem.matrix_f32(mat_id);
-            for i in 0..HIGHP_N {
+            highp_lanes!(COLD_SCALAR, |i| {
                 let (r, g, b, a) = (regs.r[i], regs.g[i], regs.b[i], regs.a[i]);
                 regs.r[i] = mad(r, m[0], mad(g, m[1], mad(b, m[2], mad(a, m[3], m[4]))));
                 regs.g[i] = mad(r, m[5], mad(g, m[6], mad(b, m[7], mad(a, m[8], m[9]))));
                 regs.b[i] = mad(r, m[10], mad(g, m[11], mad(b, m[12], mad(a, m[13], m[14]))));
                 regs.a[i] = mad(r, m[15], mad(g, m[16], mad(b, m[17], mad(a, m[18], m[19]))));
-            }
+            });
         }
         HighpStage::Matrix4x3 { mat_id } => {
             let m = mem.matrix_f32(mat_id);
-            for i in 0..HIGHP_N {
+            highp_lanes!(COLD_SCALAR, |i| {
                 let x = regs.r[i];
                 let y = regs.g[i];
                 regs.r[i] = mad(x, m[0], mad(y, m[4], m[8]));
                 regs.g[i] = mad(x, m[1], mad(y, m[5], m[9]));
                 regs.b[i] = mad(x, m[2], mad(y, m[6], m[10]));
                 regs.a[i] = mad(x, m[3], mad(y, m[7], m[11]));
-            }
+            });
         }
         HighpStage::MatrixPerspective { mat_id } => {
             let m = mem.matrix_f32(mat_id);
             let mut nr = [0.0f32; HIGHP_N];
             let mut ng = [0.0f32; HIGHP_N];
             let mut nz = [0.0f32; HIGHP_N];
-            for i in 0..HIGHP_N {
+            highp_lanes!(COLD_SCALAR, |i| {
                 let x = regs.r[i];
                 let y = regs.g[i];
                 nr[i] = mad(x, m[0], mad(y, m[1], m[2]));
                 ng[i] = mad(x, m[3], mad(y, m[4], m[5]));
                 nz[i] = mad(x, m[6], mad(y, m[7], m[8]));
-            }
+            });
             let iz = mem.rcp_precise_8(nz);
-            for i in 0..HIGHP_N {
+            highp_lanes!(COLD_SCALAR, |i| {
                 regs.r[i] = nr[i] * iz[i];
                 regs.g[i] = ng[i] * iz[i];
-            }
+            });
         }
 
         // ---- Tiling, decal & coordinate clamps ----
         HighpStage::RepeatX(tp) => {
-            for i in 0..HIGHP_N {
+            highp_lanes!(COLD_SCALAR, |i| {
                 regs.r[i] = exclusive_repeat(regs.r[i], tp);
-            }
+            });
         }
         HighpStage::RepeatY(tp) => {
-            for i in 0..HIGHP_N {
+            highp_lanes!(COLD_SCALAR, |i| {
                 regs.g[i] = exclusive_repeat(regs.g[i], tp);
-            }
+            });
         }
         HighpStage::MirrorX(tp) => {
-            for i in 0..HIGHP_N {
+            highp_lanes!(COLD_SCALAR, |i| {
                 regs.r[i] = exclusive_mirror(regs.r[i], tp);
-            }
+            });
         }
         HighpStage::MirrorY(tp) => {
-            for i in 0..HIGHP_N {
+            highp_lanes!(COLD_SCALAR, |i| {
                 regs.g[i] = exclusive_mirror(regs.g[i], tp);
-            }
+            });
         }
         HighpStage::ClampX1 => {
-            for i in 0..HIGHP_N {
+            highp_lanes!(COLD_SCALAR, |i| {
                 regs.r[i] = clamp_01_f(regs.r[i]);
-            }
+            });
         }
         HighpStage::RepeatX1 => {
-            for i in 0..HIGHP_N {
+            highp_lanes!(COLD_SCALAR, |i| {
                 regs.r[i] = clamp_01_f(regs.r[i] - floor_f(regs.r[i]));
-            }
+            });
         }
         HighpStage::MirrorX1 => {
-            for i in 0..HIGHP_N {
+            highp_lanes!(COLD_SCALAR, |i| {
                 let r = regs.r[i];
                 regs.r[i] = clamp_01_f(abs_f((r - 1.0) - two_f(floor_f((r - 1.0) * 0.5)) - 1.0));
-            }
+            });
         }
         HighpStage::ClampXAndY {
             min_x,
@@ -3118,10 +3732,10 @@ fn exec_hot_raster_stage<M: HighpMemory>(
             max_x,
             max_y,
         } => {
-            for i in 0..HIGHP_N {
+            highp_lanes!(COLD_SCALAR, |i| {
                 regs.r[i] = min_f(max_x, max_f(min_x, regs.r[i]));
                 regs.g[i] = min_f(max_y, max_f(min_y, regs.g[i]));
-            }
+            });
         }
         HighpStage::DecalX {
             mask_ptr_id,
@@ -3129,11 +3743,11 @@ fn exec_hot_raster_stage<M: HighpMemory>(
             inclusive_edge_x,
         } => {
             let mut mask = [0u32; HIGHP_N];
-            for i in 0..HIGHP_N {
+            highp_lanes!(COLD_SCALAR, |i| {
                 let r = regs.r[i];
                 let ok = (0.0 < r && r < limit_x) || r == inclusive_edge_x;
                 mask[i] = cond_mask(ok) as u32;
-            }
+            });
             mem.store_slot(mask_ptr_id, 0, mask);
         }
         HighpStage::DecalY {
@@ -3142,11 +3756,11 @@ fn exec_hot_raster_stage<M: HighpMemory>(
             inclusive_edge_y,
         } => {
             let mut mask = [0u32; HIGHP_N];
-            for i in 0..HIGHP_N {
+            highp_lanes!(COLD_SCALAR, |i| {
                 let g = regs.g[i];
                 let ok = (0.0 < g && g < limit_y) || g == inclusive_edge_y;
                 mask[i] = cond_mask(ok) as u32;
-            }
+            });
             mem.store_slot(mask_ptr_id, 0, mask);
         }
         HighpStage::DecalXAndY {
@@ -3155,25 +3769,25 @@ fn exec_hot_raster_stage<M: HighpMemory>(
         } => {
             let (w, h, ex, ey) = mem.decal_xy_params(decal_id);
             let mut mask = [0u32; HIGHP_N];
-            for i in 0..HIGHP_N {
+            highp_lanes!(COLD_SCALAR, |i| {
                 let r = regs.r[i];
                 let g = regs.g[i];
                 let ok_x = (0.0 < r && r < w) || r == ex;
                 let ok_y = (0.0 < g && g < h) || g == ey;
                 mask[i] = cond_mask(ok_x && ok_y) as u32;
-            }
+            });
             mem.store_slot(mask_ptr_id, 0, mask);
         }
         HighpStage::CheckDecalMask { mask_ptr_id }
         | HighpStage::ApplyVectorMask { mask_ptr_id } => {
             let mask = mem.load_slot(mask_ptr_id, 0);
-            for i in 0..HIGHP_N {
+            highp_lanes!(COLD_SCALAR, |i| {
                 let m = mask[i];
                 regs.r[i] = f32::from_bits(regs.r[i].to_bits() & m);
                 regs.g[i] = f32::from_bits(regs.g[i].to_bits() & m);
                 regs.b[i] = f32::from_bits(regs.b[i].to_bits() & m);
                 regs.a[i] = f32::from_bits(regs.a[i].to_bits() & m);
-            }
+            });
         }
 
         // ---- Gradients ----
@@ -3182,9 +3796,9 @@ fn exec_hot_raster_stage<M: HighpMemory>(
             let stop_count = mem.gradient_stop_count(grad_id);
             let scale = stop_count.saturating_sub(1) as f32;
             let mut idx = [0u32; HIGHP_N];
-            for i in 0..HIGHP_N {
+            highp_lanes!(COLD_SCALAR, |i| {
                 idx[i] = trunc_u32(t[i] * scale);
-            }
+            });
             gradient_lookup(mem, grad_id, &idx, &t, regs);
         }
         HighpStage::Gradient { grad_id } => {
@@ -3193,33 +3807,33 @@ fn exec_hot_raster_stage<M: HighpMemory>(
             let mut idx = [0u32; HIGHP_N];
             for stop in 1..stop_count {
                 let thresh = mem.gradient_t(grad_id, stop);
-                for i in 0..HIGHP_N {
+                highp_lanes!(COLD_SCALAR, |i| {
                     if t[i] >= thresh {
                         idx[i] += 1;
                     }
-                }
+                });
             }
             gradient_lookup(mem, grad_id, &idx, &t, regs);
         }
         HighpStage::EvenlySpaced2StopGradient { grad2_id } => {
             let (f, b) = mem.gradient_2stop(grad2_id);
-            for i in 0..HIGHP_N {
+            highp_lanes!(COLD_SCALAR, |i| {
                 let t = regs.r[i];
                 regs.r[i] = mad(t, f[0], b[0]);
                 regs.g[i] = mad(t, f[1], b[1]);
                 regs.b[i] = mad(t, f[2], b[2]);
                 regs.a[i] = mad(t, f[3], b[3]);
-            }
+            });
         }
         HighpStage::XyToRadius => {
-            for i in 0..HIGHP_N {
+            highp_lanes!(COLD_SCALAR, |i| {
                 regs.r[i] = sqrt_f(mad(regs.r[i], regs.r[i], regs.g[i] * regs.g[i]));
-            }
+            });
         }
         HighpStage::NegateX => {
-            for i in 0..HIGHP_N {
+            highp_lanes!(COLD_SCALAR, |i| {
                 regs.r[i] = -regs.r[i];
-            }
+            });
         }
 
         HighpStage::StackCheckpoint | HighpStage::StackRewind => {}
@@ -3234,46 +3848,54 @@ fn exec_hot_raster_stage<M: HighpMemory>(
 }
 
 // ============================================================================
-// Cold / rare raster stages (outlined `#[cold] #[inline(never)]`)
+// Cold / rare raster stages (single shared `#[cold] #[inline(never)]` dyn kernel)
 // ============================================================================
 
 #[cold]
 #[inline(never)]
-fn exec_cold_raster_stage_scalar<M: HighpMemory>(
-    stage: HighpStage,
-    dx: usize,
-    dy: usize,
-    count: usize,
-    mem: &mut M,
-    regs: &mut HighpRegs,
-) {
-    exec_cold_raster_stage_impl(stage, dx, dy, count, mem, regs);
+fn from_half_8(src: &[u16; HIGHP_N], dst: &mut [f32; HIGHP_N]) {
+    let s = core::hint::black_box(&src[..]);
+    let d = core::hint::black_box(&mut dst[..]);
+    for (o, &v) in d.iter_mut().zip(s.iter()) {
+        *o = from_half(v);
+    }
 }
 
-#[cfg(target_arch = "x86_64")]
 #[cold]
 #[inline(never)]
-#[target_feature(enable = "avx2,fma")]
-fn exec_cold_raster_stage_avx2<M: HighpMemory>(
-    stage: HighpStage,
-    dx: usize,
-    dy: usize,
-    count: usize,
-    mem: &mut M,
-    regs: &mut HighpRegs,
-) {
-    exec_cold_raster_stage_impl(stage, dx, dy, count, mem, regs);
+fn to_half_8(src: &[f32; HIGHP_N], dst: &mut [u16; HIGHP_N]) {
+    let s = core::hint::black_box(&src[..]);
+    let d = core::hint::black_box(&mut dst[..]);
+    for (o, &v) in d.iter_mut().zip(s.iter()) {
+        *o = to_half(v);
+    }
 }
 
-#[inline(always)]
-fn exec_cold_raster_stage_impl<M: HighpMemory>(
+#[cold]
+#[inline(never)]
+fn eval_tf_channel(
+    tf: &TransferFn,
+    ch: &mut [f32; HIGHP_N],
+    f: fn(&TransferFn, f32) -> f32,
+) {
+    let s = core::hint::black_box(&mut ch[..]);
+    for v in s.iter_mut() {
+        *v = f(tf, *v);
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn exec_cold_raster_stage_dyn(
     stage: HighpStage,
     dx: usize,
     dy: usize,
     count: usize,
-    mem: &mut M,
+    mem: &mut dyn HighpMemory,
     regs: &mut HighpRegs,
 ) {
+    let mut dmem = DynHighpMem(mem);
+    let mem = &mut dmem;
     match stage {
         // ---- Rare pixel formats ----
         HighpStage::LoadA16 { mem_id } => {
@@ -3282,9 +3904,9 @@ fn exec_cold_raster_stage_impl<M: HighpMemory>(
             regs.r = [0.0; HIGHP_N];
             regs.g = [0.0; HIGHP_N];
             regs.b = [0.0; HIGHP_N];
-            for i in 0..HIGHP_N {
+            for_each_lane(HIGHP_N, &mut |i| {
                 regs.a[i] = from_short(px[i]);
-            }
+            });
         }
         HighpStage::LoadA16Dst { mem_id } => {
             let mut px = [0u16; HIGHP_N];
@@ -3292,9 +3914,9 @@ fn exec_cold_raster_stage_impl<M: HighpMemory>(
             regs.dr = [0.0; HIGHP_N];
             regs.dg = [0.0; HIGHP_N];
             regs.db = [0.0; HIGHP_N];
-            for i in 0..HIGHP_N {
+            for_each_lane(HIGHP_N, &mut |i| {
                 regs.da[i] = from_short(px[i]);
-            }
+            });
         }
         HighpStage::GatherA16 { gather_id } => {
             let desc = mem.gather_desc(gather_id);
@@ -3304,24 +3926,24 @@ fn exec_cold_raster_stage_impl<M: HighpMemory>(
             regs.r = [0.0; HIGHP_N];
             regs.g = [0.0; HIGHP_N];
             regs.b = [0.0; HIGHP_N];
-            for i in 0..HIGHP_N {
+            for_each_lane(HIGHP_N, &mut |i| {
                 regs.a[i] = from_short(px[i]);
-            }
+            });
         }
         HighpStage::StoreA16 { mem_id } => {
             let mut px = [0u16; HIGHP_N];
-            for i in 0..HIGHP_N {
+            for_each_lane(HIGHP_N, &mut |i| {
                 px[i] = to_unorm_simple(regs.a[i], 65535) as u16;
-            }
+            });
             mem.store_u16(mem_id, dx, dy, count, &px);
         }
 
         HighpStage::LoadR16 { mem_id } => {
             let mut px = [0u16; HIGHP_N];
             mem.load_u16(mem_id, dx, dy, count, &mut px);
-            for i in 0..HIGHP_N {
+            for_each_lane(HIGHP_N, &mut |i| {
                 regs.r[i] = from_short(px[i]);
-            }
+            });
             regs.g = [0.0; HIGHP_N];
             regs.b = [0.0; HIGHP_N];
             regs.a = [1.0; HIGHP_N];
@@ -3329,9 +3951,9 @@ fn exec_cold_raster_stage_impl<M: HighpMemory>(
         HighpStage::LoadR16Dst { mem_id } => {
             let mut px = [0u16; HIGHP_N];
             mem.load_u16(mem_id, dx, dy, count, &mut px);
-            for i in 0..HIGHP_N {
+            for_each_lane(HIGHP_N, &mut |i| {
                 regs.dr[i] = from_short(px[i]);
-            }
+            });
             regs.dg = [0.0; HIGHP_N];
             regs.db = [0.0; HIGHP_N];
             regs.da = [1.0; HIGHP_N];
@@ -3341,40 +3963,40 @@ fn exec_cold_raster_stage_impl<M: HighpMemory>(
             let ix = compute_gather_indices(&desc, &regs.r, &regs.g, count);
             let mut px = [0u16; HIGHP_N];
             mem.gather_u16(gather_id, &ix, count, &mut px);
-            for i in 0..HIGHP_N {
+            for_each_lane(HIGHP_N, &mut |i| {
                 regs.r[i] = from_short(px[i]);
-            }
+            });
             regs.g = [0.0; HIGHP_N];
             regs.b = [0.0; HIGHP_N];
             regs.a = [1.0; HIGHP_N];
         }
         HighpStage::StoreR16 { mem_id } => {
             let mut px = [0u16; HIGHP_N];
-            for i in 0..HIGHP_N {
+            for_each_lane(HIGHP_N, &mut |i| {
                 px[i] = to_unorm_simple(regs.r[i], 65535) as u16;
-            }
+            });
             mem.store_u16(mem_id, dx, dy, count, &px);
         }
 
         HighpStage::LoadRg1616 { mem_id } => {
             let mut px = [0u32; HIGHP_N];
             mem.load_u32(mem_id, dx, dy, count, &mut px);
-            for i in 0..HIGHP_N {
+            for_each_lane(HIGHP_N, &mut |i| {
                 let (r, g) = from_1616(px[i]);
                 regs.r[i] = r;
                 regs.g[i] = g;
-            }
+            });
             regs.b = [0.0; HIGHP_N];
             regs.a = [1.0; HIGHP_N];
         }
         HighpStage::LoadRg1616Dst { mem_id } => {
             let mut px = [0u32; HIGHP_N];
             mem.load_u32(mem_id, dx, dy, count, &mut px);
-            for i in 0..HIGHP_N {
+            for_each_lane(HIGHP_N, &mut |i| {
                 let (r, g) = from_1616(px[i]);
                 regs.dr[i] = r;
                 regs.dg[i] = g;
-            }
+            });
             regs.db = [0.0; HIGHP_N];
             regs.da = [1.0; HIGHP_N];
         }
@@ -3383,164 +4005,164 @@ fn exec_cold_raster_stage_impl<M: HighpMemory>(
             let ix = compute_gather_indices(&desc, &regs.r, &regs.g, count);
             let mut px = [0u32; HIGHP_N];
             mem.gather_u32(gather_id, &ix, count, &mut px);
-            for i in 0..HIGHP_N {
+            for_each_lane(HIGHP_N, &mut |i| {
                 let (r, g) = from_1616(px[i]);
                 regs.r[i] = r;
                 regs.g[i] = g;
-            }
+            });
             regs.b = [0.0; HIGHP_N];
             regs.a = [1.0; HIGHP_N];
         }
         HighpStage::StoreRg1616 { mem_id } => {
             let mut px = [0u32; HIGHP_N];
-            for i in 0..HIGHP_N {
+            for_each_lane(HIGHP_N, &mut |i| {
                 px[i] = to_unorm_simple(regs.r[i], 65535)
                     | (to_unorm_simple(regs.g[i], 65535) << 16);
-            }
+            });
             mem.store_u32(mem_id, dx, dy, count, &px);
         }
 
         HighpStage::Load10x6 { mem_id } => {
             let mut px = [0u64; HIGHP_N];
             mem.load_u64(mem_id, dx, dy, count, &mut px);
-            for i in 0..HIGHP_N {
+            for_each_lane(HIGHP_N, &mut |i| {
                 let (r, g, b, a) = from_10x6(px[i]);
                 regs.r[i] = r;
                 regs.g[i] = g;
                 regs.b[i] = b;
                 regs.a[i] = a;
-            }
+            });
         }
         HighpStage::Load10x6Dst { mem_id } => {
             let mut px = [0u64; HIGHP_N];
             mem.load_u64(mem_id, dx, dy, count, &mut px);
-            for i in 0..HIGHP_N {
+            for_each_lane(HIGHP_N, &mut |i| {
                 let (r, g, b, a) = from_10x6(px[i]);
                 regs.dr[i] = r;
                 regs.dg[i] = g;
                 regs.db[i] = b;
                 regs.da[i] = a;
-            }
+            });
         }
         HighpStage::Gather10x6 { gather_id } => {
             let desc = mem.gather_desc(gather_id);
             let ix = compute_gather_indices(&desc, &regs.r, &regs.g, count);
             let mut px = [0u64; HIGHP_N];
             mem.gather_u64(gather_id, &ix, count, &mut px);
-            for i in 0..HIGHP_N {
+            for_each_lane(HIGHP_N, &mut |i| {
                 let (r, g, b, a) = from_10x6(px[i]);
                 regs.r[i] = r;
                 regs.g[i] = g;
                 regs.b[i] = b;
                 regs.a[i] = a;
-            }
+            });
         }
         HighpStage::Store10x6 { mem_id } => {
             let mut rr = [0u16; HIGHP_N];
             let mut gg = [0u16; HIGHP_N];
             let mut bb = [0u16; HIGHP_N];
             let mut aa = [0u16; HIGHP_N];
-            for i in 0..HIGHP_N {
+            for_each_lane(HIGHP_N, &mut |i| {
                 rr[i] = (to_unorm_simple(regs.r[i], 1023) as u16) << 6;
                 gg[i] = (to_unorm_simple(regs.g[i], 1023) as u16) << 6;
                 bb[i] = (to_unorm_simple(regs.b[i], 1023) as u16) << 6;
                 aa[i] = (to_unorm_simple(regs.a[i], 1023) as u16) << 6;
-            }
+            });
             mem.store_u16x4(mem_id, dx, dy, count, &rr, &gg, &bb, &aa);
         }
 
         HighpStage::Load1010102Xr { mem_id } => {
             let mut px = [0u32; HIGHP_N];
             mem.load_u32(mem_id, dx, dy, count, &mut px);
-            for i in 0..HIGHP_N {
+            for_each_lane(HIGHP_N, &mut |i| {
                 let (r, g, b, a) = from_1010102_xr(px[i]);
                 regs.r[i] = r;
                 regs.g[i] = g;
                 regs.b[i] = b;
                 regs.a[i] = a;
-            }
+            });
         }
         HighpStage::Load1010102XrDst { mem_id } => {
             let mut px = [0u32; HIGHP_N];
             mem.load_u32(mem_id, dx, dy, count, &mut px);
-            for i in 0..HIGHP_N {
+            for_each_lane(HIGHP_N, &mut |i| {
                 let (r, g, b, a) = from_1010102_xr(px[i]);
                 regs.dr[i] = r;
                 regs.dg[i] = g;
                 regs.db[i] = b;
                 regs.da[i] = a;
-            }
+            });
         }
         HighpStage::Gather1010102Xr { gather_id } => {
             let desc = mem.gather_desc(gather_id);
             let ix = compute_gather_indices(&desc, &regs.r, &regs.g, count);
             let mut px = [0u32; HIGHP_N];
             mem.gather_u32(gather_id, &ix, count, &mut px);
-            for i in 0..HIGHP_N {
+            for_each_lane(HIGHP_N, &mut |i| {
                 let (r, g, b, a) = from_1010102_xr(px[i]);
                 regs.r[i] = r;
                 regs.g[i] = g;
                 regs.b[i] = b;
                 regs.a[i] = a;
-            }
+            });
         }
         HighpStage::Store1010102Xr { mem_id } => {
             let mut px = [0u32; HIGHP_N];
-            for i in 0..HIGHP_N {
+            for_each_lane(HIGHP_N, &mut |i| {
                 px[i] = to_unorm(regs.r[i], 510.0, 384.0, 1023)
                     | (to_unorm(regs.g[i], 510.0, 384.0, 1023) << 10)
                     | (to_unorm(regs.b[i], 510.0, 384.0, 1023) << 20)
                     | (to_unorm_simple(regs.a[i], 3) << 30);
-            }
+            });
             mem.store_u32(mem_id, dx, dy, count, &px);
         }
 
         HighpStage::Load10101010Xr { mem_id } => {
             let mut px = [0u64; HIGHP_N];
             mem.load_u64(mem_id, dx, dy, count, &mut px);
-            for i in 0..HIGHP_N {
+            for_each_lane(HIGHP_N, &mut |i| {
                 let (r, g, b, a) = from_10101010_xr(px[i]);
                 regs.r[i] = r;
                 regs.g[i] = g;
                 regs.b[i] = b;
                 regs.a[i] = a;
-            }
+            });
         }
         HighpStage::Load10101010XrDst { mem_id } => {
             let mut px = [0u64; HIGHP_N];
             mem.load_u64(mem_id, dx, dy, count, &mut px);
-            for i in 0..HIGHP_N {
+            for_each_lane(HIGHP_N, &mut |i| {
                 let (r, g, b, a) = from_10101010_xr(px[i]);
                 regs.dr[i] = r;
                 regs.dg[i] = g;
                 regs.db[i] = b;
                 regs.da[i] = a;
-            }
+            });
         }
         HighpStage::Gather10101010Xr { gather_id } => {
             let desc = mem.gather_desc(gather_id);
             let ix = compute_gather_indices(&desc, &regs.r, &regs.g, count);
             let mut px = [0u64; HIGHP_N];
             mem.gather_u64(gather_id, &ix, count, &mut px);
-            for i in 0..HIGHP_N {
+            for_each_lane(HIGHP_N, &mut |i| {
                 let (r, g, b, a) = from_10101010_xr(px[i]);
                 regs.r[i] = r;
                 regs.g[i] = g;
                 regs.b[i] = b;
                 regs.a[i] = a;
-            }
+            });
         }
         HighpStage::Store10101010Xr { mem_id } => {
             let mut rr = [0u16; HIGHP_N];
             let mut gg = [0u16; HIGHP_N];
             let mut bb = [0u16; HIGHP_N];
             let mut aa = [0u16; HIGHP_N];
-            for i in 0..HIGHP_N {
+            for_each_lane(HIGHP_N, &mut |i| {
                 rr[i] = (to_unorm(regs.r[i], 510.0, 384.0, 1023) as u16) << 6;
                 gg[i] = (to_unorm(regs.g[i], 510.0, 384.0, 1023) as u16) << 6;
                 bb[i] = (to_unorm(regs.b[i], 510.0, 384.0, 1023) as u16) << 6;
                 aa[i] = (to_unorm(regs.a[i], 510.0, 384.0, 1023) as u16) << 6;
-            }
+            });
             mem.store_u16x4(mem_id, dx, dy, count, &rr, &gg, &bb, &aa);
         }
 
@@ -3550,9 +4172,7 @@ fn exec_cold_raster_stage_impl<M: HighpMemory>(
             regs.r = [0.0; HIGHP_N];
             regs.g = [0.0; HIGHP_N];
             regs.b = [0.0; HIGHP_N];
-            for i in 0..HIGHP_N {
-                regs.a[i] = from_half(aa[i]);
-            }
+            from_half_8(&aa, &mut regs.a);
         }
         HighpStage::LoadAf16Dst { mem_id } => {
             let mut aa = [0u16; HIGHP_N];
@@ -3560,9 +4180,7 @@ fn exec_cold_raster_stage_impl<M: HighpMemory>(
             regs.dr = [0.0; HIGHP_N];
             regs.dg = [0.0; HIGHP_N];
             regs.db = [0.0; HIGHP_N];
-            for i in 0..HIGHP_N {
-                regs.da[i] = from_half(aa[i]);
-            }
+            from_half_8(&aa, &mut regs.da);
         }
         HighpStage::GatherAf16 { gather_id } => {
             let desc = mem.gather_desc(gather_id);
@@ -3572,24 +4190,18 @@ fn exec_cold_raster_stage_impl<M: HighpMemory>(
             regs.r = [0.0; HIGHP_N];
             regs.g = [0.0; HIGHP_N];
             regs.b = [0.0; HIGHP_N];
-            for i in 0..HIGHP_N {
-                regs.a[i] = from_half(aa[i]);
-            }
+            from_half_8(&aa, &mut regs.a);
         }
         HighpStage::StoreAf16 { mem_id } => {
             let mut aa = [0u16; HIGHP_N];
-            for i in 0..HIGHP_N {
-                aa[i] = to_half(regs.a[i]);
-            }
+            to_half_8(&regs.a, &mut aa);
             mem.store_u16(mem_id, dx, dy, count, &aa);
         }
 
         HighpStage::LoadRf16 { mem_id } => {
             let mut rr = [0u16; HIGHP_N];
             mem.load_u16(mem_id, dx, dy, count, &mut rr);
-            for i in 0..HIGHP_N {
-                regs.r[i] = from_half(rr[i]);
-            }
+            from_half_8(&rr, &mut regs.r);
             regs.g = [0.0; HIGHP_N];
             regs.b = [0.0; HIGHP_N];
             regs.a = [1.0; HIGHP_N];
@@ -3597,9 +4209,7 @@ fn exec_cold_raster_stage_impl<M: HighpMemory>(
         HighpStage::LoadRf16Dst { mem_id } => {
             let mut rr = [0u16; HIGHP_N];
             mem.load_u16(mem_id, dx, dy, count, &mut rr);
-            for i in 0..HIGHP_N {
-                regs.dr[i] = from_half(rr[i]);
-            }
+            from_half_8(&rr, &mut regs.dr);
             regs.dg = [0.0; HIGHP_N];
             regs.db = [0.0; HIGHP_N];
             regs.da = [1.0; HIGHP_N];
@@ -3609,18 +4219,14 @@ fn exec_cold_raster_stage_impl<M: HighpMemory>(
             let ix = compute_gather_indices(&desc, &regs.r, &regs.g, count);
             let mut rr = [0u16; HIGHP_N];
             mem.gather_u16(gather_id, &ix, count, &mut rr);
-            for i in 0..HIGHP_N {
-                regs.r[i] = from_half(rr[i]);
-            }
+            from_half_8(&rr, &mut regs.r);
             regs.g = [0.0; HIGHP_N];
             regs.b = [0.0; HIGHP_N];
             regs.a = [1.0; HIGHP_N];
         }
         HighpStage::StoreRf16 { mem_id } => {
             let mut rr = [0u16; HIGHP_N];
-            for i in 0..HIGHP_N {
-                rr[i] = to_half(regs.r[i]);
-            }
+            to_half_8(&regs.r, &mut rr);
             mem.store_u16(mem_id, dx, dy, count, &rr);
         }
 
@@ -3628,10 +4234,8 @@ fn exec_cold_raster_stage_impl<M: HighpMemory>(
             let mut rr = [0u16; HIGHP_N];
             let mut gg = [0u16; HIGHP_N];
             mem.load_u16x2(mem_id, dx, dy, count, &mut rr, &mut gg);
-            for i in 0..HIGHP_N {
-                regs.r[i] = from_half(rr[i]);
-                regs.g[i] = from_half(gg[i]);
-            }
+            from_half_8(&rr, &mut regs.r);
+            from_half_8(&gg, &mut regs.g);
             regs.b = [0.0; HIGHP_N];
             regs.a = [1.0; HIGHP_N];
         }
@@ -3639,10 +4243,8 @@ fn exec_cold_raster_stage_impl<M: HighpMemory>(
             let mut rr = [0u16; HIGHP_N];
             let mut gg = [0u16; HIGHP_N];
             mem.load_u16x2(mem_id, dx, dy, count, &mut rr, &mut gg);
-            for i in 0..HIGHP_N {
-                regs.dr[i] = from_half(rr[i]);
-                regs.dg[i] = from_half(gg[i]);
-            }
+            from_half_8(&rr, &mut regs.dr);
+            from_half_8(&gg, &mut regs.dg);
             regs.db = [0.0; HIGHP_N];
             regs.da = [1.0; HIGHP_N];
         }
@@ -3651,20 +4253,22 @@ fn exec_cold_raster_stage_impl<M: HighpMemory>(
             let ix = compute_gather_indices(&desc, &regs.r, &regs.g, count);
             let mut px = [0u32; HIGHP_N];
             mem.gather_u32(gather_id, &ix, count, &mut px);
-            for i in 0..HIGHP_N {
-                regs.r[i] = from_half((px[i] & 0xFFFF) as u16);
-                regs.g[i] = from_half((px[i] >> 16) as u16);
-            }
+            let mut rr = [0u16; HIGHP_N];
+            let mut gg = [0u16; HIGHP_N];
+            for_each_lane(HIGHP_N, &mut |i| {
+                rr[i] = (px[i] & 0xFFFF) as u16;
+                gg[i] = (px[i] >> 16) as u16;
+            });
+            from_half_8(&rr, &mut regs.r);
+            from_half_8(&gg, &mut regs.g);
             regs.b = [0.0; HIGHP_N];
             regs.a = [1.0; HIGHP_N];
         }
         HighpStage::StoreRgf16 { mem_id } => {
             let mut rr = [0u16; HIGHP_N];
             let mut gg = [0u16; HIGHP_N];
-            for i in 0..HIGHP_N {
-                rr[i] = to_half(regs.r[i]);
-                gg[i] = to_half(regs.g[i]);
-            }
+            to_half_8(&regs.r, &mut rr);
+            to_half_8(&regs.g, &mut gg);
             mem.store_u16x2(mem_id, dx, dy, count, &rr, &gg);
         }
 
@@ -3690,20 +4294,20 @@ fn exec_cold_raster_stage_impl<M: HighpMemory>(
             regs.da = [1.0; HIGHP_N];
         }
         HighpStage::Bt709LuminanceOrLumaToAlpha => {
-            for i in 0..HIGHP_N {
+            for_each_lane(HIGHP_N, &mut |i| {
                 regs.a[i] = mad(regs.b[i], 0.0722, mad(regs.g[i], 0.7152, regs.r[i] * 0.2126));
-            }
+            });
             regs.r = [0.0; HIGHP_N];
             regs.g = [0.0; HIGHP_N];
             regs.b = [0.0; HIGHP_N];
         }
         HighpStage::Bt709LuminanceOrLumaToRgb => {
-            for i in 0..HIGHP_N {
+            for_each_lane(HIGHP_N, &mut |i| {
                 let l = mad(regs.b[i], 0.0722, mad(regs.g[i], 0.7152, regs.r[i] * 0.2126));
                 regs.r[i] = l;
                 regs.g[i] = l;
                 regs.b[i] = l;
-            }
+            });
         }
         HighpStage::GaussAToRgba => {
             const C4: f32 = -2.26661229133605957031_f32;
@@ -3711,14 +4315,14 @@ fn exec_cold_raster_stage_impl<M: HighpMemory>(
             const C2: f32 = 0.21345567703247070312_f32;
             const C1: f32 = 0.15489584207534790039_f32;
             const C0: f32 = 0.00030726194381713867_f32;
-            for i in 0..HIGHP_N {
+            for_each_lane(HIGHP_N, &mut |i| {
                 let a = regs.a[i];
                 let v = mad(a, mad(a, mad(a, mad(a, C4, C3), C2), C1), C0);
                 regs.r[i] = v;
                 regs.g[i] = v;
                 regs.b[i] = v;
                 regs.a[i] = v;
-            }
+            });
         }
         HighpStage::Swizzle(swiz) => {
             let ir = regs.r;
@@ -3745,26 +4349,26 @@ fn exec_cold_raster_stage_impl<M: HighpMemory>(
         HighpStage::Scale565 { mem_id } => {
             let mut px = [0u16; HIGHP_N];
             mem.load_u16(mem_id, dx, dy, count, &mut px);
-            for i in 0..HIGHP_N {
+            for_each_lane(HIGHP_N, &mut |i| {
                 let (cr, cg, cb) = from_565(px[i]);
                 let ca = alpha_coverage_from_rgb_coverage(regs.a[i], regs.da[i], cr, cg, cb);
                 regs.r[i] *= cr;
                 regs.g[i] *= cg;
                 regs.b[i] *= cb;
                 regs.a[i] *= ca;
-            }
+            });
         }
         HighpStage::Lerp565 { mem_id } => {
             let mut px = [0u16; HIGHP_N];
             mem.load_u16(mem_id, dx, dy, count, &mut px);
-            for i in 0..HIGHP_N {
+            for_each_lane(HIGHP_N, &mut |i| {
                 let (cr, cg, cb) = from_565(px[i]);
                 let ca = alpha_coverage_from_rgb_coverage(regs.a[i], regs.da[i], cr, cg, cb);
                 regs.r[i] = lerp_f(regs.dr[i], regs.r[i], cr);
                 regs.g[i] = lerp_f(regs.dg[i], regs.g[i], cg);
                 regs.b[i] = lerp_f(regs.db[i], regs.b[i], cb);
                 regs.a[i] = lerp_f(regs.da[i], regs.a[i], ca);
-            }
+            });
         }
         HighpStage::Emboss {
             mul_mem_id,
@@ -3774,16 +4378,16 @@ fn exec_cold_raster_stage_impl<M: HighpMemory>(
             let mut a = [0u8; HIGHP_N];
             mem.load_u8(mul_mem_id, dx, dy, count, &mut m);
             mem.load_u8(add_mem_id, dx, dy, count, &mut a);
-            for i in 0..HIGHP_N {
+            for_each_lane(HIGHP_N, &mut |i| {
                 let mul = from_byte(m[i]);
                 let add = from_byte(a[i]);
                 regs.r[i] = mad(regs.r[i], mul, add);
                 regs.g[i] = mad(regs.g[i], mul, add);
                 regs.b[i] = mad(regs.b[i], mul, add);
-            }
+            });
         }
         HighpStage::ByteTables { table_id } => {
-            for i in 0..HIGHP_N {
+            for_each_lane(HIGHP_N, &mut |i| {
                 let ir = to_unorm_simple(regs.r[i], 255);
                 let ig = to_unorm_simple(regs.g[i], 255);
                 let ib = to_unorm_simple(regs.b[i], 255);
@@ -3792,7 +4396,7 @@ fn exec_cold_raster_stage_impl<M: HighpMemory>(
                 regs.g[i] = from_byte(mem.table_lookup(table_id, 1, ig));
                 regs.b[i] = from_byte(mem.table_lookup(table_id, 2, ib));
                 regs.a[i] = from_byte(mem.table_lookup(table_id, 3, ia));
-            }
+            });
         }
 
         // ---- Complex / non-separable blend modes ----
@@ -3941,7 +4545,7 @@ fn exec_cold_raster_stage_impl<M: HighpMemory>(
             let w = desc.weights;
             let mut scalex = [[0.0f32; HIGHP_N]; 4];
             let mut scaley = [[0.0f32; HIGHP_N]; 4];
-            for i in 0..HIGHP_N {
+            for_each_lane(HIGHP_N, &mut |i| {
                 let fx = fract_f(cx[i] + 0.5);
                 let fy = fract_f(cy[i] + 0.5);
                 scalex[0][i] = bicubic_wts(fx, w[0], w[4], w[8], w[12]);
@@ -3952,26 +4556,26 @@ fn exec_cold_raster_stage_impl<M: HighpMemory>(
                 scaley[1][i] = bicubic_wts(fy, w[1], w[5], w[9], w[13]);
                 scaley[2][i] = bicubic_wts(fy, w[2], w[6], w[10], w[14]);
                 scaley[3][i] = bicubic_wts(fy, w[3], w[7], w[11], w[15]);
-            }
+            });
             regs.r = [0.0; HIGHP_N];
             regs.g = [0.0; HIGHP_N];
             regs.b = [0.0; HIGHP_N];
             regs.a = [0.0; HIGHP_N];
 
             let mut sample_y = [0.0f32; HIGHP_N];
-            for i in 0..HIGHP_N {
+            for_each_lane(HIGHP_N, &mut |i| {
                 sample_y[i] = cy[i] - 1.5;
-            }
+            });
             for yy in 0..4 {
                 let mut sample_x = [0.0f32; HIGHP_N];
-                for i in 0..HIGHP_N {
+                for_each_lane(HIGHP_N, &mut |i| {
                     sample_x[i] = cx[i] - 1.5;
-                }
+                });
                 for xx in 0..4 {
                     let ix = compute_gather_indices(&desc, &sample_x, &sample_y, count);
                     let mut raw = [0u32; HIGHP_N];
                     mem.gather_u32(gather_id, &ix, count, &mut raw);
-                    for i in 0..HIGHP_N {
+                    for_each_lane(HIGHP_N, &mut |i| {
                         let scale = scalex[xx][i] * scaley[yy][i];
                         let (sr, sg, sb, sa) = from_8888(raw[i]);
                         regs.r[i] = mad(scale, sr, regs.r[i]);
@@ -3979,11 +4583,11 @@ fn exec_cold_raster_stage_impl<M: HighpMemory>(
                         regs.b[i] = mad(scale, sb, regs.b[i]);
                         regs.a[i] = mad(scale, sa, regs.a[i]);
                         sample_x[i] += 1.0;
-                    }
+                    });
                 }
-                for i in 0..HIGHP_N {
+                for_each_lane(HIGHP_N, &mut |i| {
                     sample_y[i] += 1.0;
-                }
+                });
             }
         }
         HighpStage::BicubicSetup { sampler_id } => {
@@ -3993,7 +4597,7 @@ fn exec_cold_raster_stage_impl<M: HighpMemory>(
             let fy = mem.sampler_load(sampler_id, SamplerField::Fy);
             let mut wx = [[0.0f32; HIGHP_N]; 4];
             let mut wy = [[0.0f32; HIGHP_N]; 4];
-            for i in 0..HIGHP_N {
+            for_each_lane(HIGHP_N, &mut |i| {
                 wx[0][i] = bicubic_wts(fx[i], w[0], w[4], w[8], w[12]);
                 wx[1][i] = bicubic_wts(fx[i], w[1], w[5], w[9], w[13]);
                 wx[2][i] = bicubic_wts(fx[i], w[2], w[6], w[10], w[14]);
@@ -4002,7 +4606,7 @@ fn exec_cold_raster_stage_impl<M: HighpMemory>(
                 wy[1][i] = bicubic_wts(fy[i], w[1], w[5], w[9], w[13]);
                 wy[2][i] = bicubic_wts(fy[i], w[2], w[6], w[10], w[14]);
                 wy[3][i] = bicubic_wts(fy[i], w[3], w[7], w[11], w[15]);
-            }
+            });
             mem.sampler_store(sampler_id, SamplerField::Wx0, wx[0]);
             mem.sampler_store(sampler_id, SamplerField::Wx1, wx[1]);
             mem.sampler_store(sampler_id, SamplerField::Wx2, wx[2]);
@@ -4052,10 +4656,10 @@ fn exec_cold_raster_stage_impl<M: HighpMemory>(
             let x = mem.mipmap_load(mipmap_id, MipmapField::X);
             let y = mem.mipmap_load(mipmap_id, MipmapField::Y);
             let (sx, sy, _) = mem.mipmap_params(mipmap_id);
-            for i in 0..HIGHP_N {
+            for_each_lane(HIGHP_N, &mut |i| {
                 regs.r[i] = x[i] * sx;
                 regs.g[i] = y[i] * sy;
-            }
+            });
         }
         HighpStage::MipmapLinearFinish { mipmap_id } => {
             let br = mem.mipmap_load(mipmap_id, MipmapField::R);
@@ -4063,66 +4667,58 @@ fn exec_cold_raster_stage_impl<M: HighpMemory>(
             let bb = mem.mipmap_load(mipmap_id, MipmapField::B);
             let ba = mem.mipmap_load(mipmap_id, MipmapField::A);
             let (_, _, w) = mem.mipmap_params(mipmap_id);
-            for i in 0..HIGHP_N {
+            for_each_lane(HIGHP_N, &mut |i| {
                 regs.r[i] = lerp_f(br[i], regs.r[i], w);
                 regs.g[i] = lerp_f(bg[i], regs.g[i], w);
                 regs.b[i] = lerp_f(bb[i], regs.b[i], w);
                 regs.a[i] = lerp_f(ba[i], regs.a[i], w);
-            }
+            });
         }
 
         // ---- Transfer functions & color spaces ----
         HighpStage::Parametric { tf_id } => {
             let tf = mem.transfer_fn(tf_id);
-            for i in 0..HIGHP_N {
-                regs.r[i] = eval_parametric(&tf, regs.r[i]);
-                regs.g[i] = eval_parametric(&tf, regs.g[i]);
-                regs.b[i] = eval_parametric(&tf, regs.b[i]);
-            }
+            eval_tf_channel(&tf, &mut regs.r, eval_parametric);
+            eval_tf_channel(&tf, &mut regs.g, eval_parametric);
+            eval_tf_channel(&tf, &mut regs.b, eval_parametric);
         }
         HighpStage::Gamma(g_val) => {
-            for i in 0..HIGHP_N {
+            for_each_lane(HIGHP_N, &mut |i| {
                 regs.r[i] = eval_gamma(g_val, regs.r[i]);
                 regs.g[i] = eval_gamma(g_val, regs.g[i]);
                 regs.b[i] = eval_gamma(g_val, regs.b[i]);
-            }
+            });
         }
         HighpStage::Pqish { tf_id } => {
             let tf = mem.transfer_fn(tf_id);
-            for i in 0..HIGHP_N {
-                regs.r[i] = eval_pqish(&tf, regs.r[i]);
-                regs.g[i] = eval_pqish(&tf, regs.g[i]);
-                regs.b[i] = eval_pqish(&tf, regs.b[i]);
-            }
+            eval_tf_channel(&tf, &mut regs.r, eval_pqish);
+            eval_tf_channel(&tf, &mut regs.g, eval_pqish);
+            eval_tf_channel(&tf, &mut regs.b, eval_pqish);
         }
         HighpStage::Hlgish { tf_id } => {
             let tf = mem.transfer_fn(tf_id);
-            for i in 0..HIGHP_N {
-                regs.r[i] = eval_hlgish(&tf, regs.r[i]);
-                regs.g[i] = eval_hlgish(&tf, regs.g[i]);
-                regs.b[i] = eval_hlgish(&tf, regs.b[i]);
-            }
+            eval_tf_channel(&tf, &mut regs.r, eval_hlgish);
+            eval_tf_channel(&tf, &mut regs.g, eval_hlgish);
+            eval_tf_channel(&tf, &mut regs.b, eval_hlgish);
         }
         HighpStage::Hlginvish { tf_id } => {
             let tf = mem.transfer_fn(tf_id);
-            for i in 0..HIGHP_N {
-                regs.r[i] = eval_hlginvish(&tf, regs.r[i]);
-                regs.g[i] = eval_hlginvish(&tf, regs.g[i]);
-                regs.b[i] = eval_hlginvish(&tf, regs.b[i]);
-            }
+            eval_tf_channel(&tf, &mut regs.r, eval_hlginvish);
+            eval_tf_channel(&tf, &mut regs.g, eval_hlginvish);
+            eval_tf_channel(&tf, &mut regs.b, eval_hlginvish);
         }
         HighpStage::Ootf(c) => {
-            for i in 0..HIGHP_N {
+            for_each_lane(HIGHP_N, &mut |i| {
                 let y = mad(c[2], regs.b[i], mad(c[1], regs.g[i], c[0] * regs.r[i]));
                 let (ay, sign) = strip_sign(y);
                 let scale = apply_sign(approx_powf(ay, c[3]), sign);
                 regs.r[i] *= scale;
                 regs.g[i] *= scale;
                 regs.b[i] *= scale;
-            }
+            });
         }
         HighpStage::RgbToHsl => {
-            for i in 0..HIGHP_N {
+            for_each_lane(HIGHP_N, &mut |i| {
                 let (r, g, b) = (regs.r[i], regs.g[i], regs.b[i]);
                 let mx = max_f(r, max_f(g, b));
                 let mn = min_f(r, min_f(g, b));
@@ -4147,10 +4743,10 @@ fn exec_cold_raster_stage_impl<M: HighpMemory>(
                 regs.r[i] = h;
                 regs.g[i] = s;
                 regs.b[i] = l;
-            }
+            });
         }
         HighpStage::HslToRgb => {
-            for i in 0..HIGHP_N {
+            for_each_lane(HIGHP_N, &mut |i| {
                 let (h, s, l) = (regs.r[i], regs.g[i], regs.b[i]);
                 let c = (1.0 - abs_f(mad(2.0, l, -1.0))) * s;
                 let hue_to_rgb = |hue: f32| {
@@ -4160,7 +4756,7 @@ fn exec_cold_raster_stage_impl<M: HighpMemory>(
                 regs.r[i] = hue_to_rgb(h + 0.0 / 3.0);
                 regs.g[i] = hue_to_rgb(h + 2.0 / 3.0);
                 regs.b[i] = hue_to_rgb(h + 1.0 / 3.0);
-            }
+            });
         }
         HighpStage::CssLabToXyz => {
             const K: f32 = 24389.0 / 27.0;
@@ -4168,7 +4764,7 @@ fn exec_cold_raster_stage_impl<M: HighpMemory>(
             const D50_0: f32 = 0.3457 / 0.3585;
             const D50_1: f32 = 1.0;
             const D50_2: f32 = (1.0 - 0.3457 - 0.3585) / 0.3585;
-            for i in 0..HIGHP_N {
+            for_each_lane(HIGHP_N, &mut |i| {
                 let f1 = (regs.r[i] + 16.0) * (1.0 / 116.0);
                 let f0 = mad(regs.g[i], 1.0 / 500.0, f1);
                 let f2 = nmad(regs.b[i], 1.0 / 200.0, f1);
@@ -4193,10 +4789,10 @@ fn exec_cold_raster_stage_impl<M: HighpMemory>(
                 regs.r[i] = x * D50_0;
                 regs.g[i] = y * D50_1;
                 regs.b[i] = z * D50_2;
-            }
+            });
         }
         HighpStage::CssOklabToLinearSrgb => {
-            for i in 0..HIGHP_N {
+            for_each_lane(HIGHP_N, &mut |i| {
                 let (r, g, b) = (regs.r[i], regs.g[i], regs.b[i]);
                 let l_ = mad(0.2158037573, b, mad(0.3963377774, g, r));
                 let m_ = nmad(0.0638541728, b, nmad(0.1055613458, g, r));
@@ -4207,19 +4803,19 @@ fn exec_cold_raster_stage_impl<M: HighpMemory>(
                 regs.r[i] = mad(0.2309699292, s, mad(4.0767416621, l, -3.3077115913 * m));
                 regs.g[i] = mad(-0.3413193965, s, mad(-1.2684380046, l, 2.6097574011 * m));
                 regs.b[i] = mad(1.7076147010, s, mad(-0.0041960863, l, -0.7034186147 * m));
-            }
+            });
         }
         HighpStage::CssOklabGamutMapToLinearSrgb => {
-            for i in 0..HIGHP_N {
+            for_each_lane(HIGHP_N, &mut |i| {
                 let v = regs.r[i];
                 let c = v * v * v;
                 regs.r[i] = mad(0.2309699292, c, mad(4.0767416621, c, -3.3077115913 * c));
                 regs.g[i] = mad(-0.3413193965, c, mad(-1.2684380046, c, 2.6097574011 * c));
                 regs.b[i] = mad(1.7076147010, c, mad(-0.0041960863, c, -0.7034186147 * c));
-            }
+            });
         }
         HighpStage::CssHclToLab => {
-            for i in 0..HIGHP_N {
+            for_each_lane(HIGHP_N, &mut |i| {
                 let h = regs.r[i];
                 let c = regs.g[i];
                 let l = regs.b[i];
@@ -4227,18 +4823,18 @@ fn exec_cold_raster_stage_impl<M: HighpMemory>(
                 regs.r[i] = l;
                 regs.g[i] = c * cos_f(rad);
                 regs.b[i] = c * sin_f(rad);
-            }
+            });
         }
         HighpStage::CssHslToSrgb => {
-            for i in 0..HIGHP_N {
+            for_each_lane(HIGHP_N, &mut |i| {
                 let (nr, ng, nb) = css_hsl_to_srgb_scalar(regs.r[i], regs.g[i], regs.b[i]);
                 regs.r[i] = nr;
                 regs.g[i] = ng;
                 regs.b[i] = nb;
-            }
+            });
         }
         HighpStage::CssHwbToSrgb => {
-            for i in 0..HIGHP_N {
+            for_each_lane(HIGHP_N, &mut |i| {
                 let h = regs.r[i];
                 let w = regs.g[i] * 0.01;
                 let bk = regs.b[i] * 0.01;
@@ -4249,12 +4845,12 @@ fn exec_cold_raster_stage_impl<M: HighpMemory>(
                 regs.r[i] = if is_gray { gray } else { mad(rr, scale, w) };
                 regs.g[i] = if is_gray { gray } else { mad(gg, scale, w) };
                 regs.b[i] = if is_gray { gray } else { mad(bb, scale, w) };
-            }
+            });
         }
 
         // ---- Conical gradients, sweep angle, Perlin noise ----
         HighpStage::XyToUnitAngle => {
-            for i in 0..HIGHP_N {
+            for_each_lane(HIGHP_N, &mut |i| {
                 let x = regs.r[i];
                 let y = regs.g[i];
                 let xabs = abs_f(x);
@@ -4288,81 +4884,81 @@ fn exec_cold_raster_stage_impl<M: HighpMemory>(
                     phi = 0.0;
                 }
                 regs.r[i] = phi;
-            }
+            });
         }
         HighpStage::XyTo2ptConicalStrip(p0) => {
-            for i in 0..HIGHP_N {
+            for_each_lane(HIGHP_N, &mut |i| {
                 let x = regs.r[i];
                 let y = regs.g[i];
                 regs.r[i] = x + sqrt_f(nmad(y, y, p0));
-            }
+            });
         }
         HighpStage::XyTo2ptConicalFocalOnCircle => {
-            for i in 0..HIGHP_N {
+            for_each_lane(HIGHP_N, &mut |i| {
                 let x = regs.r[i];
                 let y = regs.g[i];
                 regs.r[i] = x + (y * y) / x;
-            }
+            });
         }
         HighpStage::XyTo2ptConicalWellBehaved(p0) => {
-            for i in 0..HIGHP_N {
+            for_each_lane(HIGHP_N, &mut |i| {
                 let x = regs.r[i];
                 let y = regs.g[i];
                 regs.r[i] = nmad(x, p0, sqrt_f(mad(x, x, y * y)));
-            }
+            });
         }
         HighpStage::XyTo2ptConicalGreater(p0) => {
-            for i in 0..HIGHP_N {
+            for_each_lane(HIGHP_N, &mut |i| {
                 let x = regs.r[i];
                 let y = regs.g[i];
                 regs.r[i] = nmad(x, p0, sqrt_f(x.mul_add(x, -(y * y))));
-            }
+            });
         }
         HighpStage::XyTo2ptConicalSmaller(p0) => {
-            for i in 0..HIGHP_N {
+            for_each_lane(HIGHP_N, &mut |i| {
                 let x = regs.r[i];
                 let y = regs.g[i];
                 regs.r[i] = nmad(x, p0, -sqrt_f(x.mul_add(x, -(y * y))));
-            }
+            });
         }
         HighpStage::Alter2ptConicalCompensateFocal(p1) => {
-            for i in 0..HIGHP_N {
+            for_each_lane(HIGHP_N, &mut |i| {
                 regs.r[i] += p1;
-            }
+            });
         }
         HighpStage::Alter2ptConicalUnswap => {
-            for i in 0..HIGHP_N {
+            for_each_lane(HIGHP_N, &mut |i| {
                 regs.r[i] = 1.0 - regs.r[i];
-            }
+            });
         }
         HighpStage::Mask2ptConicalNan { mask_ptr_id } => {
             let mut mask = [0u32; HIGHP_N];
-            for i in 0..HIGHP_N {
+            for_each_lane(HIGHP_N, &mut |i| {
                 let t = regs.r[i];
                 let degen = t != t;
                 regs.r[i] = if degen { 0.0 } else { t };
                 mask[i] = cond_mask(!degen) as u32;
-            }
+            });
             mem.store_slot(mask_ptr_id, 0, mask);
         }
         HighpStage::Mask2ptConicalDegenerates { mask_ptr_id } => {
             let mut mask = [0u32; HIGHP_N];
-            for i in 0..HIGHP_N {
+            for_each_lane(HIGHP_N, &mut |i| {
                 let t = regs.r[i];
                 let degen = t <= 0.0 || t != t;
                 regs.r[i] = if degen { 0.0 } else { t };
                 mask[i] = cond_mask(!degen) as u32;
-            }
+            });
             mem.store_slot(mask_ptr_id, 0, mask);
         }
         HighpStage::PerlinNoise { perlin_id } => {
             let params = mem.perlin_params(perlin_id);
             let mut nvx = [0.0f32; HIGHP_N];
             let mut nvy = [0.0f32; HIGHP_N];
-            for i in 0..HIGHP_N {
+            for_each_lane(HIGHP_N, &mut |i| {
                 nvx[i] = (regs.r[i] + 0.5) * params.base_frequency_x;
                 nvy[i] = (regs.g[i] + 0.5) * params.base_frequency_y;
-            }
+            });
             regs.r = [0.0; HIGHP_N];
             regs.g = [0.0; HIGHP_N];
             regs.b = [0.0; HIGHP_N];
@@ -4372,7 +4968,7 @@ fn exec_cold_raster_stage_impl<M: HighpMemory>(
             let mut ratio = 1.0f32;
 
             for _ in 0..params.num_octaves {
-                for i in 0..HIGHP_N {
+                for_each_lane(HIGHP_N, &mut |i| {
                     let mut fl_x = floor_f(nvx[i]);
                     let mut fl_y = floor_f(nvy[i]);
                     let mut ce_x = fl_x + 1.0;
@@ -4435,27 +5031,27 @@ fn exec_cold_raster_stage_impl<M: HighpMemory>(
 
                     nvx[i] *= 2.0;
                     nvy[i] *= 2.0;
-                }
+                });
                 stitch_x *= 2.0;
                 stitch_y *= 2.0;
                 ratio *= 0.5;
             }
 
             if params.is_fractal {
-                for i in 0..HIGHP_N {
+                for_each_lane(HIGHP_N, &mut |i| {
                     regs.r[i] = mad(regs.r[i], 0.5, 0.5);
                     regs.g[i] = mad(regs.g[i], 0.5, 0.5);
                     regs.b[i] = mad(regs.b[i], 0.5, 0.5);
                     regs.a[i] = mad(regs.a[i], 0.5, 0.5);
-                }
+                });
             }
-            for i in 0..HIGHP_N {
+            for_each_lane(HIGHP_N, &mut |i| {
                 let a_unclamped = regs.a[i];
                 regs.r[i] = clamp_01_f(regs.r[i]) * a_unclamped;
                 regs.g[i] = clamp_01_f(regs.g[i]) * a_unclamped;
                 regs.b[i] = clamp_01_f(regs.b[i]) * a_unclamped;
                 regs.a[i] = clamp_01_f(a_unclamped);
-            }
+            });
         }
 
         // ---- Callback & visualizer debug stages ----
@@ -4464,44 +5060,44 @@ fn exec_cold_raster_stage_impl<M: HighpMemory>(
         }
         HighpStage::DebugR255 { mem_id } => {
             let mut px = [0u32; HIGHP_N];
-            for i in 0..HIGHP_N {
+            for_each_lane(HIGHP_N, &mut |i| {
                 px[i] = to_unorm_simple(regs.r[i], 255) | 0xFF00_0000;
-            }
+            });
             mem.store_u32(mem_id, dx, dy, count, &px);
         }
         HighpStage::DebugG255 { mem_id } => {
             let mut px = [0u32; HIGHP_N];
-            for i in 0..HIGHP_N {
+            for_each_lane(HIGHP_N, &mut |i| {
                 px[i] = (to_unorm_simple(regs.g[i], 255) << 8) | 0xFF00_0000;
-            }
+            });
             mem.store_u32(mem_id, dx, dy, count, &px);
         }
         HighpStage::DebugB255 { mem_id } => {
             let mut px = [0u32; HIGHP_N];
-            for i in 0..HIGHP_N {
+            for_each_lane(HIGHP_N, &mut |i| {
                 px[i] = (to_unorm_simple(regs.b[i], 255) << 16) | 0xFF00_0000;
-            }
+            });
             mem.store_u32(mem_id, dx, dy, count, &px);
         }
         HighpStage::DebugA255 { mem_id } => {
             let mut px = [0u32; HIGHP_N];
-            for i in 0..HIGHP_N {
+            for_each_lane(HIGHP_N, &mut |i| {
                 let p = to_unorm_simple(regs.a[i], 255);
                 px[i] = p | (p << 8) | (p << 16) | (p << 24);
-            }
+            });
             mem.store_u32(mem_id, dx, dy, count, &px);
         }
         HighpStage::DebugR { mem_id } | HighpStage::DebugX { mem_id } => {
-            highp_fixed_point(mem, mem_id, dx, dy, count, &regs.r);
+            highp_fixed_point_dyn(mem.0, mem_id, dx, dy, count, &regs.r);
         }
         HighpStage::DebugG { mem_id } | HighpStage::DebugY { mem_id } => {
-            highp_fixed_point(mem, mem_id, dx, dy, count, &regs.g);
+            highp_fixed_point_dyn(mem.0, mem_id, dx, dy, count, &regs.g);
         }
         HighpStage::DebugB { mem_id } => {
-            highp_fixed_point(mem, mem_id, dx, dy, count, &regs.b);
+            highp_fixed_point_dyn(mem.0, mem_id, dx, dy, count, &regs.b);
         }
         HighpStage::DebugA { mem_id } => {
-            highp_fixed_point(mem, mem_id, dx, dy, count, &regs.a);
+            highp_fixed_point_dyn(mem.0, mem_id, dx, dy, count, &regs.a);
         }
 
         _ => {}

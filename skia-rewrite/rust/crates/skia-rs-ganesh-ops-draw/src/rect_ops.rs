@@ -9,7 +9,7 @@ use crate::quad_aa::{calc_index_buffer_option, min_color_type, quad_limit, Color
 use crate::{
     matrix_map_point, matrix_map_rect, matrix_map_vector, matrix_scale_x, matrix_scale_y,
     matrix_skew_x, matrix_skew_y, matrix_trans_x, matrix_trans_y, rect_inset, rect_outset,
-    scalar_nearly_equal, tri_fan_corners, tri_strip_corners, PMColor4f, VertexBufWriter,
+    scalar_nearly_equal, tri_fan_corners, tri_strip_corners, PMColor4f, VertexSink,
     SCALAR_NEARLY_ZERO, SCALAR_ROOT2_OVER_2, SCALAR_SQRT2,
 };
 use skia_rs_ganesh_geom::quad::AAType;
@@ -271,8 +271,8 @@ pub const FILL_RRECT_INDEX_DATA: [u16; 90] = [
 ];
 
 /// Writes a single instance of `FillRRectOpImpl` into `out`.
-pub fn fill_rrect_write_instance(
-    out: &mut VertexBufWriter,
+pub fn fill_rrect_write_instance<W: VertexSink>(
+    out: &mut W,
     view_matrix: &Matrix,
     rrect: &RRect,
     local_is_matrix: bool,
@@ -654,8 +654,8 @@ pub const BEVEL_INDICES: [u16; BEVEL_INDEX_CNT] = [
 ];
 
 /// Matches `AAStrokeRectOp::generateAAStrokeRectGeometry`.
-pub fn generate_aa_stroke_rect_geometry(
-    out: &mut VertexBufWriter,
+pub fn generate_aa_stroke_rect_geometry<W: VertexSink>(
+    out: &mut W,
     color: PMColor4f,
     wide_color: bool,
     dev_outside: Rect,
@@ -667,7 +667,7 @@ pub fn generate_aa_stroke_rect_geometry(
     uses_msaa_surface: bool,
     tweak_alpha_for_coverage: bool,
 ) {
-    let write_fan = |w: &mut VertexBufWriter, r: Rect, c: PMColor4f, cov: f32| {
+    let write_fan = |w: &mut W, r: Rect, c: PMColor4f, cov: f32| {
         for p in tri_fan_corners(r) {
             w.write_point(p);
             w.write_color(c, wide_color);
@@ -820,8 +820,8 @@ pub fn stroke_rect_classify_nested(
 // ============================================================================
 
 /// Writes one `RegionOp` rectangle (4 vertices in TriStrip order: pos + color).
-pub fn region_op_write_rect(
-    out: &mut VertexBufWriter,
+pub fn region_op_write_rect<W: VertexSink>(
+    out: &mut W,
     rect: IRect,
     color: PMColor4f,
     wide_color: bool,
@@ -886,8 +886,8 @@ pub fn lattice_compute_tex_coords_and_domain(
 }
 
 /// Writes 4 vertices for a single lattice cell into `out`.
-pub fn lattice_write_cell(
-    out: &mut VertexBufWriter,
+pub fn lattice_write_cell<W: VertexSink>(
+    out: &mut W,
     src_r: IRect,
     dst_r: Rect,
     proxy_width: i32,
@@ -933,6 +933,7 @@ pub fn lattice_write_cell(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::VertexBufWriter;
 
     #[test]
     fn test_fill_rect_color_type_finalize() {

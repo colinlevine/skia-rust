@@ -30,7 +30,7 @@ use skia_rs_sksl_analysis::loop_unroll::{
 };
 use skia_rs_sksl_analysis::program_structure::{check_program_structure, CallGraphFunction};
 use skia_rs_sksl_analysis::program_usage::{
-    compute_usage_deltas, is_variable_dead, program_usage_equals, SymbolCountDelta,
+    compute_usage_deltas_with, is_variable_dead, program_usage_equals, SymbolCountDelta,
     SymbolCountEntry, UsageEvent, VarCountEntry, VarUsageDelta,
 };
 use skia_rs_sksl_analysis::specialization::{
@@ -728,16 +728,21 @@ pub unsafe extern "C" fn skia_rs_sksl_analysis_compute_usage_deltas(
     cb: FfiUsageDeltasCallback,
     ctx: *mut c_void,
 ) {
-    let deltas = compute_usage_deltas(slice_from_raw(events, event_count), delta);
     if let Some(f) = cb {
-        f(
-            ctx,
-            deltas.vars.as_ptr(),
-            deltas.vars.len(),
-            deltas.calls.as_ptr(),
-            deltas.calls.len(),
-            deltas.structs.as_ptr(),
-            deltas.structs.len(),
+        compute_usage_deltas_with(
+            slice_from_raw(events, event_count),
+            delta,
+            |vars, calls, structs| {
+                f(
+                    ctx,
+                    vars.as_ptr(),
+                    vars.len(),
+                    calls.as_ptr(),
+                    calls.len(),
+                    structs.as_ptr(),
+                    structs.len(),
+                );
+            },
         );
     }
 }

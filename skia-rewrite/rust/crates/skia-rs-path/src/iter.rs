@@ -46,70 +46,87 @@ impl<'a> PathIter<'a> {
         }
     }
 
+    #[inline]
     pub fn peek_next_verb(&self) -> Option<Verb> {
         self.verbs.get(self.v_index).copied()
     }
 
+    #[inline]
     pub fn next_rec(&mut self) -> Option<PathIterRec> {
-        if self.v_index >= self.verbs.len() {
-            return None;
-        }
-        let v = self.verbs[self.v_index];
+        let &v = self.verbs.get(self.v_index)?;
         self.v_index += 1;
 
-        let mut w = -1.0_f32;
-        let n = match v {
+        let pi = self.p_index;
+        match v {
             Verb::Move => {
-                self.close_storage[1] = self.points[self.p_index];
-                self.p_index += 1;
-                return Some(PathIterRec {
-                    points: [
-                        self.close_storage[1],
-                        Point::ZERO,
-                        Point::ZERO,
-                        Point::ZERO,
-                    ],
+                let p0 = self.points[pi];
+                self.close_storage[1] = p0;
+                self.p_index = pi + 1;
+                Some(PathIterRec {
+                    points: [p0, Point::ZERO, Point::ZERO, Point::ZERO],
                     point_count: 1,
-                    conic_weight: w,
-                    verb: v,
-                });
+                    conic_weight: -1.0,
+                    verb: Verb::Move,
+                })
             }
-            Verb::Line => 1,
-            Verb::Quad => 2,
-            Verb::Conic => {
-                w = self.conics[self.c_index];
-                self.c_index += 1;
-                2
-            }
-            Verb::Cubic => 3,
-            Verb::Close => {
-                debug_assert!(self.p_index > 0);
-                self.close_storage[0] = self.points[self.p_index - 1];
-                return Some(PathIterRec {
-                    points: [
-                        self.close_storage[0],
-                        self.close_storage[1],
-                        Point::ZERO,
-                        Point::ZERO,
-                    ],
+            Verb::Line => {
+                debug_assert!(pi > 0);
+                let s = &self.points[pi - 1..pi + 1];
+                self.p_index = pi + 1;
+                Some(PathIterRec {
+                    points: [s[0], s[1], Point::ZERO, Point::ZERO],
                     point_count: 2,
-                    conic_weight: w,
-                    verb: v,
-                });
+                    conic_weight: -1.0,
+                    verb: Verb::Line,
+                })
             }
-        };
-
-        debug_assert!(self.p_index > 0);
-        let start = self.p_index - 1;
-        self.p_index += n;
-        let mut pts = [Point::ZERO; 4];
-        pts[..n + 1].copy_from_slice(&self.points[start..start + n + 1]);
-        Some(PathIterRec {
-            points: pts,
-            point_count: n + 1,
-            conic_weight: w,
-            verb: v,
-        })
+            Verb::Quad => {
+                debug_assert!(pi > 0);
+                let s = &self.points[pi - 1..pi + 2];
+                self.p_index = pi + 2;
+                Some(PathIterRec {
+                    points: [s[0], s[1], s[2], Point::ZERO],
+                    point_count: 3,
+                    conic_weight: -1.0,
+                    verb: Verb::Quad,
+                })
+            }
+            Verb::Conic => {
+                debug_assert!(pi > 0);
+                let w = self.conics[self.c_index];
+                self.c_index += 1;
+                let s = &self.points[pi - 1..pi + 2];
+                self.p_index = pi + 2;
+                Some(PathIterRec {
+                    points: [s[0], s[1], s[2], Point::ZERO],
+                    point_count: 3,
+                    conic_weight: w,
+                    verb: Verb::Conic,
+                })
+            }
+            Verb::Cubic => {
+                debug_assert!(pi > 0);
+                let s = &self.points[pi - 1..pi + 3];
+                self.p_index = pi + 3;
+                Some(PathIterRec {
+                    points: [s[0], s[1], s[2], s[3]],
+                    point_count: 4,
+                    conic_weight: -1.0,
+                    verb: Verb::Cubic,
+                })
+            }
+            Verb::Close => {
+                debug_assert!(pi > 0);
+                let p0 = self.points[pi - 1];
+                self.close_storage[0] = p0;
+                Some(PathIterRec {
+                    points: [p0, self.close_storage[1], Point::ZERO, Point::ZERO],
+                    point_count: 2,
+                    conic_weight: -1.0,
+                    verb: Verb::Close,
+                })
+            }
+        }
     }
 }
 
@@ -118,6 +135,7 @@ impl<'a> PathIter<'a> {
 /// When `pts_start_or_sentinel == usize::MAX`, points live in `close_storage`:
 /// - For `Move`: `&close_storage[1..2]`
 /// - For `Close`: `&close_storage[0..2]`
+#[inline(always)]
 pub fn path_iter_step(
     points: &[Point],
     verbs: &[Verb],
@@ -127,37 +145,44 @@ pub fn path_iter_step(
     c_index: &mut usize,
     close_storage: &mut [Point; 2],
 ) -> Option<(Verb, usize, usize, f32)> {
-    if *v_index >= verbs.len() {
-        return None;
-    }
-    let v = verbs[*v_index];
-    *v_index += 1;
-    let mut w = -1.0_f32;
-    let n = match v {
+    let vi = *v_index;
+    let &v = verbs.get(vi)?;
+    *v_index = vi + 1;
+    let pi = *p_index;
+    match v {
         Verb::Move => {
-            close_storage[1] = points[*p_index];
-            *p_index += 1;
-            return Some((v, usize::MAX, 1, w));
+            close_storage[1] = points[pi];
+            *p_index = pi + 1;
+            Some((Verb::Move, usize::MAX, 1, -1.0))
         }
-        Verb::Line => 1,
-        Verb::Quad => 2,
+        Verb::Line => {
+            *p_index = pi + 1;
+            Some((Verb::Line, pi - 1, 2, -1.0))
+        }
+        Verb::Quad => {
+            *p_index = pi + 2;
+            Some((Verb::Quad, pi - 1, 3, -1.0))
+        }
         Verb::Conic => {
-            w = conics[*c_index];
-            *c_index += 1;
-            2
+            let ci = *c_index;
+            let w = conics[ci];
+            *c_index = ci + 1;
+            *p_index = pi + 2;
+            Some((Verb::Conic, pi - 1, 3, w))
         }
-        Verb::Cubic => 3,
+        Verb::Cubic => {
+            *p_index = pi + 3;
+            Some((Verb::Cubic, pi - 1, 4, -1.0))
+        }
         Verb::Close => {
-            close_storage[0] = points[*p_index - 1];
-            return Some((v, usize::MAX, 2, w));
+            close_storage[0] = points[pi - 1];
+            Some((Verb::Close, usize::MAX, 2, -1.0))
         }
-    };
-    let start = *p_index - 1;
-    *p_index += n;
-    Some((v, start, n + 1, w))
+    }
 }
 
 /// O(1) raw-byte variant of `path_iter_step` for FFI (avoids O(N) full-buffer validation per step).
+#[inline(always)]
 pub fn path_iter_step_u8(
     points: &[Point],
     verbs: &[u8],
@@ -167,34 +192,46 @@ pub fn path_iter_step_u8(
     c_index: &mut usize,
     close_storage: &mut [Point; 2],
 ) -> Option<(Verb, usize, usize, f32)> {
-    if *v_index >= verbs.len() {
-        return None;
+    let vi = *v_index;
+    let &raw_v = verbs.get(vi)?;
+    let pi = *p_index;
+    match raw_v {
+        0 => {
+            *v_index = vi + 1;
+            close_storage[1] = points[pi];
+            *p_index = pi + 1;
+            Some((Verb::Move, usize::MAX, 1, -1.0))
+        }
+        1 => {
+            *v_index = vi + 1;
+            *p_index = pi + 1;
+            Some((Verb::Line, pi - 1, 2, -1.0))
+        }
+        2 => {
+            *v_index = vi + 1;
+            *p_index = pi + 2;
+            Some((Verb::Quad, pi - 1, 3, -1.0))
+        }
+        3 => {
+            *v_index = vi + 1;
+            let ci = *c_index;
+            let w = conics[ci];
+            *c_index = ci + 1;
+            *p_index = pi + 2;
+            Some((Verb::Conic, pi - 1, 3, w))
+        }
+        4 => {
+            *v_index = vi + 1;
+            *p_index = pi + 3;
+            Some((Verb::Cubic, pi - 1, 4, -1.0))
+        }
+        5 => {
+            *v_index = vi + 1;
+            close_storage[0] = points[pi - 1];
+            Some((Verb::Close, usize::MAX, 2, -1.0))
+        }
+        _ => None,
     }
-    let v = Verb::from_u8(verbs[*v_index])?;
-    *v_index += 1;
-    let mut w = -1.0_f32;
-    let n = match v {
-        Verb::Move => {
-            close_storage[1] = points[*p_index];
-            *p_index += 1;
-            return Some((v, usize::MAX, 1, w));
-        }
-        Verb::Line => 1,
-        Verb::Quad => 2,
-        Verb::Conic => {
-            w = conics[*c_index];
-            *c_index += 1;
-            2
-        }
-        Verb::Cubic => 3,
-        Verb::Close => {
-            close_storage[0] = points[*p_index - 1];
-            return Some((v, usize::MAX, 2, w));
-        }
-    };
-    let start = *p_index - 1;
-    *p_index += n;
-    Some((v, start, n + 1, w))
 }
 
 #[derive(Copy, Clone, Debug)]
@@ -673,15 +710,15 @@ impl<'a> EdgeIter<'a> {
         }
     }
 
+    #[inline]
     pub fn next_edge(&mut self) -> Option<EdgeResult> {
         loop {
-            if self.v_index >= self.verbs.len() {
+            let Some(&verb) = self.verbs.get(self.v_index) else {
                 if self.needs_close_line {
                     return Some(self.close_line());
                 }
                 return None;
-            }
-            let verb = self.verbs[self.v_index];
+            };
             self.v_index += 1;
             match verb {
                 Verb::Move => {
@@ -700,34 +737,65 @@ impl<'a> EdgeIter<'a> {
                         return Some(self.close_line());
                     }
                 }
-                Verb::Line | Verb::Quad | Verb::Conic | Verb::Cubic => {
-                    let pts_count = verb.pts_in_verb();
-                    let w = if verb == Verb::Conic {
-                        let w = self.conics[self.c_index];
-                        self.c_index += 1;
-                        w
-                    } else {
-                        1.0
-                    };
+                Verb::Line => {
+                    let pi = self.p_index;
+                    let s = &self.points[pi - 1..pi + 1];
+                    self.p_index = pi + 1;
                     self.needs_close_line = true;
-                    let start = self.p_index - 1;
-                    self.p_index += pts_count;
-                    let mut pts = [Point::ZERO; 4];
-                    pts[..pts_count + 1].copy_from_slice(&self.points[start..start + pts_count + 1]);
                     let is_new_contour = self.next_is_new_contour;
                     self.next_is_new_contour = false;
-                    let edge = match verb {
-                        Verb::Line => Edge::Line,
-                        Verb::Quad => Edge::Quad,
-                        Verb::Conic => Edge::Conic,
-                        Verb::Cubic => Edge::Cubic,
-                        _ => unreachable!(),
-                    };
                     return Some(EdgeResult {
-                        points: pts,
-                        point_count: pts_count + 1,
-                        edge,
+                        points: [s[0], s[1], Point::ZERO, Point::ZERO],
+                        point_count: 2,
+                        edge: Edge::Line,
+                        conic_weight: 1.0,
+                        is_new_contour,
+                    });
+                }
+                Verb::Quad => {
+                    let pi = self.p_index;
+                    let s = &self.points[pi - 1..pi + 2];
+                    self.p_index = pi + 2;
+                    self.needs_close_line = true;
+                    let is_new_contour = self.next_is_new_contour;
+                    self.next_is_new_contour = false;
+                    return Some(EdgeResult {
+                        points: [s[0], s[1], s[2], Point::ZERO],
+                        point_count: 3,
+                        edge: Edge::Quad,
+                        conic_weight: 1.0,
+                        is_new_contour,
+                    });
+                }
+                Verb::Conic => {
+                    let pi = self.p_index;
+                    let s = &self.points[pi - 1..pi + 2];
+                    let w = self.conics[self.c_index];
+                    self.c_index += 1;
+                    self.p_index = pi + 2;
+                    self.needs_close_line = true;
+                    let is_new_contour = self.next_is_new_contour;
+                    self.next_is_new_contour = false;
+                    return Some(EdgeResult {
+                        points: [s[0], s[1], s[2], Point::ZERO],
+                        point_count: 3,
+                        edge: Edge::Conic,
                         conic_weight: w,
+                        is_new_contour,
+                    });
+                }
+                Verb::Cubic => {
+                    let pi = self.p_index;
+                    let s = &self.points[pi - 1..pi + 3];
+                    self.p_index = pi + 3;
+                    self.needs_close_line = true;
+                    let is_new_contour = self.next_is_new_contour;
+                    self.next_is_new_contour = false;
+                    return Some(EdgeResult {
+                        points: [s[0], s[1], s[2], s[3]],
+                        point_count: 4,
+                        edge: Edge::Cubic,
+                        conic_weight: 1.0,
                         is_new_contour,
                     });
                 }

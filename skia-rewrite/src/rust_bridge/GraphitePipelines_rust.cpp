@@ -84,16 +84,6 @@ static void copy_to_i32_arr(void* ctx, const int32_t* p, size_t n) {
     out->push_back_n(static_cast<int>(n), p);
 }
 
-static inline void unique_key_words(const skgpu::UniqueKey& key, skia_private::STArray<16, uint32_t>& out) {
-    out.clear();
-    if (!key.isValid()) { return; }
-    const size_t total = key.size() / sizeof(uint32_t);
-    const size_t dataCount = total > 2 ? (total - 2) : 0;
-    out.reserve_exact(static_cast<int>(1 + dataCount));
-    out.push_back(key.hash());
-    if (dataCount > 0) { out.push_back_n(static_cast<int>(dataCount), key.data()); }
-}
-
 }  // anonymous namespace
 
 namespace skgpu::graphite {
@@ -104,17 +94,13 @@ namespace skgpu::graphite {
 
 void RuntimeEffectDictionary::set(int id, sk_sp<const SkRuntimeEffect> effect) {
     SkAutoSpinlock l{fSpinLock};
-    SkDEBUGCODE(bool ok = skia_rs_graphite_shaders_rte_dict_set_effect(
-            reinterpret_cast<size_t>(this), id, SkRuntimeEffectPriv::Hash(*effect));)
-    SkASSERT(ok || (!fDict.find(id) || SkRuntimeEffectPriv::Hash(*fDict[id]) == SkRuntimeEffectPriv::Hash(*effect)));
+    SkASSERT(!fDict.find(id) || SkRuntimeEffectPriv::Hash(*fDict[id]) == SkRuntimeEffectPriv::Hash(*effect));
     fDict.set(id, std::move(effect));
 }
 
 void RuntimeEffectDictionary::set(int id, sk_sp<const SkMeshSpecification> spec) {
     SkAutoSpinlock l{fSpinLock};
-    SkDEBUGCODE(bool ok = skia_rs_graphite_shaders_rte_dict_set_mesh_spec(
-            reinterpret_cast<size_t>(this), id, SkMeshSpecificationPriv::Hash(*spec));)
-    SkASSERT(ok || (!fMeshSpecDict.find(id) || SkMeshSpecificationPriv::Hash(**fMeshSpecDict.find(id)) == SkMeshSpecificationPriv::Hash(*spec)));
+    SkASSERT(!fMeshSpecDict.find(id) || SkMeshSpecificationPriv::Hash(**fMeshSpecDict.find(id)) == SkMeshSpecificationPriv::Hash(*spec));
     fMeshSpecDict.set(id, std::move(spec));
 }
 
@@ -228,12 +214,10 @@ sk_sp<GraphicsPipeline> GraphicsPipelineHandle::pipelineOrNull() const {
 GraphicsPipelineHandle::GraphicsPipelineHandle(sk_sp<PipelineCreationTask> t) : fTaskOrPipeline(std::move(t)) {}
 GraphicsPipelineHandle::GraphicsPipelineHandle(sk_sp<GraphicsPipeline> p) : fTaskOrPipeline(std::move(p)) {}
 
-PipelineManager::PipelineManager(ExecutorType* executor) : fExecutor(executor) {
-    skia_rs_graphite_shaders_pm_create(reinterpret_cast<size_t>(this), executor != nullptr);
-}
+PipelineManager::PipelineManager(ExecutorType* executor) : fExecutor(executor) {}
 PipelineManager::~PipelineManager() {
-    { SkDEBUGCODE(SkAutoSpinlock l{fSpinLock};) SkASSERT(!fExecutor && fActiveTasks.count() == 0); }
-    skia_rs_graphite_shaders_pm_destroy(reinterpret_cast<size_t>(this));
+    SkDEBUGCODE(SkAutoSpinlock l{fSpinLock};)
+    SkASSERT(!fExecutor && fActiveTasks.count() == 0);
 }
 
 const UniqueKey& PipelineManager::Traits::GetKey(const sk_sp<PipelineCreationTask>& t) { return t->fPipelineKey; }
@@ -243,7 +227,8 @@ GraphicsPipelineHandle PipelineManager::createHandle(
         SharedContext* sc, sk_sp<const RuntimeEffectDictionary> rtd,
         const GraphicsPipelineDesc& desc, const RenderPassDesc& rp,
         SkEnumBitMask<PipelineCreationFlags> flags) {
-    Priority prio = static_cast<Priority>(skia_rs_graphite_shaders_pm_priority_from_flags(static_cast<uint8_t>(flags.value())));
+    Priority prio = (flags & PipelineCreationFlags::kForPrecompilation)
+            ? Priority::kLow : Priority::kHigh;
     UniqueKey key = sc->caps()->makeGraphicsPipelineKey(desc, rp);
     if (auto p = sc->globalCache()->findGraphicsPipeline(key, flags)) {
         return GraphicsPipelineHandle(std::move(p));
@@ -263,9 +248,6 @@ public:
         SkASSERT(task->fSharedContext);
         SharedContext* sc = task->fSharedContext;
         PipelineManager* pm = sc->pipelineManager();
-        skia_private::STArray<16, uint32_t> kw;
-        unique_key_words(task->fPipelineKey, kw);
-        skia_rs_graphite_shaders_pm_mark_started(reinterpret_cast<size_t>(pm), kw.data(), kw.size());
         PipelineCreationFlags flags = task->isLowPriority()
                 ? PipelineCreationFlags::kForPrecompilation : PipelineCreationFlags::kNone;
         task->fPipeline = sc->findOrCreateGraphicsPipeline(
@@ -293,8 +275,11 @@ public:
 void PipelineManager::addTaskToWorkList(SharedContext*, sk_sp<PipelineCreationTask> task, Priority prio) {
     {
         SkAutoSpinlock l{fSpinLock};
-        int wl = skia_rs_graphite_shaders_pm_select_work_list(reinterpret_cast<size_t>(this), static_cast<int32_t>(prio));
-        if (fExecutor && wl >= 0) { PipelineManagerUtils::AddWork(fExecutor, wl, std::move(task)); return; }
+        if (fExecutor) {
+            int wl = (prio == Priority::kHigh) ? 0 : 1;
+            PipelineManagerUtils::AddWork(fExecutor, wl, std::move(task));
+            return;
+        }
     }
     PipelineManagerUtils::InlineCompile(task);
 }
@@ -325,7 +310,6 @@ void PipelineManager::shutDown() {
     {
         SkAutoSpinlock l{fSpinLock};
         fExecutor = nullptr;
-        skia_rs_graphite_shaders_pm_detach_executor(reinterpret_cast<size_t>(this));
     }
     this->wait();
     { SkDEBUGCODE(SkAutoSpinlock l{fSpinLock};) SkASSERT(!fExecutor && fActiveTasks.count() == 0); }
@@ -335,8 +319,7 @@ void PipelineManager::shutDown() {
 void PipelineManager::wait_TestOnly() { this->wait(); }
 PipelineManager::Stats PipelineManager::getStats() const {
     SkAutoSpinlock l{fSpinLock};
-    FfiPmStats s = skia_rs_graphite_shaders_pm_stats(reinterpret_cast<size_t>(this));
-    return {s.found, s.created};
+    return fStats;
 }
 #endif
 
@@ -344,9 +327,6 @@ sk_sp<PipelineCreationTask> PipelineManager::findOrCreateTask(
         SharedContext* sc, sk_sp<const RuntimeEffectDictionary> rtd, const UniqueKey& key,
         const GraphicsPipelineDesc& desc, const RenderPassDesc& rp, Priority prio) {
     SkAutoSpinlock l{fSpinLock};
-    skia_private::STArray<16, uint32_t> kw;
-    unique_key_words(key, kw);
-    (void)skia_rs_graphite_shaders_pm_find_or_record_task(reinterpret_cast<size_t>(this), kw.data(), kw.size());
     if (auto* t = fActiveTasks.find(key)) {
 #if defined(GPU_TEST_UTILS)
         fStats.fNumPreemptivelyFoundTasks++;
@@ -357,17 +337,12 @@ sk_sp<PipelineCreationTask> PipelineManager::findOrCreateTask(
     fStats.fNumTasksCreated++;
 #endif
     sk_sp<PipelineCreationTask> t(new PipelineCreationTask(sc, std::move(rtd), key, desc, rp, prio == Priority::kHigh));
-    skia_rs_graphite_shaders_pm_insert_task(
-            reinterpret_cast<size_t>(this), kw.data(), kw.size(), reinterpret_cast<uint64_t>(t.get()));
     fActiveTasks.set(t);
     return t;
 }
 
 void PipelineManager::removeTask(const sk_sp<PipelineCreationTask>& task) {
     SkAutoSpinlock l{fSpinLock};
-    skia_private::STArray<16, uint32_t> kw;
-    unique_key_words(task->fPipelineKey, kw);
-    skia_rs_graphite_shaders_pm_remove_task(reinterpret_cast<size_t>(this), kw.data(), kw.size());
     fActiveTasks.remove(task->fPipelineKey);
 }
 

@@ -42,25 +42,26 @@ pub fn compute_tight_bounds(path: &PathDataBuf) -> Option<Rect> {
         return Some(Rect::bounds_or_empty(&path.points));
     }
 
-    let mut state = OpState::new();
-    let mut contour_list = state.contour_head;
-    let mut builder = OpEdgeBuilder::new(path, contour_list);
-    if !builder.finish(&mut state) {
-        return None;
-    }
-    if !state.sort_contour_list(&mut contour_list, false, false) {
-        return Some(move_bounds);
-    }
+    OpState::with_pooled(|state| {
+        let mut contour_list = state.contour_head;
+        let mut builder = OpEdgeBuilder::new_with_scratch(path, contour_list, state);
+        if !builder.finish(state) {
+            return None;
+        }
+        if !state.sort_contour_list(&mut contour_list, false, false) {
+            return Some(move_bounds);
+        }
 
-    let mut bounds = state.contours[contour_list].bounds;
-    let mut cur_opt = state.contours[contour_list].next;
-    while let Some(cur) = cur_opt {
-        bounds.add_bounds(&state.contours[cur].bounds);
-        cur_opt = state.contours[cur].next;
-    }
-    let mut result = bounds.as_rect();
-    if !move_bounds.is_empty() {
-        result.join(move_bounds);
-    }
-    Some(result)
+        let mut bounds = state.contours[contour_list].bounds;
+        let mut cur_opt = state.contours[contour_list].next;
+        while let Some(cur) = cur_opt {
+            bounds.add_bounds(&state.contours[cur].bounds);
+            cur_opt = state.contours[cur].next;
+        }
+        let mut result = bounds.as_rect();
+        if !move_bounds.is_empty() {
+            result.join(move_bounds);
+        }
+        Some(result)
+    })
 }

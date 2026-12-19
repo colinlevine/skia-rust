@@ -120,3 +120,32 @@ opt-level = 3
 lto = "thin"
 codegen-units = 16
 panic = "abort"
+
+# Cold / non-CPU-hot crates optimized for binary size (zero impact on CPU
+# raster, codecs png/jpeg/webp, Lottie, PDF, SVG-writer, or Paragraph).
+[profile.release.package.skia-rs-sksl-wgsl]
+opt-level = "s"
+
+[profile.release.package.skia-rs-sksl-metal]
+opt-level = "s"
+
+[profile.release.package.skia-rs-sksl-spirv]
+opt-level = "s"
+
+[profile.release.package.skia-rs-sksl-glsl]
+opt-level = "s"
+
+[profile.release.package.skia-rs-svg-filters]
+opt-level = "s"
+
+[profile.release.package.skia-rs-editor]
+opt-level = "s"
+
+[profile.release.package.skia-rs-codec-raw]
+opt-level = "s"
+
+[profile.release.package.skia-rs-codec-bmp]
+opt-level = "s"
+
+[profile.release.package.skia-rs-codec-gif]
+opt-level = "s"

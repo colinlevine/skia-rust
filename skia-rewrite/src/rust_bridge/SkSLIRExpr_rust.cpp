@@ -825,14 +825,23 @@ std::unique_ptr<Expression> FieldAccess::Make(const Context& context,
 }
 
 size_t FieldAccess::initialSlot() const {
-    SkSpan<const Field> fields = this->base()->type().fields();
-    std::vector<size_t> slotCounts;
-    slotCounts.reserve(fields.size());
-    for (const Field& f : fields) {
-        slotCounts.push_back(f.fType->slotCount());
+    const int fieldIndex = this->fieldIndex();
+    if (fieldIndex <= 0) {
+        return 0;
     }
-    return skia_rs_sksl_expr_field_access_initial_slot(
-            slotCounts.data(), slotCounts.size(), static_cast<size_t>(this->fieldIndex()));
+    SkSpan<const Field> fields = this->base()->type().fields();
+    const size_t limit = std::min(static_cast<size_t>(fieldIndex), fields.size());
+    constexpr size_t kChunk = 64;
+    size_t buf[kChunk];
+    size_t slot = 0;
+    for (size_t idx = 0; idx < limit; idx += kChunk) {
+        const size_t count = std::min(kChunk, limit - idx);
+        for (size_t i = 0; i < count; ++i) {
+            buf[i] = fields[idx + i].fType->slotCount();
+        }
+        slot += skia_rs_sksl_expr_field_access_initial_slot(buf, count, count);
+    }
+    return slot;
 }
 
 std::string FieldAccess::description(OperatorPrecedence) const {

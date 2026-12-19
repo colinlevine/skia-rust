@@ -8,26 +8,157 @@
 //! - Budget headroom computation across finished intervals
 //! - Ordered instantiation & surface assignment planning.
 
+use std::borrow::Borrow;
 use std::collections::HashMap;
+use std::hash::{BuildHasher, Hash, Hasher};
 use std::sync::atomic::{AtomicU32, Ordering};
 
-/// Key bytes matching `skgpu::ResourceKey` (hash + domain/size + data words).
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
-pub struct KeyWords(pub Vec<u32>);
+const FX_K: u64 = 0x517cc1b727220a95;
+
+/// Safe, zero-dependency FxHasher optimized for pointer/integer keys and pre-hashed
+/// `skgpu::ResourceKey` word slices (where `words[0]` is Skia's precomputed 32-bit hash).
+#[derive(Default)]
+pub struct FxHasher {
+    hash: u64,
+}
+
+impl FxHasher {
+    #[inline]
+    fn mix(&mut self, word: u64) {
+        self.hash = (self.hash.rotate_left(5) ^ word).wrapping_mul(FX_K);
+    }
+}
+
+impl Hasher for FxHasher {
+    #[inline]
+    fn finish(&self) -> u64 {
+        // Fold upper 32 bits into lower 32 bits so aligned pointer keys have zero
+        // low-bit clustering while preserving full top-7-bit SwissTable H2 entropy.
+        self.hash ^ (self.hash >> 32)
+    }
+
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) {
+        // For `KeyWords` / `[u32]` (`skgpu::ResourceKey`), `words[0]` is already
+        // Skia's precomputed 32-bit checksum hash — mix it directly in O(1).
+        if bytes.len() >= 4 {
+            let w0 = u32::from_ne_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+            self.mix(w0 as u64);
+        } else {
+            for &b in bytes {
+                self.mix(b as u64);
+            }
+        }
+    }
+
+    #[inline]
+    fn write_u32(&mut self, i: u32) {
+        self.mix(i as u64);
+    }
+
+    #[inline]
+    fn write_u64(&mut self, i: u64) {
+        self.mix(i);
+    }
+
+    #[inline]
+    fn write_usize(&mut self, i: usize) {
+        self.mix(i as u64);
+    }
+}
+
+/// `BuildHasher` for [`FxHasher`].
+#[derive(Copy, Clone, Debug, Default)]
+pub struct FxBuildHasher;
+
+impl BuildHasher for FxBuildHasher {
+    type Hasher = FxHasher;
+
+    #[inline]
+    fn build_hasher(&self) -> FxHasher {
+        FxHasher { hash: 0 }
+    }
+}
+
+/// Fast non-cryptographic `HashMap` backed by [`FxHasher`].
+pub type FxHashMap<K, V> = HashMap<K, V, FxBuildHasher>;
+
+/// Inline small-key storage matching `skgpu::ResourceKey` (hash + domain/size + data words).
+///
+/// Keys of up to 8 `u32` words (covering virtually all scratch and unique keys in Ganesh)
+/// are stored inline with zero heap allocation, and `Borrow<[u32]>` enables zero-alloc
+/// hash-map lookups directly from raw `&[u32]` slices.
+#[derive(Clone, Debug)]
+pub enum KeyWords {
+    Inline { len: u8, buf: [u32; 8] },
+    Heap(Box<[u32]>),
+}
+
+impl Default for KeyWords {
+    #[inline]
+    fn default() -> Self {
+        Self::Inline { len: 0, buf: [0; 8] }
+    }
+}
 
 impl KeyWords {
     #[inline]
+    pub fn as_slice(&self) -> &[u32] {
+        match self {
+            Self::Inline { len, buf } => &buf[..(*len as usize)],
+            Self::Heap(words) => words,
+        }
+    }
+
+    #[inline]
+    pub fn is_valid_raw(words: &[u32]) -> bool {
+        words.len() >= 2 && (words[1] & 0xffff) != 0
+    }
+
+    #[inline]
     pub fn is_valid(&self) -> bool {
-        !self.0.is_empty() && (self.0.len() >= 2 && (self.0[1] & 0xffff) != 0)
+        Self::is_valid_raw(self.as_slice())
     }
 
     #[inline]
     pub fn from_raw(words: &[u32]) -> Self {
-        if words.len() >= 2 && (words[1] & 0xffff) != 0 {
-            Self(words.to_vec())
+        if Self::is_valid_raw(words) {
+            if words.len() <= 8 {
+                let mut buf = [0u32; 8];
+                buf[..words.len()].copy_from_slice(words);
+                Self::Inline {
+                    len: words.len() as u8,
+                    buf,
+                }
+            } else {
+                Self::Heap(words.into())
+            }
         } else {
-            Self(Vec::new())
+            Self::default()
         }
+    }
+}
+
+impl PartialEq for KeyWords {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        self.as_slice() == other.as_slice()
+    }
+}
+
+impl Eq for KeyWords {}
+
+impl Hash for KeyWords {
+    #[inline]
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.as_slice().hash(state);
+    }
+}
+
+impl Borrow<[u32]> for KeyWords {
+    #[inline]
+    fn borrow(&self) -> &[u32] {
+        self.as_slice()
     }
 }
 
@@ -289,7 +420,7 @@ impl IntervalList {
 /// Multi-map free pool matching `SkTMultiMap<Register, ScratchKey>` LIFO insertion/removal behavior.
 #[derive(Clone, Debug, Default)]
 pub struct FreePool {
-    buckets: HashMap<KeyWords, Vec<usize>>,
+    buckets: FxHashMap<KeyWords, Vec<usize>>,
 }
 
 impl FreePool {
@@ -297,13 +428,14 @@ impl FreePool {
         self.buckets.entry(key).or_default().push(reg_idx);
     }
 
-    pub fn find_and_remove(&mut self, key: &KeyWords) -> Option<usize> {
-        let bucket = self.buckets.get_mut(key)?;
+    pub fn find_and_remove<K: Borrow<[u32]> + ?Sized>(&mut self, key: &K) -> Option<usize> {
+        let key_slice = key.borrow();
+        let bucket = self.buckets.get_mut(key_slice)?;
         // SkTMultiMap inserts at head (or tail of list) and removes first match; pop matches LIFO
         // hot-register reuse.
         let val = bucket.pop();
         if bucket.is_empty() {
-            self.buckets.remove(key);
+            self.buckets.remove(key_slice);
         }
         val
     }
@@ -359,11 +491,11 @@ pub struct ResourceAllocator {
     intervals: Vec<Interval>,
     registers: Vec<Register>,
     free_pool: FreePool,
-    intvl_hash: HashMap<u32, usize>,
+    intvl_hash: FxHashMap<u32, usize>,
     intvl_list: IntervalList,
     active_intvls: IntervalList,
     finished_intvls: IntervalList,
-    unique_key_registers: HashMap<KeyWords, usize>,
+    unique_key_registers: FxHashMap<KeyWords, usize>,
     failed_instantiation: bool,
     failed_non_promise_instantiation: bool,
 }
@@ -578,8 +710,9 @@ impl ResourceAllocator {
         Q: FnMut(usize) -> BudgetProxyQuery,
     {
         let mut additional_bytes_needed: usize = 0;
-        let finished_indices = self.finished_intvls.iter(&self.intervals);
-        for idx in finished_indices {
+        let mut cur = self.finished_intvls.peek_head();
+        while let Some(idx) = cur {
+            cur = self.intervals[idx].next;
             let proxy_handle = self.intervals[idx].proxy_handle;
             let reg_idx = self.intervals[idx].register_idx;
             let info = query_budget(proxy_handle);
@@ -639,6 +772,15 @@ impl ResourceAllocator {
         self.registers.clear();
     }
 
+    /// Clears all internal state AND failure flags so an allocator instance can be recycled
+    /// across flushes while retaining heap capacities.
+    pub fn hard_reset(&mut self) {
+        self.active_intvls = IntervalList::default();
+        self.reset();
+        self.failed_instantiation = false;
+        self.failed_non_promise_instantiation = false;
+    }
+
     /// Helper for `Register` cleanup (returns all unique non-zero `existing_surface_handle`s held
     /// by registers before `reset` drops them).
     pub fn drain_existing_surface_handles(&mut self) -> Vec<usize> {
@@ -670,11 +812,31 @@ mod tests {
     use super::*;
 
     fn scratch(id: u32) -> KeyWords {
-        KeyWords(vec![id, (1u32) | (1u32 << 16), id])
+        KeyWords::from_raw(&[id, (1u32) | (1u32 << 16), id])
     }
 
     fn unique(id: u32) -> KeyWords {
-        KeyWords(vec![id ^ 0x5555, (2u32) | (1u32 << 16), id])
+        KeyWords::from_raw(&[id ^ 0x5555, (2u32) | (1u32 << 16), id])
+    }
+
+    #[test]
+    fn keywords_inline_heap_and_borrow_slice_lookup() {
+        let small = [0x1234_5678u32, 1 | (3 << 16), 10, 20, 30];
+        let k_small = KeyWords::from_raw(&small);
+        assert!(matches!(k_small, KeyWords::Inline { len: 5, .. }));
+        assert_eq!(k_small.as_slice(), &small);
+
+        let large = [0xdead_beefu32, 2 | (8 << 16), 1, 2, 3, 4, 5, 6, 7, 8];
+        let k_large = KeyWords::from_raw(&large);
+        assert!(matches!(k_large, KeyWords::Heap(_)));
+        assert_eq!(k_large.as_slice(), &large);
+
+        let mut map: FxHashMap<KeyWords, usize> = FxHashMap::default();
+        map.insert(k_small, 111);
+        map.insert(k_large, 222);
+        // Zero-alloc lookup via `&[u32]`
+        assert_eq!(map.get(small.as_slice()), Some(&111));
+        assert_eq!(map.get(large.as_slice()), Some(&222));
     }
 
     #[test]

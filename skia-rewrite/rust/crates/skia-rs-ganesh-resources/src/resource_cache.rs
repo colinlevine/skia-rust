@@ -9,8 +9,8 @@
 //! - `purgeToMakeHeadroom`, `purgeUnlockedResources(time, opts)`, and
 //!   `purgeUnlockedResources(bytesToPurge, preferScratch)` eviction planners.
 
-use crate::resource_allocator::KeyWords;
-use std::collections::HashMap;
+use crate::resource_allocator::{FxHashMap, KeyWords};
+use std::borrow::Borrow;
 
 /// Default maximum budgeted resource bytes (256 MiB), matching `GrResourceCache::kDefaultMaxSize`.
 pub const DEFAULT_MAX_RESOURCE_BYTES: usize = 256 * (1 << 20);
@@ -221,6 +221,7 @@ fn trim_trailing_zeros(s: &str) -> &str {
 }
 
 /// Output item for timestamp compaction on `u32` wraparound (`getNextTimestamp`).
+#[repr(C)]
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct TimestampReassign {
     pub handle: usize,
@@ -232,15 +233,15 @@ pub struct TimestampReassign {
 /// Safe Rust indexed min-heap (`PurgeableHeap`) + budget/LRU manager mirroring `GrResourceCache`.
 #[derive(Clone, Debug)]
 pub struct ResourceCacheState {
-    entries: HashMap<usize, CachedResourceEntry>,
+    entries: FxHashMap<usize, CachedResourceEntry>,
     /// Min-heap of handles ordered by `entries[h].timestamp` ascending (oldest / LRU at index 0).
     purgeable_heap: Vec<usize>,
     /// Unordered array of non-purgeable handles with O(1) swap-remove.
     nonpurgeable: Vec<usize>,
     /// Scratch multi-map: `scratch_key -> Vec<handle>`.
-    scratch_map: HashMap<KeyWords, Vec<usize>>,
+    scratch_map: FxHashMap<KeyWords, Vec<usize>>,
     /// Unique map: `unique_key -> handle`.
-    unique_map: HashMap<KeyWords, usize>,
+    unique_map: FxHashMap<KeyWords, usize>,
 
     timestamp: u32,
     max_bytes: usize,
@@ -264,11 +265,11 @@ impl Default for ResourceCacheState {
 impl ResourceCacheState {
     pub fn new() -> Self {
         Self {
-            entries: HashMap::new(),
+            entries: FxHashMap::default(),
             purgeable_heap: Vec::new(),
             nonpurgeable: Vec::new(),
-            scratch_map: HashMap::new(),
-            unique_map: HashMap::new(),
+            scratch_map: FxHashMap::default(),
+            unique_map: FxHashMap::default(),
             timestamp: 0,
             max_bytes: DEFAULT_MAX_RESOURCE_BYTES,
             bytes: 0,
@@ -646,15 +647,20 @@ impl ResourceCacheState {
 
     /// Removes a resource from the cache and updates all byte/count/map invariants.
     pub fn remove_resource(&mut self, handle: usize) {
-        let entry = match self.entries.get(&handle).cloned() {
-            Some(e) => e,
+        let in_purgeable_queue = match self.entries.get(&handle) {
+            Some(e) => e.in_purgeable_queue,
             None => return,
         };
-        if entry.in_purgeable_queue {
+        if in_purgeable_queue {
             self.heap_remove(handle);
-            self.purgeable_bytes = self.purgeable_bytes.saturating_sub(entry.gpu_memory_size);
         } else {
             self.nonpurgeable_remove(handle);
+        }
+        let Some(entry) = self.entries.remove(&handle) else {
+            return;
+        };
+        if in_purgeable_queue {
+            self.purgeable_bytes = self.purgeable_bytes.saturating_sub(entry.gpu_memory_size);
         }
         self.bytes = self.bytes.saturating_sub(entry.gpu_memory_size);
         if entry.budgeted_type == BudgetedType::Budgeted {
@@ -669,7 +675,6 @@ impl ResourceCacheState {
                 self.unique_map.remove(&entry.unique_key);
             }
         }
-        self.entries.remove(&handle);
     }
 
     pub fn scratch_insert(&mut self, key: KeyWords, handle: usize) {
@@ -678,22 +683,24 @@ impl ResourceCacheState {
         }
     }
 
-    pub fn scratch_remove(&mut self, key: &KeyWords, handle: usize) {
-        if let Some(vec) = self.scratch_map.get_mut(key) {
+    pub fn scratch_remove<K: Borrow<[u32]> + ?Sized>(&mut self, key: &K, handle: usize) {
+        let key_slice = key.borrow();
+        if let Some(vec) = self.scratch_map.get_mut(key_slice) {
             if let Some(pos) = vec.iter().rposition(|&h| h == handle) {
                 vec.swap_remove(pos);
             }
             if vec.is_empty() {
-                self.scratch_map.remove(key);
+                self.scratch_map.remove(key_slice);
             }
         }
     }
 
-    pub fn scratch_find_and_remove(&mut self, key: &KeyWords) -> Option<usize> {
-        let vec = self.scratch_map.get_mut(key)?;
+    pub fn scratch_find_and_remove<K: Borrow<[u32]> + ?Sized>(&mut self, key: &K) -> Option<usize> {
+        let key_slice = key.borrow();
+        let vec = self.scratch_map.get_mut(key_slice)?;
         let handle = vec.pop();
         if vec.is_empty() {
-            self.scratch_map.remove(key);
+            self.scratch_map.remove(key_slice);
         }
         handle
     }
@@ -737,12 +744,14 @@ impl ResourceCacheState {
 
     /// Transitions a resource to non-purgeable (if purgeable) and bumps its MRU timestamp.
     pub fn make_resource_mru(&mut self, handle: usize) -> (u32, Vec<TimestampReassign>) {
-        if let Some(e) = self.entries.get(&handle).cloned() {
-            if e.in_purgeable_queue {
-                self.purgeable_bytes = self.purgeable_bytes.saturating_sub(e.gpu_memory_size);
-                self.heap_remove(handle);
-                self.nonpurgeable_add(handle);
-            }
+        if let Some((true, size)) = self
+            .entries
+            .get(&handle)
+            .map(|e| (e.in_purgeable_queue, e.gpu_memory_size))
+        {
+            self.purgeable_bytes = self.purgeable_bytes.saturating_sub(size);
+            self.heap_remove(handle);
+            self.nonpurgeable_add(handle);
         }
         let (ts, reassignments) = self.get_next_timestamp();
         if let Some(e) = self.entries.get_mut(&handle) {
@@ -936,7 +945,7 @@ mod tests {
     use super::*;
 
     fn sk(n: u32) -> KeyWords {
-        KeyWords(vec![n, 1 | (1 << 16), n])
+        KeyWords::from_raw(&[n, 1 | (1 << 16), n])
     }
 
     #[test]
@@ -1066,7 +1075,7 @@ mod tests {
         cache.insert_resource(1, 300, BudgetedType::Budgeted, false, sk(1));
         cache.insert_resource(2, 400, BudgetedType::Budgeted, false, sk(2));
         cache.insert_resource(3, 500, BudgetedType::Budgeted, false, sk(3));
-        cache.set_unique_key(2, KeyWords(vec![99, 2 | (1 << 16), 99]));
+        cache.set_unique_key(2, KeyWords::from_raw(&[99, 2 | (1 << 16), 99]));
 
         cache.mark_purgeable_and_evaluate(1, 100);
         cache.mark_purgeable_and_evaluate(2, 200);

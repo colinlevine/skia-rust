@@ -8,7 +8,7 @@ use std::slice;
 
 use skia_rs_pdf_core::{
     clusterator,
-    deflate::{DeflateBuffer, OUTPUT_BUFFER_SIZE},
+    deflate::{DeflateBuffer, INPUT_BUFFER_SIZE, OUTPUT_BUFFER_SIZE},
     font,
     metadata::{self, DateTime, MetadataFields},
     pdf_obj, resource_dict,
@@ -122,11 +122,14 @@ mod zlib_ffi {
     }
 
     pub unsafe fn do_deflate_chunk<F: FnMut(&[u8])>(
-        strm: &mut ZStream, flush: c_int, input: &[u8], mut on_out: F,
+        strm: &mut ZStream,
+        out_buf: &mut [u8; OUTPUT_BUFFER_SIZE],
+        flush: c_int,
+        input: &[u8],
+        mut on_out: F,
     ) {
         strm.next_in = input.as_ptr();
         strm.avail_in = input.len() as c_uint;
-        let mut out_buf = [0u8; OUTPUT_BUFFER_SIZE];
         loop {
             strm.next_out = out_buf.as_mut_ptr();
             strm.avail_out = out_buf.len() as c_uint;
@@ -144,27 +147,126 @@ mod zlib_ffi {
     }
 }
 
-/// Compresses `data` using the exact 4096-byte `DeflateBuffer` chunking and
-/// `third_party/zlib` parameters matching `SkDeflateWStream` bit-for-bit.
+/// Compresses a contiguous slice using the exact 4096-byte `DeflateBuffer` chunking and
+/// `third_party/zlib` parameters matching `SkDeflateWStream` bit-for-bit, flushing every
+/// compressed chunk directly to `on_out` (zero growing `Vec<u8>` capacity doubling).
 #[cfg(feature = "zlib")]
-pub(crate) fn zlib_deflate_bytes(data: &[u8], level: i32, gzip: bool) -> Vec<u8> {
+pub(crate) fn zlib_deflate_slice(
+    data: &[u8],
+    level: i32,
+    gzip: bool,
+    mut on_out: impl FnMut(&[u8]),
+) -> usize {
     let mut buf = DeflateBuffer::new(true, level, gzip);
     let mut strm = zlib_ffi::ZStream::zeroed();
-    let mut out = Vec::new();
+    let mut out_buf = [0u8; OUTPUT_BUFFER_SIZE];
+    let mut total_out = 0usize;
     unsafe {
         if zlib_ffi::init_deflate(&mut strm, level, buf.window_bits()) {
-            buf.write(data, |c| zlib_ffi::do_deflate_chunk(&mut strm, zlib_ffi::Z_NO_FLUSH, c, |o| out.extend_from_slice(o)));
-            buf.finalize(|c| zlib_ffi::do_deflate_chunk(&mut strm, zlib_ffi::Z_FINISH, c, |o| out.extend_from_slice(o)));
+            buf.write(data, |c| {
+                zlib_ffi::do_deflate_chunk(&mut strm, &mut out_buf, zlib_ffi::Z_NO_FLUSH, c, |o| {
+                    total_out += o.len();
+                    on_out(o);
+                });
+            });
+            buf.finalize(|c| {
+                zlib_ffi::do_deflate_chunk(&mut strm, &mut out_buf, zlib_ffi::Z_FINISH, c, |o| {
+                    total_out += o.len();
+                    on_out(o);
+                });
+            });
             let _ = zlib_ffi::Cr_z_deflateEnd(&mut strm);
         }
     }
-    out
+    total_out
 }
 
 #[cfg(not(feature = "zlib"))]
-pub(crate) fn zlib_deflate_bytes(data: &[u8], _level: i32, _gzip: bool) -> Vec<u8> {
+pub(crate) fn zlib_deflate_slice(
+    data: &[u8],
+    _level: i32,
+    _gzip: bool,
+    mut on_out: impl FnMut(&[u8]),
+) -> usize {
     let _ = OUTPUT_BUFFER_SIZE;
-    data.to_vec()
+    if !data.is_empty() {
+        on_out(data);
+    }
+    data.len()
+}
+
+/// Streams input in 4096-byte (`INPUT_BUFFER_SIZE`) chunks from `read_fn` through
+/// `DeflateBuffer` + `third_party/zlib`, flushing every compressed chunk directly to
+/// `on_out` without materializing uncompressed or compressed `Vec<u8>` buffers.
+#[cfg(feature = "zlib")]
+pub(crate) fn zlib_deflate_chunked(
+    level: i32,
+    gzip: bool,
+    mut read_fn: impl FnMut(&mut [u8]) -> usize,
+    mut on_out: impl FnMut(&[u8]),
+) -> usize {
+    let mut buf = DeflateBuffer::new(true, level, gzip);
+    let mut strm = zlib_ffi::ZStream::zeroed();
+    let mut out_buf = [0u8; OUTPUT_BUFFER_SIZE];
+    let mut in_chunk = [0u8; INPUT_BUFFER_SIZE];
+    let mut total_out = 0usize;
+    unsafe {
+        if zlib_ffi::init_deflate(&mut strm, level, buf.window_bits()) {
+            loop {
+                let n = read_fn(&mut in_chunk).min(in_chunk.len());
+                if n == 0 {
+                    break;
+                }
+                buf.write(&in_chunk[..n], |c| {
+                    zlib_ffi::do_deflate_chunk(
+                        &mut strm,
+                        &mut out_buf,
+                        zlib_ffi::Z_NO_FLUSH,
+                        c,
+                        |o| {
+                            total_out += o.len();
+                            on_out(o);
+                        },
+                    );
+                });
+            }
+            buf.finalize(|c| {
+                zlib_ffi::do_deflate_chunk(&mut strm, &mut out_buf, zlib_ffi::Z_FINISH, c, |o| {
+                    total_out += o.len();
+                    on_out(o);
+                });
+            });
+            let _ = zlib_ffi::Cr_z_deflateEnd(&mut strm);
+        }
+    }
+    total_out
+}
+
+#[cfg(not(feature = "zlib"))]
+pub(crate) fn zlib_deflate_chunked(
+    _level: i32,
+    _gzip: bool,
+    mut read_fn: impl FnMut(&mut [u8]) -> usize,
+    mut on_out: impl FnMut(&[u8]),
+) -> usize {
+    let mut in_chunk = [0u8; INPUT_BUFFER_SIZE];
+    let mut total_out = 0usize;
+    loop {
+        let n = read_fn(&mut in_chunk).min(in_chunk.len());
+        if n == 0 {
+            break;
+        }
+        total_out += n;
+        on_out(&in_chunk[..n]);
+    }
+    total_out
+}
+
+#[cfg(test)]
+pub(crate) fn zlib_deflate_bytes(data: &[u8], level: i32, gzip: bool) -> Vec<u8> {
+    let mut out = Vec::new();
+    zlib_deflate_slice(data, level, gzip, |o| out.extend_from_slice(o));
+    out
 }
 
 // ============================================================================
@@ -270,10 +372,12 @@ pub unsafe extern "C" fn skia_rs_pdf_clusterator_next(
 // ============================================================================
 
 pub type SkiaRsPdfWriteCb = extern "C" fn(ctx: *mut c_void, data: *const u8, len: usize);
+pub type SkiaRsPdfReadCb = extern "C" fn(ctx: *mut c_void, buf: *mut u8, len: usize) -> usize;
 
 pub struct SkiaRsPdfDeflateStream {
     buf: DeflateBuffer,
     #[cfg(feature = "zlib")] z_stream: zlib_ffi::ZStream,
+    #[cfg(feature = "zlib")] out_buf: [u8; OUTPUT_BUFFER_SIZE],
     #[cfg(feature = "zlib")] z_initialized: bool,
     write_cb: Option<SkiaRsPdfWriteCb>,
     ctx: *mut c_void,
@@ -300,6 +404,7 @@ pub unsafe extern "C" fn skia_rs_pdf_deflate_stream_new(
     let mut boxed = Box::new(SkiaRsPdfDeflateStream {
         buf,
         #[cfg(feature = "zlib")] z_stream: zlib_ffi::ZStream::zeroed(),
+        #[cfg(feature = "zlib")] out_buf: [0u8; OUTPUT_BUFFER_SIZE],
         #[cfg(feature = "zlib")] z_initialized: false,
         write_cb, ctx,
     });
@@ -321,9 +426,9 @@ pub unsafe extern "C" fn skia_rs_pdf_deflate_stream_write(
     let (cb, ctx, slice) = (s.write_cb, s.ctx, raw_slice(data, len));
     #[cfg(feature = "zlib")]
     {
-        let (z, zi) = (&mut s.z_stream, s.z_initialized);
+        let (z, ob, zi) = (&mut s.z_stream, &mut s.out_buf, s.z_initialized);
         s.buf.write(slice, |chunk| if zi { if let Some(f) = cb {
-            zlib_ffi::do_deflate_chunk(z, zlib_ffi::Z_NO_FLUSH, chunk, |o| f(ctx, o.as_ptr(), o.len()));
+            zlib_ffi::do_deflate_chunk(z, ob, zlib_ffi::Z_NO_FLUSH, chunk, |o| f(ctx, o.as_ptr(), o.len()));
         }})
     }
     #[cfg(not(feature = "zlib"))]
@@ -337,9 +442,9 @@ pub unsafe extern "C" fn skia_rs_pdf_deflate_stream_finalize(stream: *mut SkiaRs
     let (cb, ctx) = (s.write_cb, s.ctx);
     #[cfg(feature = "zlib")]
     {
-        let (z, zi) = (&mut s.z_stream, s.z_initialized);
+        let (z, ob, zi) = (&mut s.z_stream, &mut s.out_buf, s.z_initialized);
         if s.buf.finalize(|chunk| if zi { if let Some(f) = cb {
-            zlib_ffi::do_deflate_chunk(z, zlib_ffi::Z_FINISH, chunk, |o| f(ctx, o.as_ptr(), o.len()));
+            zlib_ffi::do_deflate_chunk(z, ob, zlib_ffi::Z_FINISH, chunk, |o| f(ctx, o.as_ptr(), o.len()));
         }}) && s.z_initialized {
             let _ = zlib_ffi::Cr_z_deflateEnd(&mut s.z_stream);
             s.z_initialized = false;
@@ -441,24 +546,71 @@ pub extern "C" fn skia_rs_pdf_write_indirect_ref(obj_num: i32) -> SkiaRsPdfBytes
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_pdf_prepare_stream(
-    compression_level: i32, compress_enabled: bool,
-    dict_ptr: *const u8, dict_len: usize, data_ptr: *const u8, data_len: usize,
-    out_dict_bytes: *mut SkiaRsPdfBytes, out_compressed: *mut SkiaRsPdfBytes,
+pub unsafe extern "C" fn skia_rs_pdf_prepare_stream_slice(
+    compression_level: i32,
+    compress_enabled: bool,
+    dict_ptr: *const u8,
+    dict_len: usize,
+    data_ptr: *const u8,
+    data_len: usize,
+    write_cb: Option<SkiaRsPdfWriteCb>,
+    write_ctx: *mut c_void,
+    out_dict_bytes: *mut SkiaRsPdfBytes,
 ) -> bool {
     let (dict, data) = (raw_slice(dict_ptr, dict_len), raw_slice(data_ptr, data_len));
     let mut used = false;
-    let mut comp = Vec::new();
-    let final_len = if types::should_compress_stream(compression_level, compress_enabled, data_len) {
-        let deflated = zlib_deflate_bytes(data, compression_level, false);
-        if types::should_use_compressed(data_len, deflated.len()) {
-            let n = deflated.len(); comp = deflated; used = true; n
-        } else { data_len }
-    } else { data_len };
+    let mut final_len = data_len;
+    if types::should_compress_stream(compression_level, compress_enabled, data_len) {
+        if let Some(write_fn) = write_cb {
+            let compressed_len = zlib_deflate_slice(data, compression_level, false, |o| {
+                write_fn(write_ctx, o.as_ptr(), o.len());
+            });
+            if types::should_use_compressed(data_len, compressed_len) {
+                used = true;
+                final_len = compressed_len;
+            }
+        }
+    }
     let final_dict = pdf_obj::append_stream_dict_entries(dict, used, final_len);
-    if !out_dict_bytes.is_null() { *out_dict_bytes = SkiaRsPdfBytes::from_vec(final_dict); }
-    if !out_compressed.is_null() {
-        *out_compressed = if used { SkiaRsPdfBytes::from_vec(comp) } else { SkiaRsPdfBytes::empty() };
+    if !out_dict_bytes.is_null() {
+        *out_dict_bytes = SkiaRsPdfBytes::from_vec(final_dict);
+    }
+    used
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn skia_rs_pdf_prepare_stream_chunked(
+    compression_level: i32,
+    compress_enabled: bool,
+    dict_ptr: *const u8,
+    dict_len: usize,
+    raw_len: usize,
+    read_cb: Option<SkiaRsPdfReadCb>,
+    read_ctx: *mut c_void,
+    write_cb: Option<SkiaRsPdfWriteCb>,
+    write_ctx: *mut c_void,
+    out_dict_bytes: *mut SkiaRsPdfBytes,
+) -> bool {
+    let dict = raw_slice(dict_ptr, dict_len);
+    let mut used = false;
+    let mut final_len = raw_len;
+    if types::should_compress_stream(compression_level, compress_enabled, raw_len) {
+        if let (Some(read_fn), Some(write_fn)) = (read_cb, write_cb) {
+            let compressed_len = zlib_deflate_chunked(
+                compression_level,
+                false,
+                |buf| read_fn(read_ctx, buf.as_mut_ptr(), buf.len()),
+                |o| write_fn(write_ctx, o.as_ptr(), o.len()),
+            );
+            if types::should_use_compressed(raw_len, compressed_len) {
+                used = true;
+                final_len = compressed_len;
+            }
+        }
+    }
+    let final_dict = pdf_obj::append_stream_dict_entries(dict, used, final_len);
+    if !out_dict_bytes.is_null() {
+        *out_dict_bytes = SkiaRsPdfBytes::from_vec(final_dict);
     }
     used
 }
@@ -513,15 +665,26 @@ pub unsafe extern "C" fn skia_rs_pdf_append_transform(affine: *const f32) -> Ski
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_pdf_emit_path_verbs(
-    verbs: *const u8, verb_count: usize, pts: *const f32, pt_count: usize,
-    preserve_empty_verbs: bool, discard_empty_area: bool, out_wrote_content: *mut bool,
-) -> SkiaRsPdfBytes {
-    let (bytes, wrote) = utils::emit_path_verbs(
-        raw_slice(verbs, verb_count), raw_slice(pts, pt_count),
-        preserve_empty_verbs, discard_empty_area,
-    );
-    if !out_wrote_content.is_null() { *out_wrote_content = wrote; }
-    SkiaRsPdfBytes::from_vec(bytes)
+    verbs: *const u8,
+    verb_count: usize,
+    pts: *const f32,
+    pt_count: usize,
+    preserve_empty_verbs: bool,
+    discard_empty_area: bool,
+    write_cb: Option<SkiaRsPdfWriteCb>,
+    write_ctx: *mut c_void,
+) -> bool {
+    utils::emit_path_verbs_streaming(
+        raw_slice(verbs, verb_count),
+        raw_slice(pts, pt_count),
+        preserve_empty_verbs,
+        discard_empty_area,
+        |chunk| {
+            if let Some(f) = write_cb {
+                f(write_ctx, chunk.as_ptr(), chunk.len());
+            }
+        },
+    )
 }
 
 // ============================================================================
@@ -964,4 +1127,83 @@ pub unsafe extern "C" fn skia_rs_pdf_expand_bw_mask_to_gray8(
     if src.is_null() || dst.is_null() || w == 0 || h == 0 { return; }
     let gray = font::expand_bw_mask_to_gray8(slice::from_raw_parts(src, h.saturating_mul(src_rb)), w, h, src_rb);
     ptr::copy_nonoverlapping(gray.as_ptr(), dst, gray.len());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_prepare_stream_chunked_matches_slice_bit_exact() {
+        struct Reader<'a> {
+            data: &'a [u8],
+            pos: usize,
+            step: usize,
+        }
+        extern "C" fn read_cb(ctx: *mut c_void, buf: *mut u8, len: usize) -> usize {
+            let r = unsafe { &mut *(ctx as *mut Reader<'_>) };
+            let rem = r.data.len().saturating_sub(r.pos);
+            let n = rem.min(len).min(r.step);
+            if n > 0 {
+                unsafe { ptr::copy_nonoverlapping(r.data.as_ptr().add(r.pos), buf, n) };
+                r.pos += n;
+            }
+            n
+        }
+        extern "C" fn write_cb(ctx: *mut c_void, data: *const u8, len: usize) {
+            let out = unsafe { &mut *(ctx as *mut Vec<u8>) };
+            out.extend_from_slice(unsafe { raw_slice(data, len) });
+        }
+
+        let dict = b"<</Type /XObject>>";
+        for data_len in [0usize, 15, 22, 4096, 12_345] {
+            let data: Vec<u8> = (0..data_len).map(|i| ((i / 17) & 0xFF) as u8).collect();
+            let mut slice_out = Vec::new();
+            let mut slice_dict = SkiaRsPdfBytes::empty();
+            let slice_used = unsafe {
+                skia_rs_pdf_prepare_stream_slice(
+                    -1,
+                    true,
+                    dict.as_ptr(),
+                    dict.len(),
+                    data.as_ptr(),
+                    data.len(),
+                    Some(write_cb),
+                    &mut slice_out as *mut Vec<u8> as *mut c_void,
+                    &mut slice_dict,
+                )
+            };
+            let slice_dict_bytes = unsafe { raw_slice(slice_dict.ptr, slice_dict.len).to_vec() };
+            unsafe { skia_rs_pdf_bytes_free(slice_dict) };
+
+            for step in [512usize, 4096] {
+                let mut reader = Reader { data: &data, pos: 0, step };
+                let mut chunk_out = Vec::new();
+                let mut chunk_dict = SkiaRsPdfBytes::empty();
+                let chunk_used = unsafe {
+                    skia_rs_pdf_prepare_stream_chunked(
+                        -1,
+                        true,
+                        dict.as_ptr(),
+                        dict.len(),
+                        data.len(),
+                        Some(read_cb),
+                        &mut reader as *mut Reader<'_> as *mut c_void,
+                        Some(write_cb),
+                        &mut chunk_out as *mut Vec<u8> as *mut c_void,
+                        &mut chunk_dict,
+                    )
+                };
+                let chunk_dict_bytes =
+                    unsafe { raw_slice(chunk_dict.ptr, chunk_dict.len).to_vec() };
+                unsafe { skia_rs_pdf_bytes_free(chunk_dict) };
+
+                assert_eq!(chunk_used, slice_used);
+                assert_eq!(chunk_dict_bytes, slice_dict_bytes);
+                if slice_used {
+                    assert_eq!(chunk_out, slice_out);
+                }
+            }
+        }
+    }
 }

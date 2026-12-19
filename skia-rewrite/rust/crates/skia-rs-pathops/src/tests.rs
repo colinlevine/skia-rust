@@ -435,3 +435,157 @@ fn test_empty_and_non_finite() {
     assert!(as_winding(&bad_buf).is_none());
     assert_eq!(bad_buf.verbs[0], Verb::Move);
 }
+
+#[test]
+fn test_bit_exact_helpers_and_curve_fast_paths() {
+    use crate::types::float_as_2s_compliment;
+
+    // Reference float_as_2s_compliment check across edge cases and sweep
+    let ref_2s = |x: f32| -> i32 {
+        let mut bits = x.to_bits() as i32;
+        if bits < 0 {
+            bits &= 0x7FFF_FFFF;
+            bits = -bits;
+        }
+        bits
+    };
+    let test_f32s = [
+        0.0f32,
+        -0.0,
+        1.0,
+        -1.0,
+        f32::MIN_POSITIVE,
+        -f32::MIN_POSITIVE,
+        f32::from_bits(1),
+        f32::from_bits(0x8000_0001),
+        f32::MAX,
+        f32::MIN,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+        f32::NAN,
+        f32::from_bits(0xFFFF_FFFF),
+        12345.678,
+        -98765.43,
+    ];
+    for &v in &test_f32s {
+        assert_eq!(float_as_2s_compliment(v), ref_2s(v), "bits={:#x}", v.to_bits());
+    }
+
+    // DCubic sub_divide vs chop_at exact bit equality
+    let cubics = [
+        DCubic::new(
+            DPoint::new(0.0, 0.0),
+            DPoint::new(10.5, 42.25),
+            DPoint::new(88.75, -13.125),
+            DPoint::new(100.0, 50.0),
+        ),
+        DCubic::new(
+            DPoint::new(-50.0, 20.0),
+            DPoint::new(30.0, 20.0),
+            DPoint::new(-10.0, 20.000_000_01),
+            DPoint::new(70.0, -40.0),
+        ),
+    ];
+    for c in &cubics {
+        for &t in &[0.5, 0.25, 0.75, 0.333_333_333_333_333_3] {
+            let pair = c.chop_at(t);
+            let sub0 = c.sub_divide(0.0, t);
+            let sub1 = c.sub_divide(t, 1.0);
+            for k in 0..4 {
+                assert_eq!(sub0.pts[k].x.to_bits(), pair.first().pts[k].x.to_bits());
+                assert_eq!(sub0.pts[k].y.to_bits(), pair.first().pts[k].y.to_bits());
+                assert_eq!(sub1.pts[k].x.to_bits(), pair.second().pts[k].x.to_bits());
+                assert_eq!(sub1.pts[k].y.to_bits(), pair.second().pts[k].y.to_bits());
+            }
+        }
+        // set_self_bounds vs set_bounds(c, 0.0, 1.0)
+        let b1 = c.set_self_bounds();
+        let b2 = c.set_bounds(c, 0.0, 1.0);
+        assert_eq!(b1.left.to_bits(), b2.left.to_bits());
+        assert_eq!(b1.top.to_bits(), b2.top.to_bits());
+        assert_eq!(b1.right.to_bits(), b2.right.to_bits());
+        assert_eq!(b1.bottom.to_bits(), b2.bottom.to_bits());
+    }
+
+    // DQuad set_self_bounds & other_pts
+    let q = DQuad::new(
+        DPoint::new(1.0, 2.0),
+        DPoint::new(50.0, 100.0),
+        DPoint::new(10.0, -5.0),
+    );
+    let qb1 = q.set_self_bounds();
+    let qb2 = q.set_bounds(&q, 0.0, 1.0);
+    assert_eq!(qb1.left.to_bits(), qb2.left.to_bits());
+    assert_eq!(qb1.top.to_bits(), qb2.top.to_bits());
+    assert_eq!(qb1.right.to_bits(), qb2.right.to_bits());
+    assert_eq!(qb1.bottom.to_bits(), qb2.bottom.to_bits());
+    assert_eq!(q.other_pts(0), [q.pts[1], q.pts[2]]);
+    assert_eq!(q.other_pts(1), [q.pts[0], q.pts[2]]);
+    assert_eq!(q.other_pts(2), [q.pts[1], q.pts[0]]);
+
+    // DConic set_self_bounds
+    let cn = DConic::new(
+        DPoint::new(0.0, 0.0),
+        DPoint::new(50.0, 100.0),
+        DPoint::new(100.0, 0.0),
+        0.70710677,
+    );
+    let cb1 = cn.set_self_bounds();
+    let cb2 = cn.set_bounds(&cn, 0.0, 1.0);
+    assert_eq!(cb1.left.to_bits(), cb2.left.to_bits());
+    assert_eq!(cb1.top.to_bits(), cb2.top.to_bits());
+    assert_eq!(cb1.right.to_bits(), cb2.right.to_bits());
+    assert_eq!(cb1.bottom.to_bits(), cb2.bottom.to_bits());
+}
+
+#[test]
+fn test_pooled_reentrancy_and_heavy_coincidence() {
+    // Nested/re-entrant OpState::with_pooled must safely allocate a fallback without panicking.
+    let nested_sum = OpState::with_pooled(|outer| {
+        let c = outer.contour_head;
+        let _s1 = outer.add_line(c, [Point::new(0.0, 0.0), Point::new(10.0, 0.0)]);
+        let inner_count = OpState::with_pooled(|inner| {
+            let ic = inner.contour_head;
+            let _s2 = inner.add_line(ic, [Point::new(0.0, 0.0), Point::new(5.0, 5.0)]);
+            let _s3 = inner.add_line(ic, [Point::new(5.0, 5.0), Point::new(0.0, 5.0)]);
+            inner.contours[ic].count
+        });
+        outer.contours[c].count + inner_count
+    });
+    assert_eq!(nested_sum, 3);
+
+    // Stress repeated cubic/conic ops + overlapping coincident edges to exercise TLS scratch pools
+    let mut pb1 = PathBuilder::new(FillType::Winding);
+    pb1.move_to(Point::new(0.0, 0.0));
+    pb1.cubic_to(
+        Point::new(30.0, 100.0),
+        Point::new(70.0, -20.0),
+        Point::new(100.0, 50.0),
+    );
+    pb1.line_to(Point::new(100.0, 100.0));
+    pb1.line_to(Point::new(0.0, 100.0));
+    pb1.close();
+    let p1 = pb1.into_buf();
+
+    let mut pb2 = PathBuilder::new(FillType::Winding);
+    pb2.move_to(Point::new(0.0, 0.0));
+    pb2.cubic_to(
+        Point::new(30.0, 100.0),
+        Point::new(70.0, -20.0),
+        Point::new(100.0, 50.0),
+    );
+    pb2.line_to(Point::new(120.0, 100.0));
+    pb2.line_to(Point::new(0.0, 100.0));
+    pb2.close();
+    let p2 = pb2.into_buf();
+
+    for _ in 0..25 {
+        let u = op(&p1, &p2, PathOp::Union).expect("coincident cubic union");
+        let s = op(&p1, &p2, PathOp::Intersect).expect("coincident cubic intersect");
+        let d = op(&p2, &p1, PathOp::Difference).expect("coincident cubic diff");
+        assert!(path_contains(&u, 50.0, 80.0));
+        assert!(path_contains(&s, 50.0, 80.0));
+        assert!(path_contains(&d, 105.0, 90.0));
+        assert!(!path_contains(&d, 50.0, 80.0));
+    }
+}

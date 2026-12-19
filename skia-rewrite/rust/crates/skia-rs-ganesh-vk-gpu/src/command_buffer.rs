@@ -171,6 +171,58 @@ pub const fn is_valid_subpass_barrier(
         && by_region
 }
 
+/// Returns `true` if two image barriers on the same `VkImage` overlap in mip level range
+/// (`max(a_start, b_start) <= min(a_end, b_end)`).
+#[inline]
+pub const fn image_barriers_overlap(
+    a_image: u64,
+    a_base_mip: u32,
+    a_level_count: u32,
+    b_image: u64,
+    b_base_mip: u32,
+    b_level_count: u32,
+) -> bool {
+    if a_image != b_image || a_level_count == 0 || b_level_count == 0 {
+        return false;
+    }
+    let a_end = a_base_mip + a_level_count - 1;
+    let b_end = b_base_mip + b_level_count - 1;
+    let max_start = if a_base_mip > b_base_mip {
+        a_base_mip
+    } else {
+        b_base_mip
+    };
+    let min_end = if a_end < b_end { a_end } else { b_end };
+    max_start <= min_end
+}
+
+/// Zero-allocation iterator version of [`image_barrier_overlaps_batch`].
+#[inline]
+pub fn image_barrier_overlaps_iter<I>(
+    existing: I,
+    candidate: &QueuedImageBarrierRange,
+) -> bool
+where
+    I: IntoIterator<Item = QueuedImageBarrierRange>,
+{
+    if candidate.level_count == 0 {
+        return false;
+    }
+    for cur in existing {
+        if image_barriers_overlap(
+            cur.image,
+            cur.base_mip_level,
+            cur.level_count,
+            candidate.image,
+            candidate.base_mip_level,
+            candidate.level_count,
+        ) {
+            return true;
+        }
+    }
+    false
+}
+
 /// Returns `true` if `candidate` overlaps any queued image barrier on the same `VkImage`
 /// in mip level range (`max(newStart, oldStart) <= min(newEnd, oldEnd)`).
 ///
@@ -179,21 +231,7 @@ pub fn image_barrier_overlaps_batch(
     existing: &[QueuedImageBarrierRange],
     candidate: &QueuedImageBarrierRange,
 ) -> bool {
-    if candidate.level_count == 0 {
-        return false;
-    }
-    let new_start = candidate.base_mip_level;
-    let new_end = candidate.base_mip_level + candidate.level_count - 1;
-    for cur in existing {
-        if cur.image == candidate.image && cur.level_count > 0 {
-            let old_start = cur.base_mip_level;
-            let old_end = cur.base_mip_level + cur.level_count - 1;
-            if new_start.max(old_start) <= new_end.min(old_end) {
-                return true;
-            }
-        }
-    }
-    false
+    image_barrier_overlaps_iter(existing.iter().copied(), candidate)
 }
 
 /// Computes `VkDependencyFlags` from the accumulated `by_region` flag.
@@ -595,5 +633,46 @@ mod tests {
         assert!(!validate_update_buffer_params(0, 65540));
         assert!(validate_buffer_copy_region(16, 32, 64, 80, 128));
         assert!(!validate_buffer_copy_region(16, 32, 65, 80, 128));
+    }
+
+    #[test]
+    fn image_barrier_overlap_zero_alloc_iter() {
+        assert!(image_barriers_overlap(10, 0, 2, 10, 1, 2));
+        assert!(!image_barriers_overlap(10, 0, 2, 10, 2, 2));
+        assert!(!image_barriers_overlap(10, 0, 2, 11, 0, 2));
+        assert!(!image_barriers_overlap(10, 0, 0, 10, 0, 2));
+
+        let existing = [
+            QueuedImageBarrierRange {
+                image: 1,
+                aspect_mask: VK_IMAGE_ASPECT_COLOR_BIT,
+                base_mip_level: 0,
+                level_count: 1,
+                base_array_layer: 0,
+                layer_count: 1,
+            },
+            QueuedImageBarrierRange {
+                image: 2,
+                aspect_mask: VK_IMAGE_ASPECT_COLOR_BIT,
+                base_mip_level: 2,
+                level_count: 3,
+                base_array_layer: 0,
+                layer_count: 1,
+            },
+        ];
+        let hit = QueuedImageBarrierRange {
+            image: 2,
+            aspect_mask: VK_IMAGE_ASPECT_COLOR_BIT,
+            base_mip_level: 4,
+            level_count: 1,
+            base_array_layer: 0,
+            layer_count: 1,
+        };
+        let miss = QueuedImageBarrierRange {
+            base_mip_level: 5,
+            ..hit
+        };
+        assert!(image_barrier_overlaps_iter(existing.into_iter(), &hit));
+        assert!(!image_barrier_overlaps_iter(existing.into_iter(), &miss));
     }
 }

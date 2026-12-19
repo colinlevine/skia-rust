@@ -3,6 +3,10 @@
 //! Port of `SkPathOpsTSect.h/.cpp`.
 //! Safe index-based arena implementation of Skia's T-section curve-curve intersection engine.
 
+use core::cell::RefCell;
+use core::num::NonZeroU32;
+
+use crate::arena::{Arena, ArenaId};
 use crate::conic::DConic;
 use crate::cubic::DCubic;
 use crate::intersections::Intersections;
@@ -13,6 +17,44 @@ use crate::types::{
     approximately_zero_when_compared_to, between, cpp_max_f64, cpp_min_f64,
     precisely_zero, precisely_zero_when_compared_to, roughly_between, DPoint, DRect, DVector,
 };
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[repr(transparent)]
+struct TSpanId(NonZeroU32);
+
+impl TSpanId {
+    const FIRST: Self = Self(NonZeroU32::MIN);
+}
+
+impl ArenaId for TSpanId {
+    #[inline]
+    fn from_index(idx: usize) -> Self {
+        let raw = (idx as u32).wrapping_add(1);
+        Self(NonZeroU32::new(raw).expect("tsect span arena overflow"))
+    }
+
+    #[inline]
+    fn index(self) -> usize {
+        self.0.get().wrapping_sub(1) as usize
+    }
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[repr(transparent)]
+struct TBoundedId(NonZeroU32);
+
+impl ArenaId for TBoundedId {
+    #[inline]
+    fn from_index(idx: usize) -> Self {
+        let raw = (idx as u32).wrapping_add(1);
+        Self(NonZeroU32::new(raw).expect("tsect bounded arena overflow"))
+    }
+
+    #[inline]
+    fn index(self) -> usize {
+        self.0.get().wrapping_sub(1) as usize
+    }
+}
 
 const COINCIDENT_SPAN_COUNT: i32 = 9;
 const ZERO_S1_SET: u32 = 1;
@@ -113,9 +155,9 @@ impl TCurve {
     #[inline]
     pub fn bounds(&self) -> DRect {
         match self {
-            TCurve::Quad(q) => q.set_bounds(q, 0.0, 1.0),
-            TCurve::Conic(c) => c.set_bounds(c, 0.0, 1.0),
-            TCurve::Cubic(c) => c.set_bounds(c, 0.0, 1.0),
+            TCurve::Quad(q) => q.set_self_bounds(),
+            TCurve::Conic(c) => c.set_self_bounds(),
+            TCurve::Cubic(c) => c.set_self_bounds(),
         }
     }
 
@@ -205,23 +247,30 @@ impl TCoincident {
         self.is_match = true;
     }
 
-    fn set_perp(&mut self, c1: &TCurve, t: f64, c_pt: DPoint, c2: &TCurve) {
+    fn set_perp(
+        &mut self,
+        c1: &TCurve,
+        t: f64,
+        c_pt: DPoint,
+        c2: &TCurve,
+        scratch: &mut Intersections,
+    ) {
         let dxdy = c1.dxdy_at_t(t);
         let perp = DLine::new(c_pt, DPoint::new(c_pt.x + dxdy.y, c_pt.y - dxdy.x));
-        let mut i = Intersections::new();
-        let used = c2.intersect_ray(&mut i, &perp);
+        scratch.reset_full();
+        let used = c2.intersect_ray(scratch, &perp);
         if used == 0 || used == 3 {
             self.init();
             return;
         }
-        self.perp_t = i.t[0][0];
-        self.perp_pt = i.pt[0];
+        self.perp_t = scratch.t[0][0];
+        self.perp_pt = scratch.pt[0];
         if used == 2 {
             let dist_sq = self.perp_pt.sub(c_pt).length_squared();
-            let dist2_sq = i.pt[1].sub(c_pt).length_squared();
+            let dist2_sq = scratch.pt[1].sub(c_pt).length_squared();
             if dist2_sq < dist_sq {
-                self.perp_t = i.t[0][1];
-                self.perp_pt = i.pt[1];
+                self.perp_t = scratch.t[0][1];
+                self.perp_pt = scratch.pt[1];
             }
         }
         self.is_match = c_pt.approximately_equal(self.perp_pt);
@@ -230,22 +279,28 @@ impl TCoincident {
 
 #[derive(Copy, Clone, Debug)]
 struct TSpanBounded {
-    bounded: usize,
-    next: Option<usize>,
+    bounded: TSpanId,
+    next: Option<TBoundedId>,
 }
+
+const _: () = {
+    assert!(core::mem::size_of::<Option<TSpanId>>() == 4);
+    assert!(core::mem::size_of::<Option<TBoundedId>>() == 4);
+    assert!(core::mem::size_of::<TSpanBounded>() == 8);
+};
 
 #[derive(Copy, Clone, Debug)]
 struct TSpan {
     part: TCurve,
     coin_start: TCoincident,
     coin_end: TCoincident,
-    bounded: Option<usize>,
-    prev: Option<usize>,
-    next: Option<usize>,
     bounds: DRect,
     start_t: f64,
     end_t: f64,
     bounds_max: f64,
+    bounded: Option<TBoundedId>,
+    prev: Option<TSpanId>,
+    next: Option<TSpanId>,
     collapsed: bool,
     has_perp: bool,
     is_linear: bool,
@@ -432,9 +487,9 @@ impl TSpan {
 
 struct TSectState {
     curve: TCurve,
-    head: Option<usize>,
-    coincident: Option<usize>,
-    deleted: Option<usize>,
+    head: Option<TSpanId>,
+    coincident: Option<TSpanId>,
+    deleted: Option<TSpanId>,
     active_count: i32,
     removed_start_t: bool,
     removed_end_t: bool,
@@ -467,7 +522,7 @@ impl TSectState {
     }
 }
 
-fn is_parallel(this_line: &DLine, opp: &TCurve) -> bool {
+fn is_parallel(this_line: &DLine, opp: &TCurve, perp_ray_i: &mut Intersections) -> bool {
     if !opp.is_conic() {
         return false;
     }
@@ -479,8 +534,8 @@ fn is_parallel(this_line: &DLine, opp: &TCurve) -> bool {
         ),
         this_line.pts[1],
     );
-    let mut perp_ray_i = Intersections::new();
-    opp.intersect_ray(&mut perp_ray_i, &this_perp);
+    perp_ray_i.reset_full();
+    opp.intersect_ray(perp_ray_i, &this_perp);
     for p_index in 0..perp_ray_i.used() {
         finds += i32::from(perp_ray_i.pt[p_index].approximately_equal(this_perp.pts[1]));
     }
@@ -489,48 +544,103 @@ fn is_parallel(this_line: &DLine, opp: &TCurve) -> bool {
         this_line.pts[0].y + (this_line.pts[0].x - this_line.pts[1].x),
     );
     this_perp.pts[0] = this_line.pts[0];
-    opp.intersect_ray(&mut perp_ray_i, &this_perp);
+    perp_ray_i.reset_full();
+    opp.intersect_ray(perp_ray_i, &this_perp);
     for p_index in 0..perp_ray_i.used() {
         finds += i32::from(perp_ray_i.pt[p_index].approximately_equal(this_perp.pts[0]));
     }
     finds >= 2
 }
 
+/// Maximum retained capacity (bytes) per thread-local pooled `TSectCtx`.
+const TSECT_POOL_CAP_BYTES: usize = 64 * 1024;
+
+thread_local! {
+    static TSECT_POOL: RefCell<Option<TSectCtx>> = const { RefCell::new(None) };
+}
+
+struct PooledTSectGuard {
+    ctx: Option<TSectCtx>,
+}
+
+impl Drop for PooledTSectGuard {
+    fn drop(&mut self) {
+        if let Some(ctx) = self.ctx.take() {
+            if ctx.estimated_capacity_bytes() <= TSECT_POOL_CAP_BYTES {
+                let _ = TSECT_POOL.try_with(|cell| {
+                    if let Ok(mut slot) = cell.try_borrow_mut() {
+                        if slot.is_none() {
+                            *slot = Some(ctx);
+                        }
+                    }
+                });
+            }
+        }
+    }
+}
+
 struct TSectCtx {
     sects: [TSectState; 2],
-    spans: Vec<TSpan>,
-    bounded_nodes: Vec<TSpanBounded>,
+    spans: Arena<TSpanId, TSpan>,
+    bounded_nodes: Arena<TBoundedId, TSpanBounded>,
+    closest_records: Vec<ClosestRecord>,
+    closest_indices: Vec<usize>,
+    scratch_i0: Intersections,
+    scratch_i1: Intersections,
+    scratch_i2: Intersections,
 }
 
 impl TSectCtx {
     fn new(c1: TCurve, c2: TCurve) -> Self {
         let mut ctx = Self {
             sects: [TSectState::new(c1), TSectState::new(c2)],
-            spans: Vec::with_capacity(32),
-            bounded_nodes: Vec::with_capacity(64),
+            spans: Arena::with_capacity(32),
+            bounded_nodes: Arena::with_capacity(64),
+            closest_records: Vec::new(),
+            closest_indices: Vec::new(),
+            scratch_i0: Intersections::new(),
+            scratch_i1: Intersections::new(),
+            scratch_i2: Intersections::new(),
         };
-        let h0 = ctx.add_one(0);
-        ctx.sects[0].head = Some(h0);
-        let c0 = ctx.sects[0].curve;
-        ctx.spans[h0].init(&c0);
-
-        let h1 = ctx.add_one(1);
-        ctx.sects[1].head = Some(h1);
-        let c1_curve = ctx.sects[1].curve;
-        ctx.spans[h1].init(&c1_curve);
-
+        ctx.init_roots();
         ctx
     }
 
-    fn add_one(&mut self, s: usize) -> usize {
+    fn reset(&mut self, c1: TCurve, c2: TCurve) {
+        self.sects = [TSectState::new(c1), TSectState::new(c2)];
+        self.spans.clear();
+        self.bounded_nodes.clear();
+        self.closest_records.clear();
+        self.closest_indices.clear();
+        self.init_roots();
+    }
+
+    fn init_roots(&mut self) {
+        let h0 = self.add_one(0);
+        self.sects[0].head = Some(h0);
+        let c0 = self.sects[0].curve;
+        self.spans[h0].init(&c0);
+
+        let h1 = self.add_one(1);
+        self.sects[1].head = Some(h1);
+        let c1_curve = self.sects[1].curve;
+        self.spans[h1].init(&c1_curve);
+    }
+
+    fn estimated_capacity_bytes(&self) -> usize {
+        self.spans.capacity_bytes()
+            + self.bounded_nodes.capacity_bytes()
+            + self.closest_records.capacity() * core::mem::size_of::<ClosestRecord>()
+            + self.closest_indices.capacity() * core::mem::size_of::<usize>()
+    }
+
+    fn add_one(&mut self, s: usize) -> TSpanId {
         let idx = if let Some(del) = self.sects[s].deleted {
             self.sects[s].deleted = self.spans[del].next;
             del
         } else {
             let curve = self.sects[s].curve;
-            let idx = self.spans.len();
-            self.spans.push(TSpan::new(curve));
-            idx
+            self.spans.push(TSpan::new(curve))
         };
         self.spans[idx].bounded = None;
         self.spans[idx].has_perp = false;
@@ -539,17 +649,16 @@ impl TSectCtx {
         idx
     }
 
-    fn add_bounded(&mut self, span: usize, opp_span: usize) {
-        let node_idx = self.bounded_nodes.len();
+    fn add_bounded(&mut self, span: TSpanId, opp_span: TSpanId) {
         let old_head = self.spans[span].bounded;
-        self.bounded_nodes.push(TSpanBounded {
+        let node_idx = self.bounded_nodes.push(TSpanBounded {
             bounded: opp_span,
             next: old_head,
         });
         self.spans[span].bounded = Some(node_idx);
     }
 
-    fn span_contains(&self, mut work: Option<usize>, t: f64) -> bool {
+    fn span_contains(&self, mut work: Option<TSpanId>, t: f64) -> bool {
         while let Some(w) = work {
             if between(self.spans[w].start_t, t, self.spans[w].end_t) {
                 return true;
@@ -559,7 +668,7 @@ impl TSectCtx {
         false
     }
 
-    fn opp_t(&self, span: usize, t: f64) -> Option<usize> {
+    fn opp_t(&self, span: TSpanId, t: f64) -> Option<TSpanId> {
         let mut b = self.spans[span].bounded;
         while let Some(bi) = b {
             let test = self.bounded_nodes[bi].bounded;
@@ -571,7 +680,7 @@ impl TSectCtx {
         None
     }
 
-    fn find_opp_span(&self, span: usize, opp: usize) -> Option<usize> {
+    fn find_opp_span(&self, span: TSpanId, opp: TSpanId) -> Option<TSpanId> {
         let mut b = self.spans[span].bounded;
         while let Some(bi) = b {
             let test = self.bounded_nodes[bi].bounded;
@@ -583,7 +692,7 @@ impl TSectCtx {
         None
     }
 
-    fn has_bounded(&self, s: usize, span: usize) -> bool {
+    fn has_bounded(&self, s: usize, span: TSpanId) -> bool {
         let mut test = self.sects[s].head;
         while let Some(t) = test {
             if self.find_opp_span(t, span).is_some() {
@@ -594,7 +703,7 @@ impl TSectCtx {
         false
     }
 
-    fn closest_bounded_t(&self, span: usize, pt: DPoint) -> f64 {
+    fn closest_bounded_t(&self, span: TSpanId, pt: DPoint) -> f64 {
         let mut result = -1.0;
         let mut closest = f64::MAX;
         let mut b = self.spans[span].bounded;
@@ -617,28 +726,35 @@ impl TSectCtx {
 
     fn hulls_intersect(
         &mut self,
-        span: usize,
-        opp: usize,
+        span: TSpanId,
+        opp: TSpanId,
         start: &mut bool,
         opp_start: &mut bool,
     ) -> i32 {
-        if !self.spans[span].bounds.intersects(&self.spans[opp].bounds) {
+        let si = span.index();
+        let oi = opp.index();
+        let (span_ref, opp_ref) = if si < oi {
+            let (left, right) = self.spans.as_mut_slice().split_at_mut(oi);
+            (&mut left[si], &mut right[0])
+        } else {
+            let (left, right) = self.spans.as_mut_slice().split_at_mut(si);
+            (&mut right[0], &mut left[oi])
+        };
+        if !span_ref.bounds.intersects(&opp_ref.bounds) {
             return 0;
         }
-        let opp_copy = self.spans[opp];
-        let hull_sect = self.spans[span].hull_check(&opp_copy, start, opp_start);
+        let hull_sect = span_ref.hull_check(opp_ref, start, opp_start);
         if hull_sect >= 0 {
             return hull_sect;
         }
-        let span_copy = self.spans[span];
-        let hull_sect = self.spans[opp].hull_check(&span_copy, opp_start, start);
+        let hull_sect = opp_ref.hull_check(span_ref, opp_start, start);
         if hull_sect >= 0 {
             return hull_sect;
         }
         -1
     }
 
-    fn linears_intersect(&self, span: usize, opp: usize) -> bool {
+    fn linears_intersect(&self, span: TSpanId, opp: TSpanId) -> bool {
         let result = self.spans[span].linear_intersects(&self.spans[opp].part);
         if result <= 1 {
             return result != 0;
@@ -647,7 +763,7 @@ impl TSectCtx {
         result != 0
     }
 
-    fn remove_bounded(&mut self, span: usize, opp: usize) -> bool {
+    fn remove_bounded(&mut self, span: TSpanId, opp: TSpanId) -> bool {
         if self.spans[span].has_perp {
             let mut found_start = false;
             let mut found_end = false;
@@ -671,7 +787,7 @@ impl TSectCtx {
             }
         }
         let mut b = self.spans[span].bounded;
-        let mut prev: Option<usize> = None;
+        let mut prev: Option<TBoundedId> = None;
         while let Some(bi) = b {
             let bounded_next = self.bounded_nodes[bi].next;
             if opp == self.bounded_nodes[bi].bounded {
@@ -689,7 +805,7 @@ impl TSectCtx {
         false
     }
 
-    fn remove_all_bounded(&mut self, span: usize) -> bool {
+    fn remove_all_bounded(&mut self, span: TSpanId) -> bool {
         let mut delete_span = false;
         let mut b = self.spans[span].bounded;
         while let Some(bi) = b {
@@ -700,7 +816,7 @@ impl TSectCtx {
         delete_span
     }
 
-    fn split_at(&mut self, new_span: usize, work: usize, t: f64) -> bool {
+    fn split_at(&mut self, new_span: TSpanId, work: TSpanId, t: f64) -> bool {
         self.spans[new_span].start_t = t;
         self.spans[new_span].end_t = self.spans[work].end_t;
         if self.spans[new_span].start_t == self.spans[new_span].end_t {
@@ -737,7 +853,7 @@ impl TSectCtx {
         true
     }
 
-    fn add_split_at(&mut self, s: usize, span: usize, t: f64) -> usize {
+    fn add_split_at(&mut self, s: usize, span: TSpanId, t: f64) -> TSpanId {
         let result = self.add_one(s);
         self.split_at(result, span, t);
         let curve = self.sects[s].curve;
@@ -746,7 +862,7 @@ impl TSectCtx {
         result
     }
 
-    fn add_following(&mut self, s: usize, prior: Option<usize>) -> usize {
+    fn add_following(&mut self, s: usize, prior: Option<TSpanId>) -> TSpanId {
         let result = self.add_one(s);
         let start_t = match prior {
             Some(p) => self.spans[p].end_t,
@@ -777,7 +893,7 @@ impl TSectCtx {
         result
     }
 
-    fn span_at_t(&self, s: usize, t: f64) -> (Option<usize>, Option<usize>) {
+    fn span_at_t(&self, s: usize, t: f64) -> (Option<TSpanId>, Option<TSpanId>) {
         let mut test = self.sects[s].head;
         let mut prev = None;
         while let Some(ti) = test {
@@ -791,7 +907,7 @@ impl TSectCtx {
         (found, prev)
     }
 
-    fn add_for_perp(&mut self, s: usize, span: usize, t: f64) {
+    fn add_for_perp(&mut self, s: usize, span: TSpanId, t: f64) {
         if self.opp_t(span, t).is_none() {
             let (opp_opt, prior_span) = self.span_at_t(s, t);
             let opp = match opp_opt {
@@ -803,7 +919,7 @@ impl TSectCtx {
         }
     }
 
-    fn bounds_max(&mut self, s: usize) -> Option<usize> {
+    fn bounds_max(&mut self, s: usize) -> Option<TSpanId> {
         let mut test = self.sects[s].head?;
         let mut largest = test;
         let mut l_collapsed = self.spans[largest].collapsed;
@@ -827,7 +943,7 @@ impl TSectCtx {
         Some(largest)
     }
 
-    fn tail(&self, s: usize) -> Option<usize> {
+    fn tail(&self, s: usize) -> Option<TSpanId> {
         let mut result = self.sects[s].head?;
         let mut next = result;
         let mut safety_net = 100000;
@@ -844,7 +960,7 @@ impl TSectCtx {
         Some(result)
     }
 
-    fn removed_end_check(&mut self, s: usize, span: usize) {
+    fn removed_end_check(&mut self, s: usize, span: TSpanId) {
         if self.spans[span].start_t == 0.0 {
             self.sects[s].removed_start_t = true;
         }
@@ -853,7 +969,7 @@ impl TSectCtx {
         }
     }
 
-    fn unlink_span(&mut self, s: usize, span: usize) -> bool {
+    fn unlink_span(&mut self, s: usize, span: TSpanId) -> bool {
         let prev = self.spans[span].prev;
         let next = self.spans[span].next;
         if let Some(p) = prev {
@@ -873,7 +989,7 @@ impl TSectCtx {
         true
     }
 
-    fn mark_span_gone(&mut self, s: usize, span: usize) -> bool {
+    fn mark_span_gone(&mut self, s: usize, span: TSpanId) -> bool {
         self.sects[s].active_count -= 1;
         if self.sects[s].active_count < 0 {
             return false;
@@ -884,7 +1000,7 @@ impl TSectCtx {
         true
     }
 
-    fn remove_span(&mut self, s: usize, span: usize) -> bool {
+    fn remove_span(&mut self, s: usize, span: TSpanId) -> bool {
         self.removed_end_check(s, span);
         if !self.unlink_span(s, span) {
             return false;
@@ -892,7 +1008,7 @@ impl TSectCtx {
         self.mark_span_gone(s, span)
     }
 
-    fn remove_all_but(&mut self, _s: usize, keep: usize, span: usize, opp_s: usize) {
+    fn remove_all_but(&mut self, _s: usize, keep: TSpanId, span: TSpanId, opp_s: usize) {
         let mut test_bounded = self.spans[span].bounded;
         while let Some(bi) = test_bounded {
             let bounded = self.bounded_nodes[bi].bounded;
@@ -907,7 +1023,7 @@ impl TSectCtx {
         }
     }
 
-    fn remove_spans(&mut self, s: usize, span: usize, opp_s: usize) -> bool {
+    fn remove_spans(&mut self, s: usize, span: TSpanId, opp_s: usize) -> bool {
         let mut bounded = self.spans[span].bounded;
         while let Some(bi) = bounded {
             let span_bounded = self.bounded_nodes[bi].bounded;
@@ -942,7 +1058,7 @@ impl TSectCtx {
         true
     }
 
-    fn remove_span_range(&mut self, s: usize, first: usize, last: usize) {
+    fn remove_span_range(&mut self, s: usize, first: TSpanId, last: TSpanId) {
         if first == last {
             return;
         }
@@ -961,7 +1077,7 @@ impl TSectCtx {
         self.spans[first].next = final_span;
     }
 
-    fn update_bounded(&mut self, first: usize, last: usize, opp_first: usize) -> bool {
+    fn update_bounded(&mut self, first: TSpanId, last: TSpanId, opp_first: TSpanId) -> bool {
         let mut test = Some(first);
         let final_span = self.spans[last].next;
         let mut delete_span = false;
@@ -977,7 +1093,7 @@ impl TSectCtx {
         delete_span
     }
 
-    fn remove_coincident(&mut self, s: usize, span: usize, is_between: bool) -> bool {
+    fn remove_coincident(&mut self, s: usize, span: TSpanId, is_between: bool) -> bool {
         if !self.unlink_span(s, span) {
             return false;
         }
@@ -1014,7 +1130,7 @@ impl TSectCtx {
         result
     }
 
-    fn count_consecutive_spans(&self, first: usize) -> (i32, usize) {
+    fn count_consecutive_spans(&self, first: TSpanId) -> (i32, TSpanId) {
         let mut consecutive = 1;
         let mut last = first;
         while let Some(next) = self.spans[last].next {
@@ -1027,7 +1143,13 @@ impl TSectCtx {
         (consecutive, last)
     }
 
-    fn compute_perpendiculars(&mut self, s: usize, opp_s: usize, first: usize, last: Option<usize>) {
+    fn compute_perpendiculars(
+        &mut self,
+        s: usize,
+        opp_s: usize,
+        first: TSpanId,
+        last: Option<TSpanId>,
+    ) {
         let last = match last {
             Some(l) => l,
             None => return,
@@ -1035,7 +1157,7 @@ impl TSectCtx {
         let curve = self.sects[s].curve;
         let opp_curve = self.sects[opp_s].curve;
         let mut work = first;
-        let mut prior: Option<usize> = None;
+        let mut prior: Option<TSpanId> = None;
         loop {
             if !self.spans[work].has_perp && !self.spans[work].collapsed {
                 if let Some(p) = prior {
@@ -1043,7 +1165,9 @@ impl TSectCtx {
                 } else {
                     let st = self.spans[work].start_t;
                     let pf = self.spans[work].point_first();
-                    self.spans[work].coin_start.set_perp(&curve, st, pf, &opp_curve);
+                    self.spans[work]
+                        .coin_start
+                        .set_perp(&curve, st, pf, &opp_curve, &mut self.scratch_i0);
                 }
                 if self.spans[work].coin_start.is_match {
                     let perp_t = self.spans[work].coin_start.perp_t;
@@ -1055,7 +1179,9 @@ impl TSectCtx {
                 }
                 let et = self.spans[work].end_t;
                 let pl = self.spans[work].point_last();
-                self.spans[work].coin_end.set_perp(&curve, et, pl, &opp_curve);
+                self.spans[work]
+                    .coin_end
+                    .set_perp(&curve, et, pl, &opp_curve, &mut self.scratch_i0);
                 if self.spans[work].coin_end.is_match {
                     let perp_t = self.spans[work].coin_end.perp_t;
                     if self.coincident_has_t(opp_s, perp_t) {
@@ -1077,10 +1203,14 @@ impl TSectCtx {
         }
     }
 
-    fn find_coincident_run(&self, first_in: usize, last_ptr: &mut Option<usize>) -> Option<usize> {
+    fn find_coincident_run(
+        &self,
+        first_in: TSpanId,
+        last_ptr: &mut Option<TSpanId>,
+    ) -> Option<TSpanId> {
         let mut work = first_in;
-        let mut last_candidate: Option<usize> = None;
-        let mut first: Option<usize> = None;
+        let mut last_candidate: Option<TSpanId> = None;
+        let mut first: Option<TSpanId> = None;
         loop {
             if self.spans[work].coin_start.is_match {
                 if !self.spans[work].coin_end.is_match {
@@ -1110,15 +1240,16 @@ impl TSectCtx {
         first
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn binary_search_coin(
-        &self,
+        &mut self,
         s: usize,
         opp_s: usize,
         t_start: f64,
         mut t_step: f64,
         result_t: &mut f64,
         opp_t: &mut f64,
-        opp_first: &mut Option<usize>,
+        opp_first: &mut Option<TSpanId>,
     ) -> bool {
         let curve = self.sects[s].curve;
         let opp = self.sects[opp_s].curve;
@@ -1146,7 +1277,8 @@ impl TSectCtx {
                 break;
             }
             last = work.point_first();
-            work.coin_start.set_perp(&curve, work.start_t, last, &opp);
+            work.coin_start
+                .set_perp(&curve, work.start_t, last, &opp, &mut self.scratch_i0);
             if work.coin_start.is_match {
                 let opp_t_test = work.coin_start.perp_t;
                 if self.span_contains(self.sects[opp_s].head, opp_t_test) {
@@ -1189,9 +1321,9 @@ impl TSectCtx {
         &mut self,
         s: usize,
         opp_s: usize,
-        first_in: usize,
-        last_in: usize,
-        result: &mut Option<usize>,
+        first_in: TSpanId,
+        last_in: TSpanId,
+        result: &mut Option<TSpanId>,
     ) -> bool {
         let mut last_opt = Some(last_in);
         let first_opt = self.find_coincident_run(first_in, &mut last_opt);
@@ -1276,10 +1408,14 @@ impl TSectCtx {
         self.spans[first].reset_bounds(&curve);
         let fst = self.spans[first].start_t;
         let fpf = self.spans[first].point_first();
-        self.spans[first].coin_start.set_perp(&curve, fst, fpf, &opp_curve);
+        self.spans[first]
+            .coin_start
+            .set_perp(&curve, fst, fpf, &opp_curve, &mut self.scratch_i0);
         let fet = self.spans[first].end_t;
         let fpl = self.spans[first].point_last();
-        self.spans[first].coin_end.set_perp(&curve, fet, fpl, &opp_curve);
+        self.spans[first]
+            .coin_end
+            .set_perp(&curve, fet, fpl, &opp_curve, &mut self.scratch_i0);
         opp_start_t = self.spans[first].coin_start.perp_t;
         opp_end_t = self.spans[first].coin_end.perp_t;
         if between(0.0, opp_start_t, 1.0) && between(0.0, opp_end_t, 1.0) {
@@ -1381,12 +1517,13 @@ impl TSectCtx {
         self.spans[first].reset_bounds(&curve);
         self.spans[first]
             .coin_start
-            .set_perp(&curve, start1s, curve.pt(0), &opp_curve);
+            .set_perp(&curve, start1s, curve.pt(0), &opp_curve, &mut self.scratch_i0);
         self.spans[first].coin_end.set_perp(
             &curve,
             start1e,
             self.sects[s].point_last(),
             &opp_curve,
+            &mut self.scratch_i0,
         );
         let cs_t = self.spans[first].coin_start.perp_t;
         let ce_t = self.spans[first].coin_end.perp_t;
@@ -1412,7 +1549,7 @@ impl TSectCtx {
         let curve = self.sects[s].curve;
         let opp_curve = self.sects[opp_s].curve;
         loop {
-            let mut smaller: Option<usize> = None;
+            let mut smaller: Option<TSpanId> = None;
             let mut test = self.sects[s].coincident;
             if test.is_none() {
                 return;
@@ -1434,9 +1571,9 @@ impl TSectCtx {
                 None => return,
             };
             small_limit = self.spans[smaller].end_t;
-            let mut prior: Option<usize> = None;
-            let mut larger: Option<usize> = None;
-            let mut larger_prior: Option<usize> = None;
+            let mut prior: Option<TSpanId> = None;
+            let mut larger: Option<TSpanId> = None;
+            let mut larger_prior: Option<TSpanId> = None;
             let mut test = self.sects[s].coincident;
             while let Some(ti) = test {
                 if self.spans[ti].start_t >= self.spans[smaller].end_t {
@@ -1459,7 +1596,7 @@ impl TSectCtx {
             let mid_t = (self.spans[smaller].end_t + self.spans[larger].start_t) / 2.0;
             let mid_pt = curve.pt_at_t(mid_t);
             let mut coin = TCoincident::new();
-            coin.set_perp(&curve, mid_t, mid_pt, &opp_curve);
+            coin.set_perp(&curve, mid_t, mid_pt, &opp_curve, &mut self.scratch_i0);
             if coin.is_match {
                 self.spans[smaller].end_t = self.spans[larger].end_t;
                 self.spans[smaller].coin_end = self.spans[larger].coin_end;
@@ -1479,7 +1616,7 @@ impl TSectCtx {
             let del_next = self.spans[del].next;
             if self.spans[del].collapsed {
                 let del_start = self.spans[del].start_t;
-                let mut prev: Option<usize> = None;
+                let mut prev: Option<TSpanId> = None;
                 let mut cur = self.sects[s].head;
                 while let Some(c) = cur {
                     if self.spans[c].end_t > del_start {
@@ -1515,29 +1652,34 @@ impl TSectCtx {
         true
     }
 
-    fn lines_intersect(
-        &self,
+    #[allow(clippy::too_many_arguments)]
+    fn lines_intersect_impl(
+        sects: &[TSectState; 2],
+        spans: &Arena<TSpanId, TSpan>,
         s: usize,
-        span: usize,
+        span: TSpanId,
         opp_s: usize,
-        opp_span: usize,
+        opp_span: TSpanId,
+        this_ray_i: &mut Intersections,
+        opp_ray_i: &mut Intersections,
         i: &mut Intersections,
     ) -> usize {
-        let mut this_ray_i = Intersections::new();
-        let mut opp_ray_i = Intersections::new();
-        let mut this_line = DLine::new(self.spans[span].point_first(), self.spans[span].point_last());
+        this_ray_i.reset_full();
+        opp_ray_i.reset_full();
+        i.reset_full();
+        let mut this_line = DLine::new(spans[span].point_first(), spans[span].point_last());
         let mut opp_line = DLine::new(
-            self.spans[opp_span].point_first(),
-            self.spans[opp_span].point_last(),
+            spans[opp_span].point_first(),
+            spans[opp_span].point_last(),
         );
-        let curve = self.sects[s].curve;
-        let opp_curve = self.sects[opp_s].curve;
+        let curve = sects[s].curve;
+        let opp_curve = sects[opp_s].curve;
         let mut loop_count = 0i32;
         let mut best_dist_sq = f64::MAX;
-        if opp_curve.intersect_ray(&mut this_ray_i, &this_line) == 0 {
+        if opp_curve.intersect_ray(this_ray_i, &this_line) == 0 {
             return 0;
         }
-        if curve.intersect_ray(&mut opp_ray_i, &opp_line) == 0 {
+        if curve.intersect_ray(opp_ray_i, &opp_line) == 0 {
             return 0;
         }
         if this_ray_i.used() > 1 {
@@ -1548,9 +1690,10 @@ impl TSectCtx {
                         i32::from(this_ray_i.pt[t_index].approximately_equal(this_line.pts[l_index]));
                 }
             }
-            if pt_matches == 2 || is_parallel(&this_line, &opp_curve) {
+            if pt_matches == 2 || is_parallel(&this_line, &opp_curve, i) {
                 return 2;
             }
+            i.reset_full();
         }
         if opp_ray_i.used() > 1 {
             let mut pt_matches = 0i32;
@@ -1560,14 +1703,15 @@ impl TSectCtx {
                         i32::from(opp_ray_i.pt[o_index].approximately_equal(opp_line.pts[l_index]));
                 }
             }
-            if pt_matches == 2 || is_parallel(&opp_line, &curve) {
+            if pt_matches == 2 || is_parallel(&opp_line, &curve, i) {
                 return 2;
             }
+            i.reset_full();
         }
-        let span_start_t = self.spans[span].start_t;
-        let span_end_t = self.spans[span].end_t;
-        let opp_span_start_t = self.spans[opp_span].start_t;
-        let opp_span_end_t = self.spans[opp_span].end_t;
+        let span_start_t = spans[span].start_t;
+        let span_end_t = spans[span].end_t;
+        let opp_span_start_t = spans[opp_span].start_t;
+        let opp_span_end_t = spans[opp_span].end_t;
         loop {
             let mut closest = f64::MAX;
             let mut close_index = 0usize;
@@ -1601,7 +1745,7 @@ impl TSectCtx {
                 )
                 && opp_i_pt.approximately_equal(i_pt)
             {
-                i.merge(&opp_ray_i, close_index, &this_ray_i, opp_close_index);
+                i.merge(opp_ray_i, close_index, this_ray_i, opp_close_index);
                 return i.used();
             }
             let dist_sq = opp_i_pt.distance_squared(i_pt);
@@ -1613,21 +1757,33 @@ impl TSectCtx {
             let opp_start = opp_ray_i.t[0][close_index];
             this_line.pts[0] = curve.pt_at_t(opp_start);
             this_line.pts[1] = this_line.pts[0].add_vec(curve.dxdy_at_t(opp_start));
-            if opp_curve.intersect_ray(&mut this_ray_i, &this_line) == 0 {
+            if opp_curve.intersect_ray(this_ray_i, &this_line) == 0 {
                 break;
             }
             let start = this_ray_i.t[0][opp_close_index];
             opp_line.pts[0] = opp_curve.pt_at_t(start);
             opp_line.pts[1] = opp_line.pts[0].add_vec(opp_curve.dxdy_at_t(start));
-            if curve.intersect_ray(&mut opp_ray_i, &opp_line) == 0 {
+            if curve.intersect_ray(opp_ray_i, &opp_line) == 0 {
                 break;
             }
         }
         // convergence may fail if the curves are nearly coincident
         let mut o_coin_s = TCoincident::new();
         let mut o_coin_e = TCoincident::new();
-        o_coin_s.set_perp(&opp_curve, opp_span_start_t, self.spans[opp_span].point_first(), &curve);
-        o_coin_e.set_perp(&opp_curve, opp_span_end_t, self.spans[opp_span].point_last(), &curve);
+        o_coin_s.set_perp(
+            &opp_curve,
+            opp_span_start_t,
+            spans[opp_span].point_first(),
+            &curve,
+            this_ray_i,
+        );
+        o_coin_e.set_perp(
+            &opp_curve,
+            opp_span_end_t,
+            spans[opp_span].point_last(),
+            &curve,
+            this_ray_i,
+        );
         let mut t_start = o_coin_s.perp_t;
         let mut t_end = o_coin_e.perp_t;
         let swap = t_start > t_end;
@@ -1641,21 +1797,33 @@ impl TSectCtx {
         }
         let perp_s = if t_start == span_start_t {
             let mut coin_s = TCoincident::new();
-            coin_s.set_perp(&curve, span_start_t, self.spans[span].point_first(), &opp_curve);
-            self.spans[span].point_first().sub(coin_s.perp_pt)
+            coin_s.set_perp(
+                &curve,
+                span_start_t,
+                spans[span].point_first(),
+                &opp_curve,
+                this_ray_i,
+            );
+            spans[span].point_first().sub(coin_s.perp_pt)
         } else if swap {
-            o_coin_e.perp_pt.sub(self.spans[opp_span].point_last())
+            o_coin_e.perp_pt.sub(spans[opp_span].point_last())
         } else {
-            o_coin_s.perp_pt.sub(self.spans[opp_span].point_first())
+            o_coin_s.perp_pt.sub(spans[opp_span].point_first())
         };
         let perp_e = if t_end == span_end_t {
             let mut coin_e = TCoincident::new();
-            coin_e.set_perp(&curve, span_end_t, self.spans[span].point_last(), &opp_curve);
-            self.spans[span].point_last().sub(coin_e.perp_pt)
+            coin_e.set_perp(
+                &curve,
+                span_end_t,
+                spans[span].point_last(),
+                &opp_curve,
+                this_ray_i,
+            );
+            spans[span].point_last().sub(coin_e.perp_pt)
         } else if swap {
-            o_coin_s.perp_pt.sub(self.spans[opp_span].point_first())
+            o_coin_s.perp_pt.sub(spans[opp_span].point_first())
         } else {
-            o_coin_e.perp_pt.sub(self.spans[opp_span].point_last())
+            o_coin_e.perp_pt.sub(spans[opp_span].point_last())
         };
         if perp_s.dot(perp_e) >= 0.0 {
             return 0;
@@ -1671,7 +1839,7 @@ impl TSectCtx {
             }
             work_t += t_step;
             work_pt = curve.pt_at_t(work_t);
-            coin_w.set_perp(&curve, work_t, work_pt, &opp_curve);
+            coin_w.set_perp(&curve, work_t, work_pt, &opp_curve, this_ray_i);
             let perp_t = coin_w.perp_t;
             if if coin_w.is_match {
                 !between(opp_span_start_t, perp_t, opp_span_end_t)
@@ -1689,7 +1857,16 @@ impl TSectCtx {
             }
         }
         let opp_t_test = coin_w.perp_t;
-        if !self.span_contains(self.sects[opp_s].head, opp_t_test) {
+        let mut contains = false;
+        let mut work = sects[opp_s].head;
+        while let Some(w) = work {
+            if between(spans[w].start_t, opp_t_test, spans[w].end_t) {
+                contains = true;
+                break;
+            }
+            work = spans[w].next;
+        }
+        if !contains {
             return 0;
         }
         i.set_max(1);
@@ -1700,9 +1877,9 @@ impl TSectCtx {
     fn intersects(
         &mut self,
         s: usize,
-        span: usize,
+        span: TSpanId,
         opp_s: usize,
-        opp_span: usize,
+        opp_span: TSpanId,
         opp_result: &mut i32,
     ) -> i32 {
         let mut span_start = false;
@@ -1748,8 +1925,17 @@ impl TSectCtx {
             return hull_result;
         }
         if self.spans[span].is_line && self.spans[opp_span].is_line {
-            let mut i = Intersections::new();
-            let sects = self.lines_intersect(s, span, opp_s, opp_span, &mut i);
+            let sects = Self::lines_intersect_impl(
+                &self.sects,
+                &self.spans,
+                s,
+                span,
+                opp_s,
+                opp_span,
+                &mut self.scratch_i0,
+                &mut self.scratch_i1,
+                &mut self.scratch_i2,
+            );
             if sects == 2 {
                 *opp_result = 1;
                 return 1;
@@ -1757,12 +1943,14 @@ impl TSectCtx {
             if sects == 0 {
                 return -1;
             }
+            let t0 = self.scratch_i2.t[0][0];
+            let t1 = self.scratch_i2.t[1][0];
             self.removed_end_check(s, span);
-            self.spans[span].start_t = i.t[0][0];
-            self.spans[span].end_t = i.t[0][0];
+            self.spans[span].start_t = t0;
+            self.spans[span].end_t = t0;
             self.removed_end_check(opp_s, opp_span);
-            self.spans[opp_span].start_t = i.t[1][0];
-            self.spans[opp_span].end_t = i.t[1][0];
+            self.spans[opp_span].start_t = t1;
+            self.spans[opp_span].end_t = t1;
             *opp_result = 2;
             return 2;
         }
@@ -1775,7 +1963,7 @@ impl TSectCtx {
         1
     }
 
-    fn trim(&mut self, s: usize, span: usize, opp_s: usize) -> bool {
+    fn trim(&mut self, s: usize, span: TSpanId, opp_s: usize) -> bool {
         let curve = self.sects[s].curve;
         if !self.spans[span].init_bounds(&curve) {
             return false;
@@ -2019,28 +2207,28 @@ impl TSectCtx {
         let c2 = self.sects[1].curve;
         if self.sects[0].removed_start_t && (zero_one_set & ZERO_S1_SET) == 0 {
             let mut perp = TCoincident::new();
-            perp.set_perp(&c1, 0.0, c1.pt(0), &c2);
+            perp.set_perp(&c1, 0.0, c1.pt(0), &c2, &mut self.scratch_i0);
             if perp.is_match {
                 intersections.insert(0.0, perp.perp_t, perp.perp_pt);
             }
         }
         if self.sects[0].removed_end_t && (zero_one_set & ONE_S1_SET) == 0 {
             let mut perp = TCoincident::new();
-            perp.set_perp(&c1, 1.0, self.sects[0].point_last(), &c2);
+            perp.set_perp(&c1, 1.0, self.sects[0].point_last(), &c2, &mut self.scratch_i0);
             if perp.is_match {
                 intersections.insert(1.0, perp.perp_t, perp.perp_pt);
             }
         }
         if self.sects[1].removed_start_t && (zero_one_set & ZERO_S2_SET) == 0 {
             let mut perp = TCoincident::new();
-            perp.set_perp(&c2, 0.0, c2.pt(0), &c1);
+            perp.set_perp(&c2, 0.0, c2.pt(0), &c1, &mut self.scratch_i0);
             if perp.is_match {
                 intersections.insert(perp.perp_t, 0.0, perp.perp_pt);
             }
         }
         if self.sects[1].removed_end_t && (zero_one_set & ONE_S2_SET) == 0 {
             let mut perp = TCoincident::new();
-            perp.set_perp(&c2, 1.0, self.sects[1].point_last(), &c1);
+            perp.set_perp(&c2, 1.0, self.sects[1].point_last(), &c1, &mut self.scratch_i0);
             if perp.is_match {
                 intersections.insert(perp.perp_t, 1.0, perp.perp_pt);
             }
@@ -2102,7 +2290,10 @@ impl TSectCtx {
                 }
             }
         }
-        let mut closest = ClosestSect::new();
+        let mut closest = ClosestSect::from_bufs(
+            core::mem::take(&mut self.closest_records),
+            core::mem::take(&mut self.closest_indices),
+        );
         let mut result1 = Some(head1);
         while let Some(mut r1) = result1 {
             while self.spans[r1].coin_start.is_match && self.spans[r1].coin_end.is_match {
@@ -2125,6 +2316,9 @@ impl TSectCtx {
             result1 = self.spans[r1].next;
         }
         closest.finish(&self.spans, intersections);
+        let (recs, idxs) = closest.into_bufs();
+        self.closest_records = recs;
+        self.closest_indices = idxs;
 
         let mut last = intersections.used() as i32 - 1;
         let mut index = 0i32;
@@ -2137,7 +2331,7 @@ impl TSectCtx {
             let mid_t = (intersections.t[0][idx] + intersections.t[0][idx + 1]) / 2.0;
             let mid_pt = c1.pt_at_t(mid_t);
             let mut perp = TCoincident::new();
-            perp.set_perp(&c1, mid_t, mid_pt, &c2);
+            perp.set_perp(&c1, mid_t, mid_pt, &c2, &mut self.scratch_i0);
             if !perp.is_match {
                 index += 1;
                 continue;
@@ -2159,27 +2353,27 @@ impl TSectCtx {
 
 #[derive(Copy, Clone, Debug)]
 struct ClosestRecord {
-    c1_span: usize,
-    c2_span: usize,
     c1_start_t: f64,
     c1_end_t: f64,
     c2_start_t: f64,
     c2_end_t: f64,
     closest: f64,
-    c1_index: usize,
-    c2_index: usize,
+    c1_span: TSpanId,
+    c2_span: TSpanId,
+    c1_index: u8,
+    c2_index: u8,
 }
 
 impl ClosestRecord {
     fn new() -> Self {
         Self {
-            c1_span: 0,
-            c2_span: 0,
             c1_start_t: 0.0,
             c1_end_t: 0.0,
             c2_start_t: 0.0,
             c2_end_t: 0.0,
             closest: f32::MAX as f64,
+            c1_span: TSpanId::FIRST,
+            c2_span: TSpanId::FIRST,
             c1_index: 0,
             c2_index: 0,
         }
@@ -2189,7 +2383,14 @@ impl ClosestRecord {
         self.closest = f32::MAX as f64;
     }
 
-    fn find_end(&mut self, spans: &[TSpan], span1: usize, span2: usize, c1_idx: usize, c2_idx: usize) {
+    fn find_end(
+        &mut self,
+        spans: &Arena<TSpanId, TSpan>,
+        span1: TSpanId,
+        span2: TSpanId,
+        c1_idx: usize,
+        c2_idx: usize,
+    ) {
         let p1 = spans[span1].part.pt(c1_idx);
         let p2 = spans[span2].part.pt(c2_idx);
         if !p1.approximately_equal(p2) {
@@ -2205,12 +2406,12 @@ impl ClosestRecord {
         self.c1_end_t = spans[span1].end_t;
         self.c2_start_t = spans[span2].start_t;
         self.c2_end_t = spans[span2].end_t;
-        self.c1_index = c1_idx;
-        self.c2_index = c2_idx;
+        self.c1_index = c1_idx as u8;
+        self.c2_index = c2_idx as u8;
         self.closest = dist;
     }
 
-    fn mates_with(&self, spans: &[TSpan], mate: &ClosestRecord) -> bool {
+    fn mates_with(&self, spans: &Arena<TSpanId, TSpan>, mate: &ClosestRecord) -> bool {
         let s1 = &spans[self.c1_span];
         let m1 = &spans[mate.c1_span];
         let s2 = &spans[self.c2_span];
@@ -2238,28 +2439,38 @@ impl ClosestRecord {
         self.c2_end_t = cpp_max_f64(self.c2_end_t, mate.c2_end_t);
     }
 
-    fn add_intersection(&self, spans: &[TSpan], intersections: &mut Intersections) {
+    fn add_intersection(&self, spans: &Arena<TSpanId, TSpan>, intersections: &mut Intersections) {
         let s1 = &spans[self.c1_span];
         let s2 = &spans[self.c2_span];
         let r1t = if self.c1_index != 0 { s1.end_t } else { s1.start_t };
         let r2t = if self.c2_index != 0 { s2.end_t } else { s2.start_t };
-        intersections.insert(r1t, r2t, s1.part.pt(self.c1_index));
+        intersections.insert(r1t, r2t, s1.part.pt(self.c1_index as usize));
     }
 }
 
 struct ClosestSect {
     closest: Vec<ClosestRecord>,
+    indices: Vec<usize>,
     used: usize,
 }
 
 impl ClosestSect {
-    fn new() -> Self {
-        let mut closest = Vec::with_capacity(DCubic::MAX_INTERSECTIONS * 2);
+    fn from_bufs(mut closest: Vec<ClosestRecord>, mut indices: Vec<usize>) -> Self {
+        closest.clear();
+        indices.clear();
         closest.push(ClosestRecord::new());
-        Self { closest, used: 0 }
+        Self {
+            closest,
+            indices,
+            used: 0,
+        }
     }
 
-    fn find(&mut self, spans: &[TSpan], span1: usize, span2: usize) -> bool {
+    fn into_bufs(self) -> (Vec<ClosestRecord>, Vec<usize>) {
+        (self.closest, self.indices)
+    }
+
+    fn find(&mut self, spans: &Arena<TSpanId, TSpan>, span1: TSpanId, span2: TSpanId) -> bool {
         let last1 = spans[span1].part.point_last();
         let last2 = spans[span2].part.point_last();
         let record = &mut self.closest[self.used];
@@ -2286,23 +2497,37 @@ impl ClosestSect {
         true
     }
 
-    fn finish(&self, spans: &[TSpan], intersections: &mut Intersections) {
-        let mut indices: Vec<usize> = (0..self.used).collect();
-        indices.sort_by(|&a, &b| {
-            self.closest[a]
+    fn finish(&mut self, spans: &Arena<TSpanId, TSpan>, intersections: &mut Intersections) {
+        self.indices.clear();
+        self.indices.extend(0..self.used);
+        let closest = &self.closest;
+        self.indices.sort_by(|&a, &b| {
+            closest[a]
                 .closest
-                .partial_cmp(&self.closest[b].closest)
+                .partial_cmp(&closest[b].closest)
                 .unwrap_or(core::cmp::Ordering::Equal)
         });
-        for idx in indices {
+        for &idx in &self.indices {
             self.closest[idx].add_intersection(spans, intersections);
         }
     }
 }
 
 pub fn tsect_intersect(c1: TCurve, c2: TCurve, intersections: &mut Intersections) -> usize {
-    let mut ctx = TSectCtx::new(c1, c2);
-    ctx.binary_search(intersections);
+    let taken = TSECT_POOL
+        .try_with(|cell| cell.try_borrow_mut().ok().and_then(|mut s| s.take()))
+        .ok()
+        .flatten();
+    let mut guard = PooledTSectGuard {
+        ctx: Some(match taken {
+            Some(mut ctx) => {
+                ctx.reset(c1, c2);
+                ctx
+            }
+            None => TSectCtx::new(c1, c2),
+        }),
+    };
+    guard.ctx.as_mut().unwrap().binary_search(intersections);
     intersections.used()
 }
 

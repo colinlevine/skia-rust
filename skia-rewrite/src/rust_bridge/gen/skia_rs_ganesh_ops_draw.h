@@ -97,9 +97,9 @@ struct FfiAAStrokeRects {
 };
 #endif
 
-#ifndef SKIA_RS_TYPE_FfiBytesCallback_DEFINED
-#define SKIA_RS_TYPE_FfiBytesCallback_DEFINED
-typedef void (*FfiBytesCallback)(void* ctx, const uint8_t* data, size_t len);
+#ifndef SKIA_RS_TYPE_FfiAllocVertsCallback_DEFINED
+#define SKIA_RS_TYPE_FfiAllocVertsCallback_DEFINED
+typedef uint8_t* (*FfiAllocVertsCallback)(void* ctx, int32_t rect_count, size_t byte_size);
 #endif
 
 #ifndef SKIA_RS_TYPE_FfiCircleSetup_DEFINED
@@ -425,7 +425,7 @@ bool skia_rs_ganesh_ops_draw_safe_to_ignore_subset_rect(uint32_t aa_type, uint32
 void skia_rs_ganesh_ops_draw_filter_and_mipmap_have_no_effect(const FfiQuad* src_quad, const FfiQuad* dst_quad, bool* out_must_filter, bool* out_must_mipmap);
 int32_t skia_rs_ganesh_ops_draw_texture_op_decide_combine(const FfiTextureOpCombineParams* p, bool* out_upgrade_aa);
 size_t skia_rs_ganesh_ops_draw_texture_set_next_clump(uint32_t aa_type, bool view_has_persp, size_t count, const bool* pre_view_has_persp, const uint32_t* entry_aa_flags, uint32_t* out_clump_aa);
-bool skia_rs_ganesh_ops_draw_atlas_build_vertices(const float* color4, size_t sprite_count, const float* xforms_f32x4, const float* rects_f32x4, const uint32_t* colors_u32, float* out_bounds4, FfiBytesCallback out_cb, void* out_ctx);
+bool skia_rs_ganesh_ops_draw_atlas_build_vertices(const float* color4, size_t sprite_count, const float* xforms_f32x4, const float* rects_f32x4, const uint32_t* colors_u32, uint8_t* dst_verts, size_t dst_cap, float* out_bounds4);
 int32_t skia_rs_ganesh_ops_draw_mesh_mode_to_prim_type(int32_t mode);
 int32_t skia_rs_ganesh_ops_draw_mesh_attrib_type(int32_t attr_type);
 void skia_rs_ganesh_ops_draw_mesh_make_vertices_sksl(bool has_colors, bool has_tex, FfiStrCallback vs_cb, void* vs_ctx, FfiStrCallback fs_cb, void* fs_ctx, size_t* out_stride);
@@ -433,7 +433,7 @@ size_t skia_rs_ganesh_ops_draw_mesh_write_sk_vertices(size_t vertex_count, const
 bool skia_rs_ganesh_ops_draw_mesh_can_combine(bool is_from_vertices_a, bool is_from_vertices_b, int32_t prim_type_a, int32_t prim_type_b, int32_t vcount_a, int32_t vcount_b, int32_t icount_a, int32_t icount_b, uint32_t spec_hash_a, uint32_t spec_hash_b, bool spec_has_colors, const float* color_a4, const float* color_b4, bool helper_compatible, bool matrices_equal, bool uses_local_coords, bool has_tex_coords, bool view_a_finite_persp, bool view_b_finite_persp, bool* out_must_cpu_transform);
 bool skia_rs_ganesh_ops_draw_dash_can_draw(const float* pts4, bool is_dashed, int32_t dash_interval_cnt, const float* intervals2, int32_t cap, float stroke_width, const float* view_m9);
 bool skia_rs_ganesh_ops_draw_dash_make_line_data(const float* view_m9, const float* pts4, int32_t aa_mode, const float* intervals2, float phase, int32_t cap, float src_stroke_width, FfiDashLineData* out_line, bool* out_full_dash);
-bool skia_rs_ganesh_ops_draw_dash_prepare_vertices(const FfiDashLineData* lines_ptr, size_t line_count, int32_t cap, int32_t aa_mode, bool full_dash, int32_t* out_rect_count, FfiBytesCallback out_cb, void* out_ctx);
+bool skia_rs_ganesh_ops_draw_dash_prepare_vertices(const FfiDashLineData* lines_ptr, size_t line_count, int32_t cap, int32_t aa_mode, bool full_dash, int32_t* out_rect_count, FfiAllocVertsCallback alloc_cb, void* alloc_ctx);
 uint32_t skia_rs_ganesh_ops_draw_dash_effect_key(bool uses_local_coords, int32_t aa_mode, uint32_t matrix_key);
 void skia_rs_ganesh_ops_draw_dashing_circle_emit_fs(int32_t aa_mode, const char* dash_params_fs_in, const char* circle_params_fs_in, const char* output_coverage, FfiStrCallback out_cb, void* out_ctx);
 void skia_rs_ganesh_ops_draw_dashing_line_emit_fs(int32_t aa_mode, const char* dash_params_fs_in, const char* rect_params_fs_in, const char* output_coverage, FfiStrCallback out_cb, void* out_ctx);

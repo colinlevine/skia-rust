@@ -475,8 +475,10 @@ impl TexUnitBinding {
 }
 
 struct SamplerCache {
-    /// Small MRU-at-back LRU list (max 32 entries, matching `kMaxSamplers = 32`).
-    entries: Vec<(u32, u32)>,
+    /// Flat MRU-at-front LRU arrays (max 32 entries, matching `kMaxSamplers = 32`, zero heap allocs).
+    keys: [u32; Self::MAX_SAMPLERS],
+    ids: [u32; Self::MAX_SAMPLERS],
+    len: usize,
     unit_known: Vec<bool>,
     unit_sampler_id: Vec<u32>,
 }
@@ -486,7 +488,9 @@ impl SamplerCache {
 
     fn new(num_units: usize) -> Self {
         Self {
-            entries: Vec::with_capacity(Self::MAX_SAMPLERS),
+            keys: [0; Self::MAX_SAMPLERS],
+            ids: [0; Self::MAX_SAMPLERS],
+            len: 0,
             unit_known: vec![false; num_units],
             unit_sampler_id: vec![0; num_units],
         }
@@ -513,22 +517,47 @@ impl SamplerCache {
             | ((wy as u32) << 6)
             | (((max_aniso.max(1) as u32) & 0xFFFF) << 8);
 
-        let sampler_id = if let Some(pos) = self.entries.iter().position(|&(k, _)| k == key) {
-            let entry = self.entries.remove(pos);
-            self.entries.push(entry);
-            entry.1
+        let mut hit = None;
+        let len = self.len;
+        let mut i = 0;
+        while i < len {
+            if self.keys[i] == key {
+                let id = self.ids[i];
+                if i > 0 {
+                    self.keys.copy_within(0..i, 1);
+                    self.ids.copy_within(0..i, 1);
+                    self.keys[0] = key;
+                    self.ids[0] = id;
+                }
+                hit = Some(id);
+                break;
+            }
+            i += 1;
+        }
+
+        let sampler_id = if let Some(id) = hit {
+            id
         } else {
             let s = drv.gen_samplers();
             if s == 0 {
                 return;
             }
-            if self.entries.len() >= Self::MAX_SAMPLERS {
-                let (_, evicted) = self.entries.remove(0);
+            if len >= Self::MAX_SAMPLERS {
+                let evicted = self.ids[Self::MAX_SAMPLERS - 1];
                 if evicted != 0 {
                     drv.delete_samplers(evicted);
                 }
+                self.keys.copy_within(0..Self::MAX_SAMPLERS - 1, 1);
+                self.ids.copy_within(0..Self::MAX_SAMPLERS - 1, 1);
+            } else {
+                if len > 0 {
+                    self.keys.copy_within(0..len, 1);
+                    self.ids.copy_within(0..len, 1);
+                }
+                self.len = len + 1;
             }
-            self.entries.push((key, s));
+            self.keys[0] = key;
+            self.ids[0] = s;
             drv.sampler_parameteri(
                 s,
                 glc::GR_GL_TEXTURE_MIN_FILTER,
@@ -571,16 +600,18 @@ impl SamplerCache {
     }
 
     fn release<D: GlDriver>(&mut self, drv: &mut D) {
-        for (_, id) in self.entries.drain(..) {
+        for i in 0..self.len {
+            let id = self.ids[i];
             if id != 0 {
                 drv.delete_samplers(id);
             }
         }
+        self.len = 0;
         self.invalidate_bindings();
     }
 
     fn abandon(&mut self) {
-        self.entries.clear();
+        self.len = 0;
         self.unit_known.clear();
         self.unit_sampler_id.clear();
     }
@@ -1174,6 +1205,111 @@ impl GlGpuExecutor {
         }
         self.blend_state = plan.next_state;
         self.flush_color_write(drv, plan.write_color);
+    }
+
+    /// Fused per-draw GL state flush for `GrGLGpu::flushGLState()`.
+    ///
+    /// Executes program bind, blend/color-write, stencil, window rectangles, conservative raster,
+    /// wireframe, and (when the render target is already bound) framebuffer sRGB control in one
+    /// single Rust call. Returns `true` if C++ still needs to call `flushRenderTarget` (i.e. RT
+    /// not yet bound or `rt_must_rebind`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn flush_draw_state<D: GlDriver>(
+        &mut self,
+        drv: &mut D,
+        program_id: u32,
+        blend_equation: u8,
+        blend_src_coeff: u8,
+        blend_dst_coeff: u8,
+        blend_constant: [f32; 4],
+        writes_color: bool,
+        write_swizzle_key: u16,
+        stencil_desc: &GlStencilDesc,
+        origin: i32,
+        rt_w: i32,
+        rt_h: i32,
+        win_is_exclusive: bool,
+        win_rects: &[IRect],
+        conservative_raster: bool,
+        wireframe: bool,
+        rt_uid: u32,
+        use_msaa_fbo: bool,
+        rt_must_rebind: bool,
+        srgb_write_control: bool,
+        is_format_srgb: bool,
+    ) -> bool {
+        if program_id != 0 {
+            self.flush_program_id(drv, program_id);
+        }
+        self.flush_blend_and_color_write(
+            drv,
+            blend_equation,
+            blend_src_coeff,
+            blend_dst_coeff,
+            blend_constant,
+            writes_color,
+            write_swizzle_key,
+        );
+        self.flush_stencil(drv, stencil_desc, origin);
+        self.flush_window_rectangles(
+            drv,
+            SurfaceOrigin::from_i32(origin),
+            rt_w,
+            rt_h,
+            win_is_exclusive,
+            win_rects,
+        );
+        self.flush_conservative_raster(drv, conservative_raster);
+        self.flush_wireframe(drv, wireframe);
+
+        let need_rt_rebind = !self.is_rt_bound(rt_uid, use_msaa_fbo) || rt_must_rebind;
+        if !need_rt_rebind && srgb_write_control {
+            self.flush_framebuffer_srgb(drv, is_format_srgb);
+        }
+        need_rt_rebind
+    }
+
+    /// Fused scissor enable/disable + rect update for `GrGLGpu::flushScissor()`.
+    pub fn flush_scissor<D: GlDriver>(
+        &mut self,
+        drv: &mut D,
+        enabled: bool,
+        rect: IRect,
+        rt_height: i32,
+        origin: SurfaceOrigin,
+    ) {
+        self.flush_scissor_test(drv, enabled);
+        if enabled {
+            self.flush_scissor_rect(drv, rect, rt_height, origin);
+        }
+    }
+
+    /// Fused `compute_pipeline_bounds` + optional scissor flush for
+    /// `GrGLOpsRenderPass::onBindPipeline()`.
+    pub fn bind_pipeline_bounds_and_scissor<D: GlDriver>(
+        &mut self,
+        drv: &mut D,
+        rt_width: i32,
+        rt_height: i32,
+        origin: SurfaceOrigin,
+        has_dst_read_bounds: bool,
+        dst_read_bounds: IRect,
+        flush_scissor_now: bool,
+    ) -> IRect {
+        let bounds = ops_render_pass::compute_pipeline_bounds(
+            rt_width,
+            rt_height,
+            has_dst_read_bounds,
+            dst_read_bounds,
+        );
+        if flush_scissor_now {
+            let enabled = bounds.left > 0
+                || bounds.top > 0
+                || bounds.right < rt_width
+                || bounds.bottom < rt_height;
+            self.flush_scissor(drv, enabled, bounds, rt_height, origin);
+        }
+        bounds
     }
 
     // ---- Texture Units & Binding ----
@@ -3169,5 +3305,120 @@ mod tests {
         assert!(drv.log.iter().any(|s| s.starts_with("BindSampler(0,")));
         exec.cleanup_or_abandon(&mut drv, true);
         assert!(drv.log.iter().any(|s| s.starts_with("DeleteSampler(")));
+    }
+
+    #[test]
+    fn test_executor_fused_draw_state_and_scissor() {
+        let mut caps = GlGpuCapsConfig::default();
+        caps.num_texture_units = 4;
+        caps.max_window_rectangles = 8;
+        caps.conservative_raster_support = true;
+        caps.wireframe_support = true;
+        let mut exec = GlGpuExecutor::new(caps);
+        let mut drv = MockDriver::default();
+
+        let stencil = GlStencilDesc {
+            disabled: true,
+            two_sided: false,
+            front: GlStencilFaceDesc::default(),
+            back: GlStencilFaceDesc::default(),
+        };
+        // First draw: RT not yet bound -> returns need_rt_rebind = true
+        let need_rebind = exec.flush_draw_state(
+            &mut drv,
+            7,
+            BlendEquation::Add as u8,
+            BlendCoeff::One as u8,
+            BlendCoeff::Zero as u8,
+            [0.0; 4],
+            true,
+            0,
+            &stencil,
+            SurfaceOrigin::TopLeft as i32,
+            100,
+            100,
+            true,
+            &[],
+            false,
+            false,
+            42,
+            false,
+            false,
+            true,
+            false,
+        );
+        assert!(need_rebind);
+        exec.set_bound_rt(42, false);
+        drv.log.clear();
+
+        // Second draw with same RT & same state: need_rt_rebind = false and sRGB flushed once
+        let need_rebind2 = exec.flush_draw_state(
+            &mut drv,
+            7,
+            BlendEquation::Add as u8,
+            BlendCoeff::One as u8,
+            BlendCoeff::Zero as u8,
+            [0.0; 4],
+            true,
+            0,
+            &stencil,
+            SurfaceOrigin::TopLeft as i32,
+            100,
+            100,
+            true,
+            &[],
+            false,
+            false,
+            42,
+            false,
+            false,
+            true,
+            false,
+        );
+        assert!(!need_rebind2);
+        // sRGB disable emitted once; program/blend/stencil/window/cr/wireframe all cached!
+        assert_eq!(drv.log.len(), 1);
+        drv.log.clear();
+
+        // Third draw with identical state: ZERO GL calls!
+        let need_rebind3 = exec.flush_draw_state(
+            &mut drv,
+            7,
+            BlendEquation::Add as u8,
+            BlendCoeff::One as u8,
+            BlendCoeff::Zero as u8,
+            [0.0; 4],
+            true,
+            0,
+            &stencil,
+            SurfaceOrigin::TopLeft as i32,
+            100,
+            100,
+            true,
+            &[],
+            false,
+            false,
+            42,
+            false,
+            false,
+            true,
+            false,
+        );
+        assert!(!need_rebind3);
+        assert!(drv.log.is_empty());
+
+        // Fused pipeline bounds + scissor
+        let b = exec.bind_pipeline_bounds_and_scissor(
+            &mut drv,
+            100,
+            80,
+            SurfaceOrigin::TopLeft,
+            true,
+            IRect { left: 10, top: 20, right: 50, bottom: 60 },
+            true,
+        );
+        assert_eq!(b, IRect { left: 10, top: 20, right: 50, bottom: 60 });
+        assert!(drv.log.iter().any(|s| s.starts_with("Enable(0xc11)")));
+        assert!(drv.log.iter().any(|s| s.starts_with("Scissor(")));
     }
 }

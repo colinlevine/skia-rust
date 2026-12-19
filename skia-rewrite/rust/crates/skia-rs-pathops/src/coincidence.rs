@@ -33,7 +33,9 @@ impl OpState {
 
     #[inline]
     fn coin_set_coin_pt_t_start(&mut self, coin: CoinId, pt_t: PtTId) {
+        let seg = self.pt_ts[pt_t].segment;
         self.coin_spans[coin].coin_pt_t_start = pt_t;
+        self.coin_spans[coin].coin_seg = seg;
         self.pt_ts[pt_t].coincident = true;
     }
 
@@ -45,7 +47,9 @@ impl OpState {
 
     #[inline]
     fn coin_set_opp_pt_t_start(&mut self, coin: CoinId, pt_t: PtTId) {
+        let seg = self.pt_ts[pt_t].segment;
         self.coin_spans[coin].opp_pt_t_start = pt_t;
+        self.coin_spans[coin].opp_seg = seg;
         self.pt_ts[pt_t].coincident = true;
     }
 
@@ -110,8 +114,8 @@ impl OpState {
 
     fn coin_expand(&mut self, coin: CoinId) -> bool {
         let mut expanded = false;
-        let segment = self.pt_t_segment(self.coin_spans[coin].coin_pt_t_start);
-        let opp_segment = self.pt_t_segment(self.coin_spans[coin].opp_pt_t_start);
+        let segment = self.coin_spans[coin].coin_seg;
+        let opp_segment = self.coin_spans[coin].opp_seg;
         loop {
             let start = self.pt_ts[self.coin_spans[coin].coin_pt_t_start].span;
             let prev = match self.spans[start].prev {
@@ -197,7 +201,7 @@ impl OpState {
             core::mem::swap(&mut s, &mut e);
         }
         let c = self.coin_spans[coin];
-        if self.pt_t_segment(s) == self.pt_t_segment(c.coin_pt_t_start) {
+        if self.pt_t_segment(s) == c.coin_seg {
             self.pt_ts[c.coin_pt_t_start].t <= self.pt_ts[s].t
                 && self.pt_ts[e].t <= self.pt_ts[c.coin_pt_t_end].t
         } else {
@@ -223,7 +227,7 @@ impl OpState {
             return true;
         }
         let flipped = self.coin_flipped(coin);
-        let opp_seg = self.pt_t_segment(c.opp_pt_t_start);
+        let opp_seg = c.opp_seg;
         let mut opp_last_t = self.pt_ts[c.opp_pt_t_start].t;
         loop {
             let opp = match self.span_contains_seg(next, opp_seg) {
@@ -318,9 +322,7 @@ impl OpState {
         let opp_min_t = cpp_min_f64(self.pt_ts[opp_pt_t_start].t, self.pt_ts[opp_pt_t_end].t);
         while let Some(test) = test_opt {
             let tc = self.coin_spans[test];
-            if coin_seg == self.pt_t_segment(tc.coin_pt_t_start)
-                && opp_seg == self.pt_t_segment(tc.opp_pt_t_start)
-            {
+            if coin_seg == tc.coin_seg && opp_seg == tc.opp_seg {
                 let o_test_min_t =
                     cpp_min_f64(self.pt_ts[tc.opp_pt_t_start].t, self.pt_ts[tc.opp_pt_t_end].t);
                 let o_test_max_t =
@@ -376,9 +378,12 @@ impl OpState {
         coin_pt_t_end = self.spans[self.pt_ts[coin_pt_t_end].span].pt_t;
         opp_pt_t_start = self.spans[self.pt_ts[opp_pt_t_start].span].pt_t;
         opp_pt_t_end = self.spans[self.pt_ts[opp_pt_t_end].span].pt_t;
-        let id = self.coin_spans.len();
-        self.coin_spans.push(CoincidentSpans {
+        let coin_seg = self.pt_ts[coin_pt_t_start].segment;
+        let opp_seg = self.pt_ts[opp_pt_t_start].segment;
+        let id = self.coin_spans.push(CoincidentSpans {
             next: *head,
+            coin_seg,
+            opp_seg,
             coin_pt_t_start,
             coin_pt_t_end,
             opp_pt_t_start,
@@ -775,9 +780,7 @@ impl OpState {
         let mut check_opt = Some(check_head);
         while let Some(check) = check_opt {
             let cc = self.coin_spans[check];
-            if self.pt_t_segment(cc.coin_pt_t_start) == coin_seg
-                && self.pt_t_segment(cc.opp_pt_t_start) == opp_seg
-            {
+            if cc.coin_seg == coin_seg && cc.opp_seg == opp_seg {
                 let check_ts = self.pt_ts[cc.coin_pt_t_start].t;
                 let check_te = self.pt_ts[cc.coin_pt_t_end].t;
                 let coin_outside = coin_te < check_ts || coin_ts > check_te;
@@ -847,7 +850,34 @@ impl OpState {
         opp_te: f64,
         added: &mut bool,
     ) -> bool {
-        let mut overlaps = Vec::new();
+        let mut overlaps = core::mem::take(&mut self.scratch_overlaps);
+        overlaps.clear();
+        let res = self.coincidence_add_or_overlap_with_buf(
+            coin_seg,
+            opp_seg,
+            coin_ts,
+            coin_te,
+            opp_ts,
+            opp_te,
+            added,
+            &mut overlaps,
+        );
+        self.scratch_overlaps = overlaps;
+        res
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn coincidence_add_or_overlap_with_buf(
+        &mut self,
+        coin_seg: SegmentId,
+        opp_seg: SegmentId,
+        coin_ts: f64,
+        coin_te: f64,
+        opp_ts: f64,
+        opp_te: f64,
+        added: &mut bool,
+        overlaps: &mut Vec<CoinId>,
+    ) -> bool {
         let top = match self.coincidence.top {
             Some(t) => t,
             None => return false,
@@ -860,7 +890,7 @@ impl OpState {
             coin_te,
             opp_ts,
             opp_te,
-            &mut overlaps,
+            overlaps,
         ) {
             return true;
         }
@@ -873,7 +903,7 @@ impl OpState {
                 coin_te,
                 opp_ts,
                 opp_te,
-                &mut overlaps,
+                overlaps,
             ) {
                 return true;
             }
@@ -1062,7 +1092,7 @@ impl OpState {
             return false;
         }
         let result = if let Some(ov) = overlap {
-            if self.pt_t_segment(self.coin_spans[ov].coin_pt_t_start) == coin_seg {
+            if self.coin_spans[ov].coin_seg == coin_seg {
                 self.coin_extend(ov, cs_id, ce_id, os_id, oe_id)
             } else {
                 if self.pt_ts[os_id].t > self.pt_ts[oe_id].t {
@@ -1095,7 +1125,7 @@ impl OpState {
             if self.pt_ts[ocs].deleted {
                 return false;
             }
-            let outer_coin = self.pt_t_segment(ocs);
+            let outer_coin = oc.coin_seg;
             if self.seg_done(outer_coin) {
                 return false;
             }
@@ -1103,7 +1133,7 @@ impl OpState {
             if self.pt_ts[oos].deleted {
                 return true;
             }
-            let outer_opp = self.pt_t_segment(oos);
+            let outer_opp = oc.opp_seg;
             let mut inner_opt = oc.next;
             while let Some(inner) = inner_opt {
                 let ic = self.coin_spans[inner];
@@ -1111,7 +1141,7 @@ impl OpState {
                 if self.pt_ts[ics].deleted {
                     return false;
                 }
-                let inner_coin = self.pt_t_segment(ics);
+                let inner_coin = ic.coin_seg;
                 if self.seg_done(inner_coin) {
                     return false;
                 }
@@ -1119,7 +1149,7 @@ impl OpState {
                 if self.pt_ts[ios].deleted {
                     return false;
                 }
-                let inner_opp = self.pt_t_segment(ios);
+                let inner_opp = ic.opp_seg;
                 let mut over_s = 0.0;
                 let mut over_e = 0.0;
                 if outer_coin == inner_coin {
@@ -1284,8 +1314,8 @@ impl OpState {
     ) -> bool {
         while let Some(coin) = coin_opt {
             let c = self.coin_spans[coin];
-            let c_seg = self.pt_t_segment(c.coin_pt_t_start);
-            let o_seg = self.pt_t_segment(c.opp_pt_t_start);
+            let c_seg = c.coin_seg;
+            let o_seg = c.opp_seg;
             if c_seg == seg
                 && o_seg == opp
                 && between(
@@ -1347,10 +1377,10 @@ impl OpState {
         let opp_max_t = cpp_max_f64(self.pt_ts[opp_pt_t_start].t, self.pt_ts[opp_pt_t_end].t);
         while let Some(test) = test_opt {
             let tc = self.coin_spans[test];
-            if coin_seg == self.pt_t_segment(tc.coin_pt_t_start)
+            if coin_seg == tc.coin_seg
+                && opp_seg == tc.opp_seg
                 && self.pt_ts[coin_pt_t_start].t >= self.pt_ts[tc.coin_pt_t_start].t
                 && self.pt_ts[coin_pt_t_end].t <= self.pt_ts[tc.coin_pt_t_end].t
-                && opp_seg == self.pt_t_segment(tc.opp_pt_t_start)
                 && opp_min_t
                     >= cpp_min_f64(self.pt_ts[tc.opp_pt_t_start].t, self.pt_ts[tc.opp_pt_t_end].t)
                 && opp_max_t
@@ -1592,9 +1622,7 @@ impl OpState {
         }
         while let Some(h) = self.coincidence.head {
             let c = self.coin_spans[h];
-            if self.seg_done(self.pt_t_segment(c.coin_pt_t_start))
-                || self.seg_done(self.pt_t_segment(c.opp_pt_t_start))
-            {
+            if self.seg_done(c.coin_seg) || self.seg_done(c.opp_seg) {
                 self.coincidence.head = c.next;
             } else {
                 break;
@@ -1605,9 +1633,7 @@ impl OpState {
             let next_opt = self.coin_spans[prev].next;
             if let Some(next) = next_opt {
                 let c = self.coin_spans[next];
-                if self.seg_done(self.pt_t_segment(c.coin_pt_t_start))
-                    || self.seg_done(self.pt_t_segment(c.opp_pt_t_start))
-                {
+                if self.seg_done(c.coin_seg) || self.seg_done(c.opp_seg) {
                     self.coin_spans[prev].next = c.next;
                     continue;
                 }
@@ -1655,14 +1681,14 @@ impl OpState {
         let mut outer_opt = head;
         while let Some(outer) = outer_opt {
             let oc = self.coin_spans[outer];
-            let outer_coin = self.pt_t_segment(oc.coin_pt_t_start);
-            let outer_opp = self.pt_t_segment(oc.opp_pt_t_start);
+            let outer_coin = oc.coin_seg;
+            let outer_opp = oc.opp_seg;
             let mut inner_opt = oc.next;
             while let Some(inner) = inner_opt {
                 let ic = self.coin_spans[inner];
-                let inner_coin = self.pt_t_segment(ic.coin_pt_t_start);
+                let inner_coin = ic.coin_seg;
                 if outer_coin != inner_coin {
-                    let inner_opp = self.pt_t_segment(ic.opp_pt_t_start);
+                    let inner_opp = ic.opp_seg;
                     let overlap_pair = if outer_opp == inner_coin {
                         self.pt_t_overlaps(
                             oc.opp_pt_t_start,
@@ -1848,14 +1874,12 @@ impl OpState {
                 if zero_or_one(self.pt_ts[c.coin_pt_t_start].t)
                     && zero_or_one(self.pt_ts[c.coin_pt_t_end].t)
                 {
-                    let seg = self.pt_t_segment(c.coin_pt_t_start);
-                    self.seg_mark_all_done(seg);
+                    self.seg_mark_all_done(c.coin_seg);
                 }
                 if zero_or_one(self.pt_ts[c.opp_pt_t_start].t)
                     && zero_or_one(self.pt_ts[c.opp_pt_t_end].t)
                 {
-                    let seg = self.pt_t_segment(c.opp_pt_t_start);
-                    self.seg_mark_all_done(seg);
+                    self.seg_mark_all_done(c.opp_seg);
                 }
                 match prev {
                     None => *head = next,
@@ -1905,9 +1929,9 @@ impl OpState {
         while let Some(coin) = cur_opt {
             let c = self.coin_spans[coin];
             let next = c.next;
-            if self.pt_t_segment(c.coin_pt_t_start) == deleted
+            if c.coin_seg == deleted
                 || self.pt_t_segment(c.coin_pt_t_end) == deleted
-                || self.pt_t_segment(c.opp_pt_t_start) == deleted
+                || c.opp_seg == deleted
                 || self.pt_t_segment(c.opp_pt_t_end) == deleted
             {
                 match prev {

@@ -7,8 +7,8 @@
 //! - Atomic pipeline compilation statistics and exact `dump()` / `dumpKeyValuePairs()` formatting
 //!   (`PipelineBuilderStats`).
 
-use crate::resource_allocator::KeyWords;
-use std::collections::HashMap;
+use crate::resource_allocator::{FxHashMap, KeyWords};
+use std::borrow::Borrow;
 use std::sync::atomic::{AtomicI32, Ordering};
 
 /// Entry kind stored in `GrThreadSafeCache`.
@@ -39,7 +39,7 @@ struct LruNode {
 pub struct ThreadSafeCacheState {
     nodes: Vec<LruNode>,
     free_slots: Vec<usize>,
-    map: HashMap<KeyWords, usize>,
+    map: FxHashMap<KeyWords, usize>,
     head: Option<usize>, // MRU
     tail: Option<usize>, // LRU
 }
@@ -61,8 +61,8 @@ impl ThreadSafeCacheState {
     }
 
     #[inline]
-    pub fn has(&self, key: &KeyWords) -> bool {
-        self.map.contains_key(key)
+    pub fn has<K: Borrow<[u32]> + ?Sized>(&self, key: &K) -> bool {
+        self.map.contains_key(key.borrow())
     }
 
     fn unlink(&mut self, idx: usize) {
@@ -97,12 +97,12 @@ impl ThreadSafeCacheState {
     }
 
     /// Finds `key` and, if present, moves it to MRU with `now_ns` and returns `(entry_handle, kind)`.
-    pub fn find_and_touch(
+    pub fn find_and_touch<K: Borrow<[u32]> + ?Sized>(
         &mut self,
-        key: &KeyWords,
+        key: &K,
         now_ns: i64,
     ) -> Option<(usize, ThreadSafeEntryKind)> {
-        let &idx = self.map.get(key)?;
+        let &idx = self.map.get(key.borrow())?;
         self.unlink(idx);
         self.nodes[idx].last_access_ns = now_ns;
         self.push_head(idx);
@@ -110,8 +110,8 @@ impl ThreadSafeCacheState {
     }
 
     /// Looks up `key` without modifying LRU order (used by `internalAdd` when key already exists).
-    pub fn peek(&self, key: &KeyWords) -> Option<(usize, ThreadSafeEntryKind)> {
-        let &idx = self.map.get(key)?;
+    pub fn peek<K: Borrow<[u32]> + ?Sized>(&self, key: &K) -> Option<(usize, ThreadSafeEntryKind)> {
+        let &idx = self.map.get(key.borrow())?;
         Some((self.nodes[idx].entry_handle, self.nodes[idx].kind))
     }
 
@@ -156,8 +156,8 @@ impl ThreadSafeCacheState {
     }
 
     /// Removes `key` and returns its `entry_handle` if present.
-    pub fn remove(&mut self, key: &KeyWords) -> Option<usize> {
-        let idx = self.map.remove(key)?;
+    pub fn remove<K: Borrow<[u32]> + ?Sized>(&mut self, key: &K) -> Option<usize> {
+        let idx = self.map.remove(key.borrow())?;
         self.unlink(idx);
         let handle = self.nodes[idx].entry_handle;
         self.nodes[idx].kind = ThreadSafeEntryKind::Empty;
@@ -389,7 +389,7 @@ mod tests {
     use super::*;
 
     fn uk(id: u32) -> KeyWords {
-        KeyWords(vec![id, 1 | (1 << 16), id])
+        KeyWords::from_raw(&[id, 1 | (1 << 16), id])
     }
 
     #[test]

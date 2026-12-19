@@ -7,9 +7,73 @@
 //!   work stealing (`getWork`), shutdown state, and test statistics (`fNumPreemptivelyFoundTasks`,
 //!   `fNumTasksCreated`).
 
+use std::borrow::Borrow;
 use std::collections::HashMap;
+use std::hash::{BuildHasherDefault, Hash, Hasher};
 
 use crate::types::{pipeline_creation_flags, DstReadStrategy};
+
+/// Fast, non-cryptographic, 100% safe FxHash-style hasher for internal pipeline tables.
+#[derive(Clone, Debug, Default)]
+pub struct FxHasher {
+    hash: usize,
+}
+
+#[cfg(target_pointer_width = "64")]
+const FX_SEED: usize = 0x517c_c1b7_2722_0a95;
+#[cfg(not(target_pointer_width = "64"))]
+const FX_SEED: usize = 0x9e37_79b9;
+
+impl FxHasher {
+    #[inline]
+    fn add_word(&mut self, word: usize) {
+        self.hash = (self.hash.rotate_left(5) ^ word).wrapping_mul(FX_SEED);
+    }
+}
+
+impl Hasher for FxHasher {
+    #[inline]
+    fn finish(&self) -> u64 {
+        self.hash as u64
+    }
+
+    #[inline]
+    fn write(&mut self, mut bytes: &[u8]) {
+        #[cfg(target_pointer_width = "64")]
+        while bytes.len() >= 8 {
+            let (chunk, rest) = bytes.split_at(8);
+            self.add_word(u64::from_ne_bytes([
+                chunk[0], chunk[1], chunk[2], chunk[3], chunk[4], chunk[5], chunk[6], chunk[7],
+            ]) as usize);
+            bytes = rest;
+        }
+        while bytes.len() >= 4 {
+            let (chunk, rest) = bytes.split_at(4);
+            self.add_word(u32::from_ne_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]) as usize);
+            bytes = rest;
+        }
+        if bytes.len() >= 2 {
+            let (chunk, rest) = bytes.split_at(2);
+            self.add_word(u16::from_ne_bytes([chunk[0], chunk[1]]) as usize);
+            bytes = rest;
+        }
+        if let Some(&b) = bytes.first() {
+            self.add_word(b as usize);
+        }
+    }
+
+    #[inline]
+    fn write_u32(&mut self, i: u32) {
+        self.add_word(i as usize);
+    }
+
+    #[inline]
+    fn write_usize(&mut self, i: usize) {
+        self.add_word(i);
+    }
+}
+
+pub type FxBuildHasher = BuildHasherDefault<FxHasher>;
 
 pub const HIGH_PRIORITY_WORK_LIST: i32 = 0;
 pub const LOW_PRIORITY_WORK_LIST: i32 = 1;
@@ -99,9 +163,67 @@ pub struct PipelineManagerStats {
     pub num_tasks_created: i32,
 }
 
+/// Inline capacity (in `u32` words) for [`PipelineKeyWords`] before spilling to heap.
+pub const INLINE_PIPELINE_KEY_WORDS: usize = 8;
+
 /// Key words for an active `PipelineCreationTask` (`skgpu::UniqueKey` bytes/words).
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct PipelineKeyWords(pub Vec<u32>);
+/// Stores up to [`INLINE_PIPELINE_KEY_WORDS`] inline and implements `Borrow<[u32]>` for
+/// zero-allocation lookups.
+#[derive(Clone, Debug)]
+pub enum PipelineKeyWords {
+    Inline {
+        len: u8,
+        words: [u32; INLINE_PIPELINE_KEY_WORDS],
+    },
+    Heap(Vec<u32>),
+}
+
+impl PipelineKeyWords {
+    #[inline]
+    pub fn from_slice(words: &[u32]) -> Self {
+        if words.len() <= INLINE_PIPELINE_KEY_WORDS {
+            let mut buf = [0u32; INLINE_PIPELINE_KEY_WORDS];
+            buf[..words.len()].copy_from_slice(words);
+            Self::Inline {
+                len: words.len() as u8,
+                words: buf,
+            }
+        } else {
+            Self::Heap(words.to_vec())
+        }
+    }
+
+    #[inline]
+    pub fn as_slice(&self) -> &[u32] {
+        match self {
+            Self::Inline { len, words } => &words[..(*len as usize)],
+            Self::Heap(v) => v.as_slice(),
+        }
+    }
+}
+
+impl PartialEq for PipelineKeyWords {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        self.as_slice() == other.as_slice()
+    }
+}
+
+impl Eq for PipelineKeyWords {}
+
+impl Hash for PipelineKeyWords {
+    #[inline]
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.as_slice().hash(state);
+    }
+}
+
+impl Borrow<[u32]> for PipelineKeyWords {
+    #[inline]
+    fn borrow(&self) -> &[u32] {
+        self.as_slice()
+    }
+}
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 struct ActiveTaskEntry {
@@ -112,7 +234,7 @@ struct ActiveTaskEntry {
 /// Pure-Rust state machine for `PipelineManager`'s active task table, executor toggle, and stats.
 #[derive(Clone, Debug, Default)]
 pub struct PipelineManagerState {
-    active_tasks: HashMap<PipelineKeyWords, ActiveTaskEntry>,
+    active_tasks: HashMap<PipelineKeyWords, ActiveTaskEntry, FxBuildHasher>,
     has_executor: bool,
     stats: PipelineManagerStats,
 }
@@ -120,7 +242,7 @@ pub struct PipelineManagerState {
 impl PipelineManagerState {
     pub fn new(has_executor: bool) -> Self {
         Self {
-            active_tasks: HashMap::new(),
+            active_tasks: HashMap::with_hasher(FxBuildHasher::default()),
             has_executor,
             stats: PipelineManagerStats::default(),
         }
@@ -138,12 +260,11 @@ impl PipelineManagerState {
         self.stats
     }
 
-    /// Looks up an existing active task by `UniqueKey` words.
+    /// Looks up an existing active task by `UniqueKey` words (zero allocation via `Borrow<[u32]>`).
     /// Increments `num_preemptively_found_tasks` on hit, or `num_tasks_created` on miss
     /// (matching `PipelineManager::findOrCreateTask`).
     pub fn find_existing_task(&mut self, key: &[u32]) -> Option<u64> {
-        let kw = PipelineKeyWords(key.to_vec());
-        if let Some(entry) = self.active_tasks.get(&kw) {
+        if let Some(entry) = self.active_tasks.get(key) {
             self.stats.num_preemptively_found_tasks += 1;
             Some(entry.task_handle)
         } else {
@@ -155,7 +276,7 @@ impl PipelineManagerState {
     /// Inserts a newly created task handle for `key`.
     pub fn insert_task(&mut self, key: &[u32], task_handle: u64) {
         self.active_tasks.insert(
-            PipelineKeyWords(key.to_vec()),
+            PipelineKeyWords::from_slice(key),
             ActiveTaskEntry {
                 task_handle,
                 started: false,
@@ -165,16 +286,14 @@ impl PipelineManagerState {
 
     /// Marks a task as started (`fStarted` transition) so `get_work(false)` skips it.
     pub fn mark_task_started(&mut self, key: &[u32]) {
-        if let Some(entry) = self.active_tasks.get_mut(&PipelineKeyWords(key.to_vec())) {
+        if let Some(entry) = self.active_tasks.get_mut(key) {
             entry.started = true;
         }
     }
 
     /// Removes a completed task from the active table (`PipelineManager::removeTask`).
     pub fn remove_task(&mut self, key: &[u32]) -> Option<u64> {
-        self.active_tasks
-            .remove(&PipelineKeyWords(key.to_vec()))
-            .map(|e| e.task_handle)
+        self.active_tasks.remove(key).map(|e| e.task_handle)
     }
 
     /// Returns an active task handle for work stealing or waiting (`PipelineManager::getWork`).
@@ -227,6 +346,16 @@ mod tests {
 
         assert_eq!(mgr.remove_task(&key1), Some(0x100));
         assert_eq!(mgr.active_task_count(), 0);
+
+        // Oversized key (> 8 words) exercises PipelineKeyWords::Heap + Borrow<[u32]>.
+        let big_key = [1u32, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
+        assert!(matches!(PipelineKeyWords::from_slice(&big_key), PipelineKeyWords::Heap(_)));
+        assert_eq!(mgr.find_existing_task(&big_key), None);
+        mgr.insert_task(&big_key, 0x200);
+        assert_eq!(mgr.find_existing_task(&big_key), Some(0x200));
+        mgr.mark_task_started(&big_key);
+        assert_eq!(mgr.get_work(false), None);
+        assert_eq!(mgr.remove_task(&big_key), Some(0x200));
 
         mgr.detach_executor();
         assert_eq!(mgr.select_work_list(PipelinePriority::High), None);

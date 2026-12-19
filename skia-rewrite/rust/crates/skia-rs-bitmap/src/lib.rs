@@ -11,6 +11,8 @@
 pub mod bitmap;
 pub mod bitmap_proc_state;
 pub mod mipmap;
+#[cfg(target_arch = "x86_64")]
+mod mipmap_avx2;
 pub mod pixel_ref;
 pub mod pixmap;
 pub mod special_image;

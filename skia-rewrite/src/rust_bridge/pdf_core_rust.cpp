@@ -342,15 +342,77 @@ void SkPDFDict::insertByteString(const char k[], SkString v) { fRecords.emplace_
 void SkPDFDict::insertTextString(const char k[], SkString v) { fRecords.emplace_back(SkPDFUnion::Name(k), SkPDFUnion::TextString(std::move(v))); }
 void SkPDFDict::insertUnion(const char k[], SkPDFUnion&& v) { fRecords.emplace_back(SkPDFUnion::Name(k), std::move(v)); }
 
-static void serialize_raw_stream(const uint8_t* dictPtr, size_t dictLen, const uint8_t* dataPtr,
-                                 size_t dataLen, bool compress, SkPDFDocument* doc, SkPDFIndirectReference ref) {
-    SkiaRsPdfBytes finalDict{}, compressed{};
-    bool usedComp = skia_rs_pdf_prepare_stream(SkToInt(doc->metadata().fCompressionLevel), compress,
-                                               dictPtr, dictLen, dataPtr, dataLen, &finalDict, &compressed);
-    doc->emitPrebuiltStream(finalDict.ptr, finalDict.len,
-                            usedComp ? compressed.ptr : dataPtr, usedComp ? compressed.len : dataLen, ref);
+namespace {
+
+class SkPDFStreamObject final : public SkPDFObject {
+public:
+    SkPDFStreamObject(const uint8_t* dictPtr, size_t dictLen,
+                      SkDynamicMemoryWStream* compressed,
+                      SkStreamAsset* rawStream, size_t rawLen,
+                      const uint8_t* rawPtr)
+            : fDictPtr(dictPtr), fDictLen(dictLen)
+            , fCompressed(compressed), fRawStream(rawStream), fRawLen(rawLen), fRawPtr(rawPtr) {}
+
+    void emitObject(SkWStream* s) const override {
+        if (fDictPtr && fDictLen > 0) s->write(fDictPtr, fDictLen);
+        s->writeText(" stream\n");
+        if (fCompressed) {
+            fCompressed->writeToAndReset(s);
+        } else if (fRawPtr) {
+            if (fRawLen > 0) s->write(fRawPtr, fRawLen);
+        } else if (fRawStream && fRawLen > 0) {
+            s->writeStream(fRawStream, fRawLen);
+        }
+        s->writeText("\nendstream");
+    }
+
+private:
+    const uint8_t* fDictPtr;
+    size_t fDictLen;
+    SkDynamicMemoryWStream* fCompressed;
+    SkStreamAsset* fRawStream;
+    size_t fRawLen;
+    const uint8_t* fRawPtr;
+};
+
+size_t stream_read_cb(void* ctx, uint8_t* buf, size_t len) {
+    return static_cast<SkStreamAsset*>(ctx)->read(buf, len);
+}
+
+void wstream_write_cb(void* ctx, const uint8_t* data, size_t len) {
+    static_cast<SkWStream*>(ctx)->write(data, len);
+}
+
+}  // namespace
+
+static void serialize_raw_stream_owned(const uint8_t* dictPtr, size_t dictLen,
+                                       const uint8_t* dataPtr, size_t dataLen,
+                                       std::vector<uint8_t>* ownedDict,
+                                       std::vector<uint8_t>* ownedData,
+                                       bool compress, SkPDFDocument* doc, SkPDFIndirectReference ref) {
+    SkDynamicMemoryWStream compressedData;
+    SkiaRsPdfBytes finalDict{};
+    bool usedComp = skia_rs_pdf_prepare_stream_slice(
+            SkToInt(doc->metadata().fCompressionLevel), compress,
+            dictPtr, dictLen, dataPtr, dataLen,
+            &wstream_write_cb, &compressedData, &finalDict);
+    if (ownedDict) {
+        ownedDict->clear();
+        ownedDict->shrink_to_fit();
+    }
+    if (usedComp) {
+        if (ownedData) {
+            ownedData->clear();
+            ownedData->shrink_to_fit();
+        }
+        SkPDFStreamObject obj(finalDict.ptr, finalDict.len, &compressedData, nullptr, 0, nullptr);
+        doc->emit(obj, ref);
+    } else {
+        compressedData.reset();
+        SkPDFStreamObject obj(finalDict.ptr, finalDict.len, nullptr, nullptr, dataLen, dataPtr);
+        doc->emit(obj, ref);
+    }
     skia_rs_pdf_bytes_free(finalDict);
-    skia_rs_pdf_bytes_free(compressed);
 }
 
 SkPDFIndirectReference SkPDFDocument::emitRawStream(const uint8_t* dictData, size_t dictLen,
@@ -361,30 +423,70 @@ SkPDFIndirectReference SkPDFDocument::emitRawStream(const uint8_t* dictData, siz
         auto* pc = new std::vector<uint8_t>(len ? std::vector<uint8_t>(data, data + len) : std::vector<uint8_t>());
         this->incrementJobCount();
         ex->add([dc, pc, compress, this, ref]() {
-            serialize_raw_stream(dc->data(), dc->size(), pc->data(), pc->size(), compress, this, ref);
-            delete dc; delete pc; this->signalJobComplete();
+            serialize_raw_stream_owned(dc->data(), dc->size(), pc->data(), pc->size(), dc, pc, compress, this, ref);
+            delete dc;
+            delete pc;
+            this->signalJobComplete();
         });
         return ref;
     }
-    serialize_raw_stream(dictData, dictLen, data, len, compress, this, ref);
+    serialize_raw_stream_owned(dictData, dictLen, data, len, nullptr, nullptr, compress, this, ref);
     return ref;
 }
 
-static void serialize_stream_asset(SkPDFDict* origDict, SkStreamAsset* stream,
-                                   SkPDFSteamCompressionEnabled compress, SkPDFDocument* doc, SkPDFIndirectReference ref) {
+static void serialize_stream_asset(std::unique_ptr<SkPDFDict> origDict,
+                                   std::unique_ptr<SkStreamAsset> stream,
+                                   SkPDFSteamCompressionEnabled compress,
+                                   SkPDFDocument* doc,
+                                   SkPDFIndirectReference ref) {
     SkASSERT(stream && stream->hasLength());
-    SkDynamicMemoryWStream dm;
-    if (origDict) origDict->emitObject(&dm);
-    sk_sp<SkData> dd = dm.detachAsData();
-    size_t len = stream->getLength();
-    bool comp = compress == SkPDFSteamCompressionEnabled::Yes;
-    if (const void* base = stream->getMemoryBase()) {
-        serialize_raw_stream(dd->bytes(), dd->size(), static_cast<const uint8_t*>(base), len, comp, doc, ref);
-        return;
+    sk_sp<SkData> dd;
+    if (origDict) {
+        SkDynamicMemoryWStream dm;
+        origDict->emitObject(&dm);
+        origDict.reset();
+        dd = dm.detachAsData();
     }
-    std::vector<uint8_t> buf(len);
-    if (len > 0) (void)stream->read(buf.data(), len);
-    serialize_raw_stream(dd->bytes(), dd->size(), buf.data(), buf.size(), comp, doc, ref);
+    const uint8_t* dictPtr = dd ? dd->bytes() : nullptr;
+    const size_t dictLen = dd ? dd->size() : 0;
+    const size_t rawLen = stream->getLength();
+    const bool comp = compress == SkPDFSteamCompressionEnabled::Yes;
+    const int compLevel = SkToInt(doc->metadata().fCompressionLevel);
+
+    SkDynamicMemoryWStream compressedData;
+    SkiaRsPdfBytes finalDict{};
+    bool usedComp = false;
+    const void* base = stream->getMemoryBase();
+    if (base) {
+        usedComp = skia_rs_pdf_prepare_stream_slice(
+                compLevel, comp, dictPtr, dictLen,
+                static_cast<const uint8_t*>(base), rawLen,
+                &wstream_write_cb, &compressedData, &finalDict);
+    } else {
+        usedComp = skia_rs_pdf_prepare_stream_chunked(
+                compLevel, comp, dictPtr, dictLen, rawLen,
+                &stream_read_cb, stream.get(),
+                &wstream_write_cb, &compressedData, &finalDict);
+    }
+    dd.reset();
+
+    if (usedComp) {
+        // Release uncompressed SkStreamAsset immediately before acquiring fMutex & emitting.
+        stream.reset();
+        SkPDFStreamObject obj(finalDict.ptr, finalDict.len, &compressedData, nullptr, 0, nullptr);
+        doc->emit(obj, ref);
+    } else {
+        compressedData.reset();
+        if (!base && rawLen > 0) {
+            SkAssertResult(stream->rewind());
+        }
+        SkPDFStreamObject obj(finalDict.ptr, finalDict.len, nullptr,
+                              base ? nullptr : stream.get(), rawLen,
+                              static_cast<const uint8_t*>(base));
+        doc->emit(obj, ref);
+        stream.reset();
+    }
+    skia_rs_pdf_bytes_free(finalDict);
 }
 
 SkPDFIndirectReference SkPDFStreamOut(std::unique_ptr<SkPDFDict> dict, std::unique_ptr<SkStreamAsset> content,
@@ -394,12 +496,13 @@ SkPDFIndirectReference SkPDFStreamOut(std::unique_ptr<SkPDFDict> dict, std::uniq
         SkPDFDict* dp = dict.release(); SkStreamAsset* cp = content.release();
         doc->incrementJobCount();
         ex->add([dp, cp, compress, doc, ref]() {
-            serialize_stream_asset(dp, cp, compress, doc, ref);
-            delete dp; delete cp; doc->signalJobComplete();
+            serialize_stream_asset(std::unique_ptr<SkPDFDict>(dp), std::unique_ptr<SkStreamAsset>(cp),
+                                   compress, doc, ref);
+            doc->signalJobComplete();
         });
         return ref;
     }
-    serialize_stream_asset(dict.get(), content.get(), compress, doc, ref);
+    serialize_stream_asset(std::move(dict), std::move(content), compress, doc, ref);
     return ref;
 }
 
@@ -449,6 +552,8 @@ bool SkPDFUtils::EmitPath(const SkPath& path, EmptyPath emptyPath, EmptyVerb emp
     const bool keepEmpty = emptyVerb == EmptyVerb::Preserve;
     std::vector<uint8_t> verbs;
     std::vector<float> pts;
+    verbs.reserve(path.countVerbs());
+    pts.reserve(static_cast<size_t>(path.countPoints()) * 2);
     auto pushPts = [&](const SkPoint* p, int n) { for (int i = 0; i < n; ++i) { pts.push_back(p[i].fX); pts.push_back(p[i].fY); } };
     SkPath::Iter iter(path, false);
     while (auto rec = iter.next()) {
@@ -468,10 +573,9 @@ bool SkPDFUtils::EmitPath(const SkPath& path, EmptyPath emptyPath, EmptyVerb emp
             case SkPathVerb::kClose: verbs.push_back(5); break;
         }
     }
-    bool wrote = false;
-    write_and_free(content, skia_rs_pdf_emit_path_verbs(
-            verbs.data(), verbs.size(), pts.data(), pts.size(), keepEmpty, emptyArea == EmptyArea::Discard, &wrote));
-    return wrote;
+    return skia_rs_pdf_emit_path_verbs(
+            verbs.data(), verbs.size(), pts.data(), pts.size(), keepEmpty, emptyArea == EmptyArea::Discard,
+            &wstream_write_cb, content);
 }
 
 bool SkPDFUtils::ToBitmap(const SkImage* img, SkBitmap* dst) {
@@ -662,6 +766,7 @@ sk_sp<SkData> subset_from_stream(std::unique_ptr<SkStreamAsset> asset, int idx,
     }
     std::vector<uint8_t> buf(sz);
     if (sz > 0) (void)asset->read(buf.data(), sz);
+    asset.reset();
     return bytes_to_skdata(skia_rs_pdf_subset_font_bytes(
             buf.data(), buf.size(), static_cast<uint32_t>(idx), gids.data(), gids.size(), retainZero));
 }
@@ -720,8 +825,15 @@ SkPDFIndirectReference type1_font_descriptor(SkPDFDocument* doc, const SkPDFStri
     if (info && skia_rs_pdf_font_can_embed(static_cast<uint8_t>(info->fFlags))) {
         int ttc; std::unique_ptr<SkStreamAsset> raw = tf.openStream(&ttc);
         if (size_t sz = raw ? raw->getLength() : 0; sz > 0) {
-            std::vector<uint8_t> src(sz); (void)raw->read(src.data(), sz);
-            SkiaRsPdfType1Converted c = skia_rs_pdf_convert_type1_font_stream(src.data(), sz);
+            SkiaRsPdfType1Converted c{};
+            if (const void* base = raw->getMemoryBase()) {
+                c = skia_rs_pdf_convert_type1_font_stream(static_cast<const uint8_t*>(base), sz);
+                raw.reset();
+            } else {
+                std::vector<uint8_t> src(sz); (void)raw->read(src.data(), sz);
+                raw.reset();
+                c = skia_rs_pdf_convert_type1_font_stream(src.data(), sz);
+            }
             if (c.ok) {
                 SkString ds = SkStringPrintf("<</Length1 %zu\n/Length2 %zu\n/Length3 %zu>>", c.header_len, c.data_len, c.trailer_len);
                 fileRef = doc->emitRawStream(u8_ptr(ds.c_str()), ds.size(), c.data.ptr, c.data.len, true).fValue;
@@ -797,6 +909,7 @@ void emit_subset_type0(const SkPDFFont& font, SkPDFDocument* doc) {
     if (fsz > 0 && type == SkAdvancedTypefaceMetrics::kTrueType_Font) {
         sk_sp<SkData> sub = skia_rs_pdf_font_can_subset(static_cast<uint8_t>(m.fFlags)) ? SkPDFSubsetFont(tf, font.glyphUsage()) : nullptr;
         auto asset = sub ? SkMemoryStream::Make(std::move(sub)) : std::move(fa);
+        fa.reset();
         auto d = SkPDFMakeDict(); d->insertInt("Length1", asset->getLength());
         fRef = SkPDFStreamOut(std::move(d), std::move(asset), doc, SkPDFSteamCompressionEnabled::Yes).fValue;
         fKind = 2;

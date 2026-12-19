@@ -80,6 +80,7 @@ mod gr_exec_vk_abi {
     pub const VK_INDEX_TYPE_UINT16: u32 = 0;
     pub const VK_DEPENDENCY_BY_REGION_BIT: u32 = 1;
     pub const VK_FRAME_BOUNDARY_FRAME_END_BIT_EXT: u32 = 1;
+    pub const VK_NOT_READY: i32 = 1;
     pub const VK_TIMEOUT: i32 = 2;
 
     #[repr(C)]
@@ -1882,11 +1883,21 @@ pub unsafe extern "C" fn skia_rs_graphite_vk_exec_submit_cmd_buf(
         }
     }
 
-    let wait_stages = vec![
-        gr_exec_vk_abi::VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT
-            | gr_exec_vk_abi::VK_PIPELINE_STAGE_TRANSFER_BIT;
-        wait_count
-    ];
+    const WAIT_STAGE_MASK: u32 = gr_exec_vk_abi::VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT
+        | gr_exec_vk_abi::VK_PIPELINE_STAGE_TRANSFER_BIT;
+    let stack_wait_stages = [WAIT_STAGE_MASK; 8];
+    let heap_wait_stages = if wait_count > stack_wait_stages.len() {
+        vec![WAIT_STAGE_MASK; wait_count]
+    } else {
+        Vec::new()
+    };
+    let wait_stages_ptr = if wait_count == 0 {
+        ptr::null()
+    } else if wait_count <= stack_wait_stages.len() {
+        stack_wait_stages.as_ptr()
+    } else {
+        heap_wait_stages.as_ptr()
+    };
     let mut p_next: *const c_void = ptr::null();
     let mut prot_info = vk_abi::VkProtectedSubmitInfo {
         s_type: vk_abi::VK_STRUCTURE_TYPE_PROTECTED_SUBMIT_INFO,
@@ -1920,11 +1931,7 @@ pub unsafe extern "C" fn skia_rs_graphite_vk_exec_submit_cmd_buf(
         p_next,
         wait_semaphore_count: wait_count as u32,
         p_wait_semaphores: if wait_count > 0 { wait_sems } else { ptr::null() },
-        p_wait_dst_stage_mask: if wait_count > 0 {
-            wait_stages.as_ptr()
-        } else {
-            ptr::null()
-        },
+        p_wait_dst_stage_mask: wait_stages_ptr,
         command_buffer_count: 1,
         p_command_buffers: &cmd_buf,
         signal_semaphore_count: signal_count as u32,
@@ -1985,6 +1992,10 @@ pub unsafe extern "C" fn skia_rs_graphite_vk_exec_is_fence_finished(
     let err = f(c.device, fence);
     if !out_vk_result.is_null() {
         *out_vk_result = err;
+    }
+    // Fast-path VK_NOT_READY locally without invoking check_vk_result callback.
+    if err == gr_exec_vk_abi::VK_NOT_READY {
+        return command_buffer::FenceStatus::NotReady as u8;
     }
     command_buffer::classify_fence_status(err) as u8
 }
@@ -2179,6 +2190,65 @@ pub unsafe extern "C" fn skia_rs_graphite_vk_exec_update_desc_set(
         return;
     };
     let slice_in = slice::from_raw_parts(entries, count);
+    const STACK_CAP: usize = 8;
+    if count <= STACK_CAP {
+        let mut buf_infos: [vk_abi::VkDescriptorBufferInfo; STACK_CAP] =
+            core::array::from_fn(|_| vk_abi::VkDescriptorBufferInfo {
+                buffer: 0,
+                offset: 0,
+                range: 0,
+            });
+        let mut img_infos: [vk_abi::VkDescriptorImageInfo; STACK_CAP] =
+            core::array::from_fn(|_| vk_abi::VkDescriptorImageInfo {
+                sampler: 0,
+                image_view: 0,
+                image_layout: 0,
+            });
+        let mut writes: [vk_abi::VkWriteDescriptorSet; STACK_CAP] =
+            core::array::from_fn(|_| vk_abi::VkWriteDescriptorSet {
+                s_type: vk_abi::VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+                p_next: ptr::null(),
+                dst_set: desc_set,
+                dst_binding: 0,
+                dst_array_element: 0,
+                descriptor_count: 0,
+                descriptor_type: 0,
+                p_image_info: ptr::null(),
+                p_buffer_info: ptr::null(),
+                p_texel_buffer_view: ptr::null(),
+            });
+        let mut bi = 0usize;
+        let mut ii = 0usize;
+        for (idx, e) in slice_in.iter().enumerate() {
+            let (p_img, p_buf) = if e.is_image {
+                img_infos[ii] = vk_abi::VkDescriptorImageInfo {
+                    sampler: e.buffer_or_sampler,
+                    image_view: e.offset_or_image_view,
+                    image_layout: e.range_or_layout as u32,
+                };
+                let p = &img_infos[ii] as *const vk_abi::VkDescriptorImageInfo;
+                ii += 1;
+                (p, ptr::null())
+            } else {
+                buf_infos[bi] = vk_abi::VkDescriptorBufferInfo {
+                    buffer: e.buffer_or_sampler,
+                    offset: e.offset_or_image_view,
+                    range: e.range_or_layout,
+                };
+                let p = &buf_infos[bi] as *const vk_abi::VkDescriptorBufferInfo;
+                bi += 1;
+                (ptr::null(), p)
+            };
+            writes[idx].dst_binding = e.dst_binding;
+            writes[idx].descriptor_count = e.descriptor_count;
+            writes[idx].descriptor_type = e.vk_descriptor_type;
+            writes[idx].p_image_info = p_img;
+            writes[idx].p_buffer_info = p_buf;
+        }
+        update_fn(c.device, count as u32, writes.as_ptr(), 0, ptr::null());
+        return;
+    }
+
     let mut buf_infos = Vec::with_capacity(count);
     let mut img_infos = Vec::with_capacity(count);
     for e in slice_in {

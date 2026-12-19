@@ -446,6 +446,7 @@ bool skia_rs_ganesh_vk_gpu_cmd_image_barrier_overlaps_raw(const void* existing_v
 void skia_rs_ganesh_vk_gpu_cmd_pipeline_barrier(const SkiaRsVkDeviceCtx* ctx, void* cb, uint32_t src_stage, uint32_t dst_stage, bool by_region, const void* buf_barriers, uint32_t buf_count, const void* img_barriers, uint32_t img_count);
 void skia_rs_ganesh_vk_gpu_cmd_bind_vertex_buffer(const SkiaRsVkDeviceCtx* ctx, void* cb, uint32_t binding, uint64_t vk_buffer);
 void skia_rs_ganesh_vk_gpu_cmd_bind_index_buffer(const SkiaRsVkDeviceCtx* ctx, void* cb, uint64_t vk_buffer);
+uint32_t skia_rs_ganesh_vk_gpu_cmd_bind_buffers(const SkiaRsVkDeviceCtx* ctx, void* cb, uint64_t vertex_vk, uint64_t instance_vk, uint64_t index_vk, uint64_t cached_input_0, uint64_t cached_input_1, uint64_t cached_index);
 void skia_rs_ganesh_vk_gpu_cmd_clear_attachments(const SkiaRsVkDeviceCtx* ctx, void* cb, uint32_t num_attachments, const void* attachments, uint32_t num_rects, const void* clear_rects);
 void skia_rs_ganesh_vk_gpu_cmd_bind_descriptor_sets(const SkiaRsVkDeviceCtx* ctx, void* cb, uint64_t layout, uint32_t first_set, uint32_t set_count, const void* descriptor_sets, uint32_t dyn_offset_count, const uint32_t* dyn_offsets);
 void skia_rs_ganesh_vk_gpu_cmd_bind_pipeline(const SkiaRsVkDeviceCtx* ctx, void* cb, uint64_t pipeline);
@@ -456,6 +457,8 @@ void skia_rs_ganesh_vk_gpu_cmd_draw_indirect(const SkiaRsVkDeviceCtx* ctx, void*
 void skia_rs_ganesh_vk_gpu_cmd_set_viewport(const SkiaRsVkDeviceCtx* ctx, void* cb, uint32_t first_viewport, uint32_t viewport_count, const void* viewports, void* cached_viewport_io);
 void skia_rs_ganesh_vk_gpu_cmd_set_scissor(const SkiaRsVkDeviceCtx* ctx, void* cb, uint32_t first_scissor, uint32_t scissor_count, const void* scissors, void* cached_scissor_io);
 void skia_rs_ganesh_vk_gpu_cmd_set_blend_constants(const SkiaRsVkDeviceCtx* ctx, void* cb, const float* blend_constants, float* cached_blend_io);
+void skia_rs_ganesh_vk_gpu_cmd_apply_pipeline_dynamic_state(const SkiaRsVkDeviceCtx* ctx, void* cb, SkiaRsVkIRect rp_bounds, float draw_left, float draw_top, float draw_right, float draw_bottom, SkiaRsVkIRect dst_read_bounds, int32_t dims_w, int32_t dims_h, int32_t origin, bool set_scissor, uint8_t blend_src_coeff, uint8_t blend_dst_coeff, uint16_t write_swizzle_key, const float* blend_const, void* cached_viewport_io, void* cached_scissor_io, float* cached_blend_io, SkiaRsVkIRect* out_pipeline_bounds);
+void skia_rs_ganesh_vk_gpu_cmd_set_combined_scissor(const SkiaRsVkDeviceCtx* ctx, void* cb, SkiaRsVkIRect pipeline_bounds, SkiaRsVkIRect scissor, int32_t dims_w, int32_t dims_h, int32_t origin, void* cached_scissor_io);
 bool skia_rs_ganesh_vk_gpu_cmd_allocate_buffer(const SkiaRsVkDeviceCtx* ctx, uint64_t cmd_pool, bool is_secondary, void**out_cb);
 void skia_rs_ganesh_vk_gpu_cmd_free_buffer(const SkiaRsVkDeviceCtx* ctx, uint64_t cmd_pool, void* cb);
 void skia_rs_ganesh_vk_gpu_cmd_begin_primary(const SkiaRsVkDeviceCtx* ctx, void* cb);
@@ -498,6 +501,7 @@ VertexInstanceBindings skia_rs_ganesh_vk_gpu_ops_compute_vertex_instance_binding
 IndirectDrawChunk skia_rs_ganesh_vk_gpu_ops_next_indirect_draw_chunk(uint32_t remaining_draws, uint32_t max_draw_count, size_t offset, size_t stride);
 int32_t skia_rs_ganesh_vk_gpu_create_graphics_pipeline(const SkiaRsVkDeviceCtx* ctx, const SkiaRsVkGraphicsPipelineDesc* desc, const SkiaRsVkVertexAttribInput* vertex_attribs, size_t vertex_count, const SkiaRsVkVertexAttribInput* instance_attribs, size_t instance_count, const void* shader_stages, uint32_t shader_stage_count, uint64_t compatible_render_pass, uint64_t layout, uint64_t cache, uint64_t* out_pipeline, bool* out_compile_required);
 bool skia_rs_ganesh_vk_gpu_create_pipeline_layout(const SkiaRsVkDeviceCtx* ctx, const void* ds_layouts, uint32_t raw_set_count, uint32_t render_pass_barriers, bool use_push_constants, uint32_t current_uniform_offset, uint32_t push_constant_stage_flags, uint64_t* out_layout);
+void skia_rs_ganesh_vk_gpu_update_descriptor_sets(const SkiaRsVkDeviceCtx* ctx, uint32_t write_count, const void* writes);
 void skia_rs_ganesh_vk_gpu_write_sampler_descriptor_set(const SkiaRsVkDeviceCtx* ctx, uint64_t dst_set, uint32_t dst_binding, uint64_t sampler, uint64_t image_view);
 VkRect2DData skia_rs_ganesh_vk_gpu_pipeline_dynamic_scissor(int32_t dims_w, int32_t dims_h, int32_t origin, SkiaRsVkIRect scissor_rect);
 VkViewportData skia_rs_ganesh_vk_gpu_pipeline_dynamic_viewport(int32_t dims_w, int32_t dims_h);

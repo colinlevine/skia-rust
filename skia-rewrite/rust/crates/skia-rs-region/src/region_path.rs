@@ -108,10 +108,11 @@ pub fn compute_path_tile_grid(path_bounds: IRect, clip_bounds: IRect) -> Option<
 // `RegionBuilder` (safe Rust port of `SkRgnBuilder`)
 // ---------------------------------------------------------------------------
 
-#[derive(Clone, Debug)]
-struct Scanline {
+#[derive(Copy, Clone, Debug)]
+struct ScanlineMeta {
     last_y: i32,
-    xs: Vec<i32>,
+    start: usize,
+    len: usize,
 }
 
 /// Safe Rust port of `SkRgnBuilder`.
@@ -122,8 +123,11 @@ struct Scanline {
 #[derive(Clone, Debug, Default)]
 pub struct RegionBuilder {
     top: i32,
-    scanlines: Vec<Scanline>,
-    curr: Option<Scanline>,
+    scanlines: Vec<ScanlineMeta>,
+    runs_data: Vec<i32>,
+    curr_last_y: i32,
+    has_curr: bool,
+    curr_xs: Vec<i32>,
     finished: bool,
 }
 
@@ -135,60 +139,81 @@ impl RegionBuilder {
     pub fn with_capacity(max_height: i32, max_transitions: i32, path_is_inverse: bool) -> Option<Self> {
         // Perform the exact same overflow / sanity check as SkRgnBuilder::init
         let _cap = compute_rgn_builder_capacity(max_height, max_transitions, path_is_inverse)?;
+        let init_rows = (max_height as usize).min(256);
         Some(Self {
             top: 0,
-            scanlines: Vec::new(),
-            curr: None,
+            scanlines: Vec::with_capacity(init_rows),
+            runs_data: Vec::with_capacity(init_rows.saturating_mul(2).min(1024)),
+            curr_last_y: 0,
+            has_curr: false,
+            curr_xs: Vec::with_capacity((max_transitions as usize).clamp(4, 64)),
             finished: false,
         })
     }
 
+    #[inline]
     fn collapse_or_push_curr(&mut self) {
-        let Some(curr) = self.curr.take() else {
+        if !self.has_curr {
             return;
-        };
+        }
+        self.has_curr = false;
+        let curr_y = self.curr_last_y;
         if let Some(prev) = self.scanlines.last_mut() {
-            if prev.last_y + 1 == curr.last_y && prev.xs == curr.xs {
-                prev.last_y = curr.last_y;
+            if prev.last_y + 1 == curr_y
+                && prev.len == self.curr_xs.len()
+                && self.runs_data[prev.start..prev.start + prev.len] == self.curr_xs[..]
+            {
+                prev.last_y = curr_y;
+                self.curr_xs.clear();
                 return;
             }
         }
-        self.scanlines.push(curr);
+        let start = self.runs_data.len();
+        let len = self.curr_xs.len();
+        self.runs_data.extend_from_slice(&self.curr_xs);
+        self.scanlines.push(ScanlineMeta {
+            last_y: curr_y,
+            start,
+            len,
+        });
+        self.curr_xs.clear();
     }
 
     /// Appends a horizontal span `[x, x + width)` at scanline `y`.
+    #[inline]
     pub fn blit_h(&mut self, x: i32, y: i32, width: i32) {
         debug_assert!(!self.finished);
-        match self.curr.as_mut() {
-            None => {
-                self.top = y;
-                self.curr = Some(Scanline {
-                    last_y: y,
-                    xs: vec![x, x.wrapping_add(width)],
+        if !self.has_curr {
+            self.top = y;
+            self.curr_last_y = y;
+            self.has_curr = true;
+            self.curr_xs.clear();
+            self.curr_xs.push(x);
+            self.curr_xs.push(x.wrapping_add(width));
+            return;
+        }
+        debug_assert!(y >= self.curr_last_y);
+        if y > self.curr_last_y {
+            let prev_last_y = self.curr_last_y;
+            self.collapse_or_push_curr();
+            if y - 1 > prev_last_y {
+                self.scanlines.push(ScanlineMeta {
+                    last_y: y - 1,
+                    start: self.runs_data.len(),
+                    len: 0,
                 });
             }
-            Some(curr) => {
-                debug_assert!(y >= curr.last_y);
-                if y > curr.last_y {
-                    let prev_last_y = curr.last_y;
-                    self.collapse_or_push_curr();
-                    if y - 1 > prev_last_y {
-                        self.scanlines.push(Scanline {
-                            last_y: y - 1,
-                            xs: Vec::new(),
-                        });
-                    }
-                    self.curr = Some(Scanline {
-                        last_y: y,
-                        xs: vec![x, x.wrapping_add(width)],
-                    });
-                } else if curr.xs.last().copied() == Some(x) {
-                    *curr.xs.last_mut().unwrap() = x.wrapping_add(width);
-                } else {
-                    curr.xs.push(x);
-                    curr.xs.push(x.wrapping_add(width));
-                }
+            self.curr_last_y = y;
+            self.has_curr = true;
+            self.curr_xs.push(x);
+            self.curr_xs.push(x.wrapping_add(width));
+        } else if self.curr_xs.last().copied() == Some(x) {
+            if let Some(last) = self.curr_xs.last_mut() {
+                *last = x.wrapping_add(width);
             }
+        } else {
+            self.curr_xs.push(x);
+            self.curr_xs.push(x.wrapping_add(width));
         }
     }
 
@@ -206,11 +231,7 @@ impl RegionBuilder {
             return 0;
         }
         // Top-Y (1) + per scanline: [Bottom, IntervalCount, xs..., X-Sentinel] + Y-Sentinel (1)
-        let mut total = 2usize;
-        for line in &self.scanlines {
-            total += 3 + line.xs.len();
-        }
-        total
+        2 + self.scanlines.len() * 3 + self.runs_data.len()
     }
 
     /// If `compute_run_count() == RECT_REGION_RUNS`, returns the single `IRect`.
@@ -218,14 +239,14 @@ impl RegionBuilder {
         if self.compute_run_count() != RECT_REGION_RUNS || self.scanlines.len() != 1 {
             return None;
         }
-        let line = &self.scanlines[0];
-        if line.xs.len() != 2 {
+        let line = self.scanlines[0];
+        if line.len != 2 {
             return None;
         }
         Some(IRect::make_ltrb(
-            line.xs[0],
+            self.runs_data[line.start],
             self.top,
-            line.xs[1],
+            self.runs_data[line.start + 1],
             line.last_y.wrapping_add(1),
         ))
     }
@@ -239,11 +260,12 @@ impl RegionBuilder {
         for line in &self.scanlines {
             dst[i] = line.last_y.wrapping_add(1);
             i += 1;
-            dst[i] = (line.xs.len() >> 1) as i32;
+            dst[i] = (line.len >> 1) as i32;
             i += 1;
-            if !line.xs.is_empty() {
-                dst[i..i + line.xs.len()].copy_from_slice(&line.xs);
-                i += line.xs.len();
+            if line.len > 0 {
+                dst[i..i + line.len]
+                    .copy_from_slice(&self.runs_data[line.start..line.start + line.len]);
+                i += line.len;
             }
             dst[i] = RUN_TYPE_SENTINEL;
             i += 1;

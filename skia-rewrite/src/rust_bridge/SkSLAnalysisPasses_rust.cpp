@@ -132,11 +132,13 @@ struct LoopUnrollInput {
 
 struct UsageEvent {
     uintptr_t id;
-    int32_t kind;
+    int32_t count;
+    int8_t kind;
     int8_t ref_kind;
     bool has_init_value;
-    uint8_t pad[2];
+    uint8_t pad;
 };
+static_assert(sizeof(UsageEvent) == 16);
 
 struct VarUsageDelta {
     uintptr_t var_id;
@@ -254,7 +256,22 @@ struct StmtArena {
         SkiaRsStmtNode node{};
         node.kind = static_cast<int32_t>(s.kind());
 
-        std::vector<uint32_t> kids;
+        constexpr size_t kSmallCap = 8;
+        uint32_t smallKids[kSmallCap];
+        size_t smallCount = 0;
+        std::vector<uint32_t> largeKids;
+        auto pushKid = [&](uint32_t childIdx) {
+            if (!largeKids.empty()) {
+                largeKids.push_back(childIdx);
+            } else if (smallCount < kSmallCap) {
+                smallKids[smallCount++] = childIdx;
+            } else {
+                largeKids.reserve(kSmallCap * 2);
+                largeKids.insert(largeKids.end(), smallKids, smallKids + smallCount);
+                largeKids.push_back(childIdx);
+            }
+        };
+
         switch (s.kind()) {
             case SK::kBreak:
             case SK::kContinue:
@@ -268,9 +285,12 @@ struct StmtArena {
             case SK::kBlock: {
                 const auto& blk = s.as<SkSL::Block>();
                 node.is_scope = blk.isScope();
+                if (blk.children().size() > static_cast<int>(kSmallCap)) {
+                    largeKids.reserve(blk.children().size());
+                }
                 for (const auto& c : blk.children()) {
                     if (c) {
-                        kids.push_back(this->serialize(*c));
+                        pushKid(this->serialize(*c));
                     }
                 }
                 break;
@@ -279,41 +299,41 @@ struct StmtArena {
                 const auto& sc = s.as<SkSL::SwitchCase>();
                 node.is_default = sc.isDefault();
                 if (sc.statement()) {
-                    kids.push_back(this->serialize(*sc.statement()));
+                    pushKid(this->serialize(*sc.statement()));
                 }
                 break;
             }
             case SK::kDo: {
                 const auto& d = s.as<SkSL::DoStatement>();
                 if (d.statement()) {
-                    kids.push_back(this->serialize(*d.statement()));
+                    pushKid(this->serialize(*d.statement()));
                 }
                 break;
             }
             case SK::kFor: {
                 const auto& f = s.as<SkSL::ForStatement>();
                 if (f.initializer()) {
-                    kids.push_back(this->serialize(*f.initializer()));
+                    pushKid(this->serialize(*f.initializer()));
                 }
                 if (f.statement()) {
-                    kids.push_back(this->serialize(*f.statement()));
+                    pushKid(this->serialize(*f.statement()));
                 }
                 break;
             }
             case SK::kIf: {
                 const auto& i = s.as<SkSL::IfStatement>();
                 if (i.ifTrue()) {
-                    kids.push_back(this->serialize(*i.ifTrue()));
+                    pushKid(this->serialize(*i.ifTrue()));
                 }
                 if (i.ifFalse()) {
-                    kids.push_back(this->serialize(*i.ifFalse()));
+                    pushKid(this->serialize(*i.ifFalse()));
                 }
                 break;
             }
             case SK::kSwitch: {
                 const auto& sw = s.as<SkSL::SwitchStatement>();
                 if (sw.caseBlock()) {
-                    kids.push_back(this->serialize(*sw.caseBlock()));
+                    pushKid(this->serialize(*sw.caseBlock()));
                 }
                 break;
             }
@@ -322,8 +342,13 @@ struct StmtArena {
         }
 
         node.first_child = static_cast<uint32_t>(children.size());
-        node.child_count = static_cast<uint32_t>(kids.size());
-        children.insert(children.end(), kids.begin(), kids.end());
+        if (!largeKids.empty()) {
+            node.child_count = static_cast<uint32_t>(largeKids.size());
+            children.insert(children.end(), largeKids.begin(), largeKids.end());
+        } else {
+            node.child_count = static_cast<uint32_t>(smallCount);
+            children.insert(children.end(), smallKids, smallKids + smallCount);
+        }
 
         uint32_t idx = static_cast<uint32_t>(nodes.size());
         nodes.push_back(node);
@@ -356,111 +381,13 @@ static SkiaRsTypeKey make_type_key(const SkSL::Type& type) {
 // ProgramUsage event collector & delta applier
 // ============================================================================
 
-class UsageEventCollector : public SkSL::ProgramVisitor {
-public:
-    bool visitProgramElement(const SkSL::ProgramElement& pe) override {
-        if (pe.is<SkSL::FunctionDefinition>()) {
-            for (const SkSL::Variable* param :
-                 pe.as<SkSL::FunctionDefinition>().declaration().parameters()) {
-                fEvents.push_back(SkiaRsUsageEvent{
-                    reinterpret_cast<uintptr_t>(param),
-                    /*ParamDecl=*/0,
-                    0,
-                    false,
-                    {0, 0},
-                });
-                this->visitType(param->type());
-            }
-        } else if (pe.is<SkSL::InterfaceBlock>()) {
-            const SkSL::Variable* var = pe.as<SkSL::InterfaceBlock>().var();
-            fEvents.push_back(SkiaRsUsageEvent{
-                reinterpret_cast<uintptr_t>(var),
-                /*InterfaceBlockVar=*/1,
-                0,
-                false,
-                {0, 0},
-            });
-            this->visitType(var->type());
-        } else if (pe.is<SkSL::StructDefinition>()) {
-            this->visitStructFields(pe.as<SkSL::StructDefinition>().type());
-        }
-        return INHERITED::visitProgramElement(pe);
-    }
-
-    bool visitStatement(const SkSL::Statement& s) override {
-        if (s.is<SkSL::VarDeclaration>()) {
-            const SkSL::VarDeclaration& vd = s.as<SkSL::VarDeclaration>();
-            const SkSL::Variable* var = vd.var();
-            fEvents.push_back(SkiaRsUsageEvent{
-                reinterpret_cast<uintptr_t>(var),
-                /*VarDecl=*/2,
-                0,
-                vd.value() != nullptr,
-                {0, 0},
-            });
-            this->visitType(var->type());
-        }
-        return INHERITED::visitStatement(s);
-    }
-
-    bool visitExpression(const SkSL::Expression& e) override {
-        this->visitType(e.type());
-        if (e.is<SkSL::FunctionCall>()) {
-            const SkSL::FunctionDeclaration* f = &e.as<SkSL::FunctionCall>().function();
-            fEvents.push_back(SkiaRsUsageEvent{
-                reinterpret_cast<uintptr_t>(f),
-                /*FunctionCall=*/3,
-                0,
-                false,
-                {0, 0},
-            });
-        } else if (e.is<SkSL::VariableReference>()) {
-            const SkSL::VariableReference& ref = e.as<SkSL::VariableReference>();
-            fEvents.push_back(SkiaRsUsageEvent{
-                reinterpret_cast<uintptr_t>(ref.variable()),
-                /*VariableRef=*/4,
-                static_cast<int8_t>(ref.refKind()),
-                false,
-                {0, 0},
-            });
-        }
-        return INHERITED::visitExpression(e);
-    }
-
-    void visitType(const SkSL::Type& t) {
-        if (t.isArray()) {
-            this->visitType(t.componentType());
-            return;
-        }
-        if (t.isStruct()) {
-            fEvents.push_back(SkiaRsUsageEvent{
-                reinterpret_cast<uintptr_t>(&t),
-                /*StructUse=*/5,
-                0,
-                false,
-                {0, 0},
-            });
-            this->visitStructFields(t);
-        }
-    }
-
-    void visitStructFields(const SkSL::Type& t) {
-        for (const SkSL::Field& f : t.fields()) {
-            this->visitType(*f.fType);
-        }
-    }
-
-    using ProgramVisitor::visitProgramElement;
-    using ProgramVisitor::visitStatement;
-    std::vector<SkiaRsUsageEvent> fEvents;
-
-private:
-    using INHERITED = ProgramVisitor;
-};
-
 static void apply_usage_events(SkSL::ProgramUsage* usage,
-                               const std::vector<SkiaRsUsageEvent>& events,
+                               const SkiaRsUsageEvent* events,
+                               size_t count,
                                int32_t delta) {
+    if (count == 0) {
+        return;
+    }
     auto cb = [](void* rawCtx,
                  const SkiaRsVarUsageDelta* vars, size_t varCount,
                  const SkiaRsSymbolCountDelta* calls, size_t callCount,
@@ -489,9 +416,287 @@ static void apply_usage_events(SkSL::ProgramUsage* usage,
         }
     };
 
-    skia_rs_sksl_analysis_compute_usage_deltas(
-        events.data(), events.size(), delta, cb, usage);
+    skia_rs_sksl_analysis_compute_usage_deltas(events, count, delta, cb, usage);
 }
+
+class UsageEventCollector : public SkSL::ProgramVisitor {
+public:
+    UsageEventCollector(SkSL::ProgramUsage* usage, int32_t delta)
+            : fUsage(usage), fDelta(delta) {}
+
+    bool visitProgramElement(const SkSL::ProgramElement& pe) override {
+        if (pe.is<SkSL::FunctionDefinition>()) {
+            for (const SkSL::Variable* param :
+                 pe.as<SkSL::FunctionDefinition>().declaration().parameters()) {
+                this->emitEvent(SkiaRsUsageEvent{
+                    reinterpret_cast<uintptr_t>(param),
+                    1,
+                    /*ParamDecl=*/0,
+                    0,
+                    false,
+                    0,
+                });
+                this->visitType(param->type());
+            }
+        } else if (pe.is<SkSL::InterfaceBlock>()) {
+            const SkSL::Variable* var = pe.as<SkSL::InterfaceBlock>().var();
+            this->emitEvent(SkiaRsUsageEvent{
+                reinterpret_cast<uintptr_t>(var),
+                1,
+                /*InterfaceBlockVar=*/1,
+                0,
+                false,
+                0,
+            });
+            this->visitType(var->type());
+        } else if (pe.is<SkSL::StructDefinition>()) {
+            this->visitStructFields(pe.as<SkSL::StructDefinition>().type());
+        }
+        return INHERITED::visitProgramElement(pe);
+    }
+
+    bool visitStatement(const SkSL::Statement& s) override {
+        if (s.is<SkSL::VarDeclaration>()) {
+            const SkSL::VarDeclaration& vd = s.as<SkSL::VarDeclaration>();
+            const SkSL::Variable* var = vd.var();
+            this->emitEvent(SkiaRsUsageEvent{
+                reinterpret_cast<uintptr_t>(var),
+                1,
+                /*VarDecl=*/2,
+                0,
+                vd.value() != nullptr,
+                0,
+            });
+            this->visitType(var->type());
+        }
+        return INHERITED::visitStatement(s);
+    }
+
+    bool visitExpression(const SkSL::Expression& e) override {
+        this->visitType(e.type());
+        if (e.is<SkSL::FunctionCall>()) {
+            const SkSL::FunctionDeclaration* f = &e.as<SkSL::FunctionCall>().function();
+            this->emitEvent(SkiaRsUsageEvent{
+                reinterpret_cast<uintptr_t>(f),
+                1,
+                /*FunctionCall=*/3,
+                0,
+                false,
+                0,
+            });
+        } else if (e.is<SkSL::VariableReference>()) {
+            const SkSL::VariableReference& ref = e.as<SkSL::VariableReference>();
+            this->emitEvent(SkiaRsUsageEvent{
+                reinterpret_cast<uintptr_t>(ref.variable()),
+                1,
+                /*VariableRef=*/4,
+                static_cast<int8_t>(ref.refKind()),
+                false,
+                0,
+            });
+        }
+        return INHERITED::visitExpression(e);
+    }
+
+    void visitType(const SkSL::Type& raw) {
+        const SkSL::Type* t = &raw;
+        while (t->isArray()) {
+            t = &t->componentType();
+        }
+        if (t->isStruct()) {
+            if (t == fLastStructType) {
+                ++fLastStructCount;
+            } else {
+                if (fLastStructType) {
+                    fStructTypeUses[fLastStructType] += fLastStructCount;
+                }
+                fLastStructType = t;
+                fLastStructCount = 1;
+            }
+        }
+    }
+
+    void visitStructFields(const SkSL::Type& t) {
+        fStructDefUses[&t] += 1;
+    }
+
+    void finish() {
+        this->emitStructUses();
+        this->flush();
+    }
+
+    using ProgramVisitor::visitProgramElement;
+    using ProgramVisitor::visitStatement;
+
+private:
+    static constexpr size_t kBatchSize = 1024;
+
+    void emitEvent(SkiaRsUsageEvent ev) {
+        if (ev.kind == /*FunctionCall=*/3 && fBufCount > 0) {
+            SkiaRsUsageEvent& prev = fBuf[fBufCount - 1];
+            if (prev.kind == 3 && prev.id == ev.id &&
+                prev.count <= std::numeric_limits<int32_t>::max() - ev.count) {
+                prev.count += ev.count;
+                return;
+            }
+        }
+        if (fBufCount == kBatchSize) {
+            this->flush();
+        }
+        fBuf[fBufCount++] = ev;
+    }
+
+    void flush() {
+        if (fBufCount > 0) {
+            apply_usage_events(fUsage, fBuf, fBufCount, fDelta);
+            fBufCount = 0;
+        }
+    }
+
+    void emitStructUses() {
+        if (!fLastStructType && fStructTypeUses.empty() && fStructDefUses.empty()) {
+            return;
+        }
+
+        // Fast path: single struct type visited directly, no struct definitions.
+        // If it contains no nested struct fields, avoid all DAG/map allocations.
+        if (fLastStructType && fStructTypeUses.empty() && fStructDefUses.empty()) {
+            bool hasNestedStruct = false;
+            for (const SkSL::Field& f : fLastStructType->fields()) {
+                const SkSL::Type* ft = f.fType;
+                while (ft->isArray()) {
+                    ft = &ft->componentType();
+                }
+                if (ft->isStruct()) {
+                    hasNestedStruct = true;
+                    break;
+                }
+            }
+            if (!hasNestedStruct) {
+                this->emitEvent(SkiaRsUsageEvent{
+                    reinterpret_cast<uintptr_t>(fLastStructType),
+                    fLastStructCount,
+                    /*StructUse=*/5,
+                    0,
+                    false,
+                    0,
+                });
+                fLastStructType = nullptr;
+                fLastStructCount = 0;
+                return;
+            }
+        }
+
+        if (fLastStructType) {
+            fStructTypeUses[fLastStructType] += fLastStructCount;
+            fLastStructType = nullptr;
+            fLastStructCount = 0;
+        }
+
+        struct StructEdge {
+            uint32_t childIdx;
+            int32_t mult;
+        };
+        struct StructNode {
+            const SkSL::Type* type;
+            uint32_t firstEdge;
+            uint32_t edgeCount;
+            int32_t totalCount;
+            int32_t expandCount;
+        };
+
+        skia_private::THashMap<const SkSL::Type*, uint32_t> nodeMap;
+        std::vector<StructNode> nodes;
+        std::vector<StructEdge> edges;
+        std::vector<uint32_t> postOrder;
+
+        auto dfs = [&](auto&& self, const SkSL::Type* s) -> uint32_t {
+            if (uint32_t* found = nodeMap.find(s)) {
+                return *found;
+            }
+            uint32_t myIdx = static_cast<uint32_t>(nodes.size());
+            nodeMap.set(s, myIdx);
+            nodes.push_back(StructNode{s, 0, 0, 0, 0});
+
+            std::vector<std::pair<const SkSL::Type*, int32_t>> directChildren;
+            for (const SkSL::Field& f : s->fields()) {
+                const SkSL::Type* ft = f.fType;
+                while (ft->isArray()) {
+                    ft = &ft->componentType();
+                }
+                if (ft->isStruct()) {
+                    if (!directChildren.empty() && directChildren.back().first == ft) {
+                        directChildren.back().second += 1;
+                    } else {
+                        directChildren.emplace_back(ft, 1);
+                    }
+                }
+            }
+
+            for (const auto& [childType, mult] : directChildren) {
+                (void)mult;
+                self(self, childType);
+            }
+
+            uint32_t firstEdge = static_cast<uint32_t>(edges.size());
+            for (const auto& [childType, mult] : directChildren) {
+                uint32_t childIdx = *nodeMap.find(childType);
+                edges.push_back(StructEdge{childIdx, mult});
+            }
+            nodes[myIdx].firstEdge = firstEdge;
+            nodes[myIdx].edgeCount = static_cast<uint32_t>(directChildren.size());
+            postOrder.push_back(myIdx);
+            return myIdx;
+        };
+
+        for (const auto& [s, cnt] : fStructTypeUses) {
+            uint32_t idx = dfs(dfs, s);
+            nodes[idx].totalCount += cnt;
+            nodes[idx].expandCount += cnt;
+        }
+        for (const auto& [s, cnt] : fStructDefUses) {
+            uint32_t idx = dfs(dfs, s);
+            nodes[idx].expandCount += cnt;
+        }
+
+        // Propagate transitive struct-use multiplicities in topological order (outer -> inner).
+        for (size_t i = postOrder.size(); i-- > 0;) {
+            const StructNode& n = nodes[postOrder[i]];
+            int32_t exp = n.expandCount;
+            if (exp != 0) {
+                for (uint32_t e = n.firstEdge; e < n.firstEdge + n.edgeCount; ++e) {
+                    const StructEdge& edge = edges[e];
+                    int32_t add = exp * edge.mult;
+                    nodes[edge.childIdx].totalCount += add;
+                    nodes[edge.childIdx].expandCount += add;
+                }
+            }
+        }
+
+        for (const StructNode& n : nodes) {
+            if (n.totalCount != 0) {
+                this->emitEvent(SkiaRsUsageEvent{
+                    reinterpret_cast<uintptr_t>(n.type),
+                    n.totalCount,
+                    /*StructUse=*/5,
+                    0,
+                    false,
+                    0,
+                });
+            }
+        }
+    }
+
+    SkSL::ProgramUsage* fUsage;
+    int32_t fDelta;
+    SkiaRsUsageEvent fBuf[kBatchSize];
+    size_t fBufCount = 0;
+    const SkSL::Type* fLastStructType = nullptr;
+    int32_t fLastStructCount = 0;
+    skia_private::THashMap<const SkSL::Type*, int32_t> fStructTypeUses;
+    skia_private::THashMap<const SkSL::Type*, int32_t> fStructDefUses;
+    using INHERITED = ProgramVisitor;
+};
 
 }  // namespace
 
@@ -733,7 +938,15 @@ bool Analysis::CheckProgramStructure(const Program& program) {
             if (expr.is<FunctionCall>()) {
                 const FunctionDeclaration& decl = expr.as<FunctionCall>().function();
                 if (decl.definition() && !decl.isIntrinsic()) {
-                    fCallees.push_back(fIntern(decl.definition()));
+                    uint32_t idx = fIntern(decl.definition());
+                    if (!fHasLast || idx != fLastCallee) {
+                        if (!fSeen.contains(idx)) {
+                            fSeen.add(idx);
+                            fCallees.push_back(idx);
+                        }
+                        fLastCallee = idx;
+                        fHasLast = true;
+                    }
                 }
             }
             return INHERITED::visitExpression(expr);
@@ -744,6 +957,9 @@ bool Analysis::CheckProgramStructure(const Program& program) {
     private:
         const std::function<uint32_t(const FunctionDefinition*)>& fIntern;
         std::vector<uint32_t>& fCallees;
+        skia_private::THashSet<uint32_t> fSeen;
+        uint32_t fLastCallee = 0;
+        bool fHasLast = false;
         using INHERITED = ProgramVisitor;
     };
 
@@ -867,27 +1083,37 @@ void Analysis::DoFinalizationChecks(const Program& program) {
         }
 
         bool visitExpression(const Expression& expr) override {
-            SkiaRsFinalizationEvent ev{};
-            ev.event_kind = 4;
-            ev.pos_index = this->addPos(expr.fPosition);
-            ev.i0 = static_cast<int32_t>(expr.kind());
             if (expr.is<FunctionCall>()) {
                 const FunctionDeclaration& decl = expr.as<FunctionCall>().function();
-                ev.flag0 = decl.isBuiltin() || (decl.definition() != nullptr);
-                if (!ev.flag0) {
+                if (!(decl.isBuiltin() || (decl.definition() != nullptr))) {
+                    SkiaRsFinalizationEvent ev{};
+                    ev.event_kind = 4;
+                    ev.pos_index = this->addPos(expr.fPosition);
+                    ev.i0 = static_cast<int32_t>(expr.kind());
+                    ev.flag0 = false;
                     fOwnedStrings.push_back(decl.description());
                     const std::string& s = fOwnedStrings.back();
                     ev.str1_ptr = reinterpret_cast<const uint8_t*>(s.data());
                     ev.str1_len = s.size();
+                    fEvents.push_back(ev);
                 }
             } else if (expr.kind() == Expression::Kind::kFunctionReference ||
                        expr.kind() == Expression::Kind::kMethodReference ||
                        expr.kind() == Expression::Kind::kTypeReference) {
                 SkDEBUGFAIL("invalid reference-expr, should have been reported by coerce()");
-            } else {
-                ev.flag1 = expr.type().matches(*fContext.fTypes.fInvalid);
+                SkiaRsFinalizationEvent ev{};
+                ev.event_kind = 4;
+                ev.pos_index = this->addPos(expr.fPosition);
+                ev.i0 = static_cast<int32_t>(expr.kind());
+                fEvents.push_back(ev);
+            } else if (expr.type().matches(*fContext.fTypes.fInvalid)) {
+                SkiaRsFinalizationEvent ev{};
+                ev.event_kind = 4;
+                ev.pos_index = this->addPos(expr.fPosition);
+                ev.i0 = static_cast<int32_t>(expr.kind());
+                ev.flag1 = true;
+                fEvents.push_back(ev);
             }
-            fEvents.push_back(ev);
             return INHERITED::visitExpression(expr);
         }
 
@@ -1027,21 +1253,21 @@ void Analysis::CheckSymbolTableCorrectness(const Program& program) {
 
 std::unique_ptr<ProgramUsage> Analysis::GetUsage(const Program& program) {
     auto usage = std::make_unique<ProgramUsage>();
-    UsageEventCollector collector;
+    UsageEventCollector collector(usage.get(), /*delta=*/+1);
     collector.visit(program);
-    apply_usage_events(usage.get(), collector.fEvents, /*delta=*/+1);
+    collector.finish();
     return usage;
 }
 
 std::unique_ptr<ProgramUsage> Analysis::GetUsage(const Module& module) {
     auto usage = std::make_unique<ProgramUsage>();
-    UsageEventCollector collector;
+    UsageEventCollector collector(usage.get(), /*delta=*/+1);
     for (const Module* m = &module; m != nullptr; m = m->fParent) {
         for (const std::unique_ptr<ProgramElement>& element : m->fElements) {
             collector.visitProgramElement(*element);
         }
     }
-    apply_usage_events(usage.get(), collector.fEvents, /*delta=*/+1);
+    collector.finish();
     return usage;
 }
 
@@ -1066,39 +1292,39 @@ int ProgramUsage::get(const FunctionDeclaration& f) const {
 }
 
 void ProgramUsage::add(const Expression* expr) {
-    UsageEventCollector collector;
+    UsageEventCollector collector(this, /*delta=*/+1);
     collector.visitExpression(*expr);
-    apply_usage_events(this, collector.fEvents, /*delta=*/+1);
+    collector.finish();
 }
 
 void ProgramUsage::add(const Statement* stmt) {
-    UsageEventCollector collector;
+    UsageEventCollector collector(this, /*delta=*/+1);
     collector.visitStatement(*stmt);
-    apply_usage_events(this, collector.fEvents, /*delta=*/+1);
+    collector.finish();
 }
 
 void ProgramUsage::add(const ProgramElement& element) {
-    UsageEventCollector collector;
+    UsageEventCollector collector(this, /*delta=*/+1);
     collector.visitProgramElement(element);
-    apply_usage_events(this, collector.fEvents, /*delta=*/+1);
+    collector.finish();
 }
 
 void ProgramUsage::remove(const Expression* expr) {
-    UsageEventCollector collector;
+    UsageEventCollector collector(this, /*delta=*/-1);
     collector.visitExpression(*expr);
-    apply_usage_events(this, collector.fEvents, /*delta=*/-1);
+    collector.finish();
 }
 
 void ProgramUsage::remove(const Statement* stmt) {
-    UsageEventCollector collector;
+    UsageEventCollector collector(this, /*delta=*/-1);
     collector.visitStatement(*stmt);
-    apply_usage_events(this, collector.fEvents, /*delta=*/-1);
+    collector.finish();
 }
 
 void ProgramUsage::remove(const ProgramElement& element) {
-    UsageEventCollector collector;
+    UsageEventCollector collector(this, /*delta=*/-1);
     collector.visitProgramElement(element);
-    apply_usage_events(this, collector.fEvents, /*delta=*/-1);
+    collector.finish();
 }
 
 bool ProgramUsage::operator==(const ProgramUsage& that) const {

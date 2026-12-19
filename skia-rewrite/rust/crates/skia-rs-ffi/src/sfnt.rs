@@ -10,7 +10,7 @@ use skia_rs_sfnt::{
     char_to_glyph::{self, CharToGlyphCache},
     custom_typeface::{
         self, CustomGlyphRec, CustomStreamReader, CustomTypeface, DeserializedCustomTypeface,
-        FontMetrics, IRect, Matrix3x3, Rect,
+        FontMetrics, IRect, Matrix3x3, Rect, SparseGlyphInput,
     },
     name_table::NameTableIterator,
     ordered_font_mgr,
@@ -460,6 +460,16 @@ pub struct SfntGlyphInput {
 
 #[repr(C)]
 #[derive(Copy, Clone)]
+pub struct SfntSparseGlyphInput {
+    pub advance: f32,
+    pub stored_bounds: SfntRect,
+    pub union_bounds: SfntRect,
+    pub glyph_id: u16,
+    pub is_drawable: bool,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
 pub struct SfntGlyphMetricsOut {
     pub advance_x: f32,
     pub advance_y: f32,
@@ -521,17 +531,76 @@ pub unsafe extern "C" fn skia_rs_sfnt_custom_typeface_create(
         return ptr::null_mut();
     }
     let input_slice = slice::from_raw_parts(glyphs, glyph_count);
-    let recs: Vec<CustomGlyphRec> = input_slice
-        .iter()
-        .map(|g| CustomGlyphRec {
+    let mut entries = Vec::new();
+    for (gid, g) in input_slice.iter().enumerate() {
+        let rec = CustomGlyphRec {
             advance: g.advance,
             bounds: g.stored_bounds.into(),
-            union_bounds: g.union_bounds.into(),
             is_drawable: g.is_drawable,
-            serialized_path: Vec::new(),
+        };
+        let union_bounds: Rect = g.union_bounds.into();
+        if !rec.is_default_empty() || !union_bounds.is_empty() {
+            if let Ok(gid_u16) = u16::try_from(gid) {
+                entries.push(SparseGlyphInput {
+                    gid: gid_u16,
+                    rec,
+                    union_bounds,
+                });
+            }
+        }
+    }
+    let Some(tf) = CustomTypeface::from_sparse_parts(
+        style_value,
+        (*base_metrics).into(),
+        glyph_count,
+        entries,
+    ) else {
+        return ptr::null_mut();
+    };
+    if !out_final_metrics.is_null() {
+        *out_final_metrics = tf.metrics().into();
+    }
+    Box::into_raw(Box::new(SfntCustomTypeface { inner: tf }))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn skia_rs_sfnt_custom_typeface_create_sparse(
+    style_value: i32,
+    base_metrics: *const SfntFontMetrics,
+    glyph_count: usize,
+    sparse_glyphs: *const SfntSparseGlyphInput,
+    sparse_count: usize,
+    out_final_metrics: *mut SfntFontMetrics,
+) -> *mut SfntCustomTypeface {
+    if base_metrics.is_null() || glyph_count == 0 {
+        return ptr::null_mut();
+    }
+    if sparse_count > 0 && sparse_glyphs.is_null() {
+        return ptr::null_mut();
+    }
+    let input_slice = if sparse_count == 0 {
+        &[]
+    } else {
+        slice::from_raw_parts(sparse_glyphs, sparse_count)
+    };
+    let entries: Vec<SparseGlyphInput> = input_slice
+        .iter()
+        .map(|g| SparseGlyphInput {
+            gid: g.glyph_id,
+            rec: CustomGlyphRec {
+                advance: g.advance,
+                bounds: g.stored_bounds.into(),
+                is_drawable: g.is_drawable,
+            },
+            union_bounds: g.union_bounds.into(),
         })
         .collect();
-    let Some(tf) = CustomTypeface::from_parts(style_value, (*base_metrics).into(), recs) else {
+    let Some(tf) = CustomTypeface::from_sparse_parts(
+        style_value,
+        (*base_metrics).into(),
+        glyph_count,
+        entries,
+    ) else {
         return ptr::null_mut();
     };
     if !out_final_metrics.is_null() {

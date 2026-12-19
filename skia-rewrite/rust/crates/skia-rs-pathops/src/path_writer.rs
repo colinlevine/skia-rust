@@ -32,6 +32,32 @@ impl PathWriter {
         pw
     }
 
+    pub fn with_scratch(fill_type: FillType, state: &mut OpState) -> Self {
+        let mut current = core::mem::replace(
+            &mut state.scratch_writer_current,
+            PathBuilder::new(FillType::Winding),
+        );
+        current.reset();
+        let mut pw = Self {
+            builder: PathBuilder::new(fill_type),
+            current,
+            partials: Vec::new(),
+            end_pt_ts: Vec::new(),
+            defer: [None, None],
+            first_pt_t: None,
+        };
+        pw.init();
+        pw
+    }
+
+    pub fn return_scratch(&mut self, state: &mut OpState) {
+        self.current.reset();
+        state.scratch_writer_current = core::mem::replace(
+            &mut self.current,
+            PathBuilder::new(FillType::Winding),
+        );
+    }
+
     pub fn init(&mut self) {
         self.current.reset();
         self.first_pt_t = None;

@@ -266,6 +266,63 @@ pub const fn compute_step_layer_mask(
     layer_mask
 }
 
+/// Maximum number of render steps in a Graphite `Renderer` (`Renderer::kMaxRenderSteps == 4`).
+pub const MAX_RENDER_STEPS: usize = 4;
+
+/// Composite result combining [`DrawLayerMasks`] with precomputed per-step layer masks for all
+/// steps of a renderer in a single call.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub struct DrawLayerPrep {
+    pub test_mask: u32,
+    pub base_layer_mask: u32,
+    pub depends_on_dst: bool,
+    pub can_jump_to_early_layer: bool,
+    pub step_layer_masks: [u32; MAX_RENDER_STEPS],
+}
+
+/// Computes `DrawLayerMasks` and all per-step layer masks in one shot.
+#[inline]
+#[allow(clippy::too_many_arguments)]
+pub const fn prepare_draw_layer(
+    renderer_ds_flags: u32,
+    paint_id_valid: bool,
+    usage: u8,
+    avoid_depth: bool,
+    barrier_before_draws: BarrierType,
+    num_render_steps: i32,
+    step_ds_flags: [u32; MAX_RENDER_STEPS],
+    step_performs_shading_bits: u8,
+) -> DrawLayerPrep {
+    let m = compute_draw_layer_masks(
+        renderer_ds_flags,
+        paint_id_valid,
+        usage,
+        avoid_depth,
+        barrier_before_draws,
+        num_render_steps,
+    );
+    let mut step_layer_masks = [0u32; MAX_RENDER_STEPS];
+    let mut i = 0usize;
+    while i < MAX_RENDER_STEPS {
+        if (i as i32) < num_render_steps {
+            step_layer_masks[i] = compute_step_layer_mask(
+                m.base_layer_mask,
+                step_ds_flags[i],
+                ((step_performs_shading_bits >> i) & 1) != 0,
+                paint_id_valid,
+            );
+        }
+        i += 1;
+    }
+    DrawLayerPrep {
+        test_mask: m.test_mask,
+        base_layer_mask: m.base_layer_mask,
+        depends_on_dst: m.depends_on_dst,
+        can_jump_to_early_layer: m.can_jump_to_early_layer,
+        step_layer_masks,
+    }
+}
+
 /// Pure-Rust implementation of `Layer::test`.
 #[inline]
 pub fn test_layer_bounds(
@@ -591,6 +648,24 @@ mod tests {
         let step_mask =
             compute_step_layer_mask(blended.base_layer_mask, depth_stencil_flags::STENCIL, false, true);
         assert_eq!(step_mask, bounds_flags::MUST_BE_DISJOINT | bounds_flags::STENCIL);
+
+        let prep = prepare_draw_layer(
+            depth_stencil_flags::STENCIL,
+            true,
+            dst_usage::DEPENDS_ON_DST,
+            false,
+            BarrierType::None,
+            2,
+            [depth_stencil_flags::STENCIL, 0, 0, 0],
+            0b10,
+        );
+        assert_eq!(prep.test_mask, blended.test_mask);
+        assert_eq!(prep.base_layer_mask, blended.base_layer_mask);
+        assert_eq!(prep.depends_on_dst, blended.depends_on_dst);
+        assert_eq!(prep.can_jump_to_early_layer, blended.can_jump_to_early_layer);
+        assert_eq!(prep.step_layer_masks[0], bounds_flags::MUST_BE_DISJOINT | bounds_flags::STENCIL);
+        assert_eq!(prep.step_layer_masks[1], bounds_flags::MUST_BE_DISJOINT | bounds_flags::COLOR);
+        assert_eq!(prep.step_layer_masks[2], 0);
     }
 
     #[test]

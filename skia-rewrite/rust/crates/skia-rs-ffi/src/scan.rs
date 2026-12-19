@@ -593,6 +593,27 @@ pub unsafe extern "C" fn skia_rs_scan_fill_path_clipped(
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn skia_rs_scan_fill_path_rgn_clipped(
+    raw: *const SkiaRsPathRawView,
+    clip_rect: *const IRect,
+    clip_runs: *const i32,
+    clip_run_count: usize,
+    blitter: *const SkiaRsBlitterVTable,
+    start_y: i32,
+    stop_y: i32,
+) {
+    if raw.is_null() || clip_rect.is_null() || clip_runs.is_null() || blitter.is_null() {
+        return;
+    }
+    let Some(path_raw) = (*raw).as_path_raw() else {
+        return;
+    };
+    let runs = slice_from_raw(clip_runs, clip_run_count);
+    let mut b = FfiBlitter { vt: *blitter };
+    scan_path::fill_path_rgn_clipped(&path_raw, *clip_rect, runs, &mut b, start_y, stop_y);
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn skia_rs_scan_fill_triangle_clipped(
     pts: *const SkiaRsPoint,
     clip_rect: *const IRect,

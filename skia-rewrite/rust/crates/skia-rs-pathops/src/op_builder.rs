@@ -56,51 +56,54 @@ pub fn fix_winding(path: &mut PathDataBuf) -> bool {
             }
         }
     }
-    let mut state = OpState::new();
-    let contour_head = state.contour_head;
-    let mut builder = OpEdgeBuilder::new(path, contour_head);
-    if builder.unparseable() || !builder.finish(&mut state) {
-        return false;
-    }
-    if state.contours[contour_head].count == 0 {
-        return true;
-    }
-    if state.contours[contour_head].next.is_none() {
-        return false;
-    }
-    state.contour_join_all_segments();
-    state.contour_reset_reverse();
-    let mut write_path = false;
-    state.phase = OpPhase::FixWinding;
-    while let Some(top_span) = state.find_sortable_top(contour_head) {
-        let top_seg = state.spans[top_span].segment;
-        let top_contour = state.segments[top_seg].contour;
-        if ((state.nested & 1) != 0) != (state.contours[top_contour].ccw != 0) {
-            state.contours[top_contour].reverse = true;
-            write_path = true;
+    OpState::with_pooled(|state| {
+        let contour_head = state.contour_head;
+        let mut builder = OpEdgeBuilder::new_with_scratch(path, contour_head, state);
+        if builder.unparseable() || !builder.finish(state) {
+            builder.return_scratch(state);
+            return false;
         }
-        state.contour_mark_all_done(top_contour);
-        state.nested = 0;
-    }
-    if !write_path {
-        path.fill_type = fill_type;
-        return true;
-    }
-
-    let mut wound_path = PathWriter::new(fill_type);
-    let mut test_opt = Some(contour_head);
-    while let Some(test) = test_opt {
-        if state.contours[test].count > 0 {
-            if state.contours[test].reverse {
-                state.contour_to_reverse_path(test, &mut wound_path);
-            } else {
-                state.contour_to_path(test, &mut wound_path);
+        if state.contours[contour_head].count == 0 {
+            return true;
+        }
+        if state.contours[contour_head].next.is_none() {
+            return false;
+        }
+        state.contour_join_all_segments();
+        state.contour_reset_reverse();
+        let mut write_path = false;
+        state.phase = OpPhase::FixWinding;
+        while let Some(top_span) = state.find_sortable_top(contour_head) {
+            let top_seg = state.spans[top_span].segment;
+            let top_contour = state.segments[top_seg].contour;
+            if ((state.nested & 1) != 0) != (state.contours[top_contour].ccw != 0) {
+                state.contours[top_contour].reverse = true;
+                write_path = true;
             }
+            state.contour_mark_all_done(top_contour);
+            state.nested = 0;
         }
-        test_opt = state.contours[test].next;
-    }
-    *path = wound_path.native_path();
-    true
+        if !write_path {
+            path.fill_type = fill_type;
+            return true;
+        }
+
+        let mut wound_path = PathWriter::with_scratch(fill_type, state);
+        let mut test_opt = Some(contour_head);
+        while let Some(test) = test_opt {
+            if state.contours[test].count > 0 {
+                if state.contours[test].reverse {
+                    state.contour_to_reverse_path(test, &mut wound_path);
+                } else {
+                    state.contour_to_path(test, &mut wound_path);
+                }
+            }
+            test_opt = state.contours[test].next;
+        }
+        wound_path.return_scratch(state);
+        *path = wound_path.native_path();
+        true
+    })
 }
 
 #[derive(Clone, Debug, Default)]

@@ -66,13 +66,40 @@ pub fn plan_render_pass(
     dst_copy_dims: Option<ISize>,
     viewport_dims: ISize,
 ) -> RenderPassPlan {
+    plan_render_pass_iter(
+        draw_pass_bounds
+            .iter()
+            .copied()
+            .zip(draw_pass_command_counts.iter().copied()),
+        color_load_op,
+        render_target_bounds,
+        replay_translation,
+        dst_read_bounds_in,
+        dst_copy_dims,
+        viewport_dims,
+    )
+}
+
+/// Zero-allocation iterator version of [`plan_render_pass`] for FFI callers converting directly
+/// from C `FfiIRect` slices without intermediate `Vec` copies.
+pub fn plan_render_pass_iter<I>(
+    draw_passes: I,
+    color_load_op: LoadOp,
+    render_target_bounds: IRect,
+    replay_translation: IPoint,
+    dst_read_bounds_in: IRect,
+    dst_copy_dims: Option<ISize>,
+    viewport_dims: ISize,
+) -> RenderPassPlan
+where
+    I: IntoIterator<Item = (IRect, i32)>,
+{
     let mut render_area_bounds = irect_make_empty();
     let mut total_commands: i32 = 0;
 
-    let count = draw_pass_bounds.len().min(draw_pass_command_counts.len());
-    for i in 0..count {
-        render_area_bounds = irect_join(render_area_bounds, draw_pass_bounds[i]);
-        total_commands = total_commands.wrapping_add(draw_pass_command_counts[i]);
+    for (bounds, cmd_count) in draw_passes {
+        render_area_bounds = irect_join(render_area_bounds, bounds);
+        total_commands = total_commands.wrapping_add(cmd_count);
     }
 
     if color_load_op == LoadOp::Clear {

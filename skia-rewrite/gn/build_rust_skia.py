@@ -3,12 +3,49 @@
 
 import argparse
 import os
+import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
+
+
+def _check_gold_linker(compiler: str, extra_ldflags: list[str]) -> bool:
+    """Return True if compiler supports -fuse-ld=gold with --threads and --icf=safe."""
+    if any(flag.startswith("-fuse-ld=") for flag in extra_ldflags):
+        return False
+    compiler_cmd = shlex.split(compiler, posix=(os.name != "nt"))
+    with tempfile.TemporaryDirectory() as tmpdir:
+        out_path = os.path.join(tmpdir, "probe")
+        cmd = compiler_cmd + [
+            "-fuse-ld=gold",
+            "-Wl,--threads",
+            "-Wl,--icf=safe",
+            "-x",
+            "c++",
+            "-",
+            "-o",
+            out_path,
+        ]
+        try:
+            res = subprocess.run(
+                cmd,
+                input="int main() { return 0; }\n",
+                text=True,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=10,
+            )
+            return res.returncode == 0
+        except (OSError, subprocess.TimeoutExpired):
+            return False
 
 
 def main() -> int:
+    if len(sys.argv) >= 3 and sys.argv[1] == "--check-gold":
+        print("true" if _check_gold_linker(sys.argv[2], sys.argv[3:]) else "false")
+        return 0
+
     parser = argparse.ArgumentParser()
     parser.add_argument("--manifest", required=True)
     parser.add_argument("--target-dir", required=True)
@@ -21,6 +58,20 @@ def main() -> int:
     cargo_bin = os.path.expanduser("~/.cargo/bin")
     if os.path.isdir(cargo_bin):
         env["PATH"] = cargo_bin + os.pathsep + env.get("PATH", "")
+
+    # Release builds use panic = "abort"; omit unused .eh_frame/.eh_frame_hdr
+    # unwind tables (~0.82 MB) unless the caller already set force-unwind-tables.
+    if "CARGO_ENCODED_RUSTFLAGS" in env:
+        encoded = env["CARGO_ENCODED_RUSTFLAGS"]
+        if "force-unwind-tables" not in encoded:
+            sep = "\x1f" if encoded else ""
+            env["CARGO_ENCODED_RUSTFLAGS"] = (
+                f"{encoded}{sep}-C\x1fforce-unwind-tables=no"
+            )
+    else:
+        rustflags = env.get("RUSTFLAGS", "").strip()
+        if "force-unwind-tables" not in rustflags:
+            env["RUSTFLAGS"] = f"{rustflags} -C force-unwind-tables=no".strip()
 
     manifest = os.path.abspath(args.manifest)
     target_dir = os.path.abspath(args.target_dir)
@@ -49,34 +100,50 @@ def main() -> int:
     os.makedirs(os.path.dirname(output), exist_ok=True)
     shutil.copy2(built_lib, output)
 
-    # On Linux ELF, localize weak math/compiler_builtins symbols in the Rust staticlib
-    # so they cannot shadow glibc libm symbols (e.g. cbrtf) when linked into C++ binaries.
-    if sys.platform.startswith("linux") and shutil.which("nm") and shutil.which("objcopy"):
-        nm_res = subprocess.run(
-            ["nm", "-g", "--defined-only", "--format=posix", output],
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-        weak_syms: set[str] = set()
-        for line in nm_res.stdout.splitlines():
-            parts = line.split()
-            if (
-                len(parts) >= 2
-                and parts[1] == "W"
-                and not parts[0].startswith(("skia_rs_", "skcms_", "powf_"))
-            ):
-                weak_syms.add(parts[0])
-        if weak_syms:
-            sym_file = output + ".localize_syms"
-            with open(sym_file, "w", encoding="utf-8") as f:
-                for sym in sorted(weak_syms):
-                    f.write(sym + "\n")
-            subprocess.run(
-                ["objcopy", f"--localize-symbols={sym_file}", output],
+    # On Linux ELF:
+    # 1. Strip surviving .eh_frame/.gcc_except_table sections (from prebuilt std +
+    #    ThinLTO; release builds use panic = "abort" so Rust never unwinds).
+    # 2. Localize weak math/compiler_builtins symbols in the Rust staticlib so they
+    #    cannot shadow glibc libm symbols (e.g. cbrtf) when linked into C++ binaries.
+    if sys.platform.startswith("linux") and shutil.which("objcopy"):
+        objcopy_cmd = [
+            "objcopy",
+            "--remove-section=.eh_frame",
+            "--remove-section=.rela.eh_frame",
+            "--remove-section=.gcc_except_table",
+            "--remove-section=.gcc_except_table.*",
+            "--remove-section=.rela.gcc_except_table",
+            "--remove-section=.rela.gcc_except_table.*",
+        ]
+        sym_file = None
+        if shutil.which("nm"):
+            nm_res = subprocess.run(
+                ["nm", "-g", "--defined-only", "--format=posix", output],
+                capture_output=True,
+                text=True,
                 check=True,
             )
-            os.remove(sym_file)
+            weak_syms: set[str] = set()
+            for line in nm_res.stdout.splitlines():
+                parts = line.split()
+                if (
+                    len(parts) >= 2
+                    and parts[1] == "W"
+                    and not parts[0].startswith(("skia_rs_", "skcms_", "powf_"))
+                ):
+                    weak_syms.add(parts[0])
+            if weak_syms:
+                sym_file = output + ".localize_syms"
+                with open(sym_file, "w", encoding="utf-8") as f:
+                    for sym in sorted(weak_syms):
+                        f.write(sym + "\n")
+                objcopy_cmd.append(f"--localize-symbols={sym_file}")
+        objcopy_cmd.append(output)
+        try:
+            subprocess.run(objcopy_cmd, check=True)
+        finally:
+            if sym_file and os.path.exists(sym_file):
+                os.remove(sym_file)
 
     # Convert Cargo's depfile to reference Ninja's output path.
     cargo_dep = os.path.join(target_dir, "release", "libskia_rs_ffi.d")

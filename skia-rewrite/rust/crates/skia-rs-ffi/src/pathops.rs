@@ -1,12 +1,14 @@
 //! FFI exports for Phase 1 Layer 3.1 (`skia-rs-pathops`):
 //!   All 32 `.cpp` files in `src/pathops/`.
 
+use core::cell::RefCell;
+
 use skia_rs_geometry::{Point, Rect, SkiaRsPoint};
 use skia_rs_path::types::{
     compute_segment_mask, Convexity, Direction, FillType, PathDataBuf, PathIsAType, Verb,
 };
 use skia_rs_pathops::{
-    arena::OpState,
+    arena::{AngleId, OpState, SegmentId},
     as_winding::as_winding,
     conic::DConic,
     cubic::{DCubic, SearchAxis},
@@ -57,6 +59,90 @@ unsafe fn verbs_from_raw(ptr: *const u8, len: usize) -> Vec<Verb> {
 #[inline]
 unsafe fn pts_from_raw<'a>(ptr: *const SkiaRsPoint, len: usize) -> &'a [Point] {
     slice_from_raw(ptr as *const Point, len)
+}
+
+const FFI_INPUT_BUF_POOL_CAP_BYTES: usize = 64 * 1024;
+
+thread_local! {
+    static FFI_INPUT_BUFS: RefCell<Option<(PathDataBuf, PathDataBuf)>> =
+        const { RefCell::new(None) };
+}
+
+#[inline]
+fn path_buf_capacity_bytes(buf: &PathDataBuf) -> usize {
+    buf.points.capacity() * core::mem::size_of::<Point>()
+        + buf.verbs.capacity()
+        + buf.conics.capacity() * core::mem::size_of::<f32>()
+}
+
+#[inline]
+fn fill_path_buf_from_slices(
+    dst: &mut PathDataBuf,
+    pts: &[Point],
+    raw_vbs: &[u8],
+    cns: &[f32],
+    fill_type: u8,
+    convexity: u8,
+) {
+    dst.points.clear();
+    dst.points.extend_from_slice(pts);
+    dst.verbs.clear();
+    dst.verbs.reserve(raw_vbs.len());
+    for &b in raw_vbs {
+        if let Some(v) = Verb::from_u8(b) {
+            dst.verbs.push(v);
+        }
+    }
+    dst.conics.clear();
+    dst.conics.extend_from_slice(cns);
+    dst.segment_mask = compute_segment_mask(&dst.verbs);
+    dst.fill_type = FillType::from_u8(fill_type).unwrap_or(FillType::Winding);
+    dst.convexity = Convexity::from_u8(convexity).unwrap_or(Convexity::Unknown);
+    dst.last_move_index = -1;
+    dst.is_a_type = PathIsAType::General;
+    dst.is_a_dir = Direction::Cw;
+    dst.is_a_start_index = 0;
+    dst.is_volatile = false;
+}
+
+struct PooledInputBufsGuard {
+    bufs: Option<(PathDataBuf, PathDataBuf)>,
+}
+
+impl Drop for PooledInputBufsGuard {
+    fn drop(&mut self) {
+        if let Some((a, b)) = self.bufs.take() {
+            if path_buf_capacity_bytes(&a) + path_buf_capacity_bytes(&b)
+                <= FFI_INPUT_BUF_POOL_CAP_BYTES
+            {
+                let _ = FFI_INPUT_BUFS.try_with(|cell| {
+                    if let Ok(mut slot) = cell.try_borrow_mut() {
+                        if slot.is_none() {
+                            *slot = Some((a, b));
+                        }
+                    }
+                });
+            }
+        }
+    }
+}
+
+#[inline]
+fn with_pooled_input_bufs<R>(f: impl FnOnce(&mut PathDataBuf, &mut PathDataBuf) -> R) -> R {
+    let taken = FFI_INPUT_BUFS
+        .try_with(|cell| cell.try_borrow_mut().ok().and_then(|mut s| s.take()))
+        .ok()
+        .flatten();
+    let mut guard = PooledInputBufsGuard {
+        bufs: Some(taken.unwrap_or_else(|| {
+            (
+                PathDataBuf::new(FillType::Winding),
+                PathDataBuf::new(FillType::Winding),
+            )
+        })),
+    };
+    let (a, b) = guard.bufs.as_mut().unwrap();
+    f(a, b)
 }
 
 #[inline]
@@ -194,30 +280,20 @@ pub unsafe extern "C" fn skia_rs_pathops_op(
         Some(o) => o,
         None => return core::ptr::null_mut(),
     };
-    let one = path_buf_from_raw(
-        p1_pts,
-        p1_pt_count,
-        p1_vbs,
-        p1_vb_count,
-        p1_cns,
-        p1_cn_count,
-        p1_ft,
-        p1_conv,
-    );
-    let two = path_buf_from_raw(
-        p2_pts,
-        p2_pt_count,
-        p2_vbs,
-        p2_vb_count,
-        p2_cns,
-        p2_cn_count,
-        p2_ft,
-        p2_conv,
-    );
-    match op(&one, &two, op_enum) {
-        Some(buf) => Box::into_raw(Box::new(SkiaRsPathOpsBuf { buf })),
-        None => core::ptr::null_mut(),
-    }
+    let p1_pts_s = pts_from_raw(p1_pts, p1_pt_count);
+    let p1_vbs_s = slice_from_raw(p1_vbs, p1_vb_count);
+    let p1_cns_s = slice_from_raw(p1_cns, p1_cn_count);
+    let p2_pts_s = pts_from_raw(p2_pts, p2_pt_count);
+    let p2_vbs_s = slice_from_raw(p2_vbs, p2_vb_count);
+    let p2_cns_s = slice_from_raw(p2_cns, p2_cn_count);
+    with_pooled_input_bufs(|one, two| {
+        fill_path_buf_from_slices(one, p1_pts_s, p1_vbs_s, p1_cns_s, p1_ft, p1_conv);
+        fill_path_buf_from_slices(two, p2_pts_s, p2_vbs_s, p2_cns_s, p2_ft, p2_conv);
+        match op(one, two, op_enum) {
+            Some(buf) => Box::into_raw(Box::new(SkiaRsPathOpsBuf { buf })),
+            None => core::ptr::null_mut(),
+        }
+    })
 }
 
 #[no_mangle]
@@ -231,11 +307,16 @@ pub unsafe extern "C" fn skia_rs_pathops_simplify(
     ft: u8,
     conv: u8,
 ) -> *mut SkiaRsPathOpsBuf {
-    let path = path_buf_from_raw(pts, pt_count, vbs, vb_count, cns, cn_count, ft, conv);
-    match simplify(&path) {
-        Some(buf) => Box::into_raw(Box::new(SkiaRsPathOpsBuf { buf })),
-        None => core::ptr::null_mut(),
-    }
+    let pts_s = pts_from_raw(pts, pt_count);
+    let vbs_s = slice_from_raw(vbs, vb_count);
+    let cns_s = slice_from_raw(cns, cn_count);
+    with_pooled_input_bufs(|path, _| {
+        fill_path_buf_from_slices(path, pts_s, vbs_s, cns_s, ft, conv);
+        match simplify(path) {
+            Some(buf) => Box::into_raw(Box::new(SkiaRsPathOpsBuf { buf })),
+            None => core::ptr::null_mut(),
+        }
+    })
 }
 
 #[no_mangle]
@@ -249,11 +330,16 @@ pub unsafe extern "C" fn skia_rs_pathops_as_winding(
     ft: u8,
     conv: u8,
 ) -> *mut SkiaRsPathOpsBuf {
-    let path = path_buf_from_raw(pts, pt_count, vbs, vb_count, cns, cn_count, ft, conv);
-    match as_winding(&path) {
-        Some(buf) => Box::into_raw(Box::new(SkiaRsPathOpsBuf { buf })),
-        None => core::ptr::null_mut(),
-    }
+    let pts_s = pts_from_raw(pts, pt_count);
+    let vbs_s = slice_from_raw(vbs, vb_count);
+    let cns_s = slice_from_raw(cns, cn_count);
+    with_pooled_input_bufs(|path, _| {
+        fill_path_buf_from_slices(path, pts_s, vbs_s, cns_s, ft, conv);
+        match as_winding(path) {
+            Some(buf) => Box::into_raw(Box::new(SkiaRsPathOpsBuf { buf })),
+            None => core::ptr::null_mut(),
+        }
+    })
 }
 
 #[no_mangle]
@@ -267,17 +353,14 @@ pub unsafe extern "C" fn skia_rs_pathops_tight_bounds(
     ft: u8,
     out_rect: *mut Rect,
 ) -> bool {
-    let path = path_buf_from_raw(
-        pts,
-        pt_count,
-        vbs,
-        vb_count,
-        cns,
-        cn_count,
-        ft,
-        Convexity::Unknown as u8,
-    );
-    match compute_tight_bounds(&path) {
+    let pts_s = pts_from_raw(pts, pt_count);
+    let vbs_s = slice_from_raw(vbs, vb_count);
+    let cns_s = slice_from_raw(cns, cn_count);
+    let res = with_pooled_input_bufs(|path, _| {
+        fill_path_buf_from_slices(path, pts_s, vbs_s, cns_s, ft, Convexity::Unknown as u8);
+        compute_tight_bounds(path)
+    });
+    match res {
         Some(r) => {
             if !out_rect.is_null() {
                 *out_rect = r;
@@ -1303,7 +1386,7 @@ pub struct FfiAngleDesc {
     pub end_t: f64,
 }
 
-fn add_angle_to_state(state: &mut OpState, desc: &FfiAngleDesc) -> usize {
+fn add_angle_to_state(state: &mut OpState, desc: &FfiAngleDesc) -> AngleId {
     let c = state.contour_head;
     let verb = Verb::from_u8(desc.verb).unwrap_or(Verb::Line);
     let pts: [Point; 4] = [desc.pts[0].into(), desc.pts[1].into(), desc.pts[2].into(), desc.pts[3].into()];
@@ -1343,10 +1426,12 @@ pub unsafe extern "C" fn skia_rs_pathops_angle_orderable(
     if a.is_null() || b.is_null() {
         return -1;
     }
-    let mut state = OpState::new();
-    let a_id = add_angle_to_state(&mut state, &*a);
-    let b_id = add_angle_to_state(&mut state, &*b);
-    state.angle_orderable(a_id, b_id)
+    let (a_ref, b_ref) = (&*a, &*b);
+    OpState::with_pooled(|state| {
+        let a_id = add_angle_to_state(state, a_ref);
+        let b_id = add_angle_to_state(state, b_ref);
+        state.angle_orderable(a_id, b_id)
+    })
 }
 
 #[no_mangle]
@@ -1358,14 +1443,17 @@ pub unsafe extern "C" fn skia_rs_pathops_angle_after(
     if a.is_null() || b.is_null() {
         return false;
     }
-    let mut state = OpState::new();
-    let a_id = add_angle_to_state(&mut state, &*a);
-    let b_id = add_angle_to_state(&mut state, &*b);
-    if !b_next.is_null() {
-        let bn_id = add_angle_to_state(&mut state, &*b_next);
-        state.angles[b_id].next = Some(bn_id);
-    }
-    state.angle_after(a_id, b_id)
+    let (a_ref, b_ref) = (&*a, &*b);
+    let bn_ref = if b_next.is_null() { None } else { Some(&*b_next) };
+    OpState::with_pooled(|state| {
+        let a_id = add_angle_to_state(state, a_ref);
+        let b_id = add_angle_to_state(state, b_ref);
+        if let Some(bn) = bn_ref {
+            let bn_id = add_angle_to_state(state, bn);
+            state.angles[b_id].next = Some(bn_id);
+        }
+        state.angle_after(a_id, b_id)
+    })
 }
 
 #[no_mangle]
@@ -1377,10 +1465,12 @@ pub unsafe extern "C" fn skia_rs_pathops_angle_line_on_one_side(
     if a.is_null() || b.is_null() {
         return -1;
     }
-    let mut state = OpState::new();
-    let a_id = add_angle_to_state(&mut state, &*a);
-    let b_id = add_angle_to_state(&mut state, &*b);
-    state.angle_line_on_one_side(a_id, b_id, use_original)
+    let (a_ref, b_ref) = (&*a, &*b);
+    OpState::with_pooled(|state| {
+        let a_id = add_angle_to_state(state, a_ref);
+        let b_id = add_angle_to_state(state, b_ref);
+        state.angle_line_on_one_side(a_id, b_id, use_original)
+    })
 }
 
 #[no_mangle]
@@ -1391,10 +1481,12 @@ pub unsafe extern "C" fn skia_rs_pathops_angle_convex_hull_overlaps(
     if a.is_null() || b.is_null() {
         return -1;
     }
-    let mut state = OpState::new();
-    let a_id = add_angle_to_state(&mut state, &*a);
-    let b_id = add_angle_to_state(&mut state, &*b);
-    state.angle_convex_hull_overlaps(a_id, b_id)
+    let (a_ref, b_ref) = (&*a, &*b);
+    OpState::with_pooled(|state| {
+        let a_id = add_angle_to_state(state, a_ref);
+        let b_id = add_angle_to_state(state, b_ref);
+        state.angle_convex_hull_overlaps(a_id, b_id)
+    })
 }
 
 #[no_mangle]
@@ -1405,10 +1497,12 @@ pub unsafe extern "C" fn skia_rs_pathops_angle_ends_intersect(
     if a.is_null() || b.is_null() {
         return false;
     }
-    let mut state = OpState::new();
-    let a_id = add_angle_to_state(&mut state, &*a);
-    let b_id = add_angle_to_state(&mut state, &*b);
-    state.angle_ends_intersect(a_id, b_id)
+    let (a_ref, b_ref) = (&*a, &*b);
+    OpState::with_pooled(|state| {
+        let a_id = add_angle_to_state(state, a_ref);
+        let b_id = add_angle_to_state(state, b_ref);
+        state.angle_ends_intersect(a_id, b_id)
+    })
 }
 
 #[no_mangle]
@@ -1440,19 +1534,24 @@ pub unsafe extern "C" fn skia_rs_pathops_seg_match(
     test_pt: SkiaRsPoint,
 ) -> bool {
     let v = Verb::from_u8(verb).unwrap_or(Verb::Line);
-    let mut state = OpState::new();
-    let c = state.contour_head;
     let p = pts_from_raw(pts, 4);
-    let seg = match v {
-        Verb::Line => state.add_line(c, [p[0], p[1]]),
-        Verb::Quad => state.add_quad(c, [p[0], p[1], p[2]]),
-        Verb::Conic => state.add_conic(c, [p[0], p[1], p[2]], weight),
-        Verb::Cubic => state.add_cubic(c, [p[0], p[1], p[2], p[3]]),
-        _ => state.add_line(c, [p[0], p[1]]),
-    };
-    let pt_t_id = state.spans[state.segments[seg].head].pt_t;
-    state.pt_ts[pt_t_id].t = base_t;
-    state.pt_ts[pt_t_id].pt = base_pt.into();
-    let test_parent = if same_seg { seg } else { seg + 1 };
-    state.seg_match(seg, pt_t_id, test_parent, test_t, test_pt.into())
+    OpState::with_pooled(|state| {
+        let c = state.contour_head;
+        let seg = match v {
+            Verb::Line => state.add_line(c, [p[0], p[1]]),
+            Verb::Quad => state.add_quad(c, [p[0], p[1], p[2]]),
+            Verb::Conic => state.add_conic(c, [p[0], p[1], p[2]], weight),
+            Verb::Cubic => state.add_cubic(c, [p[0], p[1], p[2], p[3]]),
+            _ => state.add_line(c, [p[0], p[1]]),
+        };
+        let pt_t_id = state.spans[state.segments[seg].head].pt_t;
+        state.pt_ts[pt_t_id].t = base_t;
+        state.pt_ts[pt_t_id].pt = base_pt.into();
+        let test_parent = if same_seg {
+            seg
+        } else {
+            SegmentId::from_index(seg.index() + 1)
+        };
+        state.seg_match(seg, pt_t_id, test_parent, test_t, test_pt.into())
+    })
 }

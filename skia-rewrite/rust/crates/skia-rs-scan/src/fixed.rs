@@ -134,16 +134,16 @@ pub const fn int_to_fdot6(x: i32) -> SkFDot6 {
 }
 
 /// Matches x86_64 C++ `(int32_t)v` (`cvttss2si`): out-of-range/NaN yields `i32::MIN` (`SK_NaN32`).
-#[inline]
+#[inline(always)]
 pub fn float_to_i32_c(v: f32) -> i32 {
-    if v >= -2_147_483_648.0_f32 && v < 2_147_483_648.0_f32 {
+    if v.abs() < 2_147_483_648.0_f32 {
         v as i32
     } else {
         i32::MIN
     }
 }
 
-#[inline]
+#[inline(always)]
 pub fn float_to_fdot6(x: f32) -> SkFDot6 {
     float_to_i32_c(x * (SK_FDOT6_ONE as f32))
 }
@@ -181,7 +181,10 @@ pub const fn fdot6_to_fixed_div2(value: SkFDot6) -> SkFixed {
 #[inline]
 pub const fn fdot6_div(a: SkFDot6, b: SkFDot6) -> SkFixed {
     debug_assert!(b != 0);
-    if a >= (i16::MIN as i32) && a <= (i16::MAX as i32) && !(a == (i16::MIN as i32) && b == -1) {
+    if b > 0 && ((a.wrapping_add(32768)) as u32) < 65536 {
+        left_shift_i32(a, 16) / b
+    } else if a >= (i16::MIN as i32) && a <= (i16::MAX as i32) && !(a == (i16::MIN as i32) && b == -1)
+    {
         left_shift_i32(a, 16) / b
     } else {
         fixed_div(a, b)
@@ -377,6 +380,7 @@ where
     }
 }
 
+#[inline]
 fn sk_tinsertion_sort<T, F>(arr: &mut [T], less_than: &F)
 where
     F: Fn(&T, &T) -> bool,
@@ -393,6 +397,7 @@ where
     }
 }
 
+#[inline]
 fn sk_tqsort_partition<T, F>(arr: &mut [T], pivot: usize, less_than: &F) -> usize
 where
     F: Fn(&T, &T) -> bool,
@@ -400,14 +405,85 @@ where
     let right = arr.len() - 1;
     arr.swap(pivot, right);
     let mut new_pivot = 0usize;
-    for left in 0..right {
-        if less_than(&arr[left], &arr[right]) {
-            arr.swap(left, new_pivot);
-            new_pivot += 1;
+    {
+        let (init, last) = arr.split_at_mut(right);
+        let pivot_val = &last[0];
+        for left in 0..right {
+            if less_than(&init[left], pivot_val) {
+                if left != new_pivot {
+                    init.swap(left, new_pivot);
+                }
+                new_pivot += 1;
+            }
         }
     }
     arr.swap(new_pivot, right);
     new_pivot
+}
+
+/// `Copy`-specialized `SkTQSort` (identical tie-breaking to `sk_tqsort`, uses shift-based
+/// insertion sort instead of repeated 3-way swaps).
+#[inline]
+pub fn sk_tqsort_copy<T: Copy, F>(slice: &mut [T], less_than: &F)
+where
+    F: Fn(&T, &T) -> bool,
+{
+    let n = slice.len();
+    if n <= 1 {
+        return;
+    }
+    if n <= 32 {
+        sk_tinsertion_sort_copy(slice, less_than);
+        return;
+    }
+    let depth = 2 * ((32 - ((n - 1) as u32).leading_zeros()) as i32);
+    sk_tintro_sort_copy(depth, slice, less_than);
+}
+
+#[inline]
+fn sk_tinsertion_sort_copy<T: Copy, F>(arr: &mut [T], less_than: &F)
+where
+    F: Fn(&T, &T) -> bool,
+{
+    for next in 1..arr.len() {
+        let val = arr[next];
+        if !less_than(&val, &arr[next - 1]) {
+            continue;
+        }
+        let mut hole = next;
+        loop {
+            arr[hole] = arr[hole - 1];
+            hole -= 1;
+            if hole == 0 || !less_than(&val, &arr[hole - 1]) {
+                break;
+            }
+        }
+        arr[hole] = val;
+    }
+}
+
+fn sk_tintro_sort_copy<T: Copy, F>(mut depth: i32, mut arr: &mut [T], less_than: &F)
+where
+    F: Fn(&T, &T) -> bool,
+{
+    loop {
+        let count = arr.len();
+        if count <= 32 {
+            sk_tinsertion_sort_copy(arr, less_than);
+            return;
+        }
+        if depth == 0 {
+            sk_theap_sort(arr, less_than);
+            return;
+        }
+        depth -= 1;
+
+        let middle = (count - 1) >> 1;
+        let pivot = sk_tqsort_partition(arr, middle, less_than);
+        let (left_part, rest) = arr.split_at_mut(pivot);
+        sk_tintro_sort_copy(depth, left_part, less_than);
+        arr = &mut rest[1..];
+    }
 }
 
 fn sk_tintro_sort<T, F>(mut depth: i32, mut arr: &mut [T], less_than: &F)

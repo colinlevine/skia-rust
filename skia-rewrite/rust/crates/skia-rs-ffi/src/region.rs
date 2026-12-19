@@ -13,7 +13,7 @@ use skia_rs_region::{
         PushDecision,
     },
     raster_clip,
-    region::{self, NormalizedRuns, Region, RegionOp, RECT_REGION_RUNS},
+    region::{self, NormalizedInPlace, NormalizedRuns, Region, RegionOp, RECT_REGION_RUNS},
     region_path::{self, PathCmd, PathTileGrid, RegionBuilder},
     rtree::{self, RTree, RTreeBranch, RTreeNode, MAX_CHILDREN},
     ClipOp,
@@ -26,6 +26,68 @@ use skia_rs_region::{
 pub struct RegionRunsBuf(Vec<i32>);
 pub struct PathCmdBuf(Vec<PathCmd>);
 pub struct AAClipBuf(AAClip);
+
+struct RunsBufPool {
+    slot: core::cell::Cell<*mut RegionRunsBuf>,
+}
+
+impl RunsBufPool {
+    const fn new() -> Self {
+        Self {
+            slot: core::cell::Cell::new(core::ptr::null_mut()),
+        }
+    }
+
+    #[inline]
+    fn take_or_alloc(&self, min_cap: usize) -> Box<RegionRunsBuf> {
+        let ptr = self.slot.replace(core::ptr::null_mut());
+        if !ptr.is_null() {
+            let mut b = unsafe { Box::from_raw(ptr) };
+            b.0.clear();
+            if b.0.capacity() < min_cap {
+                b.0.reserve(min_cap);
+            }
+            b
+        } else {
+            Box::new(RegionRunsBuf(Vec::with_capacity(min_cap.max(256))))
+        }
+    }
+
+    #[inline]
+    fn put_or_drop(&self, mut b: Box<RegionRunsBuf>) {
+        if b.0.capacity() <= 4096 && self.slot.get().is_null() {
+            b.0.clear();
+            self.slot.set(Box::into_raw(b));
+        }
+    }
+}
+
+impl Drop for RunsBufPool {
+    fn drop(&mut self) {
+        let ptr = self.slot.replace(core::ptr::null_mut());
+        if !ptr.is_null() {
+            unsafe {
+                drop(Box::from_raw(ptr));
+            }
+        }
+    }
+}
+
+std::thread_local! {
+    static RUNS_BUF_POOL: RunsBufPool = RunsBufPool::new();
+}
+
+#[inline]
+fn take_pooled_runs_buf(min_cap: usize) -> Box<RegionRunsBuf> {
+    RUNS_BUF_POOL
+        .try_with(|p| p.take_or_alloc(min_cap))
+        .unwrap_or_else(|_| Box::new(RegionRunsBuf(Vec::with_capacity(min_cap.max(256)))))
+}
+
+#[inline]
+fn recycle_runs_buf(b: Box<RegionRunsBuf>) {
+    let _ = RUNS_BUF_POOL.try_with(|p| p.put_or_drop(b));
+}
 
 unsafe fn write_region_result(
     res: Region,
@@ -160,7 +222,7 @@ pub unsafe extern "C" fn skia_rs_region_runs_buf_data(
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_region_runs_buf_free(buf: *mut RegionRunsBuf) {
     if !buf.is_null() {
-        drop(Box::from_raw(buf));
+        recycle_runs_buf(Box::from_raw(buf));
     }
 }
 
@@ -291,30 +353,64 @@ pub unsafe extern "C" fn skia_rs_region_operate_runs(
     out_intervals: *mut i32,
     out_buf: *mut *mut RegionRunsBuf,
 ) -> i32 {
+    if !out_buf.is_null() {
+        *out_buf = core::ptr::null_mut();
+    }
     let Some(rop) = RegionOp::from_i32(op) else {
-        if !out_buf.is_null() {
-            *out_buf = core::ptr::null_mut();
-        }
         return 0;
     };
     let a = slice_from_raw(a_runs, a_len);
     let b = slice_from_raw(b_runs, b_len);
-    let mut dst_runs = Vec::new();
-    let non_empty = region::operate_runs(a, b, rop, !want_result, &mut dst_runs);
+    if !want_result {
+        return i32::from(region::operate_runs_quick_exit(a, b, rop));
+    }
+    let est_cap = (a_len + b_len + 32).max(256);
+    let mut pooled = take_pooled_runs_buf(est_cap);
+    let non_empty = region::operate_runs(a, b, rop, false, &mut pooled.0);
     if !non_empty {
-        if !out_buf.is_null() {
-            *out_buf = core::ptr::null_mut();
+        recycle_runs_buf(pooled);
+        if !out_bounds.is_null() {
+            *out_bounds = IRect::EMPTY;
         }
         return 0;
     }
-    if !want_result {
-        if !out_buf.is_null() {
-            *out_buf = core::ptr::null_mut();
+    match region::normalize_runs_vec_in_place(&mut pooled.0) {
+        NormalizedInPlace::Empty => {
+            recycle_runs_buf(pooled);
+            if !out_bounds.is_null() {
+                *out_bounds = IRect::EMPTY;
+            }
+            0
         }
-        return 1;
+        NormalizedInPlace::Rect(rect) => {
+            recycle_runs_buf(pooled);
+            if !out_bounds.is_null() {
+                *out_bounds = rect;
+            }
+            1
+        }
+        NormalizedInPlace::Complex {
+            bounds,
+            y_span_count,
+            interval_count,
+        } => {
+            if !out_bounds.is_null() {
+                *out_bounds = bounds;
+            }
+            if !out_y_spans.is_null() {
+                *out_y_spans = y_span_count;
+            }
+            if !out_intervals.is_null() {
+                *out_intervals = interval_count;
+            }
+            if !out_buf.is_null() {
+                *out_buf = Box::into_raw(pooled);
+            } else {
+                recycle_runs_buf(pooled);
+            }
+            2
+        }
     }
-    let norm = region::normalize_runs(&mut dst_runs);
-    write_normalized_result(norm, out_bounds, out_y_spans, out_intervals, out_buf)
 }
 
 #[no_mangle]

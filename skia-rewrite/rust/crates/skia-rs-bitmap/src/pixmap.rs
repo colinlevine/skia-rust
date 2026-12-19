@@ -1,11 +1,11 @@
 //! Safe Rust port of `src/core/SkPixmap.cpp` and `src/core/SkPixmapDraw.cpp`.
 
 use skia_rs_color::{
-    color::{color_set_argb, Color, Color4f},
+    color::{color_set_argb, Color, Color4f, BYTE_DIV_255},
     image_info::{
         color_type_bytes_per_pixel, color_type_shift_per_pixel, AlphaType, ColorType,
     },
-    unpremultiply::pmcolor_to_color,
+    unpremultiply::{apply_scale, get_scale, pmcolor_to_color},
 };
 use skia_rs_geometry::{pin_f32, IRect, Matrix, Rect, matrix::ScaleToFit};
 use skia_rs_math::half::half_to_float;
@@ -15,15 +15,6 @@ const SK_HALF_1: u16 = 0x3C00;
 #[inline]
 const fn swap_rb(c: u32) -> u32 {
     (c & 0xFF00_FF00) | ((c & 0x00FF_0000) >> 16) | ((c & 0x0000_00FF) << 16)
-}
-
-#[inline]
-const fn swizzle_rgba_to_pmcolor(c: u32, is_bgra: bool) -> u32 {
-    if is_bgra {
-        swap_rb(c)
-    } else {
-        c
-    }
 }
 
 #[inline]
@@ -127,6 +118,7 @@ pub fn pixmap_extract_subset(
 }
 
 /// Exact port of `SkPixmap::getAlphaf(int x, int y)` given the slice starting at `(x, y)`.
+#[inline(always)]
 pub fn pixmap_get_alphaf(ct: ColorType, pixel: &[u8]) -> f32 {
     match ct {
         ColorType::Unknown => 0.0,
@@ -176,6 +168,7 @@ pub fn pixmap_get_alphaf(ct: ColorType, pixel: &[u8]) -> f32 {
 }
 
 /// Exact port of `SkPixmap::getColor(int x, int y)` given the slice starting at `(x, y)`.
+#[inline(always)]
 pub fn pixmap_get_color(ct: ColorType, at: AlphaType, pixel: &[u8], is_bgra: bool) -> Color {
     let needs_unpremul = at == AlphaType::Premul;
     match ct {
@@ -224,20 +217,48 @@ pub fn pixmap_get_color(ct: ColorType, at: AlphaType, pixel: &[u8], is_bgra: boo
             color_set_argb(0xFF, (255.0_f32 * r) as u8 as u32, (255.0_f32 * g) as u8 as u32, 0)
         }
         ColorType::Rgb888x => {
-            let value = read_u32_ne(pixel);
-            to_color(swizzle_rgba_to_pmcolor(value | 0xFF00_0000, is_bgra), needs_unpremul, is_bgra)
+            color_set_argb(0xFF, pixel[0] as u32, pixel[1] as u32, pixel[2] as u32)
         }
         ColorType::Bgra8888 => {
-            let value = read_u32_ne(pixel);
-            to_color(swizzle_bgra_to_pmcolor(value, is_bgra), needs_unpremul, is_bgra)
+            let b = pixel[0];
+            let g = pixel[1];
+            let r = pixel[2];
+            let a = pixel[3];
+            if !needs_unpremul || a == 255 {
+                color_set_argb(a as u32, r as u32, g as u32, b as u32)
+            } else if a == 0 {
+                0
+            } else {
+                let scale = get_scale(a);
+                color_set_argb(
+                    a as u32,
+                    apply_scale(scale, r),
+                    apply_scale(scale, g),
+                    apply_scale(scale, b),
+                )
+            }
         }
         ColorType::Bgr888x => {
-            let value = read_u32_ne(pixel);
-            to_color(swizzle_bgra_to_pmcolor(value | 0xFF00_0000, is_bgra), needs_unpremul, is_bgra)
+            color_set_argb(0xFF, pixel[2] as u32, pixel[1] as u32, pixel[0] as u32)
         }
         ColorType::Rgba8888 => {
-            let value = read_u32_ne(pixel);
-            to_color(swizzle_rgba_to_pmcolor(value, is_bgra), needs_unpremul, is_bgra)
+            let r = pixel[0];
+            let g = pixel[1];
+            let b = pixel[2];
+            let a = pixel[3];
+            if !needs_unpremul || a == 255 {
+                color_set_argb(a as u32, r as u32, g as u32, b as u32)
+            } else if a == 0 {
+                0
+            } else {
+                let scale = get_scale(a);
+                color_set_argb(
+                    a as u32,
+                    apply_scale(scale, r),
+                    apply_scale(scale, g),
+                    apply_scale(scale, b),
+                )
+            }
         }
         ColorType::Srgba8888 => {
             let value = read_u32_ne(pixel);
@@ -356,15 +377,17 @@ pub fn pixmap_get_color(ct: ColorType, at: AlphaType, pixel: &[u8], is_bgra: boo
 }
 
 /// Exact port of `SkPixmap::getColor4f(int x, int y)` given the slice starting at `(x, y)`.
+#[inline(always)]
 pub fn pixmap_get_color4f(ct: ColorType, at: AlphaType, pixel: &[u8], is_bgra: bool) -> Color4f {
+    const INV_255: f32 = 1.0_f32 / 255.0_f32;
     let needs_unpremul = at == AlphaType::Premul;
     match ct {
         ColorType::Gray8 => {
-            let v = (pixel[0] as f32) / 255.0_f32;
+            let v = BYTE_DIV_255[pixel[0] as usize];
             Color4f::new(v, v, v, 1.0)
         }
-        ColorType::R8Unorm => Color4f::new((pixel[0] as f32) / 255.0_f32, 0.0, 0.0, 1.0),
-        ColorType::Alpha8 => Color4f::new(0.0, 0.0, 0.0, (pixel[0] as f32) / 255.0_f32),
+        ColorType::R8Unorm => Color4f::new(BYTE_DIV_255[pixel[0] as usize], 0.0, 0.0, 1.0),
+        ColorType::Alpha8 => Color4f::new(0.0, 0.0, 0.0, BYTE_DIV_255[pixel[0] as usize]),
         ColorType::R16Unorm => Color4f::new((read_u16_ne(pixel) as f32) / 65535.0_f32, 0.0, 0.0, 1.0),
         ColorType::A16Unorm => Color4f::new(0.0, 0.0, 0.0, (read_u16_ne(pixel) as f32) / 65535.0_f32),
         ColorType::R16Float => Color4f::new(half_to_float(read_u16_ne(pixel)), 0.0, 0.0, 1.0),
@@ -375,13 +398,7 @@ pub fn pixmap_get_color4f(ct: ColorType, at: AlphaType, pixel: &[u8], is_bgra: b
             Color4f::from_color(to_color(c, needs_unpremul, is_bgra))
         }
         ColorType::R8G8Unorm => {
-            let value = read_u16_ne(pixel);
-            Color4f::from_color(color_set_argb(
-                0xFF,
-                (value & 0xFF) as u32,
-                ((value >> 8) & 0xFF) as u32,
-                0,
-            ))
+            Color4f::new((pixel[0] as f32) * INV_255, (pixel[1] as f32) * INV_255, 0.0, 1.0)
         }
         ColorType::R16G16Unorm => {
             let value = read_u32_ne(pixel);
@@ -395,21 +412,71 @@ pub fn pixmap_get_color4f(ct: ColorType, at: AlphaType, pixel: &[u8], is_bgra: b
             let g = half_to_float(((value >> 16) & 0xFFFF) as u16);
             Color4f::new(r, g, 0.0, 1.0)
         }
-        ColorType::Rgb888x => {
-            let c = swizzle_rgba_to_pmcolor(read_u32_ne(pixel) | 0xFF00_0000, is_bgra);
-            Color4f::from_color(to_color(c, needs_unpremul, is_bgra))
-        }
+        ColorType::Rgb888x => Color4f::new(
+            (pixel[0] as f32) * INV_255,
+            (pixel[1] as f32) * INV_255,
+            (pixel[2] as f32) * INV_255,
+            1.0,
+        ),
         ColorType::Bgra8888 => {
-            let c = swizzle_bgra_to_pmcolor(read_u32_ne(pixel), is_bgra);
-            Color4f::from_color(to_color(c, needs_unpremul, is_bgra))
+            let b = pixel[0];
+            let g = pixel[1];
+            let r = pixel[2];
+            let a = pixel[3];
+            if !needs_unpremul || a == 255 {
+                Color4f::new(
+                    (r as f32) * INV_255,
+                    (g as f32) * INV_255,
+                    (b as f32) * INV_255,
+                    (a as f32) * INV_255,
+                )
+            } else if a == 0 {
+                Color4f::new(0.0, 0.0, 0.0, 0.0)
+            } else {
+                let scale = get_scale(a);
+                let ur = apply_scale(scale, r) & 0xFF;
+                let ug = apply_scale(scale, g) & 0xFF;
+                let ub = apply_scale(scale, b) & 0xFF;
+                Color4f::new(
+                    (ur as f32) * INV_255,
+                    (ug as f32) * INV_255,
+                    (ub as f32) * INV_255,
+                    (a as f32) * INV_255,
+                )
+            }
         }
-        ColorType::Bgr888x => {
-            let c = swizzle_bgra_to_pmcolor(read_u32_ne(pixel) | 0xFF00_0000, is_bgra);
-            Color4f::from_color(to_color(c, needs_unpremul, is_bgra))
-        }
+        ColorType::Bgr888x => Color4f::new(
+            (pixel[2] as f32) * INV_255,
+            (pixel[1] as f32) * INV_255,
+            (pixel[0] as f32) * INV_255,
+            1.0,
+        ),
         ColorType::Rgba8888 => {
-            let c = swizzle_rgba_to_pmcolor(read_u32_ne(pixel), is_bgra);
-            Color4f::from_color(to_color(c, needs_unpremul, is_bgra))
+            let r = pixel[0];
+            let g = pixel[1];
+            let b = pixel[2];
+            let a = pixel[3];
+            if !needs_unpremul || a == 255 {
+                Color4f::new(
+                    (r as f32) * INV_255,
+                    (g as f32) * INV_255,
+                    (b as f32) * INV_255,
+                    (a as f32) * INV_255,
+                )
+            } else if a == 0 {
+                Color4f::new(0.0, 0.0, 0.0, 0.0)
+            } else {
+                let scale = get_scale(a);
+                let ur = apply_scale(scale, r) & 0xFF;
+                let ug = apply_scale(scale, g) & 0xFF;
+                let ub = apply_scale(scale, b) & 0xFF;
+                Color4f::new(
+                    (ur as f32) * INV_255,
+                    (ug as f32) * INV_255,
+                    (ub as f32) * INV_255,
+                    (a as f32) * INV_255,
+                )
+            }
         }
         ColorType::Srgba8888 => {
             let value = read_u32_ne(pixel);
@@ -801,6 +868,66 @@ pub fn pixmap_erase_clip(
     Some(clip)
 }
 
+#[cfg(target_arch = "x86_64")]
+#[inline]
+#[target_feature(enable = "avx2")]
+fn fill_tiled32_avx2(dst: &mut [u8], block: [u8; 32]) {
+    let (chunks4, rem4) = dst.as_chunks_mut::<128>();
+    for c in chunks4 {
+        let (sub, _) = c.as_chunks_mut::<32>();
+        sub[0] = block;
+        sub[1] = block;
+        sub[2] = block;
+        sub[3] = block;
+    }
+    let (chunks1, rem1) = rem4.as_chunks_mut::<32>();
+    for c in chunks1 {
+        *c = block;
+    }
+    for (d, &s) in rem1.iter_mut().zip(block.iter()) {
+        *d = s;
+    }
+}
+
+#[inline]
+fn fill_pattern_slice<const N: usize>(dst: &mut [u8], pat: [u8; N]) {
+    if dst.len() >= 64 {
+        let mut block = [0u8; 32];
+        for c in block.chunks_exact_mut(N) {
+            c.copy_from_slice(&pat);
+        }
+        let (chunks, rem) = dst.as_chunks_mut::<32>();
+        for c in chunks {
+            *c = block;
+        }
+        rem.copy_from_slice(&block[..rem.len()]);
+        return;
+    }
+    let (chunks, _) = dst.as_chunks_mut::<N>();
+    for c in chunks {
+        *c = pat;
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[inline]
+#[target_feature(enable = "avx2")]
+fn fill_pattern_slice_avx2<const N: usize>(dst: &mut [u8], pat: [u8; N]) {
+    if dst.len() >= 64 {
+        let mut block = [0u8; 32];
+        let (bchunks, _) = block.as_chunks_mut::<N>();
+        for c in bchunks {
+            *c = pat;
+        }
+        fill_tiled32_avx2(dst, block);
+        return;
+    }
+    let (chunks, _) = dst.as_chunks_mut::<N>();
+    for c in chunks {
+        *c = pat;
+    }
+}
+
 /// Fills `clip` inside `pixels` with repeated copies of the converted `dst_pixel` bytes.
 pub fn pixmap_fill_rect(
     ct: ColorType,
@@ -815,16 +942,128 @@ pub fn pixmap_fill_rect(
         return;
     }
     let count = clip.width() as usize;
+    let rows = clip.height() as usize;
+    let row_len = count * bpp;
     let left_bytes = (clip.left as usize) << shift;
     let pattern = &dst_pixel[..bpp];
-    for y in clip.top..clip.bottom {
-        let row_start = (y as usize) * row_bytes + left_bytes;
-        let dst_row = &mut pixels[row_start..row_start + count * bpp];
-        if bpp == 1 {
-            dst_row.fill(pattern[0]);
+    let uniform_byte = pattern.iter().all(|&b| b == pattern[0]);
+    let contiguous = row_bytes == row_len;
+
+    if uniform_byte {
+        let byte = pattern[0];
+        if contiguous {
+            let start = (clip.top as usize) * row_bytes + left_bytes;
+            pixels[start..start + rows * row_len].fill(byte);
         } else {
-            for chunk in dst_row.chunks_exact_mut(bpp) {
-                chunk.copy_from_slice(pattern);
+            for y in clip.top..clip.bottom {
+                let row_start = (y as usize) * row_bytes + left_bytes;
+                pixels[row_start..row_start + row_len].fill(byte);
+            }
+        }
+        return;
+    }
+
+    macro_rules! dispatch_fill {
+        ($n:literal) => {{
+            let mut pat = [0u8; $n];
+            pat.copy_from_slice(&dst_pixel[..$n]);
+            if contiguous {
+                let start = (clip.top as usize) * row_bytes + left_bytes;
+                fill_pattern_slice::<$n>(&mut pixels[start..start + rows * row_len], pat);
+            } else {
+                for y in clip.top..clip.bottom {
+                    let row_start = (y as usize) * row_bytes + left_bytes;
+                    fill_pattern_slice::<$n>(&mut pixels[row_start..row_start + row_len], pat);
+                }
+            }
+        }};
+    }
+
+    match bpp {
+        2 => dispatch_fill!(2),
+        4 => dispatch_fill!(4),
+        8 => dispatch_fill!(8),
+        16 => dispatch_fill!(16),
+        _ => {
+            for y in clip.top..clip.bottom {
+                let row_start = (y as usize) * row_bytes + left_bytes;
+                let dst_row = &mut pixels[row_start..row_start + row_len];
+                for chunk in dst_row.chunks_exact_mut(bpp) {
+                    chunk.copy_from_slice(pattern);
+                }
+            }
+        }
+    }
+}
+
+/// Safe AVX2-accelerated `pixmap_fill_rect`, bit-exact with `pixmap_fill_rect`.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+pub fn pixmap_fill_rect_avx2(
+    ct: ColorType,
+    pixels: &mut [u8],
+    row_bytes: usize,
+    clip: IRect,
+    dst_pixel: &[u8; 16],
+) {
+    let shift = color_type_shift_per_pixel(ct) as u32;
+    let bpp = 1usize << shift;
+    if clip.is_empty() {
+        return;
+    }
+    let count = clip.width() as usize;
+    let rows = clip.height() as usize;
+    let row_len = count * bpp;
+    let left_bytes = (clip.left as usize) << shift;
+    let pattern = &dst_pixel[..bpp];
+    let uniform_byte = pattern.iter().all(|&b| b == pattern[0]);
+    let contiguous = row_bytes == row_len;
+
+    if uniform_byte {
+        let byte = pattern[0];
+        if contiguous {
+            let start = (clip.top as usize) * row_bytes + left_bytes;
+            pixels[start..start + rows * row_len].fill(byte);
+        } else {
+            for y in clip.top..clip.bottom {
+                let row_start = (y as usize) * row_bytes + left_bytes;
+                pixels[row_start..row_start + row_len].fill(byte);
+            }
+        }
+        return;
+    }
+
+    macro_rules! dispatch_fill_avx2 {
+        ($n:literal) => {{
+            let mut pat = [0u8; $n];
+            pat.copy_from_slice(&dst_pixel[..$n]);
+            if contiguous {
+                let start = (clip.top as usize) * row_bytes + left_bytes;
+                fill_pattern_slice_avx2::<$n>(&mut pixels[start..start + rows * row_len], pat);
+            } else {
+                for y in clip.top..clip.bottom {
+                    let row_start = (y as usize) * row_bytes + left_bytes;
+                    fill_pattern_slice_avx2::<$n>(
+                        &mut pixels[row_start..row_start + row_len],
+                        pat,
+                    );
+                }
+            }
+        }};
+    }
+
+    match bpp {
+        2 => dispatch_fill_avx2!(2),
+        4 => dispatch_fill_avx2!(4),
+        8 => dispatch_fill_avx2!(8),
+        16 => dispatch_fill_avx2!(16),
+        _ => {
+            for y in clip.top..clip.bottom {
+                let row_start = (y as usize) * row_bytes + left_bytes;
+                let dst_row = &mut pixels[row_start..row_start + row_len];
+                for chunk in dst_row.chunks_exact_mut(bpp) {
+                    chunk.copy_from_slice(pattern);
+                }
             }
         }
     }
@@ -924,6 +1163,59 @@ mod tests {
         for is_bgra in [true, false] {
             let c = pixmap_get_color(ColorType::Bgra8888, AlphaType::Opaque, &px_bgra, is_bgra);
             assert_eq!(c, color_set_argb(0xFF, 0x10, 0x20, 0x30));
+        }
+    }
+
+    #[test]
+    fn pixmap_get_color4f_fast_paths_bit_exact() {
+        for ct in [
+            ColorType::Rgba8888,
+            ColorType::Bgra8888,
+            ColorType::Rgb888x,
+            ColorType::Bgr888x,
+        ] {
+            for at in [AlphaType::Opaque, AlphaType::Premul, AlphaType::Unpremul] {
+                let needs_unpremul = at == AlphaType::Premul;
+                for is_bgra in [true, false] {
+                    for a in [0u8, 1, 17, 128, 254, 255] {
+                        for &(c0, c1, c2) in &[(0u8, 0u8, 0u8), (12, 34, 56), (a, a / 2, 255), (255, 255, 255)] {
+                            let px = [c0, c1, c2, a];
+                            let v = u32::from_ne_bytes(px);
+                            let ref_pm = match ct {
+                                ColorType::Rgba8888 => if is_bgra { swap_rb(v) } else { v },
+                                ColorType::Bgra8888 => if is_bgra { v } else { swap_rb(v) },
+                                ColorType::Rgb888x => if is_bgra { swap_rb(v | 0xFF00_0000) } else { v | 0xFF00_0000 },
+                                ColorType::Bgr888x => if is_bgra { v | 0xFF00_0000 } else { swap_rb(v | 0xFF00_0000) },
+                                _ => unreachable!(),
+                            };
+                            let ref_c = to_color(ref_pm, needs_unpremul, is_bgra);
+                            let ref_c4 = Color4f::from_color(ref_c);
+                            assert_eq!(pixmap_get_color(ct, at, &px, is_bgra), ref_c);
+                            let got_c4 = pixmap_get_color4f(ct, at, &px, is_bgra);
+                            assert_eq!(got_c4.r.to_bits(), ref_c4.r.to_bits());
+                            assert_eq!(got_c4.g.to_bits(), ref_c4.g.to_bits());
+                            assert_eq!(got_c4.b.to_bits(), ref_c4.b.to_bits());
+                            assert_eq!(got_c4.a.to_bits(), ref_c4.a.to_bits());
+                        }
+                    }
+                }
+            }
+        }
+        // Gray8 / R8Unorm / Alpha8 bit-exact with division by 255.0
+        for b in 0u8..=255 {
+            let expected = (b as f32) / 255.0_f32;
+            assert_eq!(
+                pixmap_get_color4f(ColorType::Gray8, AlphaType::Opaque, &[b], true).r.to_bits(),
+                expected.to_bits()
+            );
+            assert_eq!(
+                pixmap_get_color4f(ColorType::Alpha8, AlphaType::Premul, &[b], true).a.to_bits(),
+                expected.to_bits()
+            );
+            assert_eq!(
+                pixmap_get_color4f(ColorType::R8Unorm, AlphaType::Opaque, &[b], true).r.to_bits(),
+                expected.to_bits()
+            );
         }
     }
 

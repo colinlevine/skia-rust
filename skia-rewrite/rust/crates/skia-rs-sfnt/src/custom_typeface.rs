@@ -282,15 +282,54 @@ pub fn scale_font_metrics(src: FontMetrics, sx: f32, sy: f32) -> FontMetrics {
 }
 
 /// Per-glyph metadata stored in a custom typeface.
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct CustomGlyphRec {
     pub advance: f32,
     /// Stored `GlyphRec::fBounds` (used for drawable metrics and binary serialization).
     pub bounds: Rect,
-    /// Effective bounds for font bounding-box union (`fBounds` for drawable, `fPath.getBounds()` for path).
-    pub union_bounds: Rect,
     pub is_drawable: bool,
-    pub serialized_path: Vec<u8>,
+}
+
+impl CustomGlyphRec {
+    /// Returns `true` when this glyph record is bit-identical to a default unpopulated glyph.
+    #[inline]
+    pub fn is_default_empty(&self) -> bool {
+        !self.is_drawable
+            && self.advance.to_bits() == 0
+            && self.bounds.left.to_bits() == 0
+            && self.bounds.top.to_bits() == 0
+            && self.bounds.right.to_bits() == 0
+            && self.bounds.bottom.to_bits() == 0
+    }
+}
+
+/// Sparse glyph input record used when constructing a [`CustomTypeface`].
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct SparseGlyphInput {
+    pub gid: u16,
+    pub rec: CustomGlyphRec,
+    /// Effective bounds for font bounding-box union (`bounds` for drawable, path bounds for path).
+    pub union_bounds: Rect,
+}
+
+/// Compact 24-byte sparse entry stored inside [`CustomTypeface`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct SparseGlyph {
+    bounds: Rect,
+    advance: f32,
+    gid: u16,
+    is_drawable: bool,
+}
+
+impl SparseGlyph {
+    #[inline]
+    fn to_rec(self) -> CustomGlyphRec {
+        CustomGlyphRec {
+            advance: self.advance,
+            bounds: self.bounds,
+            is_drawable: self.is_drawable,
+        }
+    }
 }
 
 /// Per-glyph metrics produced by `SkUserScalerContext::generateMetrics`.
@@ -305,28 +344,65 @@ pub struct CustomGlyphMetrics {
 }
 
 /// Pure-Rust backing store for `SkUserTypeface`.
+///
+/// Populated non-default glyphs are stored sparsely in a sorted `Vec` (binary-searched on `gid`),
+/// while `glyph_count` preserves the exact logical glyph table length (`max_gid + 1`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct CustomTypeface {
     style_value: i32,
     metrics: FontMetrics,
-    glyphs: Vec<CustomGlyphRec>,
+    glyph_count: usize,
+    glyphs: Vec<SparseGlyph>,
+    /// Optional per-glyph serialized path blobs (populated only by [`CustomTypefaceBuilder`];
+    /// empty when constructed via FFI).
+    serialized_paths: Vec<(u16, Vec<u8>)>,
 }
 
 impl CustomTypeface {
-    /// Construct from builder outputs, computing the union bounds across all glyphs
-    /// (matching `SkCustomTypefaceBuilder::detach`). Returns `None` if `glyphs` is empty.
-    pub fn from_parts(
+    /// Construct from sparse populated glyph entries and logical `glyph_count` (`max_gid + 1`),
+    /// computing the union bounds across all glyphs (matching `SkCustomTypefaceBuilder::detach`).
+    /// Returns `None` if `glyph_count == 0`.
+    pub fn from_sparse_parts(
         style_value: i32,
         mut metrics: FontMetrics,
-        glyphs: Vec<CustomGlyphRec>,
+        glyph_count: usize,
+        mut entries: Vec<SparseGlyphInput>,
     ) -> Option<Self> {
-        if glyphs.is_empty() {
+        if glyph_count == 0 {
             return None;
         }
-        let mut bounds = Rect::inverted_max();
-        for rec in &glyphs {
-            bounds.join(rec.union_bounds);
+
+        entries.retain(|e| (e.gid as usize) < glyph_count);
+
+        let strictly_sorted = entries.windows(2).all(|w| w[0].gid < w[1].gid);
+        if !strictly_sorted {
+            entries.sort_by_key(|e| e.gid);
+            let mut write = 0usize;
+            for read in 0..entries.len() {
+                if read + 1 < entries.len() && entries[read].gid == entries[read + 1].gid {
+                    continue;
+                }
+                entries[write] = entries[read];
+                write += 1;
+            }
+            entries.truncate(write);
         }
+
+        let mut bounds = Rect::inverted_max();
+        let mut sparse = Vec::new();
+        for entry in &entries {
+            bounds.join(entry.union_bounds);
+            if !entry.rec.is_default_empty() {
+                sparse.push(SparseGlyph {
+                    bounds: entry.rec.bounds,
+                    advance: entry.rec.advance,
+                    gid: entry.gid,
+                    is_drawable: entry.rec.is_drawable,
+                });
+            }
+        }
+        sparse.shrink_to_fit();
+
         metrics.top = bounds.top;
         metrics.bottom = bounds.bottom;
         metrics.x_min = bounds.left;
@@ -335,7 +411,52 @@ impl CustomTypeface {
         Some(Self {
             style_value,
             metrics,
-            glyphs,
+            glyph_count,
+            glyphs: sparse,
+            serialized_paths: Vec::new(),
+        })
+    }
+
+    /// Construct from dense builder outputs, storing only non-default glyphs sparsely while
+    /// preserving `glyph_count` and computing union bounds across all glyphs.
+    /// Returns `None` if `glyphs` is empty.
+    pub fn from_parts(
+        style_value: i32,
+        mut metrics: FontMetrics,
+        glyphs: &[(CustomGlyphRec, Rect)],
+    ) -> Option<Self> {
+        if glyphs.is_empty() {
+            return None;
+        }
+        let glyph_count = glyphs.len();
+        let mut bounds = Rect::inverted_max();
+        let mut sparse = Vec::new();
+        for (gid, &(rec, union_bounds)) in glyphs.iter().enumerate() {
+            bounds.join(union_bounds);
+            if !rec.is_default_empty() {
+                if let Ok(gid_u16) = u16::try_from(gid) {
+                    sparse.push(SparseGlyph {
+                        bounds: rec.bounds,
+                        advance: rec.advance,
+                        gid: gid_u16,
+                        is_drawable: rec.is_drawable,
+                    });
+                }
+            }
+        }
+        sparse.shrink_to_fit();
+
+        metrics.top = bounds.top;
+        metrics.bottom = bounds.bottom;
+        metrics.x_min = bounds.left;
+        metrics.x_max = bounds.right;
+
+        Some(Self {
+            style_value,
+            metrics,
+            glyph_count,
+            glyphs: sparse,
+            serialized_paths: Vec::new(),
         })
     }
 
@@ -348,15 +469,43 @@ impl CustomTypeface {
     }
 
     pub fn glyph_count(&self) -> usize {
+        self.glyph_count
+    }
+
+    /// Number of non-default populated glyph records stored in the sparse table.
+    pub fn populated_glyph_count(&self) -> usize {
         self.glyphs.len()
+    }
+
+    /// Approximate total memory (stack + heap capacities) used by this [`CustomTypeface`].
+    pub fn approx_bytes_used(&self) -> usize {
+        core::mem::size_of::<Self>()
+            + self.glyphs.capacity() * core::mem::size_of::<SparseGlyph>()
+            + self.serialized_paths.capacity() * core::mem::size_of::<(u16, Vec<u8>)>()
+            + self
+                .serialized_paths
+                .iter()
+                .map(|(_, p)| p.capacity())
+                .sum::<usize>()
     }
 
     pub fn upem(&self) -> i32 {
         CUSTOM_TYPEFACE_UPEM
     }
 
-    pub fn glyph(&self, gid: u16) -> Option<&CustomGlyphRec> {
-        self.glyphs.get(gid as usize)
+    #[inline]
+    fn lookup_glyph_in_range(&self, gid: u16) -> CustomGlyphRec {
+        match self.glyphs.binary_search_by_key(&gid, |g| g.gid) {
+            Ok(idx) => self.glyphs[idx].to_rec(),
+            Err(_) => CustomGlyphRec::default(),
+        }
+    }
+
+    pub fn glyph(&self, gid: u16) -> Option<CustomGlyphRec> {
+        if (gid as usize) >= self.glyph_count {
+            return None;
+        }
+        Some(self.lookup_glyph_in_range(gid))
     }
 
     pub fn compute_bounds(&self) -> Rect {
@@ -370,7 +519,7 @@ impl CustomTypeface {
 
     /// Mirrors `SkUserTypeface::getGlyphToUnicodeMap`.
     pub fn glyph_to_unicode_map(&self, out: &mut [i32]) {
-        let n = self.glyphs.len().min(out.len());
+        let n = self.glyph_count.min(out.len());
         for (gid, slot) in out.iter_mut().take(n).enumerate() {
             *slot = gid as i32;
         }
@@ -378,7 +527,7 @@ impl CustomTypeface {
 
     /// Mirrors `SkUserTypeface::onCharsToGlyphs`.
     pub fn chars_to_glyphs(&self, chars: &[i32], out: &mut [u16]) {
-        let count = self.glyphs.len() as i32;
+        let count = self.glyph_count as i32;
         for (&ch, slot) in chars.iter().zip(out.iter_mut()) {
             *slot = if ch < count { ch as u16 } else { 0 };
         }
@@ -393,7 +542,7 @@ impl CustomTypeface {
         sub_y_fixed: i32,
         default_mask_format: u8,
     ) -> CustomGlyphMetrics {
-        let Some(rec) = self.glyphs.get(gid as usize) else {
+        if (gid as usize) >= self.glyph_count {
             return CustomGlyphMetrics {
                 advance_x: 0.0,
                 advance_y: 0.0,
@@ -402,8 +551,9 @@ impl CustomTypeface {
                 never_request_path: true,
                 compute_from_path: false,
             };
-        };
+        }
 
+        let rec = self.lookup_glyph_in_range(gid);
         let (advance_x, advance_y) = matrix.map_point(rec.advance, 0.0);
         if rec.is_drawable {
             let mut bounds = matrix.map_rect(rec.bounds);
@@ -439,18 +589,28 @@ impl CustomTypeface {
     /// Serialize into the `"SkUserTypeface01"` binary stream format, using per-glyph
     /// pre-serialized path bytes (which must match `self.glyph_count()`).
     pub fn serialize_with_paths(&self, path_blobs: &[&[u8]]) -> Option<Vec<u8>> {
-        if path_blobs.len() != self.glyphs.len() {
+        if path_blobs.len() != self.glyph_count {
             return None;
         }
         let mut out = Vec::with_capacity(
-            CUSTOM_TYPEFACE_HEADER.len() + FontMetrics::SERIALIZED_SIZE + 8 + self.glyphs.len() * 32,
+            CUSTOM_TYPEFACE_HEADER.len() + FontMetrics::SERIALIZED_SIZE + 8 + self.glyph_count * 32,
         );
         out.extend_from_slice(CUSTOM_TYPEFACE_HEADER);
         out.extend_from_slice(&self.metrics.to_ne_bytes());
         out.extend_from_slice(&self.style_value.to_ne_bytes());
-        out.extend_from_slice(&(self.glyphs.len() as u32).to_ne_bytes());
+        out.extend_from_slice(&(self.glyph_count as u32).to_ne_bytes());
 
-        for (rec, blob) in self.glyphs.iter().zip(path_blobs.iter()) {
+        let mut sparse_idx = 0usize;
+        for (gid, blob) in path_blobs.iter().enumerate() {
+            let rec = if sparse_idx < self.glyphs.len()
+                && (self.glyphs[sparse_idx].gid as usize) == gid
+            {
+                let r = self.glyphs[sparse_idx].to_rec();
+                sparse_idx += 1;
+                r
+            } else {
+                CustomGlyphRec::default()
+            };
             out.extend_from_slice(&GLYPH_TYPE_PATH.to_ne_bytes());
             out.extend_from_slice(&rec.advance.to_ne_bytes());
             out.extend_from_slice(&rec.bounds.left.to_ne_bytes());
@@ -463,21 +623,64 @@ impl CustomTypeface {
         Some(out)
     }
 
-    /// Serialize using the `serialized_path` bytes stored in each [`CustomGlyphRec`].
+    /// Serialize using the optional per-glyph serialized path blobs attached by
+    /// [`CustomTypefaceBuilder`].
     pub fn serialize(&self) -> Vec<u8> {
-        let slices: Vec<&[u8]> = self
-            .glyphs
-            .iter()
-            .map(|g| g.serialized_path.as_slice())
-            .collect();
-        self.serialize_with_paths(&slices).unwrap_or_default()
+        let mut out = Vec::with_capacity(
+            CUSTOM_TYPEFACE_HEADER.len() + FontMetrics::SERIALIZED_SIZE + 8 + self.glyph_count * 32,
+        );
+        out.extend_from_slice(CUSTOM_TYPEFACE_HEADER);
+        out.extend_from_slice(&self.metrics.to_ne_bytes());
+        out.extend_from_slice(&self.style_value.to_ne_bytes());
+        out.extend_from_slice(&(self.glyph_count as u32).to_ne_bytes());
+
+        let mut sparse_idx = 0usize;
+        let mut path_idx = 0usize;
+        for gid in 0..self.glyph_count {
+            let rec = if sparse_idx < self.glyphs.len()
+                && (self.glyphs[sparse_idx].gid as usize) == gid
+            {
+                let r = self.glyphs[sparse_idx].to_rec();
+                sparse_idx += 1;
+                r
+            } else {
+                CustomGlyphRec::default()
+            };
+            let blob: &[u8] = if path_idx < self.serialized_paths.len()
+                && (self.serialized_paths[path_idx].0 as usize) == gid
+            {
+                let b = self.serialized_paths[path_idx].1.as_slice();
+                path_idx += 1;
+                b
+            } else {
+                &[]
+            };
+            out.extend_from_slice(&GLYPH_TYPE_PATH.to_ne_bytes());
+            out.extend_from_slice(&rec.advance.to_ne_bytes());
+            out.extend_from_slice(&rec.bounds.left.to_ne_bytes());
+            out.extend_from_slice(&rec.bounds.top.to_ne_bytes());
+            out.extend_from_slice(&rec.bounds.right.to_ne_bytes());
+            out.extend_from_slice(&rec.bounds.bottom.to_ne_bytes());
+            out.extend_from_slice(&blob.len().to_ne_bytes());
+            out.extend_from_slice(blob);
+        }
+        out
     }
 }
 
-/// Pure-Rust builder mirroring `SkCustomTypefaceBuilder`.
+#[derive(Debug, Clone)]
+struct BuilderGlyphEntry {
+    gid: u16,
+    rec: CustomGlyphRec,
+    union_bounds: Rect,
+    serialized_path: Vec<u8>,
+}
+
+/// Pure-Rust builder mirroring `SkCustomTypefaceBuilder` with sparse storage.
 #[derive(Debug, Clone, Default)]
 pub struct CustomTypefaceBuilder {
-    glyphs: Vec<CustomGlyphRec>,
+    glyph_count: usize,
+    entries: Vec<BuilderGlyphEntry>,
     metrics: FontMetrics,
     style_value: i32,
 }
@@ -486,7 +689,8 @@ impl CustomTypefaceBuilder {
     pub fn new() -> Self {
         // Default SkFontStyle: Normal(400) | Width::Normal(5) << 16 | Upright(0) << 24
         Self {
-            glyphs: Vec::new(),
+            glyph_count: 0,
+            entries: Vec::new(),
             metrics: FontMetrics::default(),
             style_value: 400 + (5 << 16),
         }
@@ -500,12 +704,26 @@ impl CustomTypefaceBuilder {
         self.style_value = style_value;
     }
 
-    fn ensure_storage(&mut self, index: u16) -> &mut CustomGlyphRec {
-        let idx = index as usize;
-        if idx >= self.glyphs.len() {
-            self.glyphs.resize_with(idx + 1, CustomGlyphRec::default);
+    fn ensure_storage(&mut self, index: u16) -> &mut BuilderGlyphEntry {
+        let needed = (index as usize) + 1;
+        if needed > self.glyph_count {
+            self.glyph_count = needed;
         }
-        &mut self.glyphs[idx]
+        match self.entries.binary_search_by_key(&index, |e| e.gid) {
+            Ok(pos) => &mut self.entries[pos],
+            Err(pos) => {
+                self.entries.insert(
+                    pos,
+                    BuilderGlyphEntry {
+                        gid: index,
+                        rec: CustomGlyphRec::default(),
+                        union_bounds: Rect::default(),
+                        serialized_path: Vec::new(),
+                    },
+                );
+                &mut self.entries[pos]
+            }
+        }
     }
 
     pub fn set_glyph_path(
@@ -515,24 +733,47 @@ impl CustomTypefaceBuilder {
         path_bounds: Rect,
         serialized_path: Vec<u8>,
     ) {
-        let rec = self.ensure_storage(index);
-        rec.advance = advance;
-        rec.union_bounds = path_bounds;
-        rec.is_drawable = false;
-        rec.serialized_path = serialized_path;
+        let entry = self.ensure_storage(index);
+        entry.rec.advance = advance;
+        entry.union_bounds = path_bounds;
+        entry.rec.is_drawable = false;
+        entry.serialized_path = serialized_path;
     }
 
     pub fn set_glyph_drawable(&mut self, index: u16, advance: f32, bounds: Rect) {
-        let rec = self.ensure_storage(index);
-        rec.advance = advance;
-        rec.bounds = bounds;
-        rec.union_bounds = bounds;
-        rec.is_drawable = true;
-        rec.serialized_path.clear();
+        let entry = self.ensure_storage(index);
+        entry.rec.advance = advance;
+        entry.rec.bounds = bounds;
+        entry.union_bounds = bounds;
+        entry.rec.is_drawable = true;
+        entry.serialized_path.clear();
     }
 
     pub fn detach(self) -> Option<CustomTypeface> {
-        CustomTypeface::from_parts(self.style_value, self.metrics, self.glyphs)
+        if self.glyph_count == 0 {
+            return None;
+        }
+        let mut sparse_inputs = Vec::with_capacity(self.entries.len());
+        let mut serialized_paths = Vec::new();
+        for entry in self.entries {
+            if !entry.serialized_path.is_empty() {
+                serialized_paths.push((entry.gid, entry.serialized_path));
+            }
+            sparse_inputs.push(SparseGlyphInput {
+                gid: entry.gid,
+                rec: entry.rec,
+                union_bounds: entry.union_bounds,
+            });
+        }
+        serialized_paths.shrink_to_fit();
+        let mut tf = CustomTypeface::from_sparse_parts(
+            self.style_value,
+            self.metrics,
+            self.glyph_count,
+            sparse_inputs,
+        )?;
+        tf.serialized_paths = serialized_paths;
+        Some(tf)
     }
 }
 

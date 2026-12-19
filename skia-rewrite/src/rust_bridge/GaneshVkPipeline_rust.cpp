@@ -323,7 +323,7 @@ bool GrVkPipelineState::setAndBindTextures(
         GrVkGpu* gpu, const GrGeometryProcessor& geomProc, const GrPipeline& pipeline,
         const GrSurfaceProxy* const geomProcTextures[], GrVkCommandBuffer* commandBuffer) {
     SkASSERT(geomProcTextures || !geomProc.numTextureSamplers());
-    if (skia_rs_ganesh_vk_gpu_ps_plan_sampler_binding(fNumSamplers, false) == 0) {
+    if (fNumSamplers <= 0) {
         return true;
     }
     struct SamplerBindings { GrSamplerState fState; GrVkTexture* fTexture; };
@@ -361,6 +361,8 @@ bool GrVkPipelineState::setAndBindTextures(
     if (!ds) {
         return false;
     }
+    AutoSTArray<8, VkDescriptorImageInfo> imageInfos(fNumSamplers);
+    AutoSTArray<8, VkWriteDescriptorSet> descriptorWrites(fNumSamplers);
     for (int i = 0; i < fNumSamplers; ++i) {
         GrVkImage* att = bindings[i].fTexture->textureImage();
         const GrVkImageView* view = att->textureView();
@@ -373,9 +375,22 @@ bool GrVkPipelineState::setAndBindTextures(
                 return false;
             }
         }
-        skia_rs_ganesh_vk_gpu_write_sampler_descriptor_set(
-                VkCtx(gpu), vk_to_u64(*ds->descriptorSet()), static_cast<uint32_t>(i),
-                fImmutableSamplers[i] ? 0 : vk_to_u64(sampler->sampler()), vk_to_u64(view->imageView()));
+        imageInfos[i] = {
+                fImmutableSamplers[i] ? VK_NULL_HANDLE : sampler->sampler(),
+                view->imageView(),
+                VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+        };
+        VkWriteDescriptorSet& write = descriptorWrites[i];
+        write = {};
+        write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        write.pNext = nullptr;
+        write.dstSet = *ds->descriptorSet();
+        write.dstBinding = static_cast<uint32_t>(i);
+        write.dstArrayElement = 0;
+        write.descriptorCount = 1;
+        write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+        write.pImageInfo = &imageInfos[i];
+
         commandBuffer->addResource(sampler);
         if (!fImmutableSamplers[i]) {
             sampler->unref();
@@ -383,6 +398,8 @@ bool GrVkPipelineState::setAndBindTextures(
         commandBuffer->addResource(view);
         commandBuffer->addResource(att->resource());
     }
+    skia_rs_ganesh_vk_gpu_update_descriptor_sets(
+            VkCtx(gpu), static_cast<uint32_t>(fNumSamplers), descriptorWrites.get());
     if (fNumSamplers == 1) {
         bindings[0].fTexture->addDescriptorSetToCache(ds, bindings[0].fState);
     }
@@ -714,22 +731,20 @@ GrVkPipelineStateDataManager::GrVkPipelineStateDataManager(
 
 std::pair<sk_sp<GrGpuBuffer>, bool> GrVkPipelineStateDataManager::uploadUniforms(
         GrVkGpu* gpu, VkPipelineLayout layout, GrVkCommandBuffer* commandBuffer) {
-    switch (skia_rs_ganesh_vk_gpu_data_mgr_plan_upload(fUniformSize, fUsePushConstants, fUniformsDirty)) {
-        case 0: return {nullptr, true};
-        case 1:
-            commandBuffer->pushConstants(gpu, layout, gpu->vkCaps().getPushConstantStageFlags(),
-                                         0, fUniformSize, fUniformData.get());
-            fUniformBuffer = nullptr;
-            break;
-        case 2:
-            fUniformBuffer = gpu->getContext()->priv().resourceProvider()->createBuffer(
-                    fUniformData.get(), fUniformSize, GrGpuBufferType::kUniform, kDynamic_GrAccessPattern);
-            if (!fUniformBuffer) {
-                return {nullptr, false};
-            }
-            fUniformsDirty = false;
-            break;
-        default: break;
+    if (fUniformSize == 0) {
+        return {nullptr, true};
+    }
+    if (fUsePushConstants) {
+        commandBuffer->pushConstants(gpu, layout, gpu->vkCaps().getPushConstantStageFlags(),
+                                     0, fUniformSize, fUniformData.get());
+        fUniformBuffer = nullptr;
+    } else if (fUniformsDirty) {
+        fUniformBuffer = gpu->getContext()->priv().resourceProvider()->createBuffer(
+                fUniformData.get(), fUniformSize, GrGpuBufferType::kUniform, kDynamic_GrAccessPattern);
+        if (!fUniformBuffer) {
+            return {nullptr, false};
+        }
+        fUniformsDirty = false;
     }
     return {fUniformBuffer, true};
 }
@@ -742,7 +757,7 @@ std::pair<sk_sp<GrGpuBuffer>, bool> GrVkPipelineStateDataManager::uploadUniforms
         SkASSERT(arrayCount > 0 && (arrayCount <= uni.fArrayCount ||                              \
                  (1 == arrayCount && GrShaderVar::kNonArray == uni.fArrayCount)));                \
         memcpy(this->getBufferPtrAndMarkDirty(uni), v,                                            \
-               skia_rs_ganesh_vk_gpu_data_mgr_std430_copy_bytes(COMPS, arrayCount));              \
+               sizeof(TYPE) * static_cast<size_t>(COMPS) * static_cast<size_t>(arrayCount));      \
     }
 VK_DATA_MGR_SET_STD430(set1iv, int32_t, kInt, kShort, 1)
 VK_DATA_MGR_SET_STD430(set1fv, float, kFloat, kHalf, 1)

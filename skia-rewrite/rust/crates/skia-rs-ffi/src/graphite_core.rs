@@ -6,7 +6,7 @@
 use core::ffi::{c_char, c_void};
 use core::ptr;
 use core::slice;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
 use skia_rs_color::image_info::ColorType;
@@ -22,7 +22,7 @@ use skia_rs_graphite_core::global_cache::{self, GlobalCacheState, PipelineStats}
 use skia_rs_graphite_core::proxy_cache;
 use skia_rs_graphite_core::resource;
 use skia_rs_graphite_core::resource_cache::{
-    KeyWords, PurgedResourceInfo, ResourceCacheCounters, ResourceCacheState,
+    FxBuildHasher, KeyWords, PurgedResourceInfo, ResourceCacheCounters, ResourceCacheState,
 };
 use skia_rs_graphite_core::scratch_resource_manager::ScratchResourceManagerState;
 use skia_rs_graphite_core::shared_context;
@@ -895,32 +895,11 @@ pub extern "C" fn skia_rs_graphite_core_texture_proxy_should_instantiate_on_make
 // 4. ResourceCache
 // ============================================================================
 
-fn resource_cache_registry() -> &'static Mutex<HashMap<usize, Box<ResourceCacheState>>> {
-    static REG: OnceLock<Mutex<HashMap<usize, Box<ResourceCacheState>>>> = OnceLock::new();
-    REG.get_or_init(|| Mutex::new(HashMap::new()))
-}
-
-struct ResourceCacheLease {
-    key: usize,
-    state: Option<Box<ResourceCacheState>>,
-}
-
-impl ResourceCacheLease {
-    fn take(key: usize) -> Option<Self> {
-        let state = resource_cache_registry().lock().unwrap().remove(&key)?;
-        Some(Self { key, state: Some(state) })
-    }
-    fn get_mut(&mut self) -> &mut ResourceCacheState {
-        self.state.as_mut().unwrap()
-    }
-}
-
-impl Drop for ResourceCacheLease {
-    fn drop(&mut self) {
-        if let Some(state) = self.state.take() {
-            resource_cache_registry().lock().unwrap().insert(self.key, state);
-        }
-    }
+fn resource_cache_registry(
+) -> &'static Mutex<HashMap<usize, Box<ResourceCacheState>, FxBuildHasher>> {
+    static REG: OnceLock<Mutex<HashMap<usize, Box<ResourceCacheState>, FxBuildHasher>>> =
+        OnceLock::new();
+    REG.get_or_init(|| Mutex::new(HashMap::with_hasher(FxBuildHasher::default())))
 }
 
 #[no_mangle]
@@ -941,9 +920,10 @@ pub extern "C" fn skia_rs_graphite_core_cache_set_max_budget(
     cache_id: usize,
     max_bytes: usize,
 ) -> ResourceCacheCounters {
-    if let Some(mut lease) = ResourceCacheLease::take(cache_id) {
-        lease.get_mut().set_max_budget(max_bytes);
-        lease.get_mut().counters()
+    let mut reg = resource_cache_registry().lock().unwrap();
+    if let Some(state) = reg.get_mut(&cache_id) {
+        state.set_max_budget(max_bytes);
+        state.counters()
     } else {
         ResourceCacheCounters::default()
     }
@@ -964,25 +944,30 @@ pub unsafe extern "C" fn skia_rs_graphite_core_cache_insert_resource(
     cb_ctx: *mut c_void,
     out_counters: *mut ResourceCacheCounters,
 ) -> u32 {
-    let Some(mut lease) = ResourceCacheLease::take(cache_id) else {
-        return 0;
+    let (token, updates, counters) = {
+        let mut reg = resource_cache_registry().lock().unwrap();
+        let Some(state) = reg.get_mut(&cache_id) else {
+            return 0;
+        };
+        let (token, updates) = state.insert_resource(
+            handle,
+            key_from_raw(key_words, key_count),
+            gpu_memory_size,
+            is_protected,
+            budgeted,
+            Shareable::from_u8(shareable).unwrap_or(Shareable::No),
+            now_ns,
+        );
+        (token, updates, state.counters())
     };
-    let (token, updates) = lease.get_mut().insert_resource(
-        handle,
-        key_from_raw(key_words, key_count),
-        gpu_memory_size,
-        is_protected,
-        budgeted,
-        Shareable::from_u8(shareable).unwrap_or(Shareable::No),
-        now_ns,
-    );
     if !out_counters.is_null() {
-        *out_counters = lease.get_mut().counters();
+        *out_counters = counters;
     }
-    drop(lease);
-    if let Some(cb) = token_update_cb {
-        for (h, t) in updates {
-            cb(cb_ctx, h, t);
+    if !updates.is_empty() {
+        if let Some(cb) = token_update_cb {
+            for (h, t) in updates {
+                cb(cb_ctx, h, t);
+            }
         }
     }
     token
@@ -1002,29 +987,39 @@ pub unsafe extern "C" fn skia_rs_graphite_core_cache_find_and_ref_resource(
     cb_ctx: *mut c_void,
     out_counters: *mut ResourceCacheCounters,
 ) -> FfiFindResourceResult {
-    let Some(mut lease) = ResourceCacheLease::take(cache_id) else {
-        return FfiFindResourceResult::default();
+    let key_slice: &[u32] = if key_words.is_null() || key_count == 0 {
+        &[]
+    } else {
+        slice::from_raw_parts(key_words, key_count)
     };
-    let unavail_set = has_unavailable.then(|| {
-        let mut s = HashSet::with_capacity(unavailable_count);
-        if !unavailable_handles.is_null() && unavailable_count > 0 {
-            s.extend(slice::from_raw_parts(unavailable_handles, unavailable_count).iter().copied());
+    let unavail_slice: Option<&[usize]> = has_unavailable.then(|| {
+        if unavailable_handles.is_null() || unavailable_count == 0 {
+            &[][..]
+        } else {
+            slice::from_raw_parts(unavailable_handles, unavailable_count)
         }
-        s
     });
-    let (res, updates) = lease.get_mut().find_and_ref_resource(
-        &key_from_raw(key_words, key_count),
-        budgeted,
-        Shareable::from_u8(shareable).unwrap_or(Shareable::No),
-        unavail_set.as_ref(),
-    );
+    let (res, updates, counters) = {
+        let mut reg = resource_cache_registry().lock().unwrap();
+        let Some(state) = reg.get_mut(&cache_id) else {
+            return FfiFindResourceResult::default();
+        };
+        let (res, updates) = state.find_and_ref_resource_slice(
+            key_slice,
+            budgeted,
+            Shareable::from_u8(shareable).unwrap_or(Shareable::No),
+            unavail_slice,
+        );
+        (res, updates, state.counters())
+    };
     if !out_counters.is_null() {
-        *out_counters = lease.get_mut().counters();
+        *out_counters = counters;
     }
-    drop(lease);
-    if let Some(cb) = token_update_cb {
-        for (h, t) in updates {
-            cb(cb_ctx, h, t);
+    if !updates.is_empty() {
+        if let Some(cb) = token_update_cb {
+            for (h, t) in updates {
+                cb(cb_ctx, h, t);
+            }
         }
     }
     FfiFindResourceResult {
@@ -1053,19 +1048,24 @@ pub unsafe extern "C" fn skia_rs_graphite_core_cache_process_returned_resource(
     cb_ctx: *mut c_void,
     out_counters: *mut ResourceCacheCounters,
 ) -> FfiReturnedResourceResult {
-    let Some(mut lease) = ResourceCacheLease::take(cache_id) else {
-        return FfiReturnedResourceResult::default();
+    let (res, updates, counters) = {
+        let mut reg = resource_cache_registry().lock().unwrap();
+        let Some(state) = reg.get_mut(&cache_id) else {
+            return FfiReturnedResourceResult::default();
+        };
+        let (res, updates) = state.process_returned_resource(
+            handle, is_reusable, is_purgeable, new_gpu_memory_size, delete_asap, now_ns,
+        );
+        (res, updates, state.counters())
     };
-    let (res, updates) = lease.get_mut().process_returned_resource(
-        handle, is_reusable, is_purgeable, new_gpu_memory_size, delete_asap, now_ns,
-    );
     if !out_counters.is_null() {
-        *out_counters = lease.get_mut().counters();
+        *out_counters = counters;
     }
-    drop(lease);
-    if let Some(cb) = token_update_cb {
-        for (h, t) in updates {
-            cb(cb_ctx, h, t);
+    if !updates.is_empty() {
+        if let Some(cb) = token_update_cb {
+            for (h, t) in updates {
+                cb(cb_ctx, h, t);
+            }
         }
     }
     FfiReturnedResourceResult {
@@ -1089,15 +1089,19 @@ pub unsafe extern "C" fn skia_rs_graphite_core_cache_purge_as_needed(
     purged_cb: Option<FfiPurgedCb>,
     cb_ctx: *mut c_void,
 ) -> ResourceCacheCounters {
-    let Some(mut lease) = ResourceCacheLease::take(cache_id) else {
-        return ResourceCacheCounters::default();
+    let (purged, counters) = {
+        let mut reg = resource_cache_registry().lock().unwrap();
+        let Some(state) = reg.get_mut(&cache_id) else {
+            return ResourceCacheCounters::default();
+        };
+        let purged = state.purge_as_needed();
+        (purged, state.counters())
     };
-    let purged = lease.get_mut().purge_as_needed();
-    let counters = lease.get_mut().counters();
-    drop(lease);
-    if let Some(cb) = purged_cb {
-        for info in purged {
-            cb(cb_ctx, info.into());
+    if !purged.is_empty() {
+        if let Some(cb) = purged_cb {
+            for info in purged {
+                cb(cb_ctx, info.into());
+            }
         }
     }
     counters
@@ -1109,10 +1113,11 @@ pub unsafe extern "C" fn skia_rs_graphite_core_cache_sorted_purgeable(
     out_handles: *mut usize,
     cap: usize,
 ) -> usize {
-    let Some(mut lease) = ResourceCacheLease::take(cache_id) else {
+    let mut reg = resource_cache_registry().lock().unwrap();
+    let Some(state) = reg.get_mut(&cache_id) else {
         return 0;
     };
-    let handles = lease.get_mut().sorted_purgeable_handles();
+    let handles = state.sorted_purgeable_handles();
     if !out_handles.is_null() && cap > 0 {
         ptr::copy_nonoverlapping(handles.as_ptr(), out_handles, handles.len().min(cap));
     }
@@ -1126,12 +1131,13 @@ pub unsafe extern "C" fn skia_rs_graphite_core_cache_purge_single_purgeable(
     out_info: *mut FfiPurgedResourceInfo,
     out_counters: *mut ResourceCacheCounters,
 ) -> bool {
-    let Some(mut lease) = ResourceCacheLease::take(cache_id) else {
+    let mut reg = resource_cache_registry().lock().unwrap();
+    let Some(state) = reg.get_mut(&cache_id) else {
         return false;
     };
-    let info = lease.get_mut().purge_single_purgeable(handle);
+    let info = state.purge_single_purgeable(handle);
     if !out_counters.is_null() {
-        *out_counters = lease.get_mut().counters();
+        *out_counters = state.counters();
     }
     match info {
         Some(i) => {
@@ -1148,15 +1154,19 @@ pub unsafe extern "C" fn skia_rs_graphite_core_cache_shutdown(
     purged_cb: Option<FfiPurgedCb>,
     cb_ctx: *mut c_void,
 ) -> ResourceCacheCounters {
-    let Some(mut lease) = ResourceCacheLease::take(cache_id) else {
-        return ResourceCacheCounters::default();
+    let (purged, counters) = {
+        let mut reg = resource_cache_registry().lock().unwrap();
+        let Some(state) = reg.get_mut(&cache_id) else {
+            return ResourceCacheCounters::default();
+        };
+        let purged = state.shutdown();
+        (purged, state.counters())
     };
-    let purged = lease.get_mut().shutdown();
-    let counters = lease.get_mut().counters();
-    drop(lease);
-    if let Some(cb) = purged_cb {
-        for info in purged {
-            cb(cb_ctx, info.into());
+    if !purged.is_empty() {
+        if let Some(cb) = purged_cb {
+            for info in purged {
+                cb(cb_ctx, info.into());
+            }
         }
     }
     counters
@@ -1204,9 +1214,9 @@ pub extern "C" fn skia_rs_graphite_core_cache_overbudget(cache_id: usize) -> boo
 // 5. ScratchResourceManager
 // ============================================================================
 
-fn scratch_registry() -> &'static Mutex<HashMap<usize, Box<ScratchResourceManagerState>>> {
-    static REG: OnceLock<Mutex<HashMap<usize, Box<ScratchResourceManagerState>>>> = OnceLock::new();
-    REG.get_or_init(|| Mutex::new(HashMap::new()))
+fn scratch_registry() -> &'static Mutex<HashMap<usize, Box<ScratchResourceManagerState>, FxBuildHasher>> {
+    static REG: OnceLock<Mutex<HashMap<usize, Box<ScratchResourceManagerState>, FxBuildHasher>>> = OnceLock::new();
+    REG.get_or_init(|| Mutex::new(HashMap::with_hasher(FxBuildHasher::default())))
 }
 
 #[no_mangle]
@@ -1280,9 +1290,9 @@ pub extern "C" fn skia_rs_graphite_core_scratch_pop_consumed_listeners(mgr_id: u
 // 6. GlobalCache, ProxyCache, ResourceProvider, SharedContext
 // ============================================================================
 
-fn global_cache_registry() -> &'static Mutex<HashMap<usize, Box<GlobalCacheState>>> {
-    static REG: OnceLock<Mutex<HashMap<usize, Box<GlobalCacheState>>>> = OnceLock::new();
-    REG.get_or_init(|| Mutex::new(HashMap::new()))
+fn global_cache_registry() -> &'static Mutex<HashMap<usize, Box<GlobalCacheState>, FxBuildHasher>> {
+    static REG: OnceLock<Mutex<HashMap<usize, Box<GlobalCacheState>, FxBuildHasher>>> = OnceLock::new();
+    REG.get_or_init(|| Mutex::new(HashMap::with_hasher(FxBuildHasher::default())))
 }
 
 #[no_mangle]

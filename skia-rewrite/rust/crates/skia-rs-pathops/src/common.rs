@@ -155,7 +155,8 @@ impl OpState {
         even_odd: bool,
         opp_even_odd: bool,
     ) -> bool {
-        let mut list: Vec<ContourId> = Vec::new();
+        let mut list = core::mem::take(&mut self.scratch_contours);
+        list.clear();
         let mut contour_opt = Some(*contour_list);
         while let Some(c) = contour_opt {
             if self.contours[c].count > 0 {
@@ -166,6 +167,7 @@ impl OpState {
             contour_opt = self.contours[c].next;
         }
         if list.is_empty() {
+            self.scratch_contours = list;
             return false;
         }
         if list.len() > 1 {
@@ -188,6 +190,7 @@ impl OpState {
             self.contours[list[i]].next = Some(list[i + 1]);
         }
         self.contours[*list.last().unwrap()].next = None;
+        self.scratch_contours = list;
         true
     }
 

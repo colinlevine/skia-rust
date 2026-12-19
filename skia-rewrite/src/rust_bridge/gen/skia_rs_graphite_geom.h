@@ -281,6 +281,11 @@ struct FfiTransformInitOut {
 };
 #endif
 
+#ifndef SKIA_RS_TYPE_FfiUniformAllocFn_DEFINED
+#define SKIA_RS_TYPE_FfiUniformAllocFn_DEFINED
+typedef uint8_t* (*FfiUniformAllocFn)(void*, int32_t);
+#endif
+
 #ifndef SKIA_RS_TYPE_PrepStrideResult_DEFINED
 #define SKIA_RS_TYPE_PrepStrideResult_DEFINED
 struct PrepStrideResult {
@@ -387,6 +392,7 @@ int32_t skia_rs_graphite_geom_uniform_advance_struct(uint8_t layout, int32_t* of
 FfiAdjustedUniformType skia_rs_graphite_geom_uniform_adjust_matrix_type(int8_t sksl_type, int32_t count);
 UniformWritePlan skia_rs_graphite_geom_uniform_plan_write(uint8_t layout, int32_t cur_storage_size, int8_t sksl_type, int32_t count);
 void skia_rs_graphite_geom_uniform_encode_write(const UniformWritePlan* plan, const uint8_t* src, uint8_t* dst);
+void skia_rs_graphite_geom_uniform_write_alloc(uint8_t layout, int32_t cur_storage_size, int8_t sksl_type, int32_t count, int32_t* req_alignment, const uint8_t* src, FfiUniformAllocFn alloc_cb, void* alloc_ctx, UniformWritePlan* out_plan);
 int32_t skia_rs_graphite_geom_storage_max_bytes(int32_t max_fallback_tex_size, bool storage_buffer_support, int32_t max_storage_buffer_bytes);
 FfiGradientAllocResult skia_rs_graphite_geom_storage_plan_gradient_alloc(int32_t num_stops, int32_t current_float_len, bool storage_buffer_support, int32_t max_storage_bytes);
 uint32_t skia_rs_graphite_geom_storage_record_alignment(uint32_t running_lcm, size_t stride, size_t align, bool storage_buffer_support);

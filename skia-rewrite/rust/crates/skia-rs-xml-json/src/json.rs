@@ -341,17 +341,34 @@ where
 }
 
 // ============================================================================
-// Iterative JSON parser matching `SkJSONReader.cpp`
+// Streaming JSON sink & iterative parser matching `SkJSONReader.cpp`
 // ============================================================================
 
-enum ScopeFrame {
-    Array {
-        start: usize,
-    },
-    Object {
-        start: usize,
-        pending_key: Option<(u32, u32)>,
-    },
+/// Streaming sink for [`parse_json_with_sink`], allowing single-pass materialization directly
+/// into a caller-managed arena (such as Skia's `SkArenaAlloc`) without building an intermediate
+/// [`JsonDom`].
+pub trait JsonSink {
+    /// Fixed-size value handle stored on the parser's open-scope stack (for example, `[u8; 8]`
+    /// for `skjson::Value`).
+    type Value: Copy;
+
+    fn null_value(&mut self) -> Self::Value;
+    fn bool_value(&mut self, b: bool) -> Self::Value;
+    fn int_value(&mut self, v: i32) -> Self::Value;
+    fn float_value(&mut self, v: f32) -> Self::Value;
+    fn string_value(&mut self, s: &[u8]) -> Self::Value;
+    fn object_key(&mut self, s: &[u8]) -> Self::Value {
+        self.string_value(s)
+    }
+    fn array_value(&mut self, items: &[Self::Value]) -> Self::Value;
+    /// `kv_pairs` has even length (`2 * member_count`), laid out as `[key0, val0, key1, val1, ...]`.
+    fn object_value(&mut self, kv_pairs: &[Self::Value]) -> Self::Value;
+}
+
+#[derive(Clone, Copy)]
+struct Scope {
+    start: usize,
+    is_object: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -364,6 +381,12 @@ enum ParseStep {
     PopObject,
     PopArray,
     PopCommon,
+}
+
+#[derive(Clone, Copy)]
+enum ParsedNumber {
+    Int(i32),
+    Float(f32),
 }
 
 #[inline]
@@ -387,34 +410,28 @@ fn parse_hex4(bytes: &[u8]) -> Option<u32> {
     Some((h0 << 12) | (h1 << 8) | (h2 << 4) | h3)
 }
 
-struct Parser<'a> {
+struct StreamParser<'a, 's, S: JsonSink> {
     buf: &'a [u8],
     stop: usize, // index of last non-ws byte (guaranteed '}' or ']')
-    nodes: Vec<JsonNode>,
-    array_items: Vec<u32>,
-    object_members: Vec<JsonMember>,
-    strings: Vec<u8>,
-    scopes: Vec<ScopeFrame>,
-    pending_array_items: Vec<u32>,
-    pending_object_members: Vec<JsonMember>,
+    sink: &'s mut S,
+    /// Pending values for currently-open ancestor scopes only (never retains the full DOM).
+    value_stack: Vec<S::Value>,
+    scopes: Vec<Scope>,
+    /// Lazily allocated scratch buffer for strings containing escape sequences.
     unescape_buf: Vec<u8>,
-    root_node: Option<u32>,
 }
 
-impl<'a> Parser<'a> {
-    fn new(buf: &'a [u8], stop: usize) -> Self {
+impl<'a, 's, S: JsonSink> StreamParser<'a, 's, S> {
+    fn new(buf: &'a [u8], stop: usize, sink: &'s mut S) -> Self {
+        let stack_cap = (buf.len() / 8).clamp(8, 256);
+        let scope_cap = (buf.len() / 32).clamp(4, 32);
         Self {
             buf,
             stop,
-            nodes: Vec::with_capacity(64),
-            array_items: Vec::with_capacity(64),
-            object_members: Vec::with_capacity(64),
-            strings: Vec::with_capacity(256),
-            scopes: Vec::with_capacity(32),
-            pending_array_items: Vec::with_capacity(64),
-            pending_object_members: Vec::with_capacity(64),
-            unescape_buf: Vec::with_capacity(128),
-            root_node: None,
+            sink,
+            value_stack: Vec::with_capacity(stack_cap),
+            scopes: Vec::with_capacity(scope_cap),
+            unescape_buf: Vec::new(),
         }
     }
 
@@ -424,45 +441,6 @@ impl<'a> Parser<'a> {
             p += 1;
         }
         p
-    }
-
-    fn intern_string(&mut self, bytes: &[u8]) -> (u32, u32) {
-        let offset = self.strings.len() as u32;
-        let len = bytes.len() as u32;
-        self.strings.extend_from_slice(bytes);
-        self.strings.push(0);
-        (offset, len)
-    }
-
-    fn emit_value(&mut self, node: JsonNode) -> Result<(), JsonError> {
-        let idx = self.nodes.len() as u32;
-        self.nodes.push(node);
-        self.attach_node(idx)
-    }
-
-    fn attach_node(&mut self, idx: u32) -> Result<(), JsonError> {
-        match self.scopes.last_mut() {
-            Some(ScopeFrame::Array { .. }) => {
-                self.pending_array_items.push(idx);
-                Ok(())
-            }
-            Some(ScopeFrame::Object { pending_key, .. }) => {
-                let (key_offset, key_len) = pending_key.take().ok_or(JsonError {
-                    offset: 0,
-                    message: "missing object key",
-                })?;
-                self.pending_object_members.push(JsonMember {
-                    key_offset,
-                    key_len,
-                    value_idx: idx,
-                });
-                Ok(())
-            }
-            None => {
-                self.root_node = Some(idx);
-                Ok(())
-            }
-        }
     }
 
     fn unescape_string(&mut self, start: usize, end: usize) -> bool {
@@ -547,7 +525,7 @@ impl<'a> Parser<'a> {
         true
     }
 
-    fn match_string(&mut self, start_quote: usize) -> Result<((u32, u32), usize), JsonError> {
+    fn match_string_into(&mut self, start_quote: usize, is_key: bool) -> Result<usize, JsonError> {
         debug_assert_eq!(self.buf[start_quote], b'"');
         let s_begin = start_quote + 1;
         let mut p = start_quote;
@@ -563,8 +541,13 @@ impl<'a> Parser<'a> {
             }
             let b = self.buf[p];
             if b == b'"' {
-                let interned = if !requires_unescape {
-                    self.intern_string(&self.buf[s_begin..p])
+                let val = if !requires_unescape {
+                    let bytes = &self.buf[s_begin..p];
+                    if is_key {
+                        self.sink.object_key(bytes)
+                    } else {
+                        self.sink.string_value(bytes)
+                    }
                 } else {
                     if !self.unescape_string(s_begin, p) {
                         return Err(JsonError {
@@ -572,13 +555,14 @@ impl<'a> Parser<'a> {
                             message: "invalid string",
                         });
                     }
-                    let offset = self.strings.len() as u32;
-                    let len = self.unescape_buf.len() as u32;
-                    self.strings.extend_from_slice(&self.unescape_buf);
-                    self.strings.push(0);
-                    (offset, len)
+                    if is_key {
+                        self.sink.object_key(&self.unescape_buf)
+                    } else {
+                        self.sink.string_value(&self.unescape_buf)
+                    }
                 };
-                return Ok((interned, p + 1));
+                self.value_stack.push(val);
+                return Ok(p + 1);
             }
             if b == b'\\' {
                 requires_unescape = true;
@@ -614,7 +598,8 @@ impl<'a> Parser<'a> {
             && self.buf[p + 2] == b'u'
             && self.buf[p + 3] == b'e'
         {
-            self.emit_value(JsonNode::Bool(true))?;
+            let val = self.sink.bool_value(true);
+            self.value_stack.push(val);
             Ok(p + 4)
         } else {
             Err(JsonError {
@@ -631,7 +616,8 @@ impl<'a> Parser<'a> {
             && self.buf[p + 3] == b's'
             && self.buf[p + 4] == b'e'
         {
-            self.emit_value(JsonNode::Bool(false))?;
+            let val = self.sink.bool_value(false);
+            self.value_stack.push(val);
             Ok(p + 5)
         } else {
             Err(JsonError {
@@ -647,7 +633,8 @@ impl<'a> Parser<'a> {
             && self.buf[p + 2] == b'l'
             && self.buf[p + 3] == b'l'
         {
-            self.emit_value(JsonNode::Null)?;
+            let val = self.sink.null_value();
+            self.value_stack.push(val);
             Ok(p + 4)
         } else {
             Err(JsonError {
@@ -663,7 +650,7 @@ impl<'a> Parser<'a> {
         sign: i32,
         mut f: f32,
         mut exp: i32,
-    ) -> Option<(JsonNode, usize)> {
+    ) -> Option<(ParsedNumber, usize)> {
         while p <= self.stop && is_digit(self.buf[p]) {
             f = f * 10.0 + (self.buf[p] - b'0') as f32;
             exp -= 1;
@@ -673,7 +660,7 @@ impl<'a> Parser<'a> {
         if (p <= self.stop && is_numeric(self.buf[p])) || scale == 0.0 || !f.is_finite() {
             return None;
         }
-        Some((JsonNode::Float((sign as f32) * f * scale), p))
+        Some((ParsedNumber::Float((sign as f32) * f * scale), p))
     }
 
     fn match_fast_float_part(
@@ -681,7 +668,7 @@ impl<'a> Parser<'a> {
         mut p: usize,
         sign: i32,
         mut f: f32,
-    ) -> Option<(JsonNode, usize)> {
+    ) -> Option<(ParsedNumber, usize)> {
         while p <= self.stop && is_digit(self.buf[p]) {
             f = f * 10.0 + (self.buf[p] - b'0') as f32;
             p += 1;
@@ -690,7 +677,7 @@ impl<'a> Parser<'a> {
             if !f.is_finite() {
                 return None;
             }
-            return Some((JsonNode::Float((sign as f32) * f), p));
+            return Some((ParsedNumber::Float((sign as f32) * f), p));
         }
         if self.buf[p] == b'.' {
             self.match_fast_float_decimal_part(p + 1, sign, f, 0)
@@ -699,7 +686,7 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn match_fast_32_or_float(&self, mut p: usize) -> Option<(JsonNode, usize)> {
+    fn match_fast_32_or_float(&self, mut p: usize) -> Option<(ParsedNumber, usize)> {
         const MAX_INT32: i32 = (i32::MAX - 9) / 10; // 214748363
 
         let mut sign = 1i32;
@@ -721,7 +708,7 @@ impl<'a> Parser<'a> {
 
         if p > self.stop || !is_numeric(self.buf[p]) {
             if p > digits_start {
-                return Some((JsonNode::Int(sign * n32), p));
+                return Some((ParsedNumber::Int(sign * n32), p));
             }
             return None;
         }
@@ -739,7 +726,7 @@ impl<'a> Parser<'a> {
             if p > self.stop || !is_numeric(self.buf[p]) {
                 if p > decimals_start {
                     let val = (sign as f32) * (n32 as f32) * pow10_neg(exp);
-                    return Some((JsonNode::Float(val), p));
+                    return Some((ParsedNumber::Float(val), p));
                 }
                 return None;
             }
@@ -752,7 +739,7 @@ impl<'a> Parser<'a> {
         self.match_fast_float_part(p, sign, n32 as f32)
     }
 
-    fn match_slow_float(&self, start: usize) -> Option<(JsonNode, usize)> {
+    fn match_slow_float(&self, start: usize) -> Option<(ParsedNumber, usize)> {
         let mut p = start;
         if p <= self.stop && self.buf[p] == b'-' {
             p += 1;
@@ -791,25 +778,32 @@ impl<'a> Parser<'a> {
         if !f.is_finite() {
             return None;
         }
-        Some((JsonNode::Float(f), p))
+        Some((ParsedNumber::Float(f), p))
     }
 
     fn match_number(&mut self, p: usize) -> Result<usize, JsonError> {
-        if let Some((node, next)) = self.match_fast_32_or_float(p) {
-            self.emit_value(node)?;
-            return Ok(next);
+        let parsed = self
+            .match_fast_32_or_float(p)
+            .or_else(|| self.match_slow_float(p));
+        match parsed {
+            Some((ParsedNumber::Int(i), next)) => {
+                let val = self.sink.int_value(i);
+                self.value_stack.push(val);
+                Ok(next)
+            }
+            Some((ParsedNumber::Float(f), next)) => {
+                let val = self.sink.float_value(f);
+                self.value_stack.push(val);
+                Ok(next)
+            }
+            None => Err(JsonError {
+                offset: p,
+                message: "invalid numeric token",
+            }),
         }
-        if let Some((node, next)) = self.match_slow_float(p) {
-            self.emit_value(node)?;
-            return Ok(next);
-        }
-        Err(JsonError {
-            offset: p,
-            message: "invalid numeric token",
-        })
     }
 
-    fn run(mut self, mut p: usize, initial_step: ParseStep) -> Result<JsonDom, JsonError> {
+    fn run(mut self, mut p: usize, initial_step: ParseStep) -> Result<S::Value, JsonError> {
         let mut step = initial_step;
 
         loop {
@@ -817,9 +811,9 @@ impl<'a> Parser<'a> {
                 ParseStep::ObjectStart => {
                     debug_assert_eq!(self.buf[p], b'{');
                     p = self.skip_ws(p + 1);
-                    self.scopes.push(ScopeFrame::Object {
-                        start: self.pending_object_members.len(),
-                        pending_key: None,
+                    self.scopes.push(Scope {
+                        start: self.value_stack.len(),
+                        is_object: true,
                     });
                     if p <= self.stop && self.buf[p] == b'}' {
                         step = ParseStep::PopObject;
@@ -835,15 +829,7 @@ impl<'a> Parser<'a> {
                             message: "expected object key",
                         });
                     }
-                    let (key, next_p) = self.match_string(p)?;
-                    if let Some(ScopeFrame::Object { pending_key, .. }) = self.scopes.last_mut() {
-                        *pending_key = Some(key);
-                    } else {
-                        return Err(JsonError {
-                            offset: p,
-                            message: "not in object scope",
-                        });
-                    }
+                    let next_p = self.match_string_into(p, true)?;
                     p = self.skip_ws(next_p);
                     if p > self.stop || self.buf[p] != b':' {
                         return Err(JsonError {
@@ -857,8 +843,9 @@ impl<'a> Parser<'a> {
                 ParseStep::ArrayStart => {
                     debug_assert_eq!(self.buf[p], b'[');
                     p = self.skip_ws(p + 1);
-                    self.scopes.push(ScopeFrame::Array {
-                        start: self.pending_array_items.len(),
+                    self.scopes.push(Scope {
+                        start: self.value_stack.len(),
+                        is_object: false,
                     });
                     if p <= self.stop && self.buf[p] == b']' {
                         step = ParseStep::PopArray;
@@ -882,9 +869,7 @@ impl<'a> Parser<'a> {
                             });
                         }
                         b'"' => {
-                            let ((offset, len), next_p) = self.match_string(p)?;
-                            self.emit_value(JsonNode::String { offset, len })?;
-                            p = next_p;
+                            p = self.match_string_into(p, false)?;
                             step = ParseStep::PostValue;
                         }
                         b'[' => {
@@ -923,8 +908,8 @@ impl<'a> Parser<'a> {
                         b',' => {
                             p += 1;
                             match self.scopes.last() {
-                                Some(ScopeFrame::Object { .. }) => step = ParseStep::ObjectKey,
-                                Some(ScopeFrame::Array { .. }) => step = ParseStep::Value,
+                                Some(s) if s.is_object => step = ParseStep::ObjectKey,
+                                Some(_) => step = ParseStep::Value,
                                 None => {
                                     return Err(JsonError {
                                         offset: p,
@@ -943,64 +928,45 @@ impl<'a> Parser<'a> {
                         }
                     }
                 }
-                ParseStep::PopObject => {
-                    match self.scopes.pop() {
-                        Some(ScopeFrame::Object { start, .. }) => {
-                            let obj_start = self.object_members.len() as u32;
-                            let obj_len = (self.pending_object_members.len() - start) as u32;
-                            self.object_members
-                                .extend_from_slice(&self.pending_object_members[start..]);
-                            self.pending_object_members.truncate(start);
-                            let idx = self.nodes.len() as u32;
-                            self.nodes.push(JsonNode::Object {
-                                start: obj_start,
-                                len: obj_len,
-                            });
-                            self.attach_node(idx)?;
-                            step = ParseStep::PopCommon;
-                        }
-                        _ => {
-                            return Err(JsonError {
-                                offset: p,
-                                message: "unexpected object terminator",
-                            });
-                        }
+                ParseStep::PopObject => match self.scopes.pop() {
+                    Some(Scope {
+                        start,
+                        is_object: true,
+                    }) => {
+                        let val = self.sink.object_value(&self.value_stack[start..]);
+                        self.value_stack.truncate(start);
+                        self.value_stack.push(val);
+                        step = ParseStep::PopCommon;
                     }
-                }
-                ParseStep::PopArray => {
-                    match self.scopes.pop() {
-                        Some(ScopeFrame::Array { start }) => {
-                            let arr_start = self.array_items.len() as u32;
-                            let arr_len = (self.pending_array_items.len() - start) as u32;
-                            self.array_items
-                                .extend_from_slice(&self.pending_array_items[start..]);
-                            self.pending_array_items.truncate(start);
-                            let idx = self.nodes.len() as u32;
-                            self.nodes.push(JsonNode::Array {
-                                start: arr_start,
-                                len: arr_len,
-                            });
-                            self.attach_node(idx)?;
-                            step = ParseStep::PopCommon;
-                        }
-                        _ => {
-                            return Err(JsonError {
-                                offset: p,
-                                message: "unexpected array terminator",
-                            });
-                        }
+                    _ => {
+                        return Err(JsonError {
+                            offset: p,
+                            message: "unexpected object terminator",
+                        });
                     }
-                }
+                },
+                ParseStep::PopArray => match self.scopes.pop() {
+                    Some(Scope {
+                        start,
+                        is_object: false,
+                    }) => {
+                        let val = self.sink.array_value(&self.value_stack[start..]);
+                        self.value_stack.truncate(start);
+                        self.value_stack.push(val);
+                        step = ParseStep::PopCommon;
+                    }
+                    _ => {
+                        return Err(JsonError {
+                            offset: p,
+                            message: "unexpected array terminator",
+                        });
+                    }
+                },
                 ParseStep::PopCommon => {
                     if self.scopes.is_empty() {
                         if p == self.stop {
-                            debug_assert_eq!(self.root_node, Some((self.nodes.len() - 1) as u32));
-                            return Ok(JsonDom {
-                                nodes: self.nodes,
-                                array_items: self.array_items,
-                                object_members: self.object_members,
-                                strings: self.strings,
-                            });
+                            debug_assert_eq!(self.value_stack.len(), 1);
+                            return Ok(self.value_stack[0]);
                         }
                         return Err(JsonError {
                             offset: p + 1,
@@ -1021,10 +987,14 @@ impl<'a> Parser<'a> {
     }
 }
 
-/// Parses JSON input matching `skjson::DOM::DOM(const char*, size_t)`.
+/// Parses JSON input in a single streaming pass directly into `sink`, matching
+/// `skjson::DOM::DOM(const char*, size_t)` without constructing an intermediate [`JsonDom`].
 ///
 /// Only top-level objects (`{...}`) and arrays (`[...]`) are accepted, matching Skia's `skjson`.
-pub fn parse_json(input: &[u8]) -> Result<JsonDom, JsonError> {
+pub fn parse_json_with_sink<S: JsonSink>(
+    input: &[u8],
+    sink: &mut S,
+) -> Result<S::Value, JsonError> {
     if input.is_empty() {
         return Err(JsonError {
             offset: 0,
@@ -1066,7 +1036,116 @@ pub fn parse_json(input: &[u8]) -> Result<JsonDom, JsonError> {
         }
     };
 
-    Parser::new(input, stop).run(p, initial)
+    StreamParser::new(input, stop, sink).run(p, initial)
+}
+
+#[derive(Clone, Copy)]
+enum DomSlot {
+    Node(u32),
+    Key(u32, u32),
+}
+
+struct DomSink {
+    nodes: Vec<JsonNode>,
+    array_items: Vec<u32>,
+    object_members: Vec<JsonMember>,
+    strings: Vec<u8>,
+}
+
+impl DomSink {
+    fn intern_string(&mut self, bytes: &[u8]) -> (u32, u32) {
+        let offset = self.strings.len() as u32;
+        let len = bytes.len() as u32;
+        self.strings.extend_from_slice(bytes);
+        self.strings.push(0);
+        (offset, len)
+    }
+
+    fn push_node(&mut self, node: JsonNode) -> DomSlot {
+        let idx = self.nodes.len() as u32;
+        self.nodes.push(node);
+        DomSlot::Node(idx)
+    }
+}
+
+impl JsonSink for DomSink {
+    type Value = DomSlot;
+
+    fn null_value(&mut self) -> DomSlot {
+        self.push_node(JsonNode::Null)
+    }
+
+    fn bool_value(&mut self, b: bool) -> DomSlot {
+        self.push_node(JsonNode::Bool(b))
+    }
+
+    fn int_value(&mut self, v: i32) -> DomSlot {
+        self.push_node(JsonNode::Int(v))
+    }
+
+    fn float_value(&mut self, v: f32) -> DomSlot {
+        self.push_node(JsonNode::Float(v))
+    }
+
+    fn string_value(&mut self, s: &[u8]) -> DomSlot {
+        let (offset, len) = self.intern_string(s);
+        self.push_node(JsonNode::String { offset, len })
+    }
+
+    fn object_key(&mut self, s: &[u8]) -> DomSlot {
+        let (offset, len) = self.intern_string(s);
+        DomSlot::Key(offset, len)
+    }
+
+    fn array_value(&mut self, items: &[DomSlot]) -> DomSlot {
+        let start = self.array_items.len() as u32;
+        for &slot in items {
+            if let DomSlot::Node(idx) = slot {
+                self.array_items.push(idx);
+            }
+        }
+        let len = self.array_items.len() as u32 - start;
+        self.push_node(JsonNode::Array { start, len })
+    }
+
+    fn object_value(&mut self, kv_pairs: &[DomSlot]) -> DomSlot {
+        let start = self.object_members.len() as u32;
+        let mut iter = kv_pairs.chunks_exact(2);
+        for pair in &mut iter {
+            if let (DomSlot::Key(key_offset, key_len), DomSlot::Node(value_idx)) =
+                (pair[0], pair[1])
+            {
+                self.object_members.push(JsonMember {
+                    key_offset,
+                    key_len,
+                    value_idx,
+                });
+            }
+        }
+        debug_assert!(iter.remainder().is_empty());
+        let len = self.object_members.len() as u32 - start;
+        self.push_node(JsonNode::Object { start, len })
+    }
+}
+
+/// Parses JSON input matching `skjson::DOM::DOM(const char*, size_t)`.
+///
+/// Only top-level objects (`{...}`) and arrays (`[...]`) are accepted, matching Skia's `skjson`.
+pub fn parse_json(input: &[u8]) -> Result<JsonDom, JsonError> {
+    let mut sink = DomSink {
+        nodes: Vec::with_capacity(64),
+        array_items: Vec::with_capacity(64),
+        object_members: Vec::with_capacity(64),
+        strings: Vec::with_capacity(256),
+    };
+    let root = parse_json_with_sink(input, &mut sink)?;
+    debug_assert!(matches!(root, DomSlot::Node(i) if i as usize + 1 == sink.nodes.len()));
+    Ok(JsonDom {
+        nodes: sink.nodes,
+        array_items: sink.array_items,
+        object_members: sink.object_members,
+        strings: sink.strings,
+    })
 }
 
 #[cfg(test)]
@@ -1347,5 +1426,172 @@ mod tests {
         assert_eq!(reverse_find_key_index(keys.into_iter(), b"a"), Some(2));
         assert_eq!(reverse_find_key_index(keys.into_iter(), b"b"), Some(1));
         assert_eq!(reverse_find_key_index(keys.into_iter(), b"c"), None);
+    }
+
+    #[test]
+    fn streaming_sink_direct_arena_matches_dom_and_avoids_short_string_allocs() {
+        // Safe mock of SkArenaAlloc + skjson::Value tagged 8-byte layout using byte offsets.
+        const TAG_SHORT_STR: u8 = 0;
+        const TAG_NULL: u8 = 1;
+        const TAG_BOOL: u8 = 2;
+        const TAG_INT: u8 = 3;
+        const TAG_FLOAT: u8 = 4;
+        const TAG_STRING: u8 = 5;
+        const TAG_ARRAY: u8 = 6;
+        const TAG_OBJECT: u8 = 7;
+
+        struct MockArenaSink {
+            arena: Vec<u8>,
+            short_string_hits: usize,
+            long_string_allocs: usize,
+        }
+
+        impl MockArenaSink {
+            fn alloc(&mut self, bytes: usize) -> usize {
+                let aligned = (self.arena.len() + 7) & !7;
+                self.arena.resize(aligned + bytes, 0);
+                aligned
+            }
+
+            fn encode_off(tag: u8, off: usize) -> [u8; 8] {
+                let mut out = [0u8; 8];
+                out[0] = tag;
+                out[4..8].copy_from_slice(&(off as u32).to_ne_bytes());
+                out
+            }
+
+            fn decode_off(v: [u8; 8]) -> usize {
+                u32::from_ne_bytes([v[4], v[5], v[6], v[7]]) as usize
+            }
+
+            fn serialize(&self, root: [u8; 8]) -> Vec<u8> {
+                let mut w = JsonWriter::new();
+                self.write_val(root, &mut w);
+                w.into_bytes()
+            }
+
+            fn write_val(&self, v: [u8; 8], w: &mut JsonWriter) {
+                match v[0] & 0x07 {
+                    TAG_NULL => w.write_null(),
+                    TAG_BOOL => w.write_bool(v[1] != 0),
+                    TAG_INT => w.write_number(i32::from_ne_bytes([v[4], v[5], v[6], v[7]]) as f64),
+                    TAG_FLOAT => {
+                        w.write_number(f32::from_ne_bytes([v[4], v[5], v[6], v[7]]) as f64)
+                    }
+                    TAG_SHORT_STR => {
+                        let n = v[1..].iter().position(|&c| c == 0).unwrap_or(7);
+                        w.write_string(&v[1..1 + n]);
+                    }
+                    TAG_STRING => {
+                        let off = Self::decode_off(v);
+                        let len = usize::from_ne_bytes(self.arena[off..off + 8].try_into().unwrap());
+                        w.write_string(&self.arena[off + 8..off + 8 + len]);
+                    }
+                    TAG_ARRAY => {
+                        let off = Self::decode_off(v);
+                        let len = usize::from_ne_bytes(self.arena[off..off + 8].try_into().unwrap());
+                        w.begin_array();
+                        for i in 0..len {
+                            if i > 0 {
+                                w.comma();
+                            }
+                            let item: [u8; 8] = self.arena[off + 8 + i * 8..off + 16 + i * 8]
+                                .try_into()
+                                .unwrap();
+                            self.write_val(item, w);
+                        }
+                        w.end_array();
+                    }
+                    TAG_OBJECT => {
+                        let off = Self::decode_off(v);
+                        let len = usize::from_ne_bytes(self.arena[off..off + 8].try_into().unwrap());
+                        w.begin_object();
+                        for i in 0..len {
+                            if i > 0 {
+                                w.comma();
+                            }
+                            let base = off + 8 + i * 16;
+                            let k: [u8; 8] = self.arena[base..base + 8].try_into().unwrap();
+                            let val: [u8; 8] = self.arena[base + 8..base + 16].try_into().unwrap();
+                            self.write_val(k, w);
+                            w.colon();
+                            self.write_val(val, w);
+                        }
+                        w.end_object();
+                    }
+                    _ => w.write_null(),
+                }
+            }
+        }
+
+        impl JsonSink for MockArenaSink {
+            type Value = [u8; 8];
+
+            fn null_value(&mut self) -> [u8; 8] {
+                [TAG_NULL, 0, 0, 0, 0, 0, 0, 0]
+            }
+
+            fn bool_value(&mut self, b: bool) -> [u8; 8] {
+                [TAG_BOOL, b as u8, 0, 0, 0, 0, 0, 0]
+            }
+
+            fn int_value(&mut self, v: i32) -> [u8; 8] {
+                let mut out = [TAG_INT, 0, 0, 0, 0, 0, 0, 0];
+                out[4..8].copy_from_slice(&v.to_ne_bytes());
+                out
+            }
+
+            fn float_value(&mut self, v: f32) -> [u8; 8] {
+                let mut out = [TAG_FLOAT, 0, 0, 0, 0, 0, 0, 0];
+                out[4..8].copy_from_slice(&v.to_ne_bytes());
+                out
+            }
+
+            fn string_value(&mut self, s: &[u8]) -> [u8; 8] {
+                if let Some(packed) = pack_short_string(s) {
+                    self.short_string_hits += 1;
+                    return packed;
+                }
+                self.long_string_allocs += 1;
+                let off = self.alloc(8 + s.len() + 1);
+                self.arena[off..off + 8].copy_from_slice(&s.len().to_ne_bytes());
+                self.arena[off + 8..off + 8 + s.len()].copy_from_slice(s);
+                self.arena[off + 8 + s.len()] = 0;
+                Self::encode_off(TAG_STRING, off)
+            }
+
+            fn array_value(&mut self, items: &[[u8; 8]]) -> [u8; 8] {
+                let off = self.alloc(8 + items.len() * 8);
+                self.arena[off..off + 8].copy_from_slice(&items.len().to_ne_bytes());
+                for (i, item) in items.iter().enumerate() {
+                    self.arena[off + 8 + i * 8..off + 16 + i * 8].copy_from_slice(item);
+                }
+                Self::encode_off(TAG_ARRAY, off)
+            }
+
+            fn object_value(&mut self, kv_pairs: &[[u8; 8]]) -> [u8; 8] {
+                assert_eq!(kv_pairs.len() % 2, 0);
+                let members = kv_pairs.len() / 2;
+                let off = self.alloc(8 + members * 16);
+                self.arena[off..off + 8].copy_from_slice(&members.to_ne_bytes());
+                for (i, v) in kv_pairs.iter().enumerate() {
+                    self.arena[off + 8 + i * 8..off + 16 + i * 8].copy_from_slice(v);
+                }
+                Self::encode_off(TAG_OBJECT, off)
+            }
+        }
+
+        let sample = br#"{"v":"5.7.1","fr":60,"w":512,"h":512,"layers":[{"ty":4,"nm":"FractalNoiseSphere","ef":[{"mn":"ADBE Fractal Noise","ef":[]},{"mn":"CC Sphere","ef":[{"v":{"k":[1,2.5,true,false,null,"ok","long_value_string"]}}]}]}],"esc":"a\nb\uD83D\uDE00"}"#;
+        let dom = parse_json(sample).unwrap();
+
+        let mut sink = MockArenaSink {
+            arena: Vec::new(),
+            short_string_hits: 0,
+            long_string_allocs: 0,
+        };
+        let root = parse_json_with_sink(sample, &mut sink).unwrap();
+        assert_eq!(sink.serialize(root), dom.to_json_bytes());
+        assert!(sink.short_string_hits >= 15);
+        assert_eq!(sink.long_string_allocs, 5);
     }
 }

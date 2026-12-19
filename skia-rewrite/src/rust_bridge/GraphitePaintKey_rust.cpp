@@ -104,9 +104,9 @@ KeyContext::KeyContext(Recorder* recorder, DrawContext* dc, PaintParamsKeyBuilde
         , fDictionary(recorder->priv().shaderCodeDictionary())
         , fRTEffectDict(recorder->priv().runtimeEffectDictionary())
         , fLocal2Dev(local2Dev), fClipDrawBounds(clipDrawBounds), fLocalMatrix(nullptr), fDstColorInfo(dstCI)
-        , fKeyGenFlags(static_cast<KeyGenFlags>(skia_rs_graphite_shaders_key_ctx_initial_flags(
-                  static_cast<uint8_t>(initialFlags.value()),
-                  SkMatrixPriv::TranslationHasHalfIntPrecision(fLocal2Dev)))) {
+        , fKeyGenFlags(SkMatrixPriv::TranslationHasHalfIntPrecision(fLocal2Dev)
+                       ? initialFlags
+                       : (initialFlags | KeyGenFlags::kDisableSamplingOptimization)) {
     fPaintColor = PaintParams::Color4fPrepForDst(paintColor, fDstColorInfo).makeOpaque().premul();
     fPaintColor.fA = paintColor.fA;
 }
@@ -122,12 +122,16 @@ KeyContext& KeyContext::operator=(const KeyContext&) = default;
 sk_sp<RuntimeEffectDictionary> KeyContext::rtEffectDict() const { return fRTEffectDict; }
 
 KeyContext KeyContext::forRuntimeEffect(const SkRuntimeEffect* effect, int child) const {
-    return this->withExtraFlags(static_cast<KeyGenFlags>(skia_rs_graphite_shaders_key_ctx_rte_child_flags(
-            SkRuntimeEffectPriv::ChildSampleUsage(effect, child).isExplicit())));
+    SkEnumBitMask<KeyGenFlags> extra = KeyGenFlags::kDisableAlphaOnlyImageColorization;
+    if (SkRuntimeEffectPriv::ChildSampleUsage(effect, child).isExplicit()) {
+        extra |= KeyGenFlags::kSpecializeColorSpaceXform | KeyGenFlags::kDisableSamplingOptimization;
+    }
+    return this->withExtraFlags(extra);
 }
 
 KeyContext KeyContext::forMeshSpecChild() const {
-    return this->withExtraFlags(static_cast<KeyGenFlags>(skia_rs_graphite_shaders_key_ctx_mesh_child_flags()));
+    return this->withExtraFlags(KeyGenFlags::kDisableAlphaOnlyImageColorization |
+                                KeyGenFlags::kDisableSamplingOptimization);
 }
 
 // ============================================================================
@@ -188,7 +192,7 @@ ShaderNode* PaintParamsKey::createNode(const ShaderCodeDictionary* dict, int* cu
     if (entry->storesSamplerDescData()) {
         const int lenIdx = (*currentIndex)++;
         SkASSERT(lenIdx < SkTo<int>(fData.size()));
-        const int len = skia_rs_graphite_shaders_encode_data_size(fData[lenIdx]);
+        const int len = -fData[lenIdx] - 1;
         SkASSERT(len >= 0 && len <= kEmbeddedDataSizeLimit && lenIdx + len < SkTo<int>(fData.size()));
         dataSpan = {reinterpret_cast<const uint32_t*>(fData.subspan(lenIdx + 1, len).data()), static_cast<size_t>(len)};
         *currentIndex += len;
@@ -310,9 +314,10 @@ bool PaintParamsKey::isSerializable(const ShaderCodeDictionary* dict) const {
 namespace {
 
 bool should_dither(const PaintParams& p, SkColorType dstCT) {
+    if (!p.dither()) { return false; }
     bool hasShader = p.shader() != nullptr;
     return skia_rs_graphite_shaders_should_dither(
-            p.dither(), static_cast<int32_t>(dstCT), p.imageShader() != nullptr,
+            true, static_cast<int32_t>(dstCT), p.imageShader() != nullptr,
             hasShader, hasShader && as_SB(p.shader())->isConstant());
 }
 
@@ -325,13 +330,15 @@ std::pair<const SkBlender*, SkBlendMode> get_final_blend(const SkBlender* blende
 SkEnumBitMask<DstUsage> get_dst_usage(const Caps* caps, TextureFormat targetFormat, const PaintParams& paint,
                                       Coverage coverage, const SkShader* clipShader, const NonMSAAClip& clip) {
     const bool hasFB = paint.finalBlender() != nullptr;
+    if (hasFB) {
+        return DstUsage::kDependsOnDst | DstUsage::kDstReadRequired;
+    }
     const bool hasClip = clipShader || !clip.isEmpty();
-    const SkBlendMode bm = hasFB ? SkBlendMode::kSrc : paint.finalBlendMode();
-    const Coverage eff = static_cast<Coverage>(skia_rs_graphite_shaders_effective_coverage(
-            static_cast<int32_t>(coverage), hasClip));
-    const bool hw = !hasFB && CanUseHardwareBlending(caps, targetFormat, bm, eff);
+    const SkBlendMode bm = paint.finalBlendMode();
+    const Coverage eff = (coverage == Coverage::kNone && hasClip) ? Coverage::kSingleChannel : coverage;
+    const bool hw = CanUseHardwareBlending(caps, targetFormat, bm, eff);
     return static_cast<DstUsage>(skia_rs_graphite_shaders_get_dst_usage(
-            hasFB, static_cast<int32_t>(bm), static_cast<int32_t>(coverage), hasClip, hw));
+            false, static_cast<int32_t>(bm), static_cast<int32_t>(coverage), hasClip, hw));
 }
 
 }  // anonymous namespace
@@ -447,8 +454,8 @@ bool ShadingParams::handlePrimitiveColor(const KeyContext& kc) const {
     bool srcOpaque = false;
     Blend(kc, [&]() { AddToKey(kc, fPaint.primitiveBlender()); },
           [&]() { srcOpaque = this->addPaintColorToKey(kc); }, addPrimColor);
-    return skia_rs_graphite_shaders_primitive_blend_is_opaque(
-            primBlend.has_value(), primBlend.has_value() ? static_cast<int32_t>(*primBlend) : 0, srcOpaque);
+    if (!srcOpaque || !primBlend.has_value()) { return false; }
+    return *primBlend == SkBlendMode::kSrc || *primBlend == SkBlendMode::kSrcOver;
 }
 
 bool ShadingParams::handlePaintAlpha(const KeyContext& kc) const {

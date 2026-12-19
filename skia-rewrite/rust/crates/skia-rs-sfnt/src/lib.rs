@@ -23,9 +23,9 @@ mod tests {
     use super::*;
     use char_to_glyph::{CharToGlyphCache, SENTINEL_MAX, SENTINEL_MIN};
     use custom_typeface::{
-        deserialize_custom_typeface, scale_font_metrics, CustomTypefaceBuilder, FontMetrics,
-        Matrix3x3, Rect, SliceCustomReader, CUSTOM_TYPEFACE_HEADER, CUSTOM_TYPEFACE_UPEM,
-        MASK_FORMAT_ARGB32,
+        deserialize_custom_typeface, scale_font_metrics, CustomGlyphRec, CustomTypeface,
+        CustomTypefaceBuilder, FontMetrics, Matrix3x3, Rect, SliceCustomReader, SparseGlyphInput,
+        CUSTOM_TYPEFACE_HEADER, CUSTOM_TYPEFACE_UPEM, MASK_FORMAT_ARGB32,
     };
     use name_table::{
         bcp47_from_language_id, decode_mac_roman, decode_utf16be, encoding_id, name_id,
@@ -898,6 +898,174 @@ mod tests {
         let mut bad = bytes.clone();
         bad[0] = b'X';
         assert!(deserialize_custom_typeface(&mut SliceCustomReader::new(&bad)).is_none());
+    }
+
+    #[test]
+    fn test_custom_typeface_sparse_high_pua_memory_and_exactness() {
+        // Mirrors Lottie `skottie-text-animatedglyphs-01..04.json`: 19 populated glyphs up to 0xE002
+        // (logical glyph_count = 57_347).
+        const MAX_PUA_GID: u16 = 0xE002;
+        const LOGICAL_COUNT: usize = (MAX_PUA_GID as usize) + 1;
+        let pua_gids: [u16; 19] = [
+            0x0020, 0x0041, 0x0042, 0x0043, 0x0044, 0x0045, 0x0046, 0x0047, 0x0048, 0x0049,
+            0x004A, 0x004B, 0x004C, 0x004D, 0x004E, 0xE000, 0xE001, 0xE002, 0x004F,
+        ];
+
+        // 1. Construct via CustomTypefaceBuilder (out-of-order insertion, mix of path + drawable).
+        let mut builder = CustomTypefaceBuilder::new();
+        builder.set_font_style(400 + (5 << 16));
+        for (i, &gid) in pua_gids.iter().enumerate() {
+            let adv = 10.0 + (i as f32) * 1.5;
+            if gid == 0xE001 {
+                builder.set_glyph_drawable(gid, adv, Rect::new(-1.0, -8.0, 9.0, 2.0));
+            } else {
+                let pb = Rect::new(0.0, -(i as f32 + 1.0), adv, 1.0);
+                builder.set_glyph_path(gid, adv, pb, vec![gid as u8, (gid >> 8) as u8, 0, 0]);
+            }
+        }
+
+        let tf = builder.detach().expect("sparse high-PUA typeface");
+        assert_eq!(tf.glyph_count(), LOGICAL_COUNT);
+        assert_eq!(tf.populated_glyph_count(), 19);
+        // Must stay tiny (< 16 KB) instead of allocating 57,347 * 64 B = 3.58 MB!
+        assert!(
+            tf.approx_bytes_used() < 16 * 1024,
+            "sparse CustomTypeface used {} bytes (expected < 16384)",
+            tf.approx_bytes_used()
+        );
+        // Union bounds: x_min = -1.0 (from drawable), top = -19.0 (from i=18), x_max = 37.0 (i=18), bottom = 2.0 (drawable).
+        assert_eq!(tf.compute_bounds(), Rect::new(-1.0, -19.0, 37.0, 2.0));
+
+        // Verify chars_to_glyphs for low, unpopulated in-range, max PUA, and out-of-range.
+        let mut gids_out = [99u16; 5];
+        tf.chars_to_glyphs(&[0, 0x0041, 0xDFFF, 0xE002, 0xE003], &mut gids_out);
+        assert_eq!(gids_out, [0, 0x0041, 0xDFFF, 0xE002, 0]);
+
+        // Verify glyph_to_unicode_map on prefix.
+        let mut uni_prefix = [-1i32; 5];
+        tf.glyph_to_unicode_map(&mut uni_prefix);
+        assert_eq!(uni_prefix, [0, 1, 2, 3, 4]);
+
+        // Matrix with scale + translation to distinguish in-range unpopulated vs out-of-range!
+        let mat = Matrix3x3([2.0, 0.0, 5.0, 0.0, 2.0, 3.0, 0.0, 0.0, 1.0]);
+
+        // Populated high-PUA path glyph (0xE002, i = 17 -> adv = 35.5)
+        let m_pua = tf.generate_glyph_metrics(0xE002, &mat, 0, 0, 1);
+        assert_eq!(m_pua.advance_x, 35.5 * 2.0 + 5.0);
+        assert_eq!(m_pua.advance_y, 3.0);
+        assert!(m_pua.compute_from_path);
+        assert!(!m_pua.never_request_path);
+
+        // Populated high-PUA drawable glyph (0xE001, i = 16 -> adv = 34.0)
+        let m_draw = tf.generate_glyph_metrics(0xE001, &mat, 0, 0, 1);
+        assert_eq!(m_draw.advance_x, 34.0 * 2.0 + 5.0);
+        assert_eq!(m_draw.advance_y, 3.0);
+        assert_eq!(m_draw.mask_format, MASK_FORMAT_ARGB32);
+        assert!(m_draw.never_request_path);
+        assert!(!m_draw.compute_from_path);
+        // Rect(-1, -8, 9, 2) * 2 + (5, 3) = (3, -13, 23, 7)
+        assert_eq!(m_draw.bounds.left, 3);
+        assert_eq!(m_draw.bounds.top, -13);
+        assert_eq!(m_draw.bounds.right, 23);
+        assert_eq!(m_draw.bounds.bottom, 7);
+
+        // Unpopulated IN-RANGE glyphs (0, 0xDFFF): match default GlyphRec behavior.
+        for &unpop in &[0u16, 1, 0x0050, 0xDFFF] {
+            assert_eq!(tf.glyph(unpop), Some(CustomGlyphRec::default()));
+            let m = tf.generate_glyph_metrics(unpop, &mat, 0, 0, 1);
+            assert_eq!(m.advance_x, 5.0);
+            assert_eq!(m.advance_y, 3.0);
+            assert!(m.compute_from_path);
+            assert!(!m.never_request_path);
+        }
+
+        // OUT-OF-RANGE glyphs (0xE003, 0xFFFF): advance is (0, 0), never_request_path = true.
+        for &oob in &[0xE003u16, 0xFFFF] {
+            assert_eq!(tf.glyph(oob), None);
+            let m = tf.generate_glyph_metrics(oob, &mat, 0, 0, 1);
+            assert_eq!(m.advance_x, 0.0);
+            assert_eq!(m.advance_y, 0.0);
+            assert!(!m.compute_from_path);
+            assert!(m.never_request_path);
+        }
+
+        // 2. Verify FFI-style `from_sparse_parts` (no serialized_paths): even smaller footprint,
+        //    and handles unsorted duplicates + zero-advance glyph with non-empty union_bounds +
+        //    all-default non-empty typeface.
+        let ffi_entries = vec![
+            SparseGlyphInput {
+                gid: 0xE002,
+                rec: CustomGlyphRec {
+                    advance: 12.0,
+                    bounds: Rect::default(),
+                    is_drawable: false,
+                },
+                union_bounds: Rect::new(0.0, -5.0, 10.0, 1.0),
+            },
+            // Overwrite gid 0xE002 (last entry wins)
+            SparseGlyphInput {
+                gid: 0xE002,
+                rec: CustomGlyphRec {
+                    advance: 20.0,
+                    bounds: Rect::default(),
+                    is_drawable: false,
+                },
+                union_bounds: Rect::new(0.0, -6.0, 18.0, 2.0),
+            },
+            // Zero-advance path glyph whose union_bounds still contributes to font bounds
+            SparseGlyphInput {
+                gid: 0x0041,
+                rec: CustomGlyphRec::default(),
+                union_bounds: Rect::new(-3.0, -10.0, 4.0, 5.0),
+            },
+        ];
+        let ffi_tf = CustomTypeface::from_sparse_parts(
+            400,
+            FontMetrics::default(),
+            LOGICAL_COUNT,
+            ffi_entries,
+        )
+        .expect("ffi sparse typeface");
+        assert_eq!(ffi_tf.glyph_count(), LOGICAL_COUNT);
+        assert_eq!(ffi_tf.populated_glyph_count(), 1);
+        assert!(ffi_tf.approx_bytes_used() < 1024);
+        assert_eq!(ffi_tf.compute_bounds(), Rect::new(-3.0, -10.0, 18.0, 5.0));
+        assert_eq!(
+            ffi_tf.glyph(0xE002),
+            Some(CustomGlyphRec {
+                advance: 20.0,
+                bounds: Rect::default(),
+                is_drawable: false,
+            })
+        );
+        assert_eq!(ffi_tf.glyph(0x0041), Some(CustomGlyphRec::default()));
+
+        // All-default non-empty typeface (`glyph_count > 0`, 0 populated entries).
+        let empty_tf = CustomTypeface::from_sparse_parts(400, FontMetrics::default(), 10, vec![])
+            .expect("all-default typeface with glyph_count > 0");
+        assert_eq!(empty_tf.glyph_count(), 10);
+        assert_eq!(empty_tf.populated_glyph_count(), 0);
+        assert_eq!(empty_tf.compute_bounds(), Rect::inverted_max());
+
+        // 3. Verify sparse serialization round-trip matches dense layout byte-for-byte.
+        let mut small_sparse = CustomTypefaceBuilder::new();
+        small_sparse.set_glyph_path(0, 4.0, Rect::new(0.0, -2.0, 4.0, 0.0), vec![1, 2, 3, 4]);
+        small_sparse.set_glyph_path(5, 8.0, Rect::new(0.0, -4.0, 8.0, 0.0), vec![5, 6, 7, 8]);
+        let small_tf = small_sparse.detach().unwrap();
+        assert_eq!(small_tf.glyph_count(), 6);
+        assert_eq!(small_tf.populated_glyph_count(), 2);
+        let serialized = small_tf.serialize();
+        let parsed = deserialize_custom_typeface(&mut SliceCustomReader::new(&serialized))
+            .expect("sparse serialize round-trip");
+        assert_eq!(parsed.glyphs.len(), 6);
+        assert_eq!(parsed.glyphs[0].advance, 4.0);
+        assert_eq!(parsed.glyphs[0].path_data, vec![1, 2, 3, 4]);
+        for unpop in 1..5 {
+            assert_eq!(parsed.glyphs[unpop].advance, 0.0);
+            assert!(parsed.glyphs[unpop].path_data.is_empty());
+        }
+        assert_eq!(parsed.glyphs[5].advance, 8.0);
+        assert_eq!(parsed.glyphs[5].path_data, vec![5, 6, 7, 8]);
     }
 
     // =========================================================================

@@ -29,10 +29,12 @@ pub enum UsageEventKind {
 pub struct UsageEvent {
     /// Pointer-derived ID of the `Variable*`, `FunctionDeclaration*`, or `Type*`.
     pub id: usize,
-    pub kind: i32,
+    /// Multiplicity for weighted events (`0` is treated as `1`).
+    pub count: i32,
+    pub kind: i8,
     pub ref_kind: i8,
     pub has_init_value: bool,
-    pub _pad: [u8; 2],
+    pub _pad: u8,
 }
 
 /// Aggregated delta for a single variable entry in `ProgramUsage::fVariableCounts`.
@@ -74,7 +76,8 @@ pub struct ProgramUsageState {
 impl ProgramUsageState {
     pub fn apply_events(&mut self, events: &[UsageEvent], delta: i32) {
         for ev in events {
-            match ev.kind {
+            let weight = if ev.count == 0 { 1 } else { ev.count };
+            match ev.kind as i32 {
                 x if x == UsageEventKind::ParamDecl as i32 => {
                     let counts = self.variable_counts.entry(ev.id).or_default();
                     counts.var_exists += delta;
@@ -90,7 +93,7 @@ impl ProgramUsageState {
                     }
                 }
                 x if x == UsageEventKind::FunctionCall as i32 => {
-                    *self.call_counts.entry(ev.id).or_default() += delta;
+                    *self.call_counts.entry(ev.id).or_default() += delta.wrapping_mul(weight);
                 }
                 x if x == UsageEventKind::VariableRef as i32 => {
                     let counts = self.variable_counts.entry(ev.id).or_default();
@@ -109,7 +112,7 @@ impl ProgramUsageState {
                     }
                 }
                 x if x == UsageEventKind::StructUse as i32 => {
-                    *self.struct_counts.entry(ev.id).or_default() += delta;
+                    *self.struct_counts.entry(ev.id).or_default() += delta.wrapping_mul(weight);
                 }
                 _ => {}
             }
@@ -122,6 +125,10 @@ impl ProgramUsageState {
 
     pub fn get_call(&self, func_id: usize) -> i32 {
         self.call_counts.get(&func_id).copied().unwrap_or(0)
+    }
+
+    pub fn get_struct(&self, struct_id: usize) -> i32 {
+        self.struct_counts.get(&struct_id).copied().unwrap_or(0)
     }
 
     pub fn equals(&self, other: &Self) -> bool {
@@ -199,6 +206,116 @@ pub fn compute_usage_deltas(events: &[UsageEvent], delta: i32) -> UsageDeltas {
         calls,
         structs,
     }
+}
+
+/// Computes deduplicated deltas and passes them to `cb`, using stack-allocated
+/// buffers with zero heap allocations for small batches (`<= 16` events).
+pub fn compute_usage_deltas_with<F>(events: &[UsageEvent], delta: i32, cb: F)
+where
+    F: FnOnce(&[VarUsageDelta], &[SymbolCountDelta], &[SymbolCountDelta]),
+{
+    const SMALL_LIMIT: usize = 16;
+    if events.is_empty() {
+        cb(&[], &[], &[]);
+        return;
+    }
+    if events.len() <= SMALL_LIMIT {
+        let mut vars = [VarUsageDelta::default(); SMALL_LIMIT];
+        let mut var_len = 0usize;
+        let mut calls = [SymbolCountDelta::default(); SMALL_LIMIT];
+        let mut call_len = 0usize;
+        let mut structs = [SymbolCountDelta::default(); SMALL_LIMIT];
+        let mut struct_len = 0usize;
+
+        let find_or_insert_var =
+            |vars: &mut [VarUsageDelta; SMALL_LIMIT], len: &mut usize, id: usize| -> usize {
+                for (i, v) in vars[..*len].iter().enumerate() {
+                    if v.var_id == id {
+                        return i;
+                    }
+                }
+                let idx = *len;
+                vars[idx] = VarUsageDelta {
+                    var_id: id,
+                    ..VarUsageDelta::default()
+                };
+                *len += 1;
+                idx
+            };
+
+        let add_symbol = |syms: &mut [SymbolCountDelta; SMALL_LIMIT],
+                          len: &mut usize,
+                          id: usize,
+                          d: i32| {
+            for s in &mut syms[..*len] {
+                if s.symbol_id == id {
+                    s.count_delta += d;
+                    return;
+                }
+            }
+            let idx = *len;
+            syms[idx] = SymbolCountDelta {
+                symbol_id: id,
+                count_delta: d,
+                _pad: 0,
+            };
+            *len += 1;
+        };
+
+        for ev in events {
+            let weight = if ev.count == 0 { 1 } else { ev.count };
+            match ev.kind as i32 {
+                x if x == UsageEventKind::ParamDecl as i32 => {
+                    let i = find_or_insert_var(&mut vars, &mut var_len, ev.id);
+                    vars[i].var_exists_delta += delta;
+                }
+                x if x == UsageEventKind::InterfaceBlockVar as i32 => {
+                    let _ = find_or_insert_var(&mut vars, &mut var_len, ev.id);
+                }
+                x if x == UsageEventKind::VarDecl as i32 => {
+                    let i = find_or_insert_var(&mut vars, &mut var_len, ev.id);
+                    vars[i].var_exists_delta += delta;
+                    if ev.has_init_value {
+                        vars[i].write_delta += delta;
+                    }
+                }
+                x if x == UsageEventKind::FunctionCall as i32 => {
+                    add_symbol(&mut calls, &mut call_len, ev.id, delta.wrapping_mul(weight));
+                }
+                x if x == UsageEventKind::VariableRef as i32 => {
+                    let i = find_or_insert_var(&mut vars, &mut var_len, ev.id);
+                    match VariableRefKind::from_raw(ev.ref_kind) {
+                        Some(VariableRefKind::Read) => {
+                            vars[i].read_delta += delta;
+                        }
+                        Some(VariableRefKind::Write) => {
+                            vars[i].write_delta += delta;
+                        }
+                        Some(VariableRefKind::ReadWrite | VariableRefKind::Pointer) => {
+                            vars[i].read_delta += delta;
+                            vars[i].write_delta += delta;
+                        }
+                        None => {}
+                    }
+                }
+                x if x == UsageEventKind::StructUse as i32 => {
+                    add_symbol(
+                        &mut structs,
+                        &mut struct_len,
+                        ev.id,
+                        delta.wrapping_mul(weight),
+                    );
+                }
+                _ => {}
+            }
+        }
+
+        cb(&vars[..var_len], &calls[..call_len], &structs[..struct_len]);
+        return;
+    }
+
+    let deltas = compute_usage_deltas(events, delta);
+    cb(&deltas.vars, &deltas.calls, &deltas.structs);
 }
 
 /// Exact port of `SkSL::ProgramUsage::isDead`.

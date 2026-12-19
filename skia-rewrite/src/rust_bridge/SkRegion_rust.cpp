@@ -44,7 +44,14 @@ static const SkRegionPriv::RunType* get_runs_with_len(
         return tmp;
     }
     if (rgn.isRect()) {
-        skia_rs_region_build_rect_runs(rs(&rgn.getBounds()), tmp);
+        const SkIRect& b = rgn.getBounds();
+        tmp[0] = b.fTop;
+        tmp[1] = b.fBottom;
+        tmp[2] = 1;
+        tmp[3] = b.fLeft;
+        tmp[4] = b.fRight;
+        tmp[5] = SkRegion_kRunTypeSentinel;
+        tmp[6] = SkRegion_kRunTypeSentinel;
         *out_len = 7;
         return tmp;
     }
@@ -326,6 +333,8 @@ bool SkRegion::Oper(const SkRegion& rgnaOrig, const SkRegion& rgnbOrig, Op op, S
         SkIRect sect;
         if (!sect.intersect(rgna->fBounds, rgnb->fBounds)) { return set_empty(); }
         if (rgna->isRect() && rgnb->isRect()) { if (result) { result->setRect(sect); } return true; }
+        if (rgna->isRect() && rgna->fBounds.containsNoEmptyCheck(rgnb->fBounds)) { return set_copy(*rgnb); }
+        if (rgnb->isRect() && rgnb->fBounds.containsNoEmptyCheck(rgna->fBounds)) { return set_copy(*rgna); }
     } else if (op == kDifference_Op) {
         if (!SkIRect::Intersects(rgna->fBounds, rgnb->fBounds)) { return set_copy(*rgna); }
         if (rgnb->isRect() && rgnb->fBounds.containsNoEmptyCheck(rgna->fBounds)) { return set_empty(); }
@@ -534,3 +543,21 @@ void SkRegionPriv::VisitSpans(const SkRegion& rgn,
                                static_cast<size_t>(rgn.fRunHead->fRunCount), cb,
                                const_cast<void*>(static_cast<const void*>(&visitor)));
 }
+
+class SkFlatRegion {
+public:
+    static const SkRegion::RunType* GetComplexRuns(const SkRegion& rgn, size_t* out_len) {
+        if (!rgn.isComplex()) {
+            *out_len = 0;
+            return nullptr;
+        }
+        *out_len = static_cast<size_t>(rgn.fRunHead->fRunCount);
+        return rgn.fRunHead->readonly_runs();
+    }
+};
+
+namespace skia_rs_region_bridge {
+const int32_t* get_complex_runs(const SkRegion& rgn, size_t* out_len) {
+    return SkFlatRegion::GetComplexRuns(rgn, out_len);
+}
+}  // namespace skia_rs_region_bridge

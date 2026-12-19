@@ -259,19 +259,20 @@ pub unsafe extern "C" fn skia_rs_graphite_tasks_cb_plan_render_pass(
     dst_copy_dims: FfiISize,
     viewport_dims: FfiISize,
 ) -> FfiRenderPassPlan {
-    let (mut bounds_vec, mut counts_vec) = (Vec::with_capacity(draw_pass_count), Vec::with_capacity(draw_pass_count));
-    if !draw_pass_bounds.is_null() && !draw_pass_cmd_counts.is_null() && draw_pass_count > 0 {
-        for (&b, &c) in slice::from_raw_parts(draw_pass_bounds, draw_pass_count)
+    let (bounds_slice, counts_slice) =
+        if !draw_pass_bounds.is_null() && !draw_pass_cmd_counts.is_null() && draw_pass_count > 0 {
+            (
+                slice::from_raw_parts(draw_pass_bounds, draw_pass_count),
+                slice::from_raw_parts(draw_pass_cmd_counts, draw_pass_count),
+            )
+        } else {
+            (&[][..], &[][..])
+        };
+    let plan = command_buffer::plan_render_pass_iter(
+        bounds_slice
             .iter()
-            .zip(slice::from_raw_parts(draw_pass_cmd_counts, draw_pass_count))
-        {
-            bounds_vec.push(IRect::from(b));
-            counts_vec.push(c);
-        }
-    }
-    let plan = command_buffer::plan_render_pass(
-        &bounds_vec,
-        &counts_vec,
+            .zip(counts_slice.iter())
+            .map(|(&b, &c)| (IRect::from(b), c)),
         LoadOp::from_u8(color_load_op).unwrap_or(LoadOp::Load),
         render_target_bounds.into(),
         replay_translation.into(),
@@ -407,7 +408,16 @@ pub unsafe extern "C" fn skia_rs_graphite_tasks_compute_step_validate_slots(
     descs: *const FfiComputeResourceDesc, count: usize,
 ) -> bool {
     if descs.is_null() || count == 0 { return true; }
-    let rust_descs: Vec<ComputeResourceDesc> = slice::from_raw_parts(descs, count).iter().map(|d| d.to_rust()).collect();
+    let raw = slice::from_raw_parts(descs, count);
+    const STACK_CAP: usize = 16;
+    if count <= STACK_CAP {
+        let mut stack_descs = [raw[0].to_rust(); STACK_CAP];
+        for (dst, src) in stack_descs[..count].iter_mut().zip(raw.iter()) {
+            *dst = src.to_rust();
+        }
+        return compute::validate_compute_step_slots(&stack_descs[..count]);
+    }
+    let rust_descs: Vec<ComputeResourceDesc> = raw.iter().map(|d| d.to_rust()).collect();
     compute::validate_compute_step_slots(&rust_descs)
 }
 
@@ -601,6 +611,51 @@ pub extern "C" fn skia_rs_graphite_tasks_draw_list_layer_compute_step_mask(
     base_layer_mask: u32, step_ds_flags: u32, step_performs_shading: bool, paint_id_valid: bool,
 ) -> u32 {
     draw_list_layer::compute_step_layer_mask(base_layer_mask, step_ds_flags, step_performs_shading, paint_id_valid)
+}
+
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Default)]
+pub struct FfiDrawLayerPrep {
+    pub test_mask: u32,
+    pub base_layer_mask: u32,
+    pub depends_on_dst: bool,
+    pub can_jump_to_early_layer: bool,
+    pub step_layer_masks: [u32; 4],
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn skia_rs_graphite_tasks_draw_list_layer_prepare_draw(
+    renderer_ds_flags: u32,
+    paint_id_valid: bool,
+    usage: u8,
+    avoid_depth: bool,
+    barrier_before_draws: u8,
+    num_render_steps: i32,
+    step_ds_flags: *const u32,
+    step_performs_shading_bits: u8,
+) -> FfiDrawLayerPrep {
+    let mut ds = [0u32; 4];
+    let n = (num_render_steps.max(0) as usize).min(4);
+    if !step_ds_flags.is_null() && n > 0 {
+        ds[..n].copy_from_slice(slice::from_raw_parts(step_ds_flags, n));
+    }
+    let p = draw_list_layer::prepare_draw_layer(
+        renderer_ds_flags,
+        paint_id_valid,
+        usage,
+        avoid_depth,
+        BarrierType::from_u8(barrier_before_draws).unwrap_or(BarrierType::None),
+        num_render_steps,
+        ds,
+        step_performs_shading_bits,
+    );
+    FfiDrawLayerPrep {
+        test_mask: p.test_mask,
+        base_layer_mask: p.base_layer_mask,
+        depends_on_dst: p.depends_on_dst,
+        can_jump_to_early_layer: p.can_jump_to_early_layer,
+        step_layer_masks: p.step_layer_masks,
+    }
 }
 
 #[no_mangle]

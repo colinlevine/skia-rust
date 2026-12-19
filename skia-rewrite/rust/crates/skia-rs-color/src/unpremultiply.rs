@@ -40,20 +40,30 @@ pub const UNPREMULTIPLY_TABLE: [u32; 256] = [
     0x010739CE, 0x01062B2E, 0x01051EB8, 0x01041466, 0x01030C31, 0x01020612, 0x01010204, 0x01000000,
 ];
 
-#[inline]
+#[inline(always)]
 pub const fn get_scale(alpha: u8) -> u32 {
     UNPREMULTIPLY_TABLE[alpha as usize]
 }
 
-#[inline]
+#[inline(always)]
 pub const fn apply_scale(scale: u32, component: u8) -> u32 {
     (scale.wrapping_mul(component as u32).wrapping_add(1 << 23)) >> 24
 }
 
 /// Exact port of `SkUnPreMultiply::PMColorToColor`.
-#[inline]
+#[inline(always)]
 pub const fn pmcolor_to_color(c: PMColor, is_bgra: bool) -> Color {
     let a = pmcolor_get_a(c);
+    if a == 0 {
+        return 0;
+    }
+    if a == 255 {
+        return if is_bgra {
+            c
+        } else {
+            (c & 0xFF00_FF00) | ((c & 0x00FF_0000) >> 16) | ((c & 0x0000_00FF) << 16)
+        };
+    }
     let scale = get_scale(a);
     color_set_argb(
         a as u32,
@@ -98,6 +108,29 @@ mod tests {
             // Alpha = 255 -> exact identity
             let opaque = premultiply_argb(255, 12, 34, 56, is_bgra);
             assert_eq!(pmcolor_to_color(opaque, is_bgra), color_set_argb(255, 12, 34, 56));
+        }
+    }
+
+    #[test]
+    fn pmcolor_to_color_fast_paths_bit_exact_with_table() {
+        for is_bgra in [true, false] {
+            for a in 0u32..=255 {
+                for &(r, g, b) in &[(0u32, 0u32, 0u32), (1, 128, 255), (a, a / 2, 0), (255, 255, 255)] {
+                    let pm = if is_bgra {
+                        (a << 24) | (r << 16) | (g << 8) | b
+                    } else {
+                        (a << 24) | (b << 16) | (g << 8) | r
+                    };
+                    let scale = UNPREMULTIPLY_TABLE[a as usize];
+                    let expected = color_set_argb(
+                        a,
+                        apply_scale(scale, r as u8),
+                        apply_scale(scale, g as u8),
+                        apply_scale(scale, b as u8),
+                    );
+                    assert_eq!(pmcolor_to_color(pm, is_bgra), expected);
+                }
+            }
         }
     }
 }

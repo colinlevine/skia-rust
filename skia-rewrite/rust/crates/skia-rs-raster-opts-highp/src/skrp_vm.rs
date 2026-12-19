@@ -371,9 +371,14 @@ pub fn swizzle_slots<M: HighpMemory>(
     mem.swizzle_base_slots(base_id, dst as usize, offsets, count);
 }
 
+#[inline]
+pub fn shuffle<M: HighpMemory>(mem: &mut M, shuffle_id: usize) {
+    shuffle_dyn(mem, shuffle_id);
+}
+
 #[cold]
 #[inline(never)]
-pub fn shuffle<M: HighpMemory>(mem: &mut M, shuffle_id: usize) {
+fn shuffle_dyn(mem: &mut dyn HighpMemory, shuffle_id: usize) {
     let desc = mem.shuffle_desc(shuffle_id);
     let mut scratch = [[0u32; HIGHP_N]; 16];
     let n = desc.count.min(16);
@@ -405,9 +410,14 @@ pub fn swizzle_copy_masked<M: HighpMemory>(
     }
 }
 
+#[inline]
+pub fn copy_from_indirect_unmasked<M: HighpMemory>(mem: &mut M, indirect_id: usize) {
+    copy_from_indirect_unmasked_dyn(mem, indirect_id);
+}
+
 #[cold]
 #[inline(never)]
-pub fn copy_from_indirect_unmasked<M: HighpMemory>(mem: &mut M, indirect_id: usize) {
+fn copy_from_indirect_unmasked_dyn(mem: &mut dyn HighpMemory, indirect_id: usize) {
     let desc = mem.indirect_desc(indirect_id);
     let mut offsets = mem.load_slot(desc.indirect_offset_ptr_id, 0);
     for i in 0..HIGHP_N {
@@ -422,9 +432,14 @@ pub fn copy_from_indirect_unmasked<M: HighpMemory>(mem: &mut M, indirect_id: usi
     }
 }
 
+#[inline]
+pub fn copy_from_indirect_uniform_unmasked<M: HighpMemory>(mem: &mut M, indirect_id: usize) {
+    copy_from_indirect_uniform_unmasked_dyn(mem, indirect_id);
+}
+
 #[cold]
 #[inline(never)]
-pub fn copy_from_indirect_uniform_unmasked<M: HighpMemory>(mem: &mut M, indirect_id: usize) {
+fn copy_from_indirect_uniform_unmasked_dyn(mem: &mut dyn HighpMemory, indirect_id: usize) {
     let desc = mem.indirect_desc(indirect_id);
     let mut offsets = mem.load_slot(desc.indirect_offset_ptr_id, 0);
     for i in 0..HIGHP_N {
@@ -436,10 +451,19 @@ pub fn copy_from_indirect_uniform_unmasked<M: HighpMemory>(mem: &mut M, indirect
     }
 }
 
-#[cold]
-#[inline(never)]
+#[inline]
 pub fn copy_to_indirect_masked<M: HighpMemory>(
     mem: &mut M,
+    indirect_id: usize,
+    regs: &HighpRegs,
+) {
+    copy_to_indirect_masked_dyn(mem, indirect_id, regs);
+}
+
+#[cold]
+#[inline(never)]
+fn copy_to_indirect_masked_dyn(
+    mem: &mut dyn HighpMemory,
     indirect_id: usize,
     regs: &HighpRegs,
 ) {
@@ -458,10 +482,19 @@ pub fn copy_to_indirect_masked<M: HighpMemory>(
     }
 }
 
-#[cold]
-#[inline(never)]
+#[inline]
 pub fn swizzle_copy_to_indirect_masked<M: HighpMemory>(
     mem: &mut M,
+    indirect_id: usize,
+    regs: &HighpRegs,
+) {
+    swizzle_copy_to_indirect_masked_dyn(mem, indirect_id, regs);
+}
+
+#[cold]
+#[inline(never)]
+fn swizzle_copy_to_indirect_masked_dyn(
+    mem: &mut dyn HighpMemory,
     indirect_id: usize,
     regs: &HighpRegs,
 ) {
@@ -482,10 +515,67 @@ pub fn swizzle_copy_to_indirect_masked<M: HighpMemory>(
 }
 
 // ============================================================================
-// Unary operations (`match kind` hoisted outside slot loop, zero closure bloat)
+// Unary operations (compact cold scalar + full 8-wide AVX2+FMA fast path)
 // ============================================================================
 
-macro_rules! unary_loop {
+#[cold]
+#[inline(never)]
+fn apply_unary_op_lane(kind: UnaryOpKind, v: &mut [u32; HIGHP_N]) {
+    let slice = core::hint::black_box(&mut v[..]);
+    for s in slice.iter_mut() {
+        let bits = *s;
+        *s = match kind {
+            UnaryOpKind::CastToFloatFromInt => ((bits as i32) as f32).to_bits(),
+            UnaryOpKind::CastToFloatFromUint => (bits as f32).to_bits(),
+            UnaryOpKind::CastToIntFromFloat => (f32::from_bits(bits) as i32) as u32,
+            UnaryOpKind::CastToUintFromFloat => f32::from_bits(bits) as u32,
+            UnaryOpKind::AbsInt => (bits as i32).wrapping_abs() as u32,
+            UnaryOpKind::FloorFloat => floor_f(f32::from_bits(bits)).to_bits(),
+            UnaryOpKind::CeilFloat => ceil_f(f32::from_bits(bits)).to_bits(),
+            UnaryOpKind::SqrtFloat => sqrt_f(f32::from_bits(bits)).to_bits(),
+            UnaryOpKind::SinFloat => sin_f(f32::from_bits(bits)).to_bits(),
+            UnaryOpKind::CosFloat => cos_f(f32::from_bits(bits)).to_bits(),
+            UnaryOpKind::TanFloat => tan_f(f32::from_bits(bits)).to_bits(),
+            UnaryOpKind::AsinFloat => asin_f(f32::from_bits(bits)).to_bits(),
+            UnaryOpKind::AcosFloat => acos_f(f32::from_bits(bits)).to_bits(),
+            UnaryOpKind::AtanFloat => atan_f(f32::from_bits(bits)).to_bits(),
+            UnaryOpKind::ExpFloat => approx_exp(f32::from_bits(bits)).to_bits(),
+            UnaryOpKind::Exp2Float => approx_pow2(f32::from_bits(bits)).to_bits(),
+            UnaryOpKind::LogFloat => approx_log(f32::from_bits(bits)).to_bits(),
+            UnaryOpKind::Log2Float => approx_log2(f32::from_bits(bits)).to_bits(),
+            UnaryOpKind::InvsqrtFloat => bits,
+        };
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn exec_unary_slot_dyn(mem: &mut dyn HighpMemory, kind: UnaryOpKind, ptr_id: usize, count: u8) {
+    let n = count as usize;
+    if matches!(kind, UnaryOpKind::InvsqrtFloat) {
+        for k in 0..n {
+            let off = k * SLOT_BYTES;
+            let f = mem.load_slot_f32(ptr_id, off);
+            let r = mem.rsqrt_8(f);
+            mem.store_slot_f32(ptr_id, off, r);
+        }
+        return;
+    }
+    for k in 0..n {
+        let off = k * SLOT_BYTES;
+        let mut v = mem.load_slot(ptr_id, off);
+        apply_unary_op_lane(kind, &mut v);
+        mem.store_slot(ptr_id, off, v);
+    }
+}
+
+#[inline]
+pub fn exec_unary_slot<M: HighpMemory>(mem: &mut M, kind: UnaryOpKind, ptr_id: usize, count: u8) {
+    exec_unary_slot_dyn(mem, kind, ptr_id, count);
+}
+
+#[cfg(target_arch = "x86_64")]
+macro_rules! unary_avx2_1to4 {
     ($mem:expr, $ptr_id:expr, $count:expr, |$src:ident| $body:expr) => {{
         let n = $count as usize;
         let mut k = 0usize;
@@ -506,104 +596,64 @@ macro_rules! unary_loop {
     }};
 }
 
-#[inline(always)]
-fn exec_unary_cold_impl<M: HighpMemory>(
-    mem: &mut M,
-    kind: UnaryOpKind,
-    ptr_id: usize,
-    count: u8,
-) {
-    match kind {
-        UnaryOpKind::SinFloat => unary_loop!(mem, ptr_id, count, |s| sin_f(f32::from_bits(s)).to_bits()),
-        UnaryOpKind::CosFloat => unary_loop!(mem, ptr_id, count, |s| cos_f(f32::from_bits(s)).to_bits()),
-        UnaryOpKind::TanFloat => unary_loop!(mem, ptr_id, count, |s| tan_f(f32::from_bits(s)).to_bits()),
-        UnaryOpKind::AsinFloat => unary_loop!(mem, ptr_id, count, |s| asin_f(f32::from_bits(s)).to_bits()),
-        UnaryOpKind::AcosFloat => unary_loop!(mem, ptr_id, count, |s| acos_f(f32::from_bits(s)).to_bits()),
-        UnaryOpKind::AtanFloat => unary_loop!(mem, ptr_id, count, |s| atan_f(f32::from_bits(s)).to_bits()),
-        UnaryOpKind::ExpFloat => unary_loop!(mem, ptr_id, count, |s| approx_exp(f32::from_bits(s)).to_bits()),
-        UnaryOpKind::Exp2Float => unary_loop!(mem, ptr_id, count, |s| approx_pow2(f32::from_bits(s)).to_bits()),
-        UnaryOpKind::LogFloat => unary_loop!(mem, ptr_id, count, |s| approx_log(f32::from_bits(s)).to_bits()),
-        UnaryOpKind::Log2Float => unary_loop!(mem, ptr_id, count, |s| approx_log2(f32::from_bits(s)).to_bits()),
-        _ => {}
-    }
-}
-
-#[cold]
-#[inline(never)]
-fn exec_unary_cold_scalar<M: HighpMemory>(
-    mem: &mut M,
-    kind: UnaryOpKind,
-    ptr_id: usize,
-    count: u8,
-) {
-    exec_unary_cold_impl(mem, kind, ptr_id, count);
-}
-
+/// Non-generic 8-wide AVX2+FMA vectorized transcendental unary kernel (shared across all
+/// `HighpMemory` types with `match kind` hoisted outside the 8-lane SIMD loop).
 #[cfg(target_arch = "x86_64")]
-#[cold]
 #[inline(never)]
 #[target_feature(enable = "avx2,fma")]
-fn exec_unary_cold_avx2<M: HighpMemory>(
-    mem: &mut M,
-    kind: UnaryOpKind,
-    ptr_id: usize,
-    count: u8,
-) {
-    exec_unary_cold_impl(mem, kind, ptr_id, count);
-}
-
-#[inline(always)]
-fn exec_unary_hot<M: HighpMemory>(
-    mem: &mut M,
-    kind: UnaryOpKind,
-    ptr_id: usize,
-    count: u8,
-) -> bool {
+fn apply_unary_transcendental_avx2(kind: UnaryOpKind, v: &mut [u32; HIGHP_N]) {
     match kind {
-        UnaryOpKind::CastToFloatFromInt => {
-            unary_loop!(mem, ptr_id, count, |s| ((s as i32) as f32).to_bits());
-        }
-        UnaryOpKind::CastToFloatFromUint => {
-            unary_loop!(mem, ptr_id, count, |s| (s as f32).to_bits());
-        }
-        UnaryOpKind::CastToIntFromFloat => {
-            unary_loop!(mem, ptr_id, count, |s| (f32::from_bits(s) as i32) as u32);
-        }
-        UnaryOpKind::CastToUintFromFloat => {
-            unary_loop!(mem, ptr_id, count, |s| f32::from_bits(s) as u32);
-        }
-        UnaryOpKind::AbsInt => {
-            unary_loop!(mem, ptr_id, count, |s| (s as i32).wrapping_abs() as u32);
-        }
-        UnaryOpKind::FloorFloat => {
-            unary_loop!(mem, ptr_id, count, |s| floor_f(f32::from_bits(s)).to_bits());
-        }
-        UnaryOpKind::CeilFloat => {
-            unary_loop!(mem, ptr_id, count, |s| ceil_f(f32::from_bits(s)).to_bits());
-        }
-        UnaryOpKind::InvsqrtFloat => {
-            let n = count as usize;
-            let mut k = 0usize;
-            while k < n {
-                let off = k * SLOT_BYTES;
-                let f = mem.load_slot_f32(ptr_id, off);
-                let r = mem.rsqrt_8(f);
-                mem.store_slot_f32(ptr_id, off, r);
-                k += 1;
+        UnaryOpKind::SinFloat => {
+            for i in 0..HIGHP_N {
+                v[i] = sin_f(f32::from_bits(v[i])).to_bits();
             }
         }
-        UnaryOpKind::SqrtFloat => {
-            unary_loop!(mem, ptr_id, count, |s| sqrt_f(f32::from_bits(s)).to_bits());
+        UnaryOpKind::CosFloat => {
+            for i in 0..HIGHP_N {
+                v[i] = cos_f(f32::from_bits(v[i])).to_bits();
+            }
         }
-        _ => return false,
-    }
-    true
-}
-
-#[inline(always)]
-pub fn exec_unary_slot<M: HighpMemory>(mem: &mut M, kind: UnaryOpKind, ptr_id: usize, count: u8) {
-    if !exec_unary_hot(mem, kind, ptr_id, count) {
-        exec_unary_cold_scalar(mem, kind, ptr_id, count);
+        UnaryOpKind::TanFloat => {
+            for i in 0..HIGHP_N {
+                v[i] = tan_f(f32::from_bits(v[i])).to_bits();
+            }
+        }
+        UnaryOpKind::AsinFloat => {
+            for i in 0..HIGHP_N {
+                v[i] = asin_f(f32::from_bits(v[i])).to_bits();
+            }
+        }
+        UnaryOpKind::AcosFloat => {
+            for i in 0..HIGHP_N {
+                v[i] = acos_f(f32::from_bits(v[i])).to_bits();
+            }
+        }
+        UnaryOpKind::AtanFloat => {
+            for i in 0..HIGHP_N {
+                v[i] = atan_f(f32::from_bits(v[i])).to_bits();
+            }
+        }
+        UnaryOpKind::ExpFloat => {
+            for i in 0..HIGHP_N {
+                v[i] = approx_exp(f32::from_bits(v[i])).to_bits();
+            }
+        }
+        UnaryOpKind::Exp2Float => {
+            for i in 0..HIGHP_N {
+                v[i] = approx_pow2(f32::from_bits(v[i])).to_bits();
+            }
+        }
+        UnaryOpKind::LogFloat => {
+            for i in 0..HIGHP_N {
+                v[i] = approx_log(f32::from_bits(v[i])).to_bits();
+            }
+        }
+        UnaryOpKind::Log2Float => {
+            for i in 0..HIGHP_N {
+                v[i] = approx_log2(f32::from_bits(v[i])).to_bits();
+            }
+        }
+        _ => {}
     }
 }
 
@@ -616,17 +666,57 @@ pub fn exec_unary_slot_avx2<M: HighpMemory>(
     ptr_id: usize,
     count: u8,
 ) {
-    if !exec_unary_hot(mem, kind, ptr_id, count) {
-        exec_unary_cold_avx2(mem, kind, ptr_id, count);
+    match kind {
+        UnaryOpKind::CastToFloatFromInt => {
+            unary_avx2_1to4!(mem, ptr_id, count, |s| ((s as i32) as f32).to_bits());
+        }
+        UnaryOpKind::CastToFloatFromUint => {
+            unary_avx2_1to4!(mem, ptr_id, count, |s| (s as f32).to_bits());
+        }
+        UnaryOpKind::CastToIntFromFloat => {
+            unary_avx2_1to4!(mem, ptr_id, count, |s| (f32::from_bits(s) as i32) as u32);
+        }
+        UnaryOpKind::CastToUintFromFloat => {
+            unary_avx2_1to4!(mem, ptr_id, count, |s| f32::from_bits(s) as u32);
+        }
+        UnaryOpKind::AbsInt => {
+            unary_avx2_1to4!(mem, ptr_id, count, |s| (s as i32).wrapping_abs() as u32);
+        }
+        UnaryOpKind::FloorFloat => {
+            unary_avx2_1to4!(mem, ptr_id, count, |s| floor_f(f32::from_bits(s)).to_bits());
+        }
+        UnaryOpKind::CeilFloat => {
+            unary_avx2_1to4!(mem, ptr_id, count, |s| ceil_f(f32::from_bits(s)).to_bits());
+        }
+        UnaryOpKind::InvsqrtFloat => {
+            for k in 0..(count as usize) {
+                let off = k * SLOT_BYTES;
+                let f = mem.load_slot_f32(ptr_id, off);
+                let r = mem.rsqrt_8(f);
+                mem.store_slot_f32(ptr_id, off, r);
+            }
+        }
+        UnaryOpKind::SqrtFloat => {
+            unary_avx2_1to4!(mem, ptr_id, count, |s| sqrt_f(f32::from_bits(s)).to_bits());
+        }
+        _ => {
+            for k in 0..(count as usize) {
+                let off = k * SLOT_BYTES;
+                let mut v = mem.load_slot(ptr_id, off);
+                apply_unary_transcendental_avx2(kind, &mut v);
+                mem.store_slot(ptr_id, off, v);
+            }
+        }
     }
 }
 
 // ============================================================================
-// Matrix inverse (`inverse_mat2`, `inverse_mat3`, `inverse_mat4`)
+// Matrix inverse (`inverse_mat2`, `inverse_mat3`, `inverse_mat4`) — shared dyn
 // ============================================================================
 
-#[inline(always)]
-fn inverse_mat2_impl<M: HighpMemory>(mem: &mut M, ptr_id: usize) {
+#[cold]
+#[inline(never)]
+fn inverse_mat2_dyn(mem: &mut dyn HighpMemory, ptr_id: usize) {
     let a00 = mem.load_slot_f32(ptr_id, 0);
     let a01 = mem.load_slot_f32(ptr_id, SLOT_BYTES);
     let a10 = mem.load_slot_f32(ptr_id, 2 * SLOT_BYTES);
@@ -653,22 +743,28 @@ fn inverse_mat2_impl<M: HighpMemory>(mem: &mut M, ptr_id: usize) {
     mem.store_slot_f32(ptr_id, 3 * SLOT_BYTES, o3);
 }
 
-#[cold]
-#[inline(never)]
+#[inline]
 pub fn inverse_mat2<M: HighpMemory>(mem: &mut M, ptr_id: usize) {
-    inverse_mat2_impl(mem, ptr_id);
+    inverse_mat2_dyn(mem, ptr_id);
 }
 
 #[cfg(target_arch = "x86_64")]
-#[cold]
-#[inline(never)]
-#[target_feature(enable = "avx2,fma")]
+#[inline]
 pub fn inverse_mat2_avx2<M: HighpMemory>(mem: &mut M, ptr_id: usize) {
-    inverse_mat2_impl(mem, ptr_id);
+    inverse_mat2_dyn(mem, ptr_id);
 }
 
-#[inline(always)]
-fn inverse_mat3_impl<M: HighpMemory>(mem: &mut M, ptr_id: usize) {
+#[cold]
+#[inline(never)]
+fn for_each_lane(n: usize, f: &mut dyn FnMut(usize)) {
+    for i in 0..n {
+        f(i);
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn inverse_mat3_dyn(mem: &mut dyn HighpMemory, ptr_id: usize) {
     let mut m = [[0.0f32; HIGHP_N]; 9];
     for k in 0..9 {
         m[k] = mem.load_slot_f32(ptr_id, k * SLOT_BYTES);
@@ -677,7 +773,7 @@ fn inverse_mat3_impl<M: HighpMemory>(mem: &mut M, ptr_id: usize) {
     let mut b11 = [0.0f32; HIGHP_N];
     let mut b21 = [0.0f32; HIGHP_N];
     let mut det = [0.0f32; HIGHP_N];
-    for i in 0..HIGHP_N {
+    for_each_lane(HIGHP_N, &mut |i| {
         let (a00, a01, a02) = (m[0][i], m[1][i], m[2][i]);
         let (a10, a11, a12) = (m[3][i], m[4][i], m[5][i]);
         let (a20, a21, a22) = (m[6][i], m[7][i], m[8][i]);
@@ -686,10 +782,10 @@ fn inverse_mat3_impl<M: HighpMemory>(mem: &mut M, ptr_id: usize) {
         b11[i] = nmad(a22, a10, a12 * a20);
         b21[i] = nmad(a11, a20, a21 * a10);
         det[i] = mad(a00, b01[i], mad(a01, b11[i], a02 * b21[i]));
-    }
+    });
     let invdet = mem.rcp_precise_8(det);
     let mut out = [[0.0f32; HIGHP_N]; 9];
-    for i in 0..HIGHP_N {
+    for_each_lane(HIGHP_N, &mut |i| {
         let (a00, a01, a02) = (m[0][i], m[1][i], m[2][i]);
         let (a10, a11, a12) = (m[3][i], m[4][i], m[5][i]);
         let (a20, a21, a22) = (m[6][i], m[7][i], m[8][i]);
@@ -704,35 +800,33 @@ fn inverse_mat3_impl<M: HighpMemory>(mem: &mut M, ptr_id: usize) {
         out[6][i] = id * b21[i];
         out[7][i] = id * nmad(a21, a00, a01 * a20);
         out[8][i] = id * nmad(a01, a10, a11 * a00);
-    }
+    });
     for k in 0..9 {
         mem.store_slot_f32(ptr_id, k * SLOT_BYTES, out[k]);
     }
 }
 
-#[cold]
-#[inline(never)]
+#[inline]
 pub fn inverse_mat3<M: HighpMemory>(mem: &mut M, ptr_id: usize) {
-    inverse_mat3_impl(mem, ptr_id);
+    inverse_mat3_dyn(mem, ptr_id);
 }
 
 #[cfg(target_arch = "x86_64")]
-#[cold]
-#[inline(never)]
-#[target_feature(enable = "avx2,fma")]
+#[inline]
 pub fn inverse_mat3_avx2<M: HighpMemory>(mem: &mut M, ptr_id: usize) {
-    inverse_mat3_impl(mem, ptr_id);
+    inverse_mat3_dyn(mem, ptr_id);
 }
 
-#[inline(always)]
-fn inverse_mat4_impl<M: HighpMemory>(mem: &mut M, ptr_id: usize) {
+#[cold]
+#[inline(never)]
+fn inverse_mat4_dyn(mem: &mut dyn HighpMemory, ptr_id: usize) {
     let mut m = [[0.0f32; HIGHP_N]; 16];
     for k in 0..16 {
         m[k] = mem.load_slot_f32(ptr_id, k * SLOT_BYTES);
     }
     let mut b = [[0.0f32; HIGHP_N]; 12];
     let mut det = [0.0f32; HIGHP_N];
-    for i in 0..HIGHP_N {
+    for_each_lane(HIGHP_N, &mut |i| {
         let (a00, a01, a02, a03) = (m[0][i], m[1][i], m[2][i], m[3][i]);
         let (a10, a11, a12, a13) = (m[4][i], m[5][i], m[6][i], m[7][i]);
         let (a20, a21, a22, a23) = (m[8][i], m[9][i], m[10][i], m[11][i]);
@@ -753,10 +847,10 @@ fn inverse_mat4_impl<M: HighpMemory>(mem: &mut M, ptr_id: usize) {
         det[i] = mad(b[0][i], b[11][i], b[5][i] * b[6][i])
             + mad(b[2][i], b[9][i], b[3][i] * b[8][i])
             - mad(b[1][i], b[10][i], b[4][i] * b[7][i]);
-    }
+    });
     let invdet = mem.rcp_precise_8(det);
     let mut out = [[0.0f32; HIGHP_N]; 16];
-    for i in 0..HIGHP_N {
+    for_each_lane(HIGHP_N, &mut |i| {
         let (a00, a01, a02, a03) = (m[0][i], m[1][i], m[2][i], m[3][i]);
         let (a10, a11, a12, a13) = (m[4][i], m[5][i], m[6][i], m[7][i]);
         let (a20, a21, a22, a23) = (m[8][i], m[9][i], m[10][i], m[11][i]);
@@ -792,24 +886,21 @@ fn inverse_mat4_impl<M: HighpMemory>(mem: &mut M, ptr_id: usize) {
         out[13][i] = mad(a02, b06, nmad(a01, b07, a00 * b09));
         out[14][i] = nmad(a32, b00, nmad(a30, b03, a31 * b01));
         out[15][i] = mad(a22, b00, nmad(a21, b01, a20 * b03));
-    }
+    });
     for k in 0..16 {
         mem.store_slot_f32(ptr_id, k * SLOT_BYTES, out[k]);
     }
 }
 
-#[cold]
-#[inline(never)]
+#[inline]
 pub fn inverse_mat4<M: HighpMemory>(mem: &mut M, ptr_id: usize) {
-    inverse_mat4_impl(mem, ptr_id);
+    inverse_mat4_dyn(mem, ptr_id);
 }
 
 #[cfg(target_arch = "x86_64")]
-#[cold]
-#[inline(never)]
-#[target_feature(enable = "avx2,fma")]
+#[inline]
 pub fn inverse_mat4_avx2<M: HighpMemory>(mem: &mut M, ptr_id: usize) {
-    inverse_mat4_impl(mem, ptr_id);
+    inverse_mat4_dyn(mem, ptr_id);
 }
 
 // ============================================================================
@@ -859,27 +950,6 @@ fn bin_div_f(dst: &mut [u32; HIGHP_N], src: &[u32; HIGHP_N]) {
     }
 }
 #[inline(always)]
-fn bin_div_i(dst: &mut [u32; HIGHP_N], src: &[u32; HIGHP_N]) {
-    for i in 0..HIGHP_N {
-        let d = dst[i] as i32;
-        let s = src[i] as i32;
-        let r = if s == 0 || (d == i32::MIN && s == -1) {
-            i32::MIN
-        } else {
-            d / s
-        };
-        dst[i] = r as u32;
-    }
-}
-#[inline(always)]
-fn bin_div_u(dst: &mut [u32; HIGHP_N], src: &[u32; HIGHP_N]) {
-    for i in 0..HIGHP_N {
-        let d = dst[i];
-        let s = src[i];
-        dst[i] = if s == 0 { 0x8000_0000 } else { d / s };
-    }
-}
-#[inline(always)]
 fn bin_and_i(dst: &mut [u32; HIGHP_N], src: &[u32; HIGHP_N]) {
     for i in 0..HIGHP_N {
         dst[i] &= src[i];
@@ -895,14 +965,6 @@ fn bin_or_i(dst: &mut [u32; HIGHP_N], src: &[u32; HIGHP_N]) {
 fn bin_xor_i(dst: &mut [u32; HIGHP_N], src: &[u32; HIGHP_N]) {
     for i in 0..HIGHP_N {
         dst[i] ^= src[i];
-    }
-}
-#[inline(always)]
-fn bin_mod_f(dst: &mut [u32; HIGHP_N], src: &[u32; HIGHP_N]) {
-    for i in 0..HIGHP_N {
-        let d = f32::from_bits(dst[i]);
-        let s = f32::from_bits(src[i]);
-        dst[i] = nmad(s, floor_f(d / s), d).to_bits();
     }
 }
 #[inline(always)]
@@ -1001,21 +1063,148 @@ fn bin_cmpne_i(dst: &mut [u32; HIGHP_N], src: &[u32; HIGHP_N]) {
         dst[i] = cond_mask(dst[i] != src[i]) as u32;
     }
 }
+/// Compact non-generic 8-lane scalar binary op dispatcher (used ONLY by the cold
+/// pre-Haswell scalar fallbacks).
 #[inline(always)]
-fn bin_atan2_f(dst: &mut [u32; HIGHP_N], src: &[u32; HIGHP_N]) {
-    for i in 0..HIGHP_N {
-        dst[i] = atan2_f(f32::from_bits(dst[i]), f32::from_bits(src[i])).to_bits();
+fn apply_binary_op_scalar_impl(kind: BinaryOpKind, dst: &mut [u32; HIGHP_N], src: &[u32; HIGHP_N]) {
+    match kind {
+        BinaryOpKind::AddFloat => bin_add_f(dst, src),
+        BinaryOpKind::SubFloat => bin_sub_f(dst, src),
+        BinaryOpKind::MulFloat => bin_mul_f(dst, src),
+        BinaryOpKind::DivFloat => bin_div_f(dst, src),
+        BinaryOpKind::MinFloat => bin_min_f(dst, src),
+        BinaryOpKind::MaxFloat => bin_max_f(dst, src),
+        BinaryOpKind::AddInt => bin_add_i(dst, src),
+        BinaryOpKind::SubInt => bin_sub_i(dst, src),
+        BinaryOpKind::MulInt => bin_mul_i(dst, src),
+        BinaryOpKind::BitwiseAndInt => bin_and_i(dst, src),
+        BinaryOpKind::BitwiseOrInt => bin_or_i(dst, src),
+        BinaryOpKind::BitwiseXorInt => bin_xor_i(dst, src),
+        BinaryOpKind::MinInt => bin_min_i(dst, src),
+        BinaryOpKind::MinUint => bin_min_u(dst, src),
+        BinaryOpKind::MaxInt => bin_max_i(dst, src),
+        BinaryOpKind::MaxUint => bin_max_u(dst, src),
+        BinaryOpKind::CmpltFloat => bin_cmplt_f(dst, src),
+        BinaryOpKind::CmpltInt => bin_cmplt_i(dst, src),
+        BinaryOpKind::CmpltUint => bin_cmplt_u(dst, src),
+        BinaryOpKind::CmpleFloat => bin_cmple_f(dst, src),
+        BinaryOpKind::CmpleInt => bin_cmple_i(dst, src),
+        BinaryOpKind::CmpleUint => bin_cmple_u(dst, src),
+        BinaryOpKind::CmpeqFloat => bin_cmpeq_f(dst, src),
+        BinaryOpKind::CmpeqInt => bin_cmpeq_i(dst, src),
+        BinaryOpKind::CmpneFloat => bin_cmpne_f(dst, src),
+        BinaryOpKind::CmpneInt => bin_cmpne_i(dst, src),
+        BinaryOpKind::DivInt
+        | BinaryOpKind::DivUint
+        | BinaryOpKind::ModFloat
+        | BinaryOpKind::Atan2Float
+        | BinaryOpKind::PowFloat => apply_binary_op_rare_scalar(kind, dst, src),
     }
 }
-#[inline(always)]
-fn bin_pow_f(dst: &mut [u32; HIGHP_N], src: &[u32; HIGHP_N]) {
-    for i in 0..HIGHP_N {
-        dst[i] = approx_powf(f32::from_bits(dst[i]), f32::from_bits(src[i])).to_bits();
+
+#[cold]
+#[inline(never)]
+fn apply_binary_op_rare_scalar(
+    kind: BinaryOpKind,
+    dst: &mut [u32; HIGHP_N],
+    src: &[u32; HIGHP_N],
+) {
+    let dst_s = core::hint::black_box(&mut dst[..]);
+    let src_s = core::hint::black_box(&src[..]);
+    for (d_slot, &sv) in dst_s.iter_mut().zip(src_s.iter()) {
+        let dv = *d_slot;
+        *d_slot = match kind {
+            BinaryOpKind::DivInt => {
+                let d = dv as i32;
+                let s = sv as i32;
+                let r = if s == 0 || (d == i32::MIN && s == -1) {
+                    i32::MIN
+                } else {
+                    d / s
+                };
+                r as u32
+            }
+            BinaryOpKind::DivUint => {
+                if sv == 0 {
+                    0x8000_0000
+                } else {
+                    dv / sv
+                }
+            }
+            BinaryOpKind::ModFloat => {
+                let d = f32::from_bits(dv);
+                let s = f32::from_bits(sv);
+                nmad(s, floor_f(d / s), d).to_bits()
+            }
+            BinaryOpKind::Atan2Float => {
+                atan2_f(f32::from_bits(dv), f32::from_bits(sv)).to_bits()
+            }
+            BinaryOpKind::PowFloat => {
+                approx_powf(f32::from_bits(dv), f32::from_bits(sv)).to_bits()
+            }
+            _ => dv,
+        };
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn apply_binary_op_scalar(kind: BinaryOpKind, dst: &mut [u32; HIGHP_N], src: &[u32; HIGHP_N]) {
+    apply_binary_op_scalar_impl(kind, dst, src);
+}
+
+/// Non-generic 8-wide AVX2+FMA vectorized kernel for complex binary ops (`div_i`, `div_u`,
+/// `mod_f`, `atan2_f`, `pow_f`). Hoists `match kind` outside the 8-lane SIMD loop so
+/// `atan2_f`, `approx_powf`, and `mod_f` run at full 8-wide AVX2+FMA throughput while
+/// sharing a single copy across adjacent, immediate, and packed paths.
+#[cfg(target_arch = "x86_64")]
+#[inline(never)]
+#[target_feature(enable = "avx2,fma")]
+fn apply_binary_complex_avx2(kind: BinaryOpKind, dst: &mut [u32; HIGHP_N], src: &[u32; HIGHP_N]) {
+    match kind {
+        BinaryOpKind::DivInt => {
+            for i in 0..HIGHP_N {
+                let d = dst[i] as i32;
+                let s = src[i] as i32;
+                let r = if s == 0 || (d == i32::MIN && s == -1) {
+                    i32::MIN
+                } else {
+                    d / s
+                };
+                dst[i] = r as u32;
+            }
+        }
+        BinaryOpKind::DivUint => {
+            for i in 0..HIGHP_N {
+                let d = dst[i];
+                let s = src[i];
+                dst[i] = if s == 0 { 0x8000_0000 } else { d / s };
+            }
+        }
+        BinaryOpKind::ModFloat => {
+            for i in 0..HIGHP_N {
+                let d = f32::from_bits(dst[i]);
+                let s = f32::from_bits(src[i]);
+                dst[i] = nmad(s, floor_f(d / s), d).to_bits();
+            }
+        }
+        BinaryOpKind::Atan2Float => {
+            for i in 0..HIGHP_N {
+                dst[i] = atan2_f(f32::from_bits(dst[i]), f32::from_bits(src[i])).to_bits();
+            }
+        }
+        BinaryOpKind::PowFloat => {
+            for i in 0..HIGHP_N {
+                dst[i] = approx_powf(f32::from_bits(dst[i]), f32::from_bits(src[i])).to_bits();
+            }
+        }
+        _ => {}
     }
 }
 
 /// Unrolled 1..=4 adjacent binary op helper: eliminates dynamic outer loops so LLVM
 /// never emits multi-kilobyte runtime alias checks, keeping YMM ops straight-line!
+#[cfg(target_arch = "x86_64")]
 macro_rules! bin_adj_1to4 {
     ($mem:expr, $ptr_id:expr, $count:expr, $op:ident) => {{
         let n = $count as usize;
@@ -1045,6 +1234,7 @@ macro_rules! bin_adj_1to4 {
     }};
 }
 
+#[cfg(target_arch = "x86_64")]
 macro_rules! bin_imm_1to4 {
     ($mem:expr, $base_id:expr, $src:expr, $dst_off:expr, $count:expr, $op:ident) => {{
         let base = $dst_off as usize;
@@ -1070,8 +1260,9 @@ macro_rules! bin_imm_1to4 {
     }};
 }
 
+#[cfg(target_arch = "x86_64")]
 macro_rules! bin_packed_loop {
-    ($mem:expr, $base_id:expr, $dst_off:expr, $src_off:expr, $op:ident) => {{
+    ($mem:expr, $base_id:expr, $dst_off:expr, $src_off:expr, $step:expr, $op:ident) => {{
         let mut d = $dst_off as usize;
         let mut s = $src_off as usize;
         let end = s;
@@ -1080,8 +1271,8 @@ macro_rules! bin_packed_loop {
             let src = $mem.load_base_slot($base_id, s);
             $op(&mut dst, &src);
             $mem.store_base_slot($base_id, d, dst);
-            d += SLOT_BYTES;
-            s += SLOT_BYTES;
+            d += $step;
+            s += $step;
             if d >= end {
                 break;
             }
@@ -1089,8 +1280,39 @@ macro_rules! bin_packed_loop {
     }};
 }
 
-#[inline(always)]
-fn exec_binary_adj_other_impl<M: HighpMemory>(
+#[cold]
+#[inline(never)]
+fn exec_binary_adjacent_dyn(
+    mem: &mut dyn HighpMemory,
+    kind: BinaryOpKind,
+    ptr_id: usize,
+    count: u8,
+) {
+    let n = count as usize;
+    let delta = n * SLOT_BYTES;
+    for k in 0..n {
+        let off = k * SLOT_BYTES;
+        let mut d = mem.load_slot(ptr_id, off);
+        let s = mem.load_slot(ptr_id, off + delta);
+        apply_binary_op_scalar(kind, &mut d, &s);
+        mem.store_slot(ptr_id, off, d);
+    }
+}
+
+#[inline]
+pub fn exec_binary_adjacent<M: HighpMemory>(
+    mem: &mut M,
+    kind: BinaryOpKind,
+    ptr_id: usize,
+    count: u8,
+) {
+    exec_binary_adjacent_dyn(mem, kind, ptr_id, count);
+}
+
+#[cfg(target_arch = "x86_64")]
+#[inline(never)]
+#[target_feature(enable = "avx2,fma")]
+fn exec_binary_adj_other_avx2<M: HighpMemory>(
     mem: &mut M,
     kind: BinaryOpKind,
     ptr_id: usize,
@@ -1113,71 +1335,22 @@ fn exec_binary_adj_other_impl<M: HighpMemory>(
         BinaryOpKind::CmpleUint => bin_adj_1to4!(mem, ptr_id, count, bin_cmple_u),
         BinaryOpKind::CmpeqInt => bin_adj_1to4!(mem, ptr_id, count, bin_cmpeq_i),
         BinaryOpKind::CmpneInt => bin_adj_1to4!(mem, ptr_id, count, bin_cmpne_i),
-        BinaryOpKind::DivInt => bin_adj_1to4!(mem, ptr_id, count, bin_div_i),
-        BinaryOpKind::DivUint => bin_adj_1to4!(mem, ptr_id, count, bin_div_u),
-        BinaryOpKind::ModFloat => bin_adj_1to4!(mem, ptr_id, count, bin_mod_f),
-        BinaryOpKind::Atan2Float => bin_adj_1to4!(mem, ptr_id, count, bin_atan2_f),
-        BinaryOpKind::PowFloat => bin_adj_1to4!(mem, ptr_id, count, bin_pow_f),
+        BinaryOpKind::DivInt
+        | BinaryOpKind::DivUint
+        | BinaryOpKind::ModFloat
+        | BinaryOpKind::Atan2Float
+        | BinaryOpKind::PowFloat => {
+            let n = count as usize;
+            let delta = n * SLOT_BYTES;
+            for k in 0..n {
+                let off = k * SLOT_BYTES;
+                let mut d = mem.load_slot(ptr_id, off);
+                let s = mem.load_slot(ptr_id, off + delta);
+                apply_binary_complex_avx2(kind, &mut d, &s);
+                mem.store_slot(ptr_id, off, d);
+            }
+        }
         _ => {}
-    }
-}
-
-#[cold]
-#[inline(never)]
-fn exec_binary_adj_other_scalar<M: HighpMemory>(
-    mem: &mut M,
-    kind: BinaryOpKind,
-    ptr_id: usize,
-    count: u8,
-) {
-    exec_binary_adj_other_impl(mem, kind, ptr_id, count);
-}
-
-#[cfg(target_arch = "x86_64")]
-#[cold]
-#[inline(never)]
-#[target_feature(enable = "avx2,fma")]
-fn exec_binary_adj_other_avx2<M: HighpMemory>(
-    mem: &mut M,
-    kind: BinaryOpKind,
-    ptr_id: usize,
-    count: u8,
-) {
-    exec_binary_adj_other_impl(mem, kind, ptr_id, count);
-}
-
-#[inline(always)]
-fn exec_binary_adjacent_hot<M: HighpMemory>(
-    mem: &mut M,
-    kind: BinaryOpKind,
-    ptr_id: usize,
-    count: u8,
-) -> bool {
-    match kind {
-        BinaryOpKind::AddFloat => bin_adj_1to4!(mem, ptr_id, count, bin_add_f),
-        BinaryOpKind::SubFloat => bin_adj_1to4!(mem, ptr_id, count, bin_sub_f),
-        BinaryOpKind::MulFloat => bin_adj_1to4!(mem, ptr_id, count, bin_mul_f),
-        BinaryOpKind::DivFloat => bin_adj_1to4!(mem, ptr_id, count, bin_div_f),
-        BinaryOpKind::MinFloat => bin_adj_1to4!(mem, ptr_id, count, bin_min_f),
-        BinaryOpKind::MaxFloat => bin_adj_1to4!(mem, ptr_id, count, bin_max_f),
-        BinaryOpKind::CmpltFloat => bin_adj_1to4!(mem, ptr_id, count, bin_cmplt_f),
-        BinaryOpKind::CmpleFloat => bin_adj_1to4!(mem, ptr_id, count, bin_cmple_f),
-        BinaryOpKind::CmpeqFloat => bin_adj_1to4!(mem, ptr_id, count, bin_cmpeq_f),
-        BinaryOpKind::CmpneFloat => bin_adj_1to4!(mem, ptr_id, count, bin_cmpne_f),
-        _ => return false,
-    }
-    true
-}
-
-#[inline(always)]
-pub fn exec_binary_adjacent<M: HighpMemory>(
-    mem: &mut M,
-    kind: BinaryOpKind,
-    ptr_id: usize,
-    count: u8,
-) {
-    if !exec_binary_adjacent_hot(mem, kind, ptr_id, count) {
-        exec_binary_adj_other_scalar(mem, kind, ptr_id, count);
     }
 }
 
@@ -1190,55 +1363,47 @@ pub fn exec_binary_adjacent_avx2<M: HighpMemory>(
     ptr_id: usize,
     count: u8,
 ) {
-    if !exec_binary_adjacent_hot(mem, kind, ptr_id, count) {
-        exec_binary_adj_other_avx2(mem, kind, ptr_id, count);
+    match kind {
+        BinaryOpKind::AddFloat => bin_adj_1to4!(mem, ptr_id, count, bin_add_f),
+        BinaryOpKind::SubFloat => bin_adj_1to4!(mem, ptr_id, count, bin_sub_f),
+        BinaryOpKind::MulFloat => bin_adj_1to4!(mem, ptr_id, count, bin_mul_f),
+        BinaryOpKind::DivFloat => bin_adj_1to4!(mem, ptr_id, count, bin_div_f),
+        BinaryOpKind::MinFloat => bin_adj_1to4!(mem, ptr_id, count, bin_min_f),
+        BinaryOpKind::MaxFloat => bin_adj_1to4!(mem, ptr_id, count, bin_max_f),
+        BinaryOpKind::CmpltFloat => bin_adj_1to4!(mem, ptr_id, count, bin_cmplt_f),
+        BinaryOpKind::CmpleFloat => bin_adj_1to4!(mem, ptr_id, count, bin_cmple_f),
+        BinaryOpKind::CmpeqFloat => bin_adj_1to4!(mem, ptr_id, count, bin_cmpeq_f),
+        BinaryOpKind::CmpneFloat => bin_adj_1to4!(mem, ptr_id, count, bin_cmpne_f),
+        _ => exec_binary_adj_other_avx2(mem, kind, ptr_id, count),
     }
 }
 
-#[inline(always)]
-fn exec_binary_packed_impl<M: HighpMemory>(
-    mem: &mut M,
+#[cold]
+#[inline(never)]
+fn exec_binary_packed_dyn(
+    mem: &mut dyn HighpMemory,
     base_id: usize,
     kind: BinaryOpKind,
     dst_off: u32,
     src_off: u32,
 ) {
-    match kind {
-        BinaryOpKind::AddFloat => bin_packed_loop!(mem, base_id, dst_off, src_off, bin_add_f),
-        BinaryOpKind::SubFloat => bin_packed_loop!(mem, base_id, dst_off, src_off, bin_sub_f),
-        BinaryOpKind::MulFloat => bin_packed_loop!(mem, base_id, dst_off, src_off, bin_mul_f),
-        BinaryOpKind::DivFloat => bin_packed_loop!(mem, base_id, dst_off, src_off, bin_div_f),
-        BinaryOpKind::MinFloat => bin_packed_loop!(mem, base_id, dst_off, src_off, bin_min_f),
-        BinaryOpKind::MaxFloat => bin_packed_loop!(mem, base_id, dst_off, src_off, bin_max_f),
-        BinaryOpKind::AddInt => bin_packed_loop!(mem, base_id, dst_off, src_off, bin_add_i),
-        BinaryOpKind::SubInt => bin_packed_loop!(mem, base_id, dst_off, src_off, bin_sub_i),
-        BinaryOpKind::MulInt => bin_packed_loop!(mem, base_id, dst_off, src_off, bin_mul_i),
-        BinaryOpKind::DivInt => bin_packed_loop!(mem, base_id, dst_off, src_off, bin_div_i),
-        BinaryOpKind::DivUint => bin_packed_loop!(mem, base_id, dst_off, src_off, bin_div_u),
-        BinaryOpKind::BitwiseAndInt => bin_packed_loop!(mem, base_id, dst_off, src_off, bin_and_i),
-        BinaryOpKind::BitwiseOrInt => bin_packed_loop!(mem, base_id, dst_off, src_off, bin_or_i),
-        BinaryOpKind::BitwiseXorInt => bin_packed_loop!(mem, base_id, dst_off, src_off, bin_xor_i),
-        BinaryOpKind::ModFloat => bin_packed_loop!(mem, base_id, dst_off, src_off, bin_mod_f),
-        BinaryOpKind::MinInt => bin_packed_loop!(mem, base_id, dst_off, src_off, bin_min_i),
-        BinaryOpKind::MinUint => bin_packed_loop!(mem, base_id, dst_off, src_off, bin_min_u),
-        BinaryOpKind::MaxInt => bin_packed_loop!(mem, base_id, dst_off, src_off, bin_max_i),
-        BinaryOpKind::MaxUint => bin_packed_loop!(mem, base_id, dst_off, src_off, bin_max_u),
-        BinaryOpKind::CmpltFloat => bin_packed_loop!(mem, base_id, dst_off, src_off, bin_cmplt_f),
-        BinaryOpKind::CmpltInt => bin_packed_loop!(mem, base_id, dst_off, src_off, bin_cmplt_i),
-        BinaryOpKind::CmpltUint => bin_packed_loop!(mem, base_id, dst_off, src_off, bin_cmplt_u),
-        BinaryOpKind::CmpleFloat => bin_packed_loop!(mem, base_id, dst_off, src_off, bin_cmple_f),
-        BinaryOpKind::CmpleInt => bin_packed_loop!(mem, base_id, dst_off, src_off, bin_cmple_i),
-        BinaryOpKind::CmpleUint => bin_packed_loop!(mem, base_id, dst_off, src_off, bin_cmple_u),
-        BinaryOpKind::CmpeqFloat => bin_packed_loop!(mem, base_id, dst_off, src_off, bin_cmpeq_f),
-        BinaryOpKind::CmpeqInt => bin_packed_loop!(mem, base_id, dst_off, src_off, bin_cmpeq_i),
-        BinaryOpKind::CmpneFloat => bin_packed_loop!(mem, base_id, dst_off, src_off, bin_cmpne_f),
-        BinaryOpKind::CmpneInt => bin_packed_loop!(mem, base_id, dst_off, src_off, bin_cmpne_i),
-        BinaryOpKind::Atan2Float => bin_packed_loop!(mem, base_id, dst_off, src_off, bin_atan2_f),
-        BinaryOpKind::PowFloat => bin_packed_loop!(mem, base_id, dst_off, src_off, bin_pow_f),
+    let mut d = dst_off as usize;
+    let mut s = src_off as usize;
+    let end = s;
+    loop {
+        let mut dst = mem.load_base_slot(base_id, d);
+        let src = mem.load_base_slot(base_id, s);
+        apply_binary_op_scalar(kind, &mut dst, &src);
+        mem.store_base_slot(base_id, d, dst);
+        d += SLOT_BYTES;
+        s += SLOT_BYTES;
+        if d >= end {
+            break;
+        }
     }
 }
 
-#[inline(never)]
+#[inline]
 pub fn exec_binary_packed<M: HighpMemory>(
     mem: &mut M,
     base_id: usize,
@@ -1246,7 +1411,7 @@ pub fn exec_binary_packed<M: HighpMemory>(
     dst_off: u32,
     src_off: u32,
 ) {
-    exec_binary_packed_impl(mem, base_id, kind, dst_off, src_off);
+    exec_binary_packed_dyn(mem, base_id, kind, dst_off, src_off);
 }
 
 #[cfg(target_arch = "x86_64")]
@@ -1259,11 +1424,123 @@ pub fn exec_binary_packed_avx2<M: HighpMemory>(
     dst_off: u32,
     src_off: u32,
 ) {
-    exec_binary_packed_impl(mem, base_id, kind, dst_off, src_off);
+    // Hoist the slot stride through `black_box` once so each loop body still compiles to
+    // a full 8-wide 256-bit YMM AVX2 instruction (`vmovups` + op + `vmovups`), while
+    // preventing LLVM's outer LoopVectorize pass from emitting ~125 KB of 64-way runtime
+    // alias checks across the 26 arms.
+    let step = core::hint::black_box(SLOT_BYTES);
+    match kind {
+        BinaryOpKind::AddFloat => bin_packed_loop!(mem, base_id, dst_off, src_off, step, bin_add_f),
+        BinaryOpKind::SubFloat => bin_packed_loop!(mem, base_id, dst_off, src_off, step, bin_sub_f),
+        BinaryOpKind::MulFloat => bin_packed_loop!(mem, base_id, dst_off, src_off, step, bin_mul_f),
+        BinaryOpKind::DivFloat => bin_packed_loop!(mem, base_id, dst_off, src_off, step, bin_div_f),
+        BinaryOpKind::MinFloat => bin_packed_loop!(mem, base_id, dst_off, src_off, step, bin_min_f),
+        BinaryOpKind::MaxFloat => bin_packed_loop!(mem, base_id, dst_off, src_off, step, bin_max_f),
+        BinaryOpKind::AddInt => bin_packed_loop!(mem, base_id, dst_off, src_off, step, bin_add_i),
+        BinaryOpKind::SubInt => bin_packed_loop!(mem, base_id, dst_off, src_off, step, bin_sub_i),
+        BinaryOpKind::MulInt => bin_packed_loop!(mem, base_id, dst_off, src_off, step, bin_mul_i),
+        BinaryOpKind::BitwiseAndInt => {
+            bin_packed_loop!(mem, base_id, dst_off, src_off, step, bin_and_i);
+        }
+        BinaryOpKind::BitwiseOrInt => {
+            bin_packed_loop!(mem, base_id, dst_off, src_off, step, bin_or_i);
+        }
+        BinaryOpKind::BitwiseXorInt => {
+            bin_packed_loop!(mem, base_id, dst_off, src_off, step, bin_xor_i);
+        }
+        BinaryOpKind::MinInt => bin_packed_loop!(mem, base_id, dst_off, src_off, step, bin_min_i),
+        BinaryOpKind::MinUint => bin_packed_loop!(mem, base_id, dst_off, src_off, step, bin_min_u),
+        BinaryOpKind::MaxInt => bin_packed_loop!(mem, base_id, dst_off, src_off, step, bin_max_i),
+        BinaryOpKind::MaxUint => bin_packed_loop!(mem, base_id, dst_off, src_off, step, bin_max_u),
+        BinaryOpKind::CmpltFloat => {
+            bin_packed_loop!(mem, base_id, dst_off, src_off, step, bin_cmplt_f);
+        }
+        BinaryOpKind::CmpltInt => {
+            bin_packed_loop!(mem, base_id, dst_off, src_off, step, bin_cmplt_i);
+        }
+        BinaryOpKind::CmpltUint => {
+            bin_packed_loop!(mem, base_id, dst_off, src_off, step, bin_cmplt_u);
+        }
+        BinaryOpKind::CmpleFloat => {
+            bin_packed_loop!(mem, base_id, dst_off, src_off, step, bin_cmple_f);
+        }
+        BinaryOpKind::CmpleInt => {
+            bin_packed_loop!(mem, base_id, dst_off, src_off, step, bin_cmple_i);
+        }
+        BinaryOpKind::CmpleUint => {
+            bin_packed_loop!(mem, base_id, dst_off, src_off, step, bin_cmple_u);
+        }
+        BinaryOpKind::CmpeqFloat => {
+            bin_packed_loop!(mem, base_id, dst_off, src_off, step, bin_cmpeq_f);
+        }
+        BinaryOpKind::CmpeqInt => {
+            bin_packed_loop!(mem, base_id, dst_off, src_off, step, bin_cmpeq_i);
+        }
+        BinaryOpKind::CmpneFloat => {
+            bin_packed_loop!(mem, base_id, dst_off, src_off, step, bin_cmpne_f);
+        }
+        BinaryOpKind::CmpneInt => {
+            bin_packed_loop!(mem, base_id, dst_off, src_off, step, bin_cmpne_i);
+        }
+        BinaryOpKind::DivInt
+        | BinaryOpKind::DivUint
+        | BinaryOpKind::ModFloat
+        | BinaryOpKind::Atan2Float
+        | BinaryOpKind::PowFloat => {
+            let mut d = dst_off as usize;
+            let mut s = src_off as usize;
+            let end = s;
+            loop {
+                let mut dst = mem.load_base_slot(base_id, d);
+                let src = mem.load_base_slot(base_id, s);
+                apply_binary_complex_avx2(kind, &mut dst, &src);
+                mem.store_base_slot(base_id, d, dst);
+                d += step;
+                s += step;
+                if d >= end {
+                    break;
+                }
+            }
+        }
+    }
 }
 
-#[inline(always)]
-fn exec_binary_imm_other_impl<M: HighpMemory>(
+#[cold]
+#[inline(never)]
+fn exec_binary_imm_dyn(
+    mem: &mut dyn HighpMemory,
+    base_id: usize,
+    kind: BinaryOpKind,
+    value: i32,
+    dst_off: u32,
+    count: u8,
+) {
+    let src = [value as u32; HIGHP_N];
+    let base = dst_off as usize;
+    for k in 0..(count as usize) {
+        let off = base + k * SLOT_BYTES;
+        let mut d = mem.load_base_slot(base_id, off);
+        apply_binary_op_scalar(kind, &mut d, &src);
+        mem.store_base_slot(base_id, off, d);
+    }
+}
+
+#[inline]
+pub fn exec_binary_imm<M: HighpMemory>(
+    mem: &mut M,
+    base_id: usize,
+    kind: BinaryOpKind,
+    value: i32,
+    dst_off: u32,
+    count: u8,
+) {
+    exec_binary_imm_dyn(mem, base_id, kind, value, dst_off, count);
+}
+
+#[cfg(target_arch = "x86_64")]
+#[inline(never)]
+#[target_feature(enable = "avx2,fma")]
+fn exec_binary_imm_other_avx2<M: HighpMemory>(
     mem: &mut M,
     base_id: usize,
     kind: BinaryOpKind,
@@ -1289,80 +1566,20 @@ fn exec_binary_imm_other_impl<M: HighpMemory>(
         BinaryOpKind::CmpleUint => bin_imm_1to4!(mem, base_id, &src, dst_off, count, bin_cmple_u),
         BinaryOpKind::CmpeqInt => bin_imm_1to4!(mem, base_id, &src, dst_off, count, bin_cmpeq_i),
         BinaryOpKind::CmpneInt => bin_imm_1to4!(mem, base_id, &src, dst_off, count, bin_cmpne_i),
-        BinaryOpKind::DivInt => bin_imm_1to4!(mem, base_id, &src, dst_off, count, bin_div_i),
-        BinaryOpKind::DivUint => bin_imm_1to4!(mem, base_id, &src, dst_off, count, bin_div_u),
-        BinaryOpKind::ModFloat => bin_imm_1to4!(mem, base_id, &src, dst_off, count, bin_mod_f),
-        BinaryOpKind::Atan2Float => bin_imm_1to4!(mem, base_id, &src, dst_off, count, bin_atan2_f),
-        BinaryOpKind::PowFloat => bin_imm_1to4!(mem, base_id, &src, dst_off, count, bin_pow_f),
+        BinaryOpKind::DivInt
+        | BinaryOpKind::DivUint
+        | BinaryOpKind::ModFloat
+        | BinaryOpKind::Atan2Float
+        | BinaryOpKind::PowFloat => {
+            let base = dst_off as usize;
+            for k in 0..(count as usize) {
+                let off = base + k * SLOT_BYTES;
+                let mut d = mem.load_base_slot(base_id, off);
+                apply_binary_complex_avx2(kind, &mut d, &src);
+                mem.store_base_slot(base_id, off, d);
+            }
+        }
         _ => {}
-    }
-}
-
-#[cold]
-#[inline(never)]
-fn exec_binary_imm_other_scalar<M: HighpMemory>(
-    mem: &mut M,
-    base_id: usize,
-    kind: BinaryOpKind,
-    value: i32,
-    dst_off: u32,
-    count: u8,
-) {
-    exec_binary_imm_other_impl(mem, base_id, kind, value, dst_off, count);
-}
-
-#[cfg(target_arch = "x86_64")]
-#[cold]
-#[inline(never)]
-#[target_feature(enable = "avx2,fma")]
-fn exec_binary_imm_other_avx2<M: HighpMemory>(
-    mem: &mut M,
-    base_id: usize,
-    kind: BinaryOpKind,
-    value: i32,
-    dst_off: u32,
-    count: u8,
-) {
-    exec_binary_imm_other_impl(mem, base_id, kind, value, dst_off, count);
-}
-
-#[inline(always)]
-fn exec_binary_imm_hot<M: HighpMemory>(
-    mem: &mut M,
-    base_id: usize,
-    kind: BinaryOpKind,
-    value: i32,
-    dst_off: u32,
-    count: u8,
-) -> bool {
-    let src = [value as u32; HIGHP_N];
-    match kind {
-        BinaryOpKind::AddFloat => bin_imm_1to4!(mem, base_id, &src, dst_off, count, bin_add_f),
-        BinaryOpKind::SubFloat => bin_imm_1to4!(mem, base_id, &src, dst_off, count, bin_sub_f),
-        BinaryOpKind::MulFloat => bin_imm_1to4!(mem, base_id, &src, dst_off, count, bin_mul_f),
-        BinaryOpKind::DivFloat => bin_imm_1to4!(mem, base_id, &src, dst_off, count, bin_div_f),
-        BinaryOpKind::MinFloat => bin_imm_1to4!(mem, base_id, &src, dst_off, count, bin_min_f),
-        BinaryOpKind::MaxFloat => bin_imm_1to4!(mem, base_id, &src, dst_off, count, bin_max_f),
-        BinaryOpKind::CmpltFloat => bin_imm_1to4!(mem, base_id, &src, dst_off, count, bin_cmplt_f),
-        BinaryOpKind::CmpleFloat => bin_imm_1to4!(mem, base_id, &src, dst_off, count, bin_cmple_f),
-        BinaryOpKind::CmpeqFloat => bin_imm_1to4!(mem, base_id, &src, dst_off, count, bin_cmpeq_f),
-        BinaryOpKind::CmpneFloat => bin_imm_1to4!(mem, base_id, &src, dst_off, count, bin_cmpne_f),
-        _ => return false,
-    }
-    true
-}
-
-#[inline(always)]
-pub fn exec_binary_imm<M: HighpMemory>(
-    mem: &mut M,
-    base_id: usize,
-    kind: BinaryOpKind,
-    value: i32,
-    dst_off: u32,
-    count: u8,
-) {
-    if !exec_binary_imm_hot(mem, base_id, kind, value, dst_off, count) {
-        exec_binary_imm_other_scalar(mem, base_id, kind, value, dst_off, count);
     }
 }
 
@@ -1377,8 +1594,19 @@ pub fn exec_binary_imm_avx2<M: HighpMemory>(
     dst_off: u32,
     count: u8,
 ) {
-    if !exec_binary_imm_hot(mem, base_id, kind, value, dst_off, count) {
-        exec_binary_imm_other_avx2(mem, base_id, kind, value, dst_off, count);
+    let src = [value as u32; HIGHP_N];
+    match kind {
+        BinaryOpKind::AddFloat => bin_imm_1to4!(mem, base_id, &src, dst_off, count, bin_add_f),
+        BinaryOpKind::SubFloat => bin_imm_1to4!(mem, base_id, &src, dst_off, count, bin_sub_f),
+        BinaryOpKind::MulFloat => bin_imm_1to4!(mem, base_id, &src, dst_off, count, bin_mul_f),
+        BinaryOpKind::DivFloat => bin_imm_1to4!(mem, base_id, &src, dst_off, count, bin_div_f),
+        BinaryOpKind::MinFloat => bin_imm_1to4!(mem, base_id, &src, dst_off, count, bin_min_f),
+        BinaryOpKind::MaxFloat => bin_imm_1to4!(mem, base_id, &src, dst_off, count, bin_max_f),
+        BinaryOpKind::CmpltFloat => bin_imm_1to4!(mem, base_id, &src, dst_off, count, bin_cmplt_f),
+        BinaryOpKind::CmpleFloat => bin_imm_1to4!(mem, base_id, &src, dst_off, count, bin_cmple_f),
+        BinaryOpKind::CmpeqFloat => bin_imm_1to4!(mem, base_id, &src, dst_off, count, bin_cmpeq_f),
+        BinaryOpKind::CmpneFloat => bin_imm_1to4!(mem, base_id, &src, dst_off, count, bin_cmpne_f),
+        _ => exec_binary_imm_other_avx2(mem, base_id, kind, value, dst_off, count),
     }
 }
 
@@ -1436,8 +1664,9 @@ pub fn matrix_multiply<M: HighpMemory>(
     }
 }
 
-#[inline(always)]
-fn refract_4_floats_impl<M: HighpMemory>(mem: &mut M, ptr_id: usize) {
+#[cold]
+#[inline(never)]
+fn refract_4_floats_dyn(mem: &mut dyn HighpMemory, ptr_id: usize) {
     let inc = [
         mem.load_slot_f32(ptr_id, 0),
         mem.load_slot_f32(ptr_id, SLOT_BYTES),
@@ -1455,7 +1684,7 @@ fn refract_4_floats_impl<M: HighpMemory>(mem: &mut M, ptr_id: usize) {
     let mut dot_ni = [0.0f32; HIGHP_N];
     let mut k = [0.0f32; HIGHP_N];
     let mut sqrt_k = [0.0f32; HIGHP_N];
-    for i in 0..HIGHP_N {
+    for_each_lane(HIGHP_N, &mut |i| {
         dot_ni[i] = mad(
             norm[0][i],
             inc[0][i],
@@ -1468,11 +1697,11 @@ fn refract_4_floats_impl<M: HighpMemory>(mem: &mut M, ptr_id: usize) {
         let one_minus_dot2 = nmad(dot_ni[i], dot_ni[i], 1.0);
         k[i] = nmad(eta[i] * eta[i], one_minus_dot2, 1.0);
         sqrt_k[i] = sqrt_f(k[i]);
-    }
+    });
 
     for idx in 0..4 {
         let mut out = [0.0f32; HIGHP_N];
-        for i in 0..HIGHP_N {
+        for_each_lane(HIGHP_N, &mut |i| {
             out[i] = if k[i] >= 0.0 {
                 nmad(
                     mad(eta[i], dot_ni[i], sqrt_k[i]),
@@ -1482,27 +1711,24 @@ fn refract_4_floats_impl<M: HighpMemory>(mem: &mut M, ptr_id: usize) {
             } else {
                 0.0
             };
-        }
+        });
         mem.store_slot_f32(ptr_id, idx * SLOT_BYTES, out);
     }
 }
 
-#[cold]
-#[inline(never)]
+#[inline]
 pub fn refract_4_floats<M: HighpMemory>(mem: &mut M, ptr_id: usize) {
-    refract_4_floats_impl(mem, ptr_id);
+    refract_4_floats_dyn(mem, ptr_id);
 }
 
 #[cfg(target_arch = "x86_64")]
-#[cold]
-#[inline(never)]
-#[target_feature(enable = "avx2,fma")]
+#[inline]
 pub fn refract_4_floats_avx2<M: HighpMemory>(mem: &mut M, ptr_id: usize) {
-    refract_4_floats_impl(mem, ptr_id);
+    refract_4_floats_dyn(mem, ptr_id);
 }
 
 // ============================================================================
-// Ternary operations (`mix_float`, `mix_int`, `smoothstep`) — `match kind` hoisted!
+// Ternary operations (`mix_float`, `mix_int`, `smoothstep`)
 // ============================================================================
 
 #[inline(always)]
@@ -1532,6 +1758,21 @@ fn tern_smoothstep_f(a: &mut [u32; HIGHP_N], x: &[u32; HIGHP_N], y: &[u32; HIGHP
         let xv = f32::from_bits(y[i]);
         let t = clamp_01_f((xv - edge0) / (edge1 - edge0));
         a[i] = (t * t * nmad(2.0, t, 3.0)).to_bits();
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn apply_ternary_op_scalar(
+    kind: TernaryOpKind,
+    a: &mut [u32; HIGHP_N],
+    x: &[u32; HIGHP_N],
+    y: &[u32; HIGHP_N],
+) {
+    match kind {
+        TernaryOpKind::MixFloat => tern_mix_f(a, x, y),
+        TernaryOpKind::MixInt => tern_mix_i(a, x, y),
+        TernaryOpKind::SmoothstepFloat => tern_smoothstep_f(a, x, y),
     }
 }
 
@@ -1582,6 +1823,40 @@ pub fn exec_ternary_adjacent<M: HighpMemory>(
     }
 }
 
+#[cold]
+#[inline(never)]
+fn exec_ternary_packed_dyn(
+    mem: &mut dyn HighpMemory,
+    base_id: usize,
+    kind: TernaryOpKind,
+    dst_off: u32,
+    delta: u32,
+) {
+    let d_bytes = delta as usize;
+    let count = d_bytes / SLOT_BYTES;
+    let base = dst_off as usize;
+    for k in 0..count {
+        let off = base + k * SLOT_BYTES;
+        let mut a = mem.load_base_slot(base_id, off);
+        let x = mem.load_base_slot(base_id, off + d_bytes);
+        let y = mem.load_base_slot(base_id, off + 2 * d_bytes);
+        apply_ternary_op_scalar(kind, &mut a, &x, &y);
+        mem.store_base_slot(base_id, off, a);
+    }
+}
+
+#[inline]
+pub fn exec_ternary_packed<M: HighpMemory>(
+    mem: &mut M,
+    base_id: usize,
+    kind: TernaryOpKind,
+    dst_off: u32,
+    delta: u32,
+) {
+    exec_ternary_packed_dyn(mem, base_id, kind, dst_off, delta);
+}
+
+#[cfg(target_arch = "x86_64")]
 macro_rules! tern_packed_loop {
     ($mem:expr, $base_id:expr, $dst_off:expr, $delta:expr, $op:ident) => {{
         let d_bytes = $delta as usize;
@@ -1600,8 +1875,10 @@ macro_rules! tern_packed_loop {
     }};
 }
 
-#[inline(always)]
-fn exec_ternary_packed_impl<M: HighpMemory>(
+#[cfg(target_arch = "x86_64")]
+#[inline(never)]
+#[target_feature(enable = "avx2,fma")]
+pub fn exec_ternary_packed_avx2<M: HighpMemory>(
     mem: &mut M,
     base_id: usize,
     kind: TernaryOpKind,
@@ -1617,38 +1894,25 @@ fn exec_ternary_packed_impl<M: HighpMemory>(
     }
 }
 
-#[inline(never)]
-pub fn exec_ternary_packed<M: HighpMemory>(
-    mem: &mut M,
-    base_id: usize,
-    kind: TernaryOpKind,
-    dst_off: u32,
-    delta: u32,
-) {
-    exec_ternary_packed_impl(mem, base_id, kind, dst_off, delta);
-}
-
-#[cfg(target_arch = "x86_64")]
-#[inline(never)]
-#[target_feature(enable = "avx2,fma")]
-pub fn exec_ternary_packed_avx2<M: HighpMemory>(
-    mem: &mut M,
-    base_id: usize,
-    kind: TernaryOpKind,
-    dst_off: u32,
-    delta: u32,
-) {
-    exec_ternary_packed_impl(mem, base_id, kind, dst_off, delta);
-}
-
 // ============================================================================
 // Debug trace hooks (`trace_line`, `trace_var`, `trace_enter`, `trace_exit`, `trace_scope`)
 // ============================================================================
 
-#[cold]
-#[inline(never)]
+#[inline]
 pub fn trace_line<M: HighpMemory>(
     mem: &mut M,
+    mask_ptr_id: usize,
+    hook_id: usize,
+    line_number: i32,
+    regs: &HighpRegs,
+) {
+    trace_line_dyn(mem, mask_ptr_id, hook_id, line_number, regs);
+}
+
+#[cold]
+#[inline(never)]
+fn trace_line_dyn(
+    mem: &mut dyn HighpMemory,
     mask_ptr_id: usize,
     hook_id: usize,
     line_number: i32,
@@ -1665,10 +1929,21 @@ pub fn trace_line<M: HighpMemory>(
     }
 }
 
-#[cold]
-#[inline(never)]
+#[inline]
 pub fn trace_enter<M: HighpMemory>(
     mem: &mut M,
+    mask_ptr_id: usize,
+    hook_id: usize,
+    func_idx: i32,
+    regs: &HighpRegs,
+) {
+    trace_enter_dyn(mem, mask_ptr_id, hook_id, func_idx, regs);
+}
+
+#[cold]
+#[inline(never)]
+fn trace_enter_dyn(
+    mem: &mut dyn HighpMemory,
     mask_ptr_id: usize,
     hook_id: usize,
     func_idx: i32,
@@ -1685,10 +1960,21 @@ pub fn trace_enter<M: HighpMemory>(
     }
 }
 
-#[cold]
-#[inline(never)]
+#[inline]
 pub fn trace_exit<M: HighpMemory>(
     mem: &mut M,
+    mask_ptr_id: usize,
+    hook_id: usize,
+    func_idx: i32,
+    regs: &HighpRegs,
+) {
+    trace_exit_dyn(mem, mask_ptr_id, hook_id, func_idx, regs);
+}
+
+#[cold]
+#[inline(never)]
+fn trace_exit_dyn(
+    mem: &mut dyn HighpMemory,
     mask_ptr_id: usize,
     hook_id: usize,
     func_idx: i32,
@@ -1705,14 +1991,19 @@ pub fn trace_exit<M: HighpMemory>(
     }
 }
 
-#[cold]
-#[inline(never)]
+#[inline]
 pub fn trace_scope<M: HighpMemory>(
     mem: &mut M,
     mask_ptr_id: usize,
     hook_id: usize,
     delta: i32,
 ) {
+    trace_scope_dyn(mem, mask_ptr_id, hook_id, delta);
+}
+
+#[cold]
+#[inline(never)]
+fn trace_scope_dyn(mem: &mut dyn HighpMemory, mask_ptr_id: usize, hook_id: usize, delta: i32) {
     // Intentionally does NOT incorporate execution_mask() (see SkRasterPipeline_opts.h line 4487).
     let tm = mem.load_slot_i32(mask_ptr_id, 0);
     if any_mask(&tm) {
@@ -1720,9 +2011,14 @@ pub fn trace_scope<M: HighpMemory>(
     }
 }
 
+#[inline]
+pub fn trace_var<M: HighpMemory>(mem: &mut M, trace_var_id: usize, regs: &HighpRegs) {
+    trace_var_dyn(mem, trace_var_id, regs);
+}
+
 #[cold]
 #[inline(never)]
-pub fn trace_var<M: HighpMemory>(mem: &mut M, trace_var_id: usize, regs: &HighpRegs) {
+fn trace_var_dyn(mem: &mut dyn HighpMemory, trace_var_id: usize, regs: &HighpRegs) {
     let desc = mem.trace_var_desc(trace_var_id);
     let exec = execution_mask(regs);
     let tm = mem.load_slot_i32(desc.trace_mask_ptr_id, 0);

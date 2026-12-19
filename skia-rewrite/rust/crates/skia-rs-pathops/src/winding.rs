@@ -108,7 +108,7 @@ fn ccw_dxdy(v: DVector, dir: RayDir) -> bool {
 }
 
 #[derive(Copy, Clone, Debug)]
-struct RayHit {
+pub(crate) struct RayHit {
     span: Option<SpanId>,
     pt: Point,
     t: f64,
@@ -287,12 +287,25 @@ impl OpState {
             return false;
         }
 
-        let mut hits = Vec::with_capacity(8);
+        let mut hits = core::mem::take(&mut self.scratch_hits);
+        hits.clear();
+        let ok = self.span_sortable_top_with_hits(contour_head, hit_base, dir, &mut hits);
+        self.scratch_hits = hits;
+        ok
+    }
+
+    fn span_sortable_top_with_hits(
+        &mut self,
+        contour_head: ContourId,
+        hit_base: RayHit,
+        dir: RayDir,
+        hits: &mut Vec<RayHit>,
+    ) -> bool {
         hits.push(hit_base);
         let mut contour_opt = Some(contour_head);
         while let Some(contour) = contour_opt {
             if self.contours[contour].count > 0 {
-                self.contour_ray_check(contour, &hit_base, dir, &mut hits);
+                self.contour_ray_check(contour, &hit_base, dir, hits);
             }
             contour_opt = self.contours[contour].next;
         }

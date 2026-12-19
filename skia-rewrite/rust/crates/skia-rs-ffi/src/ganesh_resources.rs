@@ -2,10 +2,10 @@
 //!
 //! Thin `extern "C"` wrappers delegating all algorithmic logic to `#![forbid(unsafe_code)]`
 //! crate `skia_rs_ganesh_resources`.
+use core::cell::{Cell, RefCell};
 use core::ffi::{c_char, c_void};
 use core::ptr;
 use core::slice;
-use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
 use skia_rs_ganesh_resources::buffer_pools::{
@@ -15,7 +15,7 @@ use skia_rs_ganesh_resources::gpu_resources::{
     self, GpuStatsSnapshot, MipmapStatus, PrepareLevelPlan, };
 use skia_rs_ganesh_resources::proxies::{self, YuvaLocation, YUVA_CHANNEL_COUNT, YUVA_MAX_PLANES};
 use skia_rs_ganesh_resources::resource_allocator::{
-    ActualUse, AddIntervalOutcome, AllowRecycling, AssignStep, BudgetProxyQuery, KeyWords,
+    ActualUse, AddIntervalOutcome, AllowRecycling, AssignStep, BudgetProxyQuery, FxHashMap, KeyWords,
     PlanProxyQuery, ResourceAllocator, };
 use skia_rs_ganesh_resources::resource_cache::{
     self, BudgetedType, ResourceCacheState, ResourceCacheStats, TimestampReassign, };
@@ -35,37 +35,114 @@ unsafe fn write_str_to_c(s: &str, out_buf: *mut u8, out_cap: usize) -> usize {
     bytes.len()
 }
 
+#[inline]
 unsafe fn key_from_raw(words: *const u32, count: usize) -> KeyWords {
     if words.is_null() || count == 0 {
         KeyWords::default()
     } else { KeyWords::from_raw(slice::from_raw_parts(words, count)) }
 }
 
-// 1. GrResourceAllocator (`src/gpu/ganesh/GrResourceAllocator.cpp`)
-fn allocator_registry() -> &'static Mutex<HashMap<usize, Box<ResourceAllocator>>> {
-    static REG: OnceLock<Mutex<HashMap<usize, Box<ResourceAllocator>>>> = OnceLock::new();
-    REG.get_or_init(|| Mutex::new(HashMap::new()))
-}
-
-struct AllocatorLease {
-    key: usize, alloc: Option<Box<ResourceAllocator>>, }
-impl AllocatorLease {
-    fn take(key: usize) -> Self {
-        let mut map = allocator_registry().lock().unwrap();
-        let alloc = map
-            .remove(&key)
-            .unwrap_or_else(|| Box::new(ResourceAllocator::new()));
-        Self {
-            key, alloc: Some(alloc), }
+#[inline]
+unsafe fn raw_key_slice<'a>(words: *const u32, count: usize) -> &'a [u32] {
+    if words.is_null() || count < 2 {
+        &[]
+    } else {
+        let s = slice::from_raw_parts(words, count);
+        if KeyWords::is_valid_raw(s) { s } else { &[] }
     }
-    fn get_mut(&mut self) -> &mut ResourceAllocator { self.alloc.as_mut().unwrap() }
 }
 
-impl Drop for AllocatorLease {
+// 1. GrResourceAllocator (`src/gpu/ganesh/GrResourceAllocator.cpp`)
+// `GrResourceAllocator` is `SK_ONLY_STACK_ALLOCATABLE`, so it always lives and dies on
+// the flushing thread's stack. Keeping active allocators in a thread-local fast slot
+// eliminates global `Mutex` locks, `HashMap` remove/insert churn, and per-flush `Box`
+// allocations (via `TLS_RECYCLED_ALLOC`).
+struct AllocSlot {
+    key: usize,
+    alloc: ResourceAllocator,
+}
+
+thread_local! {
+    static TLS_ALLOCATORS: RefCell<Vec<AllocSlot>> = const { RefCell::new(Vec::new()) };
+    static TLS_RECYCLED_ALLOC: RefCell<Option<ResourceAllocator>> = const { RefCell::new(None) };
+    static TLS_IN_FLIGHT_KEY: Cell<usize> = const { Cell::new(0) };
+    static TLS_PENDING_FAILURE: Cell<(bool, bool)> = const { Cell::new((false, false)) };
+}
+
+#[inline]
+fn take_recycled_or_new_allocator() -> ResourceAllocator {
+    TLS_RECYCLED_ALLOC
+        .with(|r| r.borrow_mut().take())
+        .unwrap_or_else(ResourceAllocator::new)
+}
+
+#[inline]
+fn with_tls_allocator<R>(key: usize, f: impl FnOnce(&mut ResourceAllocator) -> R) -> R {
+    TLS_ALLOCATORS.with(|cell| {
+        let mut slots = cell.borrow_mut();
+        if let Some(pos) = slots.iter().rposition(|s| s.key == key) {
+            return f(&mut slots[pos].alloc);
+        }
+        slots.push(AllocSlot {
+            key,
+            alloc: take_recycled_or_new_allocator(),
+        });
+        let last = slots.len() - 1;
+        f(&mut slots[last].alloc)
+    })
+}
+
+/// Temporarily checks out an allocator from `TLS_ALLOCATORS` only during operations
+/// that invoke re-entrant C++ callbacks (`plan_assignment`, `compute_headroom`),
+/// saving/restoring any re-entrant `record_failure` calls without lock or borrow conflicts.
+struct TlsAllocatorLease {
+    key: usize,
+    alloc: Option<ResourceAllocator>,
+    prev_in_flight_key: usize,
+    prev_pending_failure: (bool, bool),
+}
+
+impl TlsAllocatorLease {
+    fn take(key: usize) -> Self {
+        let alloc = TLS_ALLOCATORS.with(|cell| {
+            let mut slots = cell.borrow_mut();
+            if let Some(pos) = slots.iter().rposition(|s| s.key == key) {
+                slots.swap_remove(pos).alloc
+            } else {
+                take_recycled_or_new_allocator()
+            }
+        });
+        let prev_in_flight_key = TLS_IN_FLIGHT_KEY.with(|k| k.replace(key));
+        let prev_pending_failure = TLS_PENDING_FAILURE.with(|f| f.replace((false, false)));
+        Self {
+            key,
+            alloc: Some(alloc),
+            prev_in_flight_key,
+            prev_pending_failure,
+        }
+    }
+
+    #[inline]
+    fn get_mut(&mut self) -> &mut ResourceAllocator {
+        self.alloc.as_mut().unwrap()
+    }
+}
+
+impl Drop for TlsAllocatorLease {
     fn drop(&mut self) {
-        if let Some(alloc) = self.alloc.take() {
-            let mut map = allocator_registry().lock().unwrap();
-            map.insert(self.key, alloc);
+        let (pending_fail, pending_non_promise) =
+            TLS_PENDING_FAILURE.with(|f| f.replace(self.prev_pending_failure));
+        TLS_IN_FLIGHT_KEY.with(|k| k.set(self.prev_in_flight_key));
+        if let Some(mut alloc) = self.alloc.take() {
+            if pending_fail {
+                alloc.record_failed_instantiation(!pending_non_promise);
+            }
+            TLS_ALLOCATORS.with(|cell| {
+                cell.borrow_mut().push(AllocSlot {
+                    key: self.key,
+                    alloc,
+                });
+            });
         }
     }
 }
@@ -100,13 +177,14 @@ pub type FfiUnrefSurfaceFn = unsafe extern "C" fn(ctx: *mut c_void, surface_hand
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_ganesh_res_alloc_add_interval(owner_key: usize, proxy_id: u32, proxy_handle: usize,
     can_skip: bool, read_only: bool, start: u32, end: u32, actual_use: bool, allow_recycling: bool,) -> u8 {
-    let mut lease = AllocatorLease::take(owner_key);
-    let outcome = lease.get_mut().add_interval(proxy_id, proxy_handle, can_skip, read_only, start, end,
-        if actual_use { ActualUse::Yes } else { ActualUse::No }, if allow_recycling {
-            AllowRecycling::Yes
-        } else {
-            AllowRecycling::No
-        },);
+    let outcome = with_tls_allocator(owner_key, |alloc| {
+        alloc.add_interval(proxy_id, proxy_handle, can_skip, read_only, start, end,
+            if actual_use { ActualUse::Yes } else { ActualUse::No }, if allow_recycling {
+                AllowRecycling::Yes
+            } else {
+                AllowRecycling::No
+            },)
+    });
     match outcome {
         AddIntervalOutcome::Skipped => 0, AddIntervalOutcome::ReadOnly => 1, AddIntervalOutcome::Extended => 2,
         AddIntervalOutcome::Inserted => 3, }
@@ -114,17 +192,23 @@ pub unsafe extern "C" fn skia_rs_ganesh_res_alloc_add_interval(owner_key: usize,
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_ganesh_res_alloc_record_failure(owner_key: usize, is_promise_proxy: bool,) {
-    let mut lease = AllocatorLease::take(owner_key);
-    lease
-        .get_mut()
-        .record_failed_instantiation(is_promise_proxy);
+    if TLS_IN_FLIGHT_KEY.with(|k| k.get() == owner_key) {
+        TLS_PENDING_FAILURE.with(|f| {
+            let (_, prev_non_promise) = f.get();
+            f.set((true, prev_non_promise || !is_promise_proxy));
+        });
+        return;
+    }
+    with_tls_allocator(owner_key, |alloc| {
+        alloc.record_failed_instantiation(is_promise_proxy);
+    });
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_ganesh_res_alloc_plan_assignment(owner_key: usize, reuse_scratch_textures: bool,
     ctx: *mut c_void, query_proxy: FfiQueryProxyFn, do_lazy: FfiDoLazyFn, query_recycle: FfiQueryRecycleFn,
     find_existing: FfiFindExistingFn,) -> bool {
-    let mut lease = AllocatorLease::take(owner_key);
+    let mut lease = TlsAllocatorLease::take(owner_key);
     lease.get_mut().plan_assignment(reuse_scratch_textures, |proxy_handle| {
             let mut raw = FfiPlanProxyQuery {
                 is_instantiated: false, is_lazy: false, is_fully_lazy: false, is_promise_proxy: false,
@@ -147,7 +231,7 @@ pub unsafe extern "C" fn skia_rs_ganesh_res_alloc_plan_assignment(owner_key: usi
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_ganesh_res_alloc_compute_headroom(owner_key: usize, ctx: *mut c_void,
     query_budget: FfiQueryBudgetFn,) -> usize {
-    let mut lease = AllocatorLease::take(owner_key);
+    let mut lease = TlsAllocatorLease::take(owner_key);
     lease.get_mut().compute_budget_headroom(|proxy_handle| {
         let mut raw = FfiBudgetProxyQuery {
             is_budgeted: false, is_instantiated: false, is_lazy: false, gpu_memory_size: 0, };
@@ -162,13 +246,15 @@ pub unsafe extern "C" fn skia_rs_ganesh_res_alloc_compute_headroom(owner_key: us
 pub unsafe extern "C" fn skia_rs_ganesh_res_alloc_pop_assign_step(owner_key: usize, ctx: *mut c_void,
     query_state: FfiQueryAssignStateFn, out_step: *mut FfiAssignStep,) -> bool {
     if out_step.is_null() { return false; }
-    let mut lease = AllocatorLease::take(owner_key);
-    match lease.get_mut().pop_next_assign_step(|proxy_handle| {
-        let mut inst = false;
-        let mut lazy = false;
-        query_state(ctx, proxy_handle, &mut inst, &mut lazy);
-        (inst, lazy)
-    }) {
+    let step = with_tls_allocator(owner_key, |alloc| {
+        alloc.pop_next_assign_step(|proxy_handle| {
+            let mut inst = false;
+            let mut lazy = false;
+            query_state(ctx, proxy_handle, &mut inst, &mut lazy);
+            (inst, lazy)
+        })
+    });
+    match step {
         None => {
             *out_step = FfiAssignStep {
                 kind: 0, proxy_handle: 0, originating_proxy_handle: 0, existing_surface_handle: 0, };
@@ -197,10 +283,17 @@ pub unsafe extern "C" fn skia_rs_ganesh_res_alloc_pop_assign_step(owner_key: usi
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_ganesh_res_alloc_reset(owner_key: usize, ctx: *mut c_void,
     unref_surface: Option<FfiUnrefSurfaceFn>,) {
-    let mut lease = AllocatorLease::take(owner_key);
-    let handles = lease.get_mut().drain_existing_surface_handles();
-    lease.get_mut().reset();
-    drop(lease);
+    let handles = TLS_ALLOCATORS.with(|cell| {
+        let mut slots = cell.borrow_mut();
+        if let Some(pos) = slots.iter().rposition(|s| s.key == owner_key) {
+            let alloc = &mut slots[pos].alloc;
+            let h = alloc.drain_existing_surface_handles();
+            alloc.reset();
+            h
+        } else {
+            Vec::new()
+        }
+    });
     if let Some(cb) = unref_surface {
         for h in handles { cb(ctx, h); }
     }
@@ -209,12 +302,22 @@ pub unsafe extern "C" fn skia_rs_ganesh_res_alloc_reset(owner_key: usize, ctx: *
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_ganesh_res_alloc_destroy(owner_key: usize, ctx: *mut c_void,
     unref_surface: Option<FfiUnrefSurfaceFn>,) {
-    let removed = {
-        let mut map = allocator_registry().lock().unwrap();
-        map.remove(&owner_key)
-    };
+    let removed = TLS_ALLOCATORS.with(|cell| {
+        let mut slots = cell.borrow_mut();
+        slots
+            .iter()
+            .rposition(|s| s.key == owner_key)
+            .map(|pos| slots.swap_remove(pos).alloc)
+    });
     if let Some(mut alloc) = removed {
         let handles = alloc.drain_existing_surface_handles();
+        alloc.hard_reset();
+        TLS_RECYCLED_ALLOC.with(|r| {
+            let mut slot = r.borrow_mut();
+            if slot.is_none() {
+                *slot = Some(alloc);
+            }
+        });
         if let Some(cb) = unref_surface {
             for h in handles { cb(ctx, h); }
         }
@@ -222,15 +325,20 @@ pub unsafe extern "C" fn skia_rs_ganesh_res_alloc_destroy(owner_key: usize, ctx:
 }
 
 // 2. GrResourceCache (`src/gpu/ganesh/GrResourceCache.cpp`)
-fn cache_registry() -> &'static Mutex<HashMap<usize, Box<ResourceCacheState>>> {
-    static REG: OnceLock<Mutex<HashMap<usize, Box<ResourceCacheState>>>> = OnceLock::new();
-    REG.get_or_init(|| Mutex::new(HashMap::new()))
+fn cache_registry() -> &'static Mutex<FxHashMap<usize, Box<ResourceCacheState>>> {
+    static REG: OnceLock<Mutex<FxHashMap<usize, Box<ResourceCacheState>>>> = OnceLock::new();
+    REG.get_or_init(|| Mutex::new(FxHashMap::default()))
 }
 
 #[repr(C)]
 #[derive(Copy, Clone)]
 pub struct FfiTimestampReassign {
     pub handle: usize, pub new_timestamp: u32, pub new_index: usize, pub is_purgeable: bool, }
+
+const _: () = {
+    assert!(core::mem::size_of::<TimestampReassign>() == core::mem::size_of::<FfiTimestampReassign>());
+    assert!(core::mem::align_of::<TimestampReassign>() == core::mem::align_of::<FfiTimestampReassign>());
+};
 #[repr(C)]
 #[derive(Copy, Clone, Default)]
 pub struct FfiResourceCacheCounters {
@@ -276,17 +384,12 @@ pub unsafe extern "C" fn skia_rs_ganesh_cache_change_timestamp(owner_key: usize,
     if let Some(cache) = map.get_mut(&owner_key) { cache.change_timestamp(new_ts); }
 }
 
+#[inline]
 unsafe fn emit_reassignments(reassignments: &[TimestampReassign], ctx: *mut c_void,
     cb: Option<FfiApplyTimestampsFn>,) {
     if reassignments.is_empty() { return; }
     if let Some(f) = cb {
-        let ffi_items: Vec<FfiTimestampReassign> = reassignments
-            .iter()
-            .map(|r| FfiTimestampReassign {
-                handle: r.handle, new_timestamp: r.new_timestamp, new_index: r.new_index,
-                is_purgeable: r.is_purgeable, })
-            .collect();
-        f(ctx, ffi_items.as_ptr(), ffi_items.len());
+        f(ctx, reassignments.as_ptr() as *const FfiTimestampReassign, reassignments.len());
     }
 }
 
@@ -473,9 +576,9 @@ pub unsafe extern "C" fn skia_rs_ganesh_cache_format_stats(stats: *const FfiReso
 }
 
 // 3. GrThreadSafeCache & GrThreadSafePipelineBuilder
-fn ts_cache_registry() -> &'static Mutex<HashMap<usize, Box<ThreadSafeCacheState>>> {
-    static REG: OnceLock<Mutex<HashMap<usize, Box<ThreadSafeCacheState>>>> = OnceLock::new();
-    REG.get_or_init(|| Mutex::new(HashMap::new()))
+fn ts_cache_registry() -> &'static Mutex<FxHashMap<usize, Box<ThreadSafeCacheState>>> {
+    static REG: OnceLock<Mutex<FxHashMap<usize, Box<ThreadSafeCacheState>>>> = OnceLock::new();
+    REG.get_or_init(|| Mutex::new(FxHashMap::default()))
 }
 
 struct TsCacheLease {
@@ -531,17 +634,20 @@ pub unsafe extern "C" fn skia_rs_ganesh_ts_cache_approx_bytes(owner_key: usize) 
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_ganesh_ts_cache_has(owner_key: usize, words: *const u32, count: usize,) -> bool {
-    let key = key_from_raw(words, count);
+    let key = raw_key_slice(words, count);
     let map = ts_cache_registry().lock().unwrap();
-    map.get(&owner_key).map_or(false, |s| s.has(&key))
+    map.get(&owner_key).map_or(false, |s| s.has(key))
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_ganesh_ts_cache_find_and_touch(owner_key: usize, words: *const u32, count: usize,
     now_ns: i64, out_kind: *mut u8,) -> usize {
-    let key = key_from_raw(words, count);
-    let mut lease = TsCacheLease::take(owner_key);
-    match lease.get_mut().find_and_touch(&key, now_ns) {
+    let key = raw_key_slice(words, count);
+    let mut map = ts_cache_registry().lock().unwrap();
+    let res = map
+        .get_mut(&owner_key)
+        .and_then(|s| s.find_and_touch(key, now_ns));
+    match res {
         Some((h, kind)) => {
             if !out_kind.is_null() { *out_kind = kind as u8; }
             h
@@ -552,9 +658,9 @@ pub unsafe extern "C" fn skia_rs_ganesh_ts_cache_find_and_touch(owner_key: usize
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_ganesh_ts_cache_peek(owner_key: usize, words: *const u32, count: usize,
     out_kind: *mut u8,) -> usize {
-    let key = key_from_raw(words, count);
+    let key = raw_key_slice(words, count);
     let map = ts_cache_registry().lock().unwrap();
-    match map.get(&owner_key).and_then(|s| s.peek(&key)) {
+    match map.get(&owner_key).and_then(|s| s.peek(key)) {
         Some((h, kind)) => {
             if !out_kind.is_null() { *out_kind = kind as u8; }
             h
@@ -568,24 +674,30 @@ pub unsafe extern "C" fn skia_rs_ganesh_ts_cache_insert_mru(owner_key: usize, wo
     let key = key_from_raw(words, count);
     let k = match kind {
         1 => ThreadSafeEntryKind::View, 2 => ThreadSafeEntryKind::VertexData, _ => ThreadSafeEntryKind::Empty, };
-    let mut lease = TsCacheLease::take(owner_key);
-    lease.get_mut().insert_mru(key, entry_handle, k, now_ns)
+    let mut map = ts_cache_registry().lock().unwrap();
+    let state = map
+        .entry(owner_key)
+        .or_insert_with(|| Box::new(ThreadSafeCacheState::new()));
+    state.insert_mru(key, entry_handle, k, now_ns)
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_ganesh_ts_cache_remove(owner_key: usize, words: *const u32, count: usize,
 ) -> usize {
-    let key = key_from_raw(words, count);
-    let mut lease = TsCacheLease::take(owner_key);
-    lease.get_mut().remove(&key).unwrap_or(0)
+    let key = raw_key_slice(words, count);
+    let mut map = ts_cache_registry().lock().unwrap();
+    map.get_mut(&owner_key)
+        .and_then(|s| s.remove(key))
+        .unwrap_or(0)
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_ganesh_ts_cache_drop_all(owner_key: usize, ctx: *mut c_void,
     cb: Option<FfiHandleListCb>,) {
     let handles = {
-        let mut lease = TsCacheLease::take(owner_key);
-        lease.get_mut().drop_all()
+        let mut map = ts_cache_registry().lock().unwrap();
+        map.get_mut(&owner_key)
+            .map_or_else(Vec::new, |s| s.drop_all())
     };
     if let Some(f) = cb { f(ctx, handles.as_ptr(), handles.len()); }
 }
@@ -796,13 +908,23 @@ pub unsafe extern "C" fn skia_rs_ganesh_pool_draw_indirect_bytes(draw_count: i32
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_ganesh_cpu_cache_select_slot(size: usize, has_buffer: *const bool,
     is_unique: *const bool, max_slots: usize, out_slot: *mut usize,) -> u8 {
-    let mut states = Vec::with_capacity(max_slots);
-    if !has_buffer.is_null() && !is_unique.is_null() && max_slots > 0 {
+    let mut stack = [(false, false); 16];
+    let mut heap = Vec::new();
+    let states: &[(bool, bool)] = if !has_buffer.is_null() && !is_unique.is_null() && max_slots > 0 {
         let hb = slice::from_raw_parts(has_buffer, max_slots);
         let iu = slice::from_raw_parts(is_unique, max_slots);
-        for i in 0..max_slots { states.push((hb[i], iu[i])); }
-    }
-    match buffer_pools::select_cpu_cache_slot(size, &states) {
+        if max_slots <= stack.len() {
+            for i in 0..max_slots { stack[i] = (hb[i], iu[i]); }
+            &stack[..max_slots]
+        } else {
+            heap.reserve_exact(max_slots);
+            for i in 0..max_slots { heap.push((hb[i], iu[i])); }
+            &heap
+        }
+    } else {
+        &[]
+    };
+    match buffer_pools::select_cpu_cache_slot(size, states) {
         CpuCacheSlotAction::ReturnNull => 0, CpuCacheSlotAction::ReuseSlot(s) => {
             if !out_slot.is_null() { *out_slot = s; }
             1
@@ -854,13 +976,23 @@ pub unsafe extern "C" fn skia_rs_ganesh_staging_plan_slice(total_sizes: *const u
     num_buffers: usize, size: usize, required_alignment: usize, min_staging_buffer_size: usize,
     out_buffer_index: *mut usize, out_offset: *mut usize, out_next_offset: *mut usize,
     out_new_buffer_size: *mut usize,) -> bool {
-    let mut bufs = Vec::with_capacity(num_buffers);
-    if !total_sizes.is_null() && !current_offsets.is_null() && num_buffers > 0 {
+    let mut stack = [(0usize, 0usize); 16];
+    let mut heap = Vec::new();
+    let bufs: &[(usize, usize)] = if !total_sizes.is_null() && !current_offsets.is_null() && num_buffers > 0 {
         let ts = slice::from_raw_parts(total_sizes, num_buffers);
         let co = slice::from_raw_parts(current_offsets, num_buffers);
-        for i in 0..num_buffers { bufs.push((ts[i], co[i])); }
-    }
-    match buffer_pools::plan_staging_buffer_slice(&bufs, size, required_alignment, min_staging_buffer_size,) {
+        if num_buffers <= stack.len() {
+            for i in 0..num_buffers { stack[i] = (ts[i], co[i]); }
+            &stack[..num_buffers]
+        } else {
+            heap.reserve_exact(num_buffers);
+            for i in 0..num_buffers { heap.push((ts[i], co[i])); }
+            &heap
+        }
+    } else {
+        &[]
+    };
+    match buffer_pools::plan_staging_buffer_slice(bufs, size, required_alignment, min_staging_buffer_size,) {
         StagingSlicePlan::UseExisting {
             buffer_index, offset, next_offset, } => {
             if !out_buffer_index.is_null() { *out_buffer_index = buffer_index; }
@@ -1036,9 +1168,17 @@ pub unsafe extern "C" fn skia_rs_ganesh_gpu_validate_texel_levels(width: i32, he
     if has_pixels.is_null() || row_bytes.is_null() || level_count == 0 { return false; }
     let hp = slice::from_raw_parts(has_pixels, level_count);
     let rb = slice::from_raw_parts(row_bytes, level_count);
-    let mut levels = Vec::with_capacity(level_count);
-    for i in 0..level_count { levels.push((hp[i], rb[i])); }
-    gpu_resources::validate_texel_levels(ISize { width, height }, bpp, &levels, write_pixels_row_bytes_support,)
+    let mut stack = [(false, 0usize); 32];
+    let mut heap = Vec::new();
+    let levels: &[(bool, usize)] = if level_count <= stack.len() {
+        for i in 0..level_count { stack[i] = (hp[i], rb[i]); }
+        &stack[..level_count]
+    } else {
+        heap.reserve_exact(level_count);
+        for i in 0..level_count { heap.push((hp[i], rb[i])); }
+        &heap
+    };
+    gpu_resources::validate_texel_levels(ISize { width, height }, bpp, levels, write_pixels_row_bytes_support,)
 }
 
 #[no_mangle]

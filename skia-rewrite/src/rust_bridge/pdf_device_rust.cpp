@@ -68,6 +68,7 @@
 #include "src/pdf/SkPDFTag.h"
 #include "src/pdf/SkPDFTypes.h"
 #include "src/pdf/SkPDFUtils.h"
+#include "src/rust_bridge/gen/skia_rs_pdf_core.h"
 #include "src/rust_bridge/gen/skia_rs_pdf_device.h"
 #include "src/shaders/SkColorShader.h"
 #include "src/shaders/SkShaderBase.h"
@@ -108,11 +109,69 @@ int32_t doc_emit_raw_new_cb(void* ctx, const uint8_t* d, size_t l) {
 int32_t doc_emit_stream_cb(void* ctx, const uint8_t* d, size_t dl, const uint8_t* p, size_t pl, bool c) {
     return static_cast<SkPDFDocument*>(ctx)->emitRawStream(d, dl, p, pl, c).fValue;
 }
-void doc_emit_prebuilt_cb(void* ctx, int32_t r, const uint8_t* d, size_t dl, const uint8_t* p, size_t pl) {
-    static_cast<SkPDFDocument*>(ctx)->emitPrebuiltStream(d, dl, p, pl, SkPDFIndirectReference{r});
+
+struct EndPageCtx {
+    SkPDFDocument* doc;
+    std::unique_ptr<SkStreamAsset> pageContent;
+};
+int32_t end_page_spk_cb(void* ctx, int32_t id, int32_t r) {
+    return static_cast<EndPageCtx*>(ctx)->doc->createStructParentKeyForElemId(id, SkPDFIndirectReference{r}).fValue;
 }
-int32_t doc_struct_parent_key_cb(void* ctx, int32_t id, int32_t r) {
-    return static_cast<SkPDFDocument*>(ctx)->createStructParentKeyForElemId(id, SkPDFIndirectReference{r}).fValue;
+int32_t end_page_reserve_cb(void* ctx) {
+    return static_cast<EndPageCtx*>(ctx)->doc->reserveRef().fValue;
+}
+void end_page_emit_raw_cb(void* ctx, int32_t r, const uint8_t* d, size_t l) {
+    static_cast<EndPageCtx*>(ctx)->doc->emitRaw(d, l, SkPDFIndirectReference{r});
+}
+int32_t end_page_emit_stream_cb(void* ctx, const uint8_t*, size_t, const uint8_t*, size_t, bool compress) {
+    auto* ec = static_cast<EndPageCtx*>(ctx);
+    return SkPDFStreamOut(nullptr, std::move(ec->pageContent), ec->doc,
+                          compress ? SkPDFSteamCompressionEnabled::Yes : SkPDFSteamCompressionEnabled::No).fValue;
+}
+
+class SkPDFDevStreamObject final : public SkPDFObject {
+public:
+    SkPDFDevStreamObject(const uint8_t* dictPtr, size_t dictLen,
+                         SkDynamicMemoryWStream* compressed,
+                         SkStreamAsset* rawStream, size_t rawLen,
+                         const uint8_t* rawPtr)
+            : fDictPtr(dictPtr), fDictLen(dictLen)
+            , fCompressed(compressed), fRawStream(rawStream), fRawLen(rawLen), fRawPtr(rawPtr) {}
+
+    void emitObject(SkWStream* s) const override {
+        if (fDictPtr && fDictLen > 0) s->write(fDictPtr, fDictLen);
+        s->writeText(" stream\n");
+        if (fCompressed) {
+            fCompressed->writeToAndReset(s);
+        } else if (fRawPtr) {
+            if (fRawLen > 0) s->write(fRawPtr, fRawLen);
+        } else if (fRawStream && fRawLen > 0) {
+            s->writeStream(fRawStream, fRawLen);
+        }
+        s->writeText("\nendstream");
+    }
+
+private:
+    const uint8_t* fDictPtr;
+    size_t fDictLen;
+    SkDynamicMemoryWStream* fCompressed;
+    SkStreamAsset* fRawStream;
+    size_t fRawLen;
+    const uint8_t* fRawPtr;
+};
+
+void emit_dynamic_stream(SkPDFDocument* doc, const uint8_t* dictPtr, size_t dictLen,
+                         SkDynamicMemoryWStream* payload, SkPDFIndirectReference ref) {
+    SkPDFDevStreamObject obj(dictPtr, dictLen, payload, nullptr, 0, nullptr);
+    doc->emit(obj, ref);
+}
+
+size_t dev_stream_read_cb(void* ctx, uint8_t* buf, size_t len) {
+    return static_cast<SkStreamAsset*>(ctx)->read(buf, len);
+}
+
+void dev_wstream_write_cb(void* ctx, const uint8_t* data, size_t len) {
+    static_cast<SkWStream*>(ctx)->write(data, len);
 }
 
 sk_sp<SkData> object_to_data(const SkPDFObject* obj) {
@@ -121,15 +180,61 @@ sk_sp<SkData> object_to_data(const SkPDFObject* obj) {
     return mem.detachAsData();
 }
 
-SkPDFIndirectReference emit_stream_with_raw_dict(SkPDFDocument* doc, const uint8_t* d, size_t dl,
-                                                 SkStreamAsset* content, bool compress = true) {
-    size_t len = content->getLength();
-    if (const void* base = content->getMemoryBase()) {
-        return doc->emitRawStream(d, dl, static_cast<const uint8_t*>(base), len, compress);
+void serialize_raw_dict_stream_asset(SkiaRsPdfDevBytes dict, std::unique_ptr<SkStreamAsset> content,
+                                     bool compress, SkPDFDocument* doc, SkPDFIndirectReference ref) {
+    SkASSERT(content && content->hasLength());
+    const size_t rawLen = content->getLength();
+    const int compLevel = SkToInt(doc->metadata().fCompressionLevel);
+
+    SkDynamicMemoryWStream compressedData;
+    SkiaRsPdfBytes finalDict{};
+    bool usedComp = false;
+    const void* base = content->getMemoryBase();
+    if (base) {
+        usedComp = skia_rs_pdf_prepare_stream_slice(
+                compLevel, compress, dict.ptr, dict.len,
+                static_cast<const uint8_t*>(base), rawLen,
+                &dev_wstream_write_cb, &compressedData, &finalDict);
+    } else {
+        usedComp = skia_rs_pdf_prepare_stream_chunked(
+                compLevel, compress, dict.ptr, dict.len, rawLen,
+                &dev_stream_read_cb, content.get(),
+                &dev_wstream_write_cb, &compressedData, &finalDict);
     }
-    std::vector<uint8_t> buf(len);
-    if (len > 0) (void)content->read(buf.data(), len);
-    return doc->emitRawStream(d, dl, buf.data(), buf.size(), compress);
+    skia_rs_pdf_dev_bytes_free(dict);
+
+    if (usedComp) {
+        content.reset();
+        SkPDFDevStreamObject obj(finalDict.ptr, finalDict.len, &compressedData, nullptr, 0, nullptr);
+        doc->emit(obj, ref);
+    } else {
+        compressedData.reset();
+        if (!base && rawLen > 0) {
+            SkAssertResult(content->rewind());
+        }
+        SkPDFDevStreamObject obj(finalDict.ptr, finalDict.len, nullptr,
+                                 base ? nullptr : content.get(), rawLen,
+                                 static_cast<const uint8_t*>(base));
+        doc->emit(obj, ref);
+        content.reset();
+    }
+    skia_rs_pdf_bytes_free(finalDict);
+}
+
+SkPDFIndirectReference emit_stream_with_raw_dict(SkPDFDocument* doc, SkiaRsPdfDevBytes dict,
+                                                 std::unique_ptr<SkStreamAsset> content, bool compress = true) {
+    SkPDFIndirectReference ref = doc->reserveRef();
+    if (SkFunctionalExecutor* ex = doc->executor()) {
+        SkStreamAsset* cp = content.release();
+        doc->incrementJobCount();
+        ex->add([dict, cp, compress, doc, ref]() {
+            serialize_raw_dict_stream_asset(dict, std::unique_ptr<SkStreamAsset>(cp), compress, doc, ref);
+            doc->signalJobComplete();
+        });
+        return ref;
+    }
+    serialize_raw_dict_stream_asset(dict, std::move(content), compress, doc, ref);
+    return ref;
 }
 
 }  // namespace
@@ -240,8 +345,7 @@ SkPDFIndirectReference SkPDFMakeFormXObject(SkPDFDocument* doc, std::unique_ptr<
     sk_sp<SkData> boxD = object_to_data(mediaBox.get()), resD = object_to_data(resourceDict.get());
     SkiaRsPdfDevBytes dict = skia_rs_pdf_dev_form_xobject_dict(
             m9, boxD->bytes(), boxD->size(), resD->bytes(), resD->size(), spk ? spk.fValue : -1, cs);
-    SkPDFIndirectReference xo = emit_stream_with_raw_dict(doc, dict.ptr, dict.len, content.get());
-    skia_rs_pdf_dev_bytes_free(dict);
+    SkPDFIndirectReference xo = emit_stream_with_raw_dict(doc, dict, std::move(content));
     if (spk) doc->setContentStreamRefForStructParentsKey(spk, xo);
     return xo;
 }
@@ -252,8 +356,9 @@ int32_t write_icc_profile_ref(SkPDFDocument* doc, sk_sp<const SkData>&& icc, int
     static SkMutex mtx;
     SkAutoMutexExclusive lock(mtx);
     if (auto* ref = doc->fICCProfileMap.find({icc, ch})) return ref->fValue;
-    SkString ds = SkStringPrintf("<</N %d>>", ch);
-    SkPDFIndirectReference ref = doc->emitRawStream(u8_ptr(ds.c_str()), ds.size(), icc->bytes(), icc->size(), true);
+    auto d = SkPDFMakeDict();
+    d->insertInt("N", ch);
+    SkPDFIndirectReference ref = SkPDFStreamOut(std::move(d), SkMemoryStream::Make(icc), doc);
     doc->fICCProfileMap.set({icc, ch}, ref);
     return ref.fValue;
 }
@@ -289,23 +394,29 @@ size_t do_jpeg(sk_sp<const SkData> data, SkColorSpace* imgCS, SkPDFDocument* doc
     return data->size();
 }
 
-SkBitmap to_pixels(const SkImage* img) {
-    SkBitmap bm; int w = img->width(), h = img->height();
-    switch (img->colorType()) {
-        case kAlpha_8_SkColorType: bm.allocPixels(SkImageInfo::MakeA8(w, h)); break;
-        case kGray_8_SkColorType:  bm.allocPixels(SkImageInfo::Make(w, h, kGray_8_SkColorType, kOpaque_SkAlphaType)); break;
-        default: bm.allocPixels(SkImageInfo::Make(w, h, kBGRA_8888_SkColorType,
-                                                  bm.isOpaque() ? kOpaque_SkAlphaType : kUnpremul_SkAlphaType, img->refColorSpace()));
-    }
-    if (!img->readPixels(nullptr, bm.pixmap(), 0, 0)) bm.eraseColor(SkColorSetARGB(0xFF, 0, 0, 0));
-    return bm;
-}
-
 size_t serialize_image(const SkImage* img, int q, SkPDFDocument* doc, SkPDFIndirectReference ref) {
     SkISize dims = img->dimensions();
     if (auto data = img->refEncodedData()) { if (size_t sz = do_jpeg(std::move(data), img->colorSpace(), doc, dims, ref)) return sz; }
-    SkBitmap bm = to_pixels(img);
-    const SkPixmap& pm = bm.pixmap();
+    SkBitmap bm;
+    SkPixmap pm;
+    {
+        const int w = img->width(), h = img->height();
+        SkImageInfo targetInfo;
+        switch (img->colorType()) {
+            case kAlpha_8_SkColorType: targetInfo = SkImageInfo::MakeA8(w, h); break;
+            case kGray_8_SkColorType:  targetInfo = SkImageInfo::Make(w, h, kGray_8_SkColorType, kOpaque_SkAlphaType); break;
+            default: targetInfo = SkImageInfo::Make(w, h, kBGRA_8888_SkColorType, kUnpremul_SkAlphaType, img->refColorSpace()); break;
+        }
+        SkPixmap peeked;
+        if (img->peekPixels(&peeked) && peeked.info() == targetInfo &&
+            peeked.rowBytes() == targetInfo.minRowBytes() && peeked.addr() != nullptr) {
+            pm = peeked;
+        } else {
+            bm.allocPixels(targetInfo);
+            if (!img->readPixels(nullptr, bm.pixmap(), 0, 0)) bm.eraseColor(SkColorSetARGB(0xFF, 0, 0, 0));
+            pm = bm.pixmap();
+        }
+    }
     bool opaque = pm.isOpaque() || pm.computeIsOpaque();
     if (doc->metadata().jpegEncoder && q <= 100 && opaque) {
         SkDynamicMemoryWStream s;
@@ -313,16 +424,49 @@ size_t serialize_image(const SkImage* img, int q, SkPDFDocument* doc, SkPDFIndir
             if (size_t sz = do_jpeg(s.detachAsData(), pm.colorSpace(), doc, dims, ref)) return sz;
         }
     }
-    int32_t ck = (pm.colorType() == kAlpha_8_SkColorType) ? 0 : (pm.colorType() == kGray_8_SkColorType ? 1 : 2);
-    int ch = (ck == 2) ? 3 : 1, iccRef = -1;
+    const int32_t ck = (pm.colorType() == kAlpha_8_SkColorType) ? 0 : (pm.colorType() == kGray_8_SkColorType ? 1 : 2);
+    const int ch = (ck == 2) ? 3 : 1;
+    int iccRef = -1;
     if (pm.colorSpace()) {
         skcms_ICCProfile icc; pm.colorSpace()->toProfile(&icc);
         if (!icc_mismatch(&icc, ch)) iccRef = write_icc_profile_ref(doc, SkWriteICCProfile(&icc, ""), ch);
     }
-    return skia_rs_pdf_dev_bitmap_encode_deflated(
-            ck, static_cast<const uint8_t*>(pm.addr()), pm.width(), pm.height(), opaque,
-            SkToInt(doc->metadata().fCompressionLevel), iccRef, ref ? ref.fValue : -1,
-            &doc_reserve_cb, &doc_emit_prebuilt_cb, doc);
+    const int compLevel = SkToInt(doc->metadata().fCompressionLevel);
+    const int w = pm.width(), h = pm.height();
+    const uint8_t* px = static_cast<const uint8_t*>(pm.addr());
+    const SkPDFIndirectReference smaskRef = (!opaque && ref) ? doc->reserveRef() : SkPDFIndirectReference();
+
+    SkDynamicMemoryWStream mainBuf;
+    SkiaRsPdfDevBytes mainDict{};
+    const size_t mainLen = skia_rs_pdf_dev_bitmap_encode_main_stream(
+            ck, px, w, h, opaque, compLevel, iccRef, smaskRef ? smaskRef.fValue : -1,
+            ref ? &dev_wstream_write_cb : nullptr, ref ? &mainBuf : nullptr,
+            ref ? &mainDict : nullptr);
+    if (opaque) {
+        bm.reset();
+        px = nullptr;
+    }
+    if (ref) {
+        emit_dynamic_stream(doc, mainDict.ptr, mainDict.len, &mainBuf, ref);
+        skia_rs_pdf_dev_bytes_free(mainDict);
+    }
+    size_t total = mainLen;
+    if (!opaque) {
+        SkDynamicMemoryWStream alphaBuf;
+        SkiaRsPdfDevBytes alphaDict{};
+        const size_t alphaLen = skia_rs_pdf_dev_bitmap_encode_alpha_stream(
+                ck, px, w, h, compLevel,
+                smaskRef ? &dev_wstream_write_cb : nullptr, smaskRef ? &alphaBuf : nullptr,
+                smaskRef ? &alphaDict : nullptr);
+        bm.reset();
+        px = nullptr;
+        if (smaskRef) {
+            emit_dynamic_stream(doc, alphaDict.ptr, alphaDict.len, &alphaBuf, smaskRef);
+            skia_rs_pdf_dev_bytes_free(alphaDict);
+        }
+        total += alphaLen;
+    }
+    return total;
 }
 
 }  // namespace
@@ -429,10 +573,7 @@ SkPDFIndirectReference make_image_shader(SkPDFDocument* doc, SkMatrix finalMatri
     sk_sp<SkData> resD = object_to_data(dev->makeResourceDict().get());
     SkiaRsPdfDevBytes dict = skia_rs_pdf_dev_tiling_pattern_dict(
             lo.pattern_bbox, lo.tile_x, lo.tile_y, resD->bytes(), resD->size(), fm9);
-    auto content = dev->content();
-    SkPDFIndirectReference ref = emit_stream_with_raw_dict(doc, dict.ptr, dict.len, content.get());
-    skia_rs_pdf_dev_bytes_free(dict);
-    return ref;
+    return emit_stream_with_raw_dict(doc, dict, dev->content());
 }
 
 SkPDFIndirectReference make_fallback_shader(SkPDFDocument* doc, SkShader* shader, const SkMatrix& ct,
@@ -677,8 +818,9 @@ void SkPDFDevice::drawPoints(SkCanvas::PointMode mode, SkSpan<const SkPoint> pts
         for (auto&& pt : pts) fMarkManager.accumulate(px.mapPoint(pt));
     }
     static_assert(sizeof(SkPoint) == 2 * sizeof(float));
-    write_and_free(content.stream(), skia_rs_pdf_dev_emit_points(
-            static_cast<int32_t>(mode), reinterpret_cast<const float*>(pts.data()), pts.size()));
+    skia_rs_pdf_dev_emit_points(
+            static_cast<int32_t>(mode), reinterpret_cast<const float*>(pts.data()), pts.size(),
+            &dev_wstream_write_cb, content.stream());
 }
 
 void SkPDFDevice::drawRect(const SkRect& rect, const SkPaint& p) { SkRect r = rect; r.sort(); this->internalDrawPath(this->cs(), this->localToDevice(), SkPath::Rect(r), p); }
@@ -1220,14 +1362,11 @@ void SkPDFDocument::onEndPage() {
     sk_sp<SkData> resData = object_to_data(fPageDevice->makeResourceDict().get());
     SkPDFParentTreeKey spk = fPageDevice->structParentsKey();
     if (spk) this->setContentStreamRefForStructParentsKey(spk, SkPDFStructTree::kPageContentStreamRef);
-    size_t contentLen = pageContent->getLength();
-    std::vector<uint8_t> buf;
-    const uint8_t* contentPtr = static_cast<const uint8_t*>(pageContent->getMemoryBase());
-    if (!contentPtr && contentLen > 0) { buf.resize(contentLen); (void)pageContent->read(buf.data(), contentLen); contentPtr = buf.data(); }
+    EndPageCtx epCtx{this, std::move(pageContent)};
     skia_rs_pdf_doc_end_page(
             fRustDoc, dims.width() * fInverseRasterScale, dims.height() * fInverseRasterScale,
-            resData->bytes(), resData->size(), contentPtr, contentLen, spk ? spk.fValue : -1,
-            &doc_struct_parent_key_cb, &doc_reserve_cb, &doc_emit_raw_cb, &doc_emit_stream_cb, this);
+            resData->bytes(), resData->size(), nullptr, 0, spk ? spk.fValue : -1,
+            &end_page_spk_cb, &end_page_reserve_cb, &end_page_emit_raw_cb, &end_page_emit_stream_cb, &epCtx);
     fPageDevice = nullptr;
 }
 

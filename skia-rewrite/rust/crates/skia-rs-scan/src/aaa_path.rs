@@ -9,7 +9,7 @@ use crate::edge_builder::AnalyticEdgeBuilder;
 use crate::fixed::{
     abs32, align4, fixed_ceil_to_fixed, fixed_ceil_to_int, fixed_floor_to_fixed,
     fixed_floor_to_int, fixed_mul, fixed_round_to_int, int_to_fixed, irect_contains,
-    left_shift_i32, sat_add_i32, sat_sub_i32, sk_tqsort, SkFixed, SK_FIXED1, SK_MAX_S32,
+    left_shift_i32, sat_add_i32, sat_sub_i32, sk_tqsort_copy, SkFixed, SK_FIXED1, SK_MAX_S32,
     SK_MIN_S32,
 };
 use skia_rs_geometry::{IRect, Rect};
@@ -1634,19 +1634,12 @@ fn aaa_walk_edges<B: Blitter + ?Sized>(
     }
 }
 
-fn build_sorted_aedge_nodes(mut edges: Vec<AnalyticEdge>) -> Vec<AEdgeNode> {
-    sk_tqsort(&mut edges, &|a, b| {
-        let ba = a.base();
-        let bb = b.base();
-        if ba.upper_y != bb.upper_y {
-            ba.upper_y < bb.upper_y
-        } else if ba.x != bb.x {
-            ba.x < bb.x
-        } else {
-            ba.dx < bb.dx
-        }
-    });
+#[inline(always)]
+const fn pack_aedge_key(upper_y: i32, x: SkFixed) -> u64 {
+    ((((upper_y as u32) ^ 0x8000_0000) as u64) << 32) | (((x as u32) ^ 0x8000_0000) as u64)
+}
 
+fn build_sorted_aedge_nodes(edges: Vec<AnalyticEdge>) -> Vec<AEdgeNode> {
     let count = edges.len();
     let mut nodes = Vec::with_capacity(count + 2);
 
@@ -1676,15 +1669,53 @@ fn build_sorted_aedge_nodes(mut edges: Vec<AnalyticEdge>) -> Vec<AEdgeNode> {
         next: NONE,
     });
 
-    for (i, e) in edges.into_iter().enumerate() {
-        let idx = 2 + i;
-        let prev = if i == 0 { HEAD_IDX } else { idx - 1 };
-        let next = if i + 1 == count { TAIL_IDX } else { idx + 1 };
-        nodes.push(AEdgeNode {
-            edge: e,
-            prev,
-            next,
-        });
+    const STACK_MAX: usize = 64;
+    let cmp = |a: &(u64, i32, u32), b: &(u64, i32, u32)| {
+        if a.0 != b.0 {
+            a.0 < b.0
+        } else {
+            a.1 < b.1
+        }
+    };
+
+    if count <= STACK_MAX {
+        let mut keys = [(0u64, 0i32, 0u32); STACK_MAX];
+        for (i, e) in edges.iter().enumerate() {
+            let b = e.base();
+            keys[i] = (pack_aedge_key(b.upper_y, b.x), b.dx, i as u32);
+        }
+        let slice = &mut keys[..count];
+        sk_tqsort_copy(slice, &cmp);
+        for (i, &(_, _, orig_idx)) in slice.iter().enumerate() {
+            let idx = 2 + i;
+            let prev = if i == 0 { HEAD_IDX } else { idx - 1 };
+            let next = if i + 1 == count { TAIL_IDX } else { idx + 1 };
+            nodes.push(AEdgeNode {
+                edge: edges[orig_idx as usize],
+                prev,
+                next,
+            });
+        }
+    } else {
+        let mut keys: Vec<(u64, i32, u32)> = edges
+            .iter()
+            .enumerate()
+            .map(|(i, e)| {
+                let b = e.base();
+                (pack_aedge_key(b.upper_y, b.x), b.dx, i as u32)
+            })
+            .collect();
+        sk_tqsort_copy(&mut keys, &cmp);
+        for (i, &(_, _, orig_idx)) in keys.iter().enumerate() {
+            let idx = 2 + i;
+            let prev = if i == 0 { HEAD_IDX } else { idx - 1 };
+            let next = if i + 1 == count { TAIL_IDX } else { idx + 1 };
+            nodes.push(AEdgeNode {
+                edge: edges[orig_idx as usize],
+                prev,
+                next,
+            });
+        }
     }
 
     nodes

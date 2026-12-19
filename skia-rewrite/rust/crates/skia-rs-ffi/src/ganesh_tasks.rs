@@ -316,16 +316,11 @@ pub type FfiIndexPatternChunkCb = extern "C" fn(ctx: *mut c_void, index_count: i
 pub extern "C" fn skia_rs_ganesh_tasks_plan_index_pattern_draws(pattern_index_count: i32, pattern_repeat_count: i32,
     max_pattern_repetitions_in_index_buffer: i32, pattern_vertex_count: i32, base_vertex: i32,
     cb: Option<FfiIndexPatternChunkCb>, ctx: *mut c_void,) -> bool {
-    let chunks = ops_render_pass::plan_index_pattern_draws(pattern_index_count, pattern_repeat_count,
-        max_pattern_repetitions_in_index_buffer, pattern_vertex_count, base_vertex,);
-    if let Some(f) = cb {
-        for c in chunks {
-            if !f(ctx, c.index_count, c.base_index, c.min_index_value, c.max_index_value, c.base_vertex,) {
-                return false;
-            }
-        }
-    }
-    true
+    let Some(f) = cb else { return true; };
+    ops_render_pass::for_each_index_pattern_draw(pattern_index_count, pattern_repeat_count,
+        max_pattern_repetitions_in_index_buffer, pattern_vertex_count, base_vertex, |c| {
+            f(ctx, c.index_count, c.base_index, c.min_index_value, c.max_index_value, c.base_vertex)
+        },)
 }
 
 // 4. GrOpFlushState / GrOnFlushResourceProvider / GrMeshDrawTarget

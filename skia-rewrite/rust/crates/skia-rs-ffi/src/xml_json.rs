@@ -9,7 +9,7 @@ use std::slice;
 use skia_rs_xml_json::{dom::XmlDomBuilder, xml_parser::XmlParserState};
 use skia_rs_xml_json::{
     dom::XmlDom,
-    json::{self, JsonNode, JsonWriter},
+    json::{self, JsonSink, JsonWriter},
     xml_parser::{self, XmlErrorCode},
     xml_writer,
 };
@@ -875,6 +875,80 @@ pub unsafe extern "C" fn skia_rs_json_pack_short_string(
     }
 }
 
+struct ArenaJsonSink {
+    alloc_cb: extern "C" fn(*mut c_void, usize) -> *mut u8,
+    alloc_ctx: *mut c_void,
+}
+
+impl JsonSink for ArenaJsonSink {
+    type Value = [u8; 8];
+
+    #[inline]
+    fn null_value(&mut self) -> [u8; 8] {
+        [SKJSON_TAG_NULL, 0, 0, 0, 0, 0, 0, 0]
+    }
+
+    #[inline]
+    fn bool_value(&mut self, b: bool) -> [u8; 8] {
+        [SKJSON_TAG_BOOL, b as u8, 0, 0, 0, 0, 0, 0]
+    }
+
+    #[inline]
+    fn int_value(&mut self, v: i32) -> [u8; 8] {
+        let mut b = [SKJSON_TAG_INT, 0, 0, 0, 0, 0, 0, 0];
+        b[4..8].copy_from_slice(&v.to_ne_bytes());
+        b
+    }
+
+    #[inline]
+    fn float_value(&mut self, f: f32) -> [u8; 8] {
+        let mut b = [SKJSON_TAG_FLOAT, 0, 0, 0, 0, 0, 0, 0];
+        b[4..8].copy_from_slice(&f.to_ne_bytes());
+        b
+    }
+
+    #[inline]
+    fn string_value(&mut self, s: &[u8]) -> [u8; 8] {
+        unsafe { materialize_json_string(s, self.alloc_cb, self.alloc_ctx) }
+    }
+
+    #[inline]
+    fn array_value(&mut self, items: &[[u8; 8]]) -> [u8; 8] {
+        let hdr_val = mem::size_of::<usize>().max(8);
+        unsafe {
+            let p = (self.alloc_cb)(self.alloc_ctx, hdr_val + items.len() * 8);
+            *(p as *mut usize) = items.len();
+            if !items.is_empty() {
+                ptr::copy_nonoverlapping(
+                    items.as_ptr() as *const u8,
+                    p.add(hdr_val),
+                    items.len() * 8,
+                );
+            }
+            encode_tagged_ptr(SKJSON_TAG_ARRAY, p)
+        }
+    }
+
+    #[inline]
+    fn object_value(&mut self, kv_pairs: &[[u8; 8]]) -> [u8; 8] {
+        debug_assert_eq!(kv_pairs.len() % 2, 0);
+        let hdr_val = mem::size_of::<usize>().max(8);
+        let member_count = kv_pairs.len() / 2;
+        unsafe {
+            let p = (self.alloc_cb)(self.alloc_ctx, hdr_val + member_count * 16);
+            *(p as *mut usize) = member_count;
+            if !kv_pairs.is_empty() {
+                ptr::copy_nonoverlapping(
+                    kv_pairs.as_ptr() as *const u8,
+                    p.add(hdr_val),
+                    kv_pairs.len() * 8,
+                );
+            }
+            encode_tagged_ptr(SKJSON_TAG_OBJECT, p)
+        }
+    }
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_json_parse_into_arena(
     data: *const u8,
@@ -891,65 +965,20 @@ pub unsafe extern "C" fn skia_rs_json_parse_into_arena(
         ptr::copy_nonoverlapping(null_val.as_ptr(), out_root8, 8);
         return false;
     }
-    let Ok(dom) = json::parse_json(slice_from_raw(data, len)) else {
-        ptr::copy_nonoverlapping(null_val.as_ptr(), out_root8, 8);
-        return false;
+    let mut sink = ArenaJsonSink {
+        alloc_cb,
+        alloc_ctx,
     };
-    let count = dom.node_count();
-    if count == 0 {
-        ptr::copy_nonoverlapping(null_val.as_ptr(), out_root8, 8);
-        return false;
+    match json::parse_json_with_sink(slice_from_raw(data, len), &mut sink) {
+        Ok(root) => {
+            ptr::copy_nonoverlapping(root.as_ptr(), out_root8, 8);
+            true
+        }
+        Err(_) => {
+            ptr::copy_nonoverlapping(null_val.as_ptr(), out_root8, 8);
+            false
+        }
     }
-    let hdr_val = mem::size_of::<usize>().max(8);
-    let strings = dom.strings();
-    let mut values: Vec<[u8; 8]> = Vec::with_capacity(count);
-    for i in 0..count {
-        let val = match dom.node(i as u32).unwrap() {
-            JsonNode::Null => null_val,
-            JsonNode::Bool(b) => [SKJSON_TAG_BOOL, b as u8, 0, 0, 0, 0, 0, 0],
-            JsonNode::Int(v) => {
-                let mut b = [SKJSON_TAG_INT, 0, 0, 0, 0, 0, 0, 0];
-                b[4..8].copy_from_slice(&v.to_ne_bytes());
-                b
-            }
-            JsonNode::Float(f) => {
-                let mut b = [SKJSON_TAG_FLOAT, 0, 0, 0, 0, 0, 0, 0];
-                b[4..8].copy_from_slice(&f.to_ne_bytes());
-                b
-            }
-            JsonNode::String { offset, len } => {
-                let s = &strings[offset as usize..(offset + len) as usize];
-                materialize_json_string(s, alloc_cb, alloc_ctx)
-            }
-            JsonNode::Array { start, len } => {
-                let items = dom.array_items(start, len);
-                let p = alloc_cb(alloc_ctx, hdr_val + items.len() * 8);
-                *(p as *mut usize) = items.len();
-                let dst = p.add(hdr_val) as *mut [u8; 8];
-                for (k, &idx) in items.iter().enumerate() {
-                    *dst.add(k) = values[idx as usize];
-                }
-                encode_tagged_ptr(SKJSON_TAG_ARRAY, p)
-            }
-            JsonNode::Object { start, len } => {
-                let members = dom.object_members(start, len);
-                let p = alloc_cb(alloc_ctx, hdr_val + members.len() * 16);
-                *(p as *mut usize) = members.len();
-                let dst = p.add(hdr_val) as *mut [[u8; 8]; 2];
-                for (k, m) in members.iter().enumerate() {
-                    let ks = &strings[m.key_offset as usize..(m.key_offset + m.key_len) as usize];
-                    *dst.add(k) = [
-                        materialize_json_string(ks, alloc_cb, alloc_ctx),
-                        values[m.value_idx as usize],
-                    ];
-                }
-                encode_tagged_ptr(SKJSON_TAG_OBJECT, p)
-            }
-        };
-        values.push(val);
-    }
-    ptr::copy_nonoverlapping(values[count - 1].as_ptr(), out_root8, 8);
-    true
 }
 
 #[no_mangle]

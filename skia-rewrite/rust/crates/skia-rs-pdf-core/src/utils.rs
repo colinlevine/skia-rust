@@ -644,6 +644,185 @@ pub fn emit_path_verbs(
     cb.finish()
 }
 
+/// Streams `ContourBuffer` over a flat slice of path verbs & xy coordinates, flushing
+/// emitted PDF path operators in ~4 KB chunks directly to `on_chunk` without ever
+/// materializing the full path content in a single contiguous `Vec<u8>`.
+pub fn emit_path_verbs_streaming(
+    verbs: &[u8],
+    pts: &[f32],
+    preserve_empty_verbs: bool,
+    discard_empty_area: bool,
+    mut on_chunk: impl FnMut(&[u8]),
+) -> bool {
+    const FLUSH_THRESHOLD: usize = 4096;
+    let mut buffer: Vec<u8> =
+        Vec::with_capacity(if verbs.len() > 64 { FLUSH_THRESHOLD } else { 0 });
+    let mut current_line: Option<Line> = None;
+    let mut all_collinear = true;
+    let mut contour_flushed = false;
+    let mut wrote_content = false;
+
+    let update_state =
+        |pts_slice: &[Point], current_line: &mut Option<Line>, all_collinear: &mut bool| {
+            if !discard_empty_area || !*all_collinear {
+                return;
+            }
+            if current_line.is_none() {
+                *current_line = select_line(pts_slice);
+                if current_line.is_none() {
+                    return;
+                }
+            }
+            let line = current_line.unwrap();
+            const EPS: f32 = 1.0f32 / ((1u32 << 24) as f32);
+            for pt in &pts_slice[1..] {
+                let dx = pt.x - line.orig.x;
+                let dy = pt.y - line.orig.y;
+                let cross = line.vec.x * dy - line.vec.y * dx;
+                if !(cross.abs() <= EPS) {
+                    *all_collinear = false;
+                    break;
+                }
+            }
+        };
+
+    let flush_if_guaranteed = |buffer: &mut Vec<u8>,
+                               all_collinear: bool,
+                               contour_flushed: &mut bool,
+                               wrote_content: &mut bool,
+                               on_chunk: &mut dyn FnMut(&[u8])| {
+        if (!discard_empty_area || !all_collinear) && buffer.len() >= FLUSH_THRESHOLD {
+            on_chunk(buffer);
+            buffer.clear();
+            *contour_flushed = true;
+            *wrote_content = true;
+        }
+    };
+
+    let flush_contour = |buffer: &mut Vec<u8>,
+                         current_line: &mut Option<Line>,
+                         all_collinear: &mut bool,
+                         contour_flushed: &mut bool,
+                         wrote_content: &mut bool,
+                         on_chunk: &mut dyn FnMut(&[u8])| {
+        let discard = discard_empty_area && *all_collinear && !*contour_flushed;
+        if !discard && !buffer.is_empty() {
+            on_chunk(buffer);
+            *wrote_content = true;
+        }
+        buffer.clear();
+        *current_line = None;
+        *all_collinear = true;
+        *contour_flushed = false;
+    };
+
+    let mut i = 0usize;
+    let pt = |idx: usize| Point {
+        x: pts[idx],
+        y: pts[idx + 1],
+    };
+    for &v in verbs {
+        match v {
+            0 if i + 2 <= pts.len() => {
+                flush_contour(
+                    &mut buffer,
+                    &mut current_line,
+                    &mut all_collinear,
+                    &mut contour_flushed,
+                    &mut wrote_content,
+                    &mut on_chunk,
+                );
+                let p0 = pt(i);
+                move_to(p0.x, p0.y, &mut buffer);
+                i += 2;
+            }
+            1 if i + 4 <= pts.len() => {
+                let (p0, p1) = (pt(i), pt(i + 2));
+                i += 4;
+                let s = [p0, p1];
+                if preserve_empty_verbs || !all_points_eq(&s) {
+                    update_state(&s, &mut current_line, &mut all_collinear);
+                    append_line(p1.x, p1.y, &mut buffer);
+                    flush_if_guaranteed(
+                        &mut buffer,
+                        all_collinear,
+                        &mut contour_flushed,
+                        &mut wrote_content,
+                        &mut on_chunk,
+                    );
+                }
+            }
+            2 if i + 6 <= pts.len() => {
+                let (p0, p1, p2) = (pt(i), pt(i + 2), pt(i + 4));
+                i += 6;
+                let s = [p0, p1, p2];
+                if preserve_empty_verbs || !all_points_eq(&s) {
+                    update_state(&s, &mut current_line, &mut all_collinear);
+                    append_quad(p0, p1, p2, &mut buffer);
+                    flush_if_guaranteed(
+                        &mut buffer,
+                        all_collinear,
+                        &mut contour_flushed,
+                        &mut wrote_content,
+                        &mut on_chunk,
+                    );
+                }
+            }
+            3 if i + 6 <= pts.len() => {
+                let (p0, p1, p2) = (pt(i), pt(i + 2), pt(i + 4));
+                i += 6;
+                let s = [p0, p1, p2];
+                update_state(&s, &mut current_line, &mut all_collinear);
+                append_quad(p0, p1, p2, &mut buffer);
+                flush_if_guaranteed(
+                    &mut buffer,
+                    all_collinear,
+                    &mut contour_flushed,
+                    &mut wrote_content,
+                    &mut on_chunk,
+                );
+            }
+            4 if i + 8 <= pts.len() => {
+                let (p0, p1, p2, p3) = (pt(i), pt(i + 2), pt(i + 4), pt(i + 6));
+                i += 8;
+                let s = [p0, p1, p2, p3];
+                if preserve_empty_verbs || !all_points_eq(&s) {
+                    update_state(&s, &mut current_line, &mut all_collinear);
+                    append_cubic(p1.x, p1.y, p2.x, p2.y, p3.x, p3.y, &mut buffer);
+                    flush_if_guaranteed(
+                        &mut buffer,
+                        all_collinear,
+                        &mut contour_flushed,
+                        &mut wrote_content,
+                        &mut on_chunk,
+                    );
+                }
+            }
+            5 => {
+                close_path(&mut buffer);
+                flush_contour(
+                    &mut buffer,
+                    &mut current_line,
+                    &mut all_collinear,
+                    &mut contour_flushed,
+                    &mut wrote_content,
+                    &mut on_chunk,
+                );
+            }
+            _ => break,
+        }
+    }
+    flush_contour(
+        &mut buffer,
+        &mut current_line,
+        &mut all_collinear,
+        &mut contour_flushed,
+        &mut wrote_content,
+        &mut on_chunk,
+    );
+    wrote_content
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -773,5 +952,57 @@ mod tests {
         assert_eq!(inter, sub);
         assert_eq!(key.id, 42);
         assert_eq!(key.subset, IRect { left: 15, top: 30, right: 65, bottom: 80 });
+    }
+
+    #[test]
+    fn test_emit_path_verbs_streaming_bit_exact_parity() {
+        let mut verbs = Vec::new();
+        let mut pts = Vec::new();
+
+        // Contour 1: purely collinear (should be discarded when discard_empty_area = true)
+        verbs.push(0);
+        pts.extend_from_slice(&[0.0, 0.0]);
+        for k in 1..=20 {
+            verbs.push(1);
+            let p = (k - 1) as f32;
+            let q = k as f32;
+            pts.extend_from_slice(&[p, p, q, q]);
+        }
+        verbs.push(5);
+
+        // Contour 2: large non-collinear contour (> 16 KB output)
+        verbs.push(0);
+        pts.extend_from_slice(&[0.0, 0.0]);
+        for k in 1..=1000 {
+            let x0 = (k - 1) as f32;
+            let y0 = ((k - 1) % 7) as f32 * 3.5;
+            let x1 = k as f32;
+            let y1 = (k % 7) as f32 * 3.5;
+            verbs.push(1);
+            pts.extend_from_slice(&[x0, y0, x1, y1]);
+        }
+        verbs.push(5);
+
+        for preserve_empty in [false, true] {
+            for discard_empty in [false, true] {
+                let (expected, exp_wrote) =
+                    emit_path_verbs(&verbs, &pts, preserve_empty, discard_empty);
+                let mut streamed = Vec::new();
+                let mut chunks = 0usize;
+                let got_wrote = emit_path_verbs_streaming(
+                    &verbs,
+                    &pts,
+                    preserve_empty,
+                    discard_empty,
+                    |c| {
+                        chunks += 1;
+                        streamed.extend_from_slice(c);
+                    },
+                );
+                assert_eq!(got_wrote, exp_wrote);
+                assert_eq!(streamed, expected);
+                assert!(chunks > 1, "expected multi-chunk streaming flush");
+            }
+        }
     }
 }

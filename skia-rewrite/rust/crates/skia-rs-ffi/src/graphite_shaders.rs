@@ -20,7 +20,9 @@ use skia_rs_graphite_shaders::key_helpers::{
 };
 use skia_rs_graphite_shaders::paint_params;
 use skia_rs_graphite_shaders::paint_params_key::{self, SnippetLookup};
-use skia_rs_graphite_shaders::pipelines::{self, PipelineManagerState, PipelinePriority};
+use skia_rs_graphite_shaders::pipelines::{
+    self, FxBuildHasher, PipelineManagerState, PipelinePriority,
+};
 use skia_rs_graphite_shaders::runtime_effect_dict::RuntimeEffectDictState;
 use skia_rs_graphite_shaders::serialization_utils::{
     self, SerializedAttachmentDesc, SerializedPipelineDesc, SerializedRenderPassDesc,
@@ -247,9 +249,10 @@ pub unsafe extern "C" fn skia_rs_graphite_shaders_load_modules(
 // 2. RuntimeEffectDictionary
 // ============================================================================
 
-fn rte_dict_table() -> &'static Mutex<HashMap<usize, RuntimeEffectDictState>> {
-    static TABLE: OnceLock<Mutex<HashMap<usize, RuntimeEffectDictState>>> = OnceLock::new();
-    TABLE.get_or_init(|| Mutex::new(HashMap::new()))
+fn rte_dict_table() -> &'static Mutex<HashMap<usize, RuntimeEffectDictState, FxBuildHasher>> {
+    static TABLE: OnceLock<Mutex<HashMap<usize, RuntimeEffectDictState, FxBuildHasher>>> =
+        OnceLock::new();
+    TABLE.get_or_init(|| Mutex::new(HashMap::with_hasher(FxBuildHasher::default())))
 }
 
 #[no_mangle]
@@ -1431,9 +1434,10 @@ pub unsafe extern "C" fn skia_rs_graphite_shaders_format_pipeline_desc(
     );
 }
 
-fn pm_table() -> &'static Mutex<HashMap<usize, PipelineManagerState>> {
-    static TABLE: OnceLock<Mutex<HashMap<usize, PipelineManagerState>>> = OnceLock::new();
-    TABLE.get_or_init(|| Mutex::new(HashMap::new()))
+fn pm_table() -> &'static Mutex<HashMap<usize, PipelineManagerState, FxBuildHasher>> {
+    static TABLE: OnceLock<Mutex<HashMap<usize, PipelineManagerState, FxBuildHasher>>> =
+        OnceLock::new();
+    TABLE.get_or_init(|| Mutex::new(HashMap::with_hasher(FxBuildHasher::default())))
 }
 
 #[no_mangle]

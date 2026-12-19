@@ -50,6 +50,7 @@
 #include "src/sfnt/SkOTUtils.h"
 #include "src/utils/SkCharToGlyphCache.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -98,6 +99,24 @@ inline void sfnt_assign_string(SkString& dst, const SfntBytes& bytes) {
 
 inline SfntRect sfnt_to_rect(const SkRect& r) {
     return SfntRect{r.fLeft, r.fTop, r.fRight, r.fBottom};
+}
+
+inline bool sfnt_is_pos_zero_f32(float v) {
+    uint32_t bits = 0;
+    std::memcpy(&bits, &v, sizeof(bits));
+    return bits == 0;
+}
+
+inline bool sfnt_is_zero_rect(const SkRect& r) {
+    return sfnt_is_pos_zero_f32(r.fLeft) &&
+           sfnt_is_pos_zero_f32(r.fTop) &&
+           sfnt_is_pos_zero_f32(r.fRight) &&
+           sfnt_is_pos_zero_f32(r.fBottom);
+}
+
+inline bool sfnt_is_default_path(const SkPath& p, const SkPath& emptyPath) {
+    return p.isEmpty() && p.getFillType() == SkPathFillType::kWinding && !p.isVolatile() &&
+           p == emptyPath;
 }
 
 inline SfntFontMetrics sfnt_to_metrics(const SkFontMetrics& fm) {
@@ -421,17 +440,45 @@ private:
     friend class SkCustomTypefaceBuilder;
     friend class SkUserScalerContext;
 
+    struct SparseGlyph {
+        SkPath            fPath;
+        sk_sp<SkDrawable> fDrawable;
+        SkRect            fBounds = {0, 0, 0, 0};
+        SkGlyphID         fGlyphID = 0;
+
+        bool isDrawable() const {
+            SkASSERT(!fDrawable || fPath.isEmpty());
+            return fDrawable != nullptr;
+        }
+    };
+
     SkUserTypeface(SkFontStyle style,
                    SfntCustomTypeface* rustTypeface,
-                   std::vector<SkCustomTypefaceBuilder::GlyphRec>&& recs)
+                   int glyphCount,
+                   std::vector<SparseGlyph>&& sparseGlyphs)
             : SkTypeface(style)
             , fRustTypeface(rustTypeface)
-            , fGlyphRecs(std::move(recs)) {}
+            , fGlyphCount(glyphCount)
+            , fSparseGlyphs(std::move(sparseGlyphs)) {}
 
     ~SkUserTypeface() override { skia_rs_sfnt_custom_typeface_destroy(fRustTypeface); }
 
+    const SparseGlyph& findGlyph(SkGlyphID gid) const {
+        auto it = std::lower_bound(
+                fSparseGlyphs.begin(),
+                fSparseGlyphs.end(),
+                gid,
+                [](const SparseGlyph& entry, SkGlyphID id) { return entry.fGlyphID < id; });
+        if (it != fSparseGlyphs.end() && it->fGlyphID == gid) {
+            return *it;
+        }
+        return fEmptyGlyph;
+    }
+
     SfntCustomTypeface* fRustTypeface;
-    const std::vector<SkCustomTypefaceBuilder::GlyphRec> fGlyphRecs;
+    const int fGlyphCount;
+    const std::vector<SparseGlyph> fSparseGlyphs;
+    const SparseGlyph fEmptyGlyph{};
 
     std::unique_ptr<SkScalerContext> onCreateScalerContext(const SkScalerContextEffects&,
                                                            const SkDescriptor* desc) const override;
@@ -460,21 +507,26 @@ private:
     SkTypeface::LocalizedStrings* onCreateFamilyNameIterator() const override { return nullptr; }
 
     std::unique_ptr<SkStreamAsset> onOpenStream(int* ttcIndex) const override {
-        std::vector<sk_sp<SkData>> serializedPaths;
-        serializedPaths.reserve(fGlyphRecs.size());
-        std::vector<SfntByteSlice> pathSlices;
-        pathSlices.reserve(fGlyphRecs.size());
+        const size_t glyphCount = SkToSizeT(fGlyphCount);
+        sk_sp<SkData> emptyPathData = fEmptyGlyph.fPath.serialize();
+        SkASSERT(SkIsAlign4(emptyPathData->size()));
+        const SfntByteSlice emptySlice{emptyPathData->bytes(), emptyPathData->size()};
 
-        for (const auto& rec : fGlyphRecs) {
+        std::vector<sk_sp<SkData>> serializedPaths;
+        serializedPaths.reserve(fSparseGlyphs.size());
+        std::vector<SfntByteSlice> pathSlices(glyphCount, emptySlice);
+
+        for (const auto& entry : fSparseGlyphs) {
             sk_sp<SkData> data;
-            if (rec.isDrawable()) {
-                SkPath empty = SkPath::Rect(rec.fBounds);
+            if (entry.isDrawable()) {
+                SkPath empty = SkPath::Rect(entry.fBounds);
                 data = empty.serialize();
             } else {
-                data = rec.fPath.serialize();
+                data = entry.fPath.serialize();
             }
             SkASSERT(SkIsAlign4(data->size()));
-            pathSlices.push_back(SfntByteSlice{data->bytes(), data->size()});
+            SkASSERT(entry.fGlyphID < glyphCount);
+            pathSlices[entry.fGlyphID] = SfntByteSlice{data->bytes(), data->size()};
             serializedPaths.push_back(std::move(data));
         }
 
@@ -551,7 +603,7 @@ protected:
     }
 
     void generateImage(const SkGlyph& glyph, void* imageBuffer) override {
-        const auto& rec = this->userTF()->fGlyphRecs[glyph.getGlyphID()];
+        const auto& rec = this->userTF()->findGlyph(glyph.getGlyphID());
         if (!rec.isDrawable()) {
             this->generateImageFromPath(glyph, imageBuffer);
             return;
@@ -574,7 +626,7 @@ protected:
     }
 
     std::optional<SkScalerContext::GeneratedPath> generatePath(const SkGlyph& glyph) override {
-        const auto& rec = this->userTF()->fGlyphRecs[glyph.getGlyphID()];
+        const auto& rec = this->userTF()->findGlyph(glyph.getGlyphID());
         SkASSERT(!rec.isDrawable());
         return {{rec.fPath.makeTransform(fMatrix), false}};
     }
@@ -606,7 +658,7 @@ protected:
             const SkMatrix fMatrix;
         };
 
-        const auto& rec = this->userTF()->fGlyphRecs[glyph.getGlyphID()];
+        const auto& rec = this->userTF()->findGlyph(glyph.getGlyphID());
         return rec.fDrawable ? sk_make_sp<DrawableMatrixWrapper>(rec.fDrawable, fMatrix) : nullptr;
     }
 
@@ -670,29 +722,59 @@ sk_sp<SkTypeface> SkCustomTypefaceBuilder::detach() {
         return nullptr;
     }
 
-    std::vector<SfntGlyphInput> inputs;
-    inputs.reserve(fGlyphRecs.size());
-    for (const auto& rec : fGlyphRecs) {
+    const size_t glyphCount = fGlyphRecs.size();
+    const SkPath defaultPath;
+
+    std::vector<SkUserTypeface::SparseGlyph> sparseGlyphs;
+    std::vector<SfntSparseGlyphInput> sparseInputs;
+
+    for (size_t i = 0; i < glyphCount; ++i) {
+        auto& rec = fGlyphRecs[i];
         const bool isDraw = rec.isDrawable();
+        const bool defaultPathRec = !isDraw && sfnt_is_default_path(rec.fPath, defaultPath);
         const SkRect unionRect = isDraw ? rec.fBounds : rec.fPath.getBounds();
-        inputs.push_back(SfntGlyphInput{
-                rec.fAdvance,
-                sfnt_to_rect(rec.fBounds),
-                sfnt_to_rect(unionRect),
-                isDraw,
-        });
+
+        if (isDraw || !defaultPathRec) {
+            sparseGlyphs.push_back(SkUserTypeface::SparseGlyph{
+                    std::move(rec.fPath),
+                    std::move(rec.fDrawable),
+                    rec.fBounds,
+                    SkTo<SkGlyphID>(i),
+            });
+        }
+
+        if (isDraw || !sfnt_is_pos_zero_f32(rec.fAdvance) || !sfnt_is_zero_rect(rec.fBounds) ||
+            !unionRect.isEmpty()) {
+            sparseInputs.push_back(SfntSparseGlyphInput{
+                    rec.fAdvance,
+                    sfnt_to_rect(rec.fBounds),
+                    sfnt_to_rect(unionRect),
+                    SkTo<SkGlyphID>(i),
+                    isDraw,
+            });
+        }
     }
+
+    // Release the dense builder storage immediately so it never lingers in RSS.
+    std::vector<GlyphRec>().swap(fGlyphRecs);
+    sparseGlyphs.shrink_to_fit();
 
     const SfntFontMetrics baseFm = sfnt_to_metrics(fMetrics);
     SfntFontMetrics finalFm{};
-    SfntCustomTypeface* rustTf = skia_rs_sfnt_custom_typeface_create(
-            sfnt_style_to_i32(fStyle), &baseFm, inputs.data(), inputs.size(), &finalFm);
+    SfntCustomTypeface* rustTf = skia_rs_sfnt_custom_typeface_create_sparse(
+            sfnt_style_to_i32(fStyle),
+            &baseFm,
+            glyphCount,
+            sparseInputs.data(),
+            sparseInputs.size(),
+            &finalFm);
     if (!rustTf) {
         return nullptr;
     }
     fMetrics = sfnt_from_metrics(finalFm);
 
-    return sk_sp<SkUserTypeface>(new SkUserTypeface(fStyle, rustTf, std::move(fGlyphRecs)));
+    return sk_sp<SkUserTypeface>(new SkUserTypeface(
+            fStyle, rustTf, SkToInt(glyphCount), std::move(sparseGlyphs)));
 }
 
 sk_sp<SkTypeface> SkCustomTypefaceBuilder::Deserialize(SkStream* stream) {
@@ -711,10 +793,18 @@ sk_sp<SkTypeface> SkCustomTypefaceBuilder::Deserialize(SkStream* stream) {
                 parsed.ptr, &rawMetrics, &rawStyle, &glyphCount)) {
         return nullptr;
     }
+    if (glyphCount == 0) {
+        arp.markDone();
+        return nullptr;
+    }
 
-    SkCustomTypefaceBuilder builder;
-    builder.setMetrics(sfnt_from_metrics(rawMetrics));
-    builder.setFontStyle(sfnt_style_from_i32(rawStyle));
+    SfntFontMetrics baseFm{};
+    skia_rs_sfnt_scale_font_metrics(&rawMetrics, 1.0f, 1.0f, &baseFm);
+    const SkFontStyle style = sfnt_style_from_i32(rawStyle);
+    const SkPath defaultPath;
+
+    std::vector<SkUserTypeface::SparseGlyph> sparseGlyphs;
+    std::vector<SfntSparseGlyphInput> sparseInputs;
 
     for (size_t i = 0; i < glyphCount; ++i) {
         SfntDeserializedGlyph g{};
@@ -723,15 +813,45 @@ sk_sp<SkTypeface> SkCustomTypefaceBuilder::Deserialize(SkStream* stream) {
         }
         size_t bytesRead = 0;
         auto path = SkPath::ReadFromMemory(g.path_data.ptr, g.path_data.len, &bytesRead);
-        if (path.has_value() && (bytesRead == g.path_data.len)) {
-            builder.setGlyph(SkTo<SkGlyphID>(i), g.advance, *path);
-        } else {
+        if (!path.has_value() || (bytesRead != g.path_data.len)) {
             return nullptr;
+        }
+        const SkRect unionRect = path->getBounds();
+        if (!sfnt_is_default_path(*path, defaultPath)) {
+            sparseGlyphs.push_back(SkUserTypeface::SparseGlyph{
+                    std::move(*path),
+                    nullptr,
+                    SkRect::MakeEmpty(),
+                    SkTo<SkGlyphID>(i),
+            });
+        }
+        if (!sfnt_is_pos_zero_f32(g.advance) || !unionRect.isEmpty()) {
+            sparseInputs.push_back(SfntSparseGlyphInput{
+                    g.advance,
+                    SfntRect{0.0f, 0.0f, 0.0f, 0.0f},
+                    sfnt_to_rect(unionRect),
+                    SkTo<SkGlyphID>(i),
+                    false,
+            });
         }
     }
 
+    sparseGlyphs.shrink_to_fit();
+    SfntFontMetrics finalFm{};
+    SfntCustomTypeface* rustTf = skia_rs_sfnt_custom_typeface_create_sparse(
+            rawStyle,
+            &baseFm,
+            glyphCount,
+            sparseInputs.data(),
+            sparseInputs.size(),
+            &finalFm);
+    if (!rustTf) {
+        return nullptr;
+    }
+
     arp.markDone();
-    return builder.detach();
+    return sk_sp<SkUserTypeface>(new SkUserTypeface(
+            style, rustTf, SkToInt(glyphCount), std::move(sparseGlyphs)));
 }
 
 sk_sp<SkTypeface> SkCustomTypefaceBuilder::MakeFromStream(std::unique_ptr<SkStreamAsset> stream,

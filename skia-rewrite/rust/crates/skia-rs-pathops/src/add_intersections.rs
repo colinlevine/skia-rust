@@ -40,16 +40,6 @@ impl OpState {
         }
     }
 
-    #[inline]
-    fn seg_x_flipped(&self, seg: SegmentId) -> bool {
-        self.segments[seg].bounds.left != self.segments[seg].pts[0].x
-    }
-
-    #[inline]
-    fn seg_y_flipped(&self, seg: SegmentId) -> bool {
-        self.segments[seg].bounds.top != self.segments[seg].pts[0].y
-    }
-
     pub fn add_intersect_ts(&mut self, test: ContourId, next: ContourId) -> bool {
         if test != next {
             if almost_less_ulps_f32(
@@ -63,29 +53,67 @@ impl OpState {
                 return true;
             }
         }
+        let mut ts = Intersections::new();
+        self.add_intersect_ts_inner(test, next, &mut ts)
+    }
+
+    pub fn add_intersect_ts_with_scratch(
+        &mut self,
+        test: ContourId,
+        next: ContourId,
+        ts: &mut Intersections,
+    ) -> bool {
+        if test != next {
+            if almost_less_ulps_f32(
+                self.contours[test].bounds.bottom,
+                self.contours[next].bounds.top,
+            ) {
+                return false;
+            }
+            if !PathOpsBounds::intersects(&self.contours[test].bounds, &self.contours[next].bounds)
+            {
+                return true;
+            }
+        }
+        self.add_intersect_ts_inner(test, next, ts)
+    }
+
+    fn add_intersect_ts_inner(
+        &mut self,
+        test: ContourId,
+        next: ContourId,
+        ts: &mut Intersections,
+    ) -> bool {
         let mut wt_opt = self.contours[test].head;
+        let same_contour = test == next;
+        let next_contour_head = self.contours[next].head;
         while let Some(wt) = wt_opt {
-            let mut wn_opt = if test == next {
-                self.segments[wt].next
+            let wt_seg = self.segments[wt];
+            let wt_b = wt_seg.bounds;
+            let wt_pts = wt_seg.pts;
+            let wt_w = wt_seg.weight;
+            let wt_type = self.seg_type(wt);
+            let wt_xf = wt_b.left != wt_pts[0].x;
+            let wt_yf = wt_b.top != wt_pts[0].y;
+            let wt_next = wt_seg.next;
+
+            let mut wn_opt = if same_contour {
+                wt_next
             } else {
-                self.contours[next].head
+                next_contour_head
             };
             while let Some(wn) = wn_opt {
-                if PathOpsBounds::intersects(&self.segments[wt].bounds, &self.segments[wn].bounds) {
-                    let wt_type = self.seg_type(wt);
+                let wn_seg = self.segments[wn];
+                let wn_b = wn_seg.bounds;
+                let wn_next = wn_seg.next;
+                if PathOpsBounds::intersects(&wt_b, &wn_b) {
                     let wn_type = self.seg_type(wn);
-                    let wt_pts = self.segments[wt].pts;
-                    let wn_pts = self.segments[wn].pts;
-                    let wt_w = self.segments[wt].weight;
-                    let wn_w = self.segments[wn].weight;
-                    let wt_b = self.segments[wt].bounds;
-                    let wn_b = self.segments[wn].bounds;
-                    let wt_xf = self.seg_x_flipped(wt);
-                    let wt_yf = self.seg_y_flipped(wt);
-                    let wn_xf = self.seg_x_flipped(wn);
-                    let wn_yf = self.seg_y_flipped(wn);
+                    let wn_pts = wn_seg.pts;
+                    let wn_w = wn_seg.weight;
+                    let wn_xf = wn_b.left != wn_pts[0].x;
+                    let wn_yf = wn_b.top != wn_pts[0].y;
 
-                    let mut ts = Intersections::new();
+                    ts.reset_full();
                     let mut swap = false;
                     let pts = match wt_type {
                         SegmentType::HorizontalLine => {
@@ -303,7 +331,7 @@ impl OpState {
                     };
 
                     let mut coin_index: i32 = -1;
-                    let mut coin_pt_t: [PtTId; 2] = [0, 0];
+                    let mut coin_pt_t: [PtTId; 2] = [PtTId::FIRST, PtTId::FIRST];
                     for pt in 0..pts {
                         let i_pt = ts.pt[pt].as_point();
                         let i_pt_is_integral = (i_pt.x as f64) == (i_pt.x as f64).floor()
@@ -369,9 +397,9 @@ impl OpState {
                         coin_index = -1;
                     }
                 }
-                wn_opt = self.segments[wn].next;
+                wn_opt = wn_next;
             }
-            wt_opt = self.segments[wt].next;
+            wt_opt = wt_next;
         }
         true
     }

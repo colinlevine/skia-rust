@@ -27,6 +27,18 @@ use skia_rs_color::{
 };
 use skia_rs_geometry::{IPoint, IRect, ISize, Matrix, Rect, Size};
 
+#[cfg(target_arch = "x86_64")]
+#[inline]
+fn has_avx2() -> bool {
+    std::is_x86_feature_detected!("avx2")
+}
+
+#[cfg(target_arch = "x86_64")]
+#[inline]
+fn has_f16c() -> bool {
+    std::is_x86_feature_detected!("f16c")
+}
+
 #[inline]
 fn pixmap_byte_len(width: i32, height: i32, row_bytes: usize, bpp: usize) -> usize {
     if width <= 0 || height <= 0 || bpp == 0 {
@@ -85,12 +97,14 @@ pub unsafe extern "C" fn skia_rs_pixmap_extract_subset(
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_pixmap_get_alphaf(ct_raw: i32, pixel: *const u8) -> f32 {
+    if pixel.is_null() {
+        return 0.0;
+    }
     let Some(ct) = ColorType::from_i32(ct_raw) else {
         return 0.0;
     };
     let bpp = color_type_bytes_per_pixel(ct) as usize;
-    let slice = slice_from_raw(pixel, bpp);
-    pixmap::pixmap_get_alphaf(ct, slice)
+    pixmap::pixmap_get_alphaf(ct, std::slice::from_raw_parts(pixel, bpp))
 }
 
 #[no_mangle]
@@ -100,12 +114,14 @@ pub unsafe extern "C" fn skia_rs_pixmap_get_color(
     pixel: *const u8,
     is_bgra: bool,
 ) -> u32 {
+    if pixel.is_null() {
+        return 0;
+    }
     let (Some(ct), Some(at)) = (ColorType::from_i32(ct_raw), AlphaType::from_i32(at_raw)) else {
         return 0;
     };
     let bpp = color_type_bytes_per_pixel(ct) as usize;
-    let slice = slice_from_raw(pixel, bpp);
-    pixmap::pixmap_get_color(ct, at, slice, is_bgra)
+    pixmap::pixmap_get_color(ct, at, std::slice::from_raw_parts(pixel, bpp), is_bgra)
 }
 
 #[no_mangle]
@@ -115,12 +131,14 @@ pub unsafe extern "C" fn skia_rs_pixmap_get_color4f(
     pixel: *const u8,
     is_bgra: bool,
 ) -> Color4f {
+    if pixel.is_null() {
+        return Color4f::new(0.0, 0.0, 0.0, 0.0);
+    }
     let (Some(ct), Some(at)) = (ColorType::from_i32(ct_raw), AlphaType::from_i32(at_raw)) else {
         return Color4f::new(0.0, 0.0, 0.0, 0.0);
     };
     let bpp = color_type_bytes_per_pixel(ct) as usize;
-    let slice = slice_from_raw(pixel, bpp);
-    pixmap::pixmap_get_color4f(ct, at, slice, is_bgra)
+    pixmap::pixmap_get_color4f(ct, at, std::slice::from_raw_parts(pixel, bpp), is_bgra)
 }
 
 #[no_mangle]
@@ -190,6 +208,11 @@ pub unsafe extern "C" fn skia_rs_pixmap_fill_rect(
     let mut pat = [0u8; 16];
     let src_pat = std::slice::from_raw_parts(dst_pixel, 16);
     pat.copy_from_slice(src_pat);
+    #[cfg(target_arch = "x86_64")]
+    if has_avx2() {
+        pixmap::pixmap_fill_rect_avx2(ct, buf, row_bytes, *clip, &pat);
+        return;
+    }
     pixmap::pixmap_fill_rect(ct, buf, row_bytes, *clip, &pat);
 }
 
@@ -986,6 +1009,17 @@ pub unsafe extern "C" fn skia_rs_mipmap_hq_downsample_level(
     let dst_len = pixmap_byte_len(dst_w, dst_h, dst_rb, bpp);
     let src_slice = slice_from_raw(src, src_len);
     let dst_slice = slice_from_raw_mut(dst, dst_len);
+    #[cfg(target_arch = "x86_64")]
+    if has_avx2() {
+        if has_f16c() {
+            return mipmap::hq_downsample_level_avx2_f16c(
+                ct, src_w, src_h, src_rb, src_slice, dst_w, dst_h, dst_rb, dst_slice,
+            );
+        }
+        return mipmap::hq_downsample_level_avx2(
+            ct, src_w, src_h, src_rb, src_slice, dst_w, dst_h, dst_rb, dst_slice,
+        );
+    }
     mipmap::hq_downsample_level(ct, src_w, src_h, src_rb, src_slice, dst_w, dst_h, dst_rb, dst_slice)
 }
 

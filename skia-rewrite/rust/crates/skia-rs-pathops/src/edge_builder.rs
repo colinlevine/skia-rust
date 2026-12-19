@@ -39,7 +39,7 @@ fn can_add_curve(verb: Verb, curve: &mut [Point]) -> bool {
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
-enum EdgeVerb {
+pub(crate) enum EdgeVerb {
     Move,
     Line,
     Quad,
@@ -75,6 +75,46 @@ pub struct OpEdgeBuilder {
 }
 
 impl OpEdgeBuilder {
+    pub fn new_with_scratch(
+        path: &PathDataBuf,
+        contours_head: ContourId,
+        state: &mut OpState,
+    ) -> Self {
+        let mask = if ((path.fill_type as u8) & 1) != 0 {
+            PathOpsMask::EvenOdd
+        } else {
+            PathOpsMask::Winding
+        };
+        let mut path_pts = core::mem::take(&mut state.scratch_edge_pts);
+        let mut weights = core::mem::take(&mut state.scratch_edge_weights);
+        let mut path_verbs = core::mem::take(&mut state.scratch_edge_verbs);
+        path_pts.clear();
+        weights.clear();
+        path_verbs.clear();
+        let mut builder = Self {
+            path_pts,
+            weights,
+            path_verbs,
+            contour_builder: OpContourBuilder::new(contours_head),
+            xor_mask: [mask, mask],
+            second_half: 0,
+            operand: false,
+            allow_open_contours: false,
+            unparseable: false,
+        };
+        builder.second_half = builder.pre_fetch(path);
+        builder
+    }
+
+    pub fn return_scratch(&mut self, state: &mut OpState) {
+        self.path_pts.clear();
+        self.weights.clear();
+        self.path_verbs.clear();
+        state.scratch_edge_pts = core::mem::take(&mut self.path_pts);
+        state.scratch_edge_weights = core::mem::take(&mut self.weights);
+        state.scratch_edge_verbs = core::mem::take(&mut self.path_verbs);
+    }
+
     pub fn new(path: &PathDataBuf, contours_head: ContourId) -> Self {
         let mask = if ((path.fill_type as u8) & 1) != 0 {
             PathOpsMask::EvenOdd
@@ -130,6 +170,7 @@ impl OpEdgeBuilder {
     pub fn finish(&mut self, state: &mut OpState) -> bool {
         self.operand = false;
         if self.unparseable || !self.walk(state) {
+            self.return_scratch(state);
             return false;
         }
         self.complete(state);
@@ -138,6 +179,7 @@ impl OpEdgeBuilder {
                 state.remove_contour(c);
             }
         }
+        self.return_scratch(state);
         true
     }
 

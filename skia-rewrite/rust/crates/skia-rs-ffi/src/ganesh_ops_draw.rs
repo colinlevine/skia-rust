@@ -22,14 +22,15 @@ use skia_rs_ganesh_ops_draw::rect_ops::{self, NestedStrokeResult};
 use skia_rs_ganesh_ops_draw::shadow_rrect_op::{self, ShadowGeometry, ShadowRRectType};
 use skia_rs_ganesh_ops_draw::texture_op::{
     self, NormalizationParams, TextureOpCombineParams, };
-use skia_rs_ganesh_ops_draw::{PMColor4f, VertexBufWriter};
-use skia_rs_geometry::{IRect, Matrix, Point, RRect, RSXform, Rect};
+use skia_rs_ganesh_ops_draw::{PMColor4f, SliceIndexWriter, SliceVertexWriter};
+use skia_rs_geometry::{IRect, Matrix, Point, RRect, Rect};
 
 /// Callback invoked by Rust to deliver a UTF-8 string slice to C++.
 pub type FfiStrCallback = extern "C" fn(ctx: *mut c_void, data: *const c_char, len: usize);
 
-/// Callback invoked by Rust to deliver a raw byte slice to C++.
-pub type FfiBytesCallback = extern "C" fn(ctx: *mut c_void, data: *const u8, len: usize);
+/// Callback invoked by Rust to allocate/obtain a direct mapped GPU vertex buffer slice from C++.
+pub type FfiAllocVertsCallback =
+    extern "C" fn(ctx: *mut c_void, rect_count: i32, byte_size: usize) -> *mut u8;
 
 #[inline]
 unsafe fn cstr_to_str<'a>(p: *const c_char) -> &'a str {
@@ -41,11 +42,6 @@ unsafe fn cstr_to_str<'a>(p: *const c_char) -> &'a str {
 #[inline]
 fn emit_str(cb: Option<FfiStrCallback>, ctx: *mut c_void, s: &str) {
     if let Some(f) = cb { f(ctx, s.as_ptr() as *const c_char, s.len()); }
-}
-
-#[inline]
-fn emit_bytes(cb: Option<FfiBytesCallback>, ctx: *mut c_void, b: &[u8]) {
-    if let Some(f) = cb { f(ctx, b.as_ptr(), b.len()); }
 }
 
 #[inline]
@@ -248,14 +244,13 @@ pub unsafe extern "C" fn skia_rs_ganesh_ops_draw_quad_tessellator_append(spec: *
     let col = slice::from_raw_parts(color_rgba, 4);
     let sub = slice::from_raw_parts(uv_subset, 4);
     let mut tess = QuadTessellator::new(vs);
-    let mut buf = VertexBufWriter::with_capacity((vs.vertices_per_quad() as usize) * vs.vertex_size());
+    let cap = (vs.vertices_per_quad() as usize) * vs.vertex_size();
+    let mut buf = SliceVertexWriter::new(slice::from_raw_parts_mut(dst_bytes, cap));
     tess.append(&mut buf, &mut dq, lq_opt.as_mut(), PMColor4f::new(col[0], col[1], col[2], col[3]),
         Rect::from_ltrb(sub[0], sub[1], sub[2], sub[3]), aa_flags,);
     *device_quad = FfiQuad::from_quad(&dq);
     if let (Some(lq), false) = (lq_opt, local_quad.is_null()) { *local_quad = FfiQuad::from_quad(&lq); }
-    let bytes = buf.as_slice();
-    core::ptr::copy_nonoverlapping(bytes.as_ptr(), dst_bytes, bytes.len());
-    bytes.len()
+    buf.written()
 }
 
 #[no_mangle]
@@ -361,12 +356,13 @@ pub unsafe extern "C" fn skia_rs_ganesh_ops_draw_fill_rrect_write_instance(view_
         Matrix::identity()
     } else { matrix_from_9(&*(local_m9 as *const [f32; 9])) };
     let c = slice::from_raw_parts(color4, 4);
-    let mut w = VertexBufWriter::with_capacity(128);
+    let has_local = (processor_flags & rect_ops::FILL_RRECT_FLAG_HAS_LOCAL_COORDS) != 0;
+    let wide_color = (processor_flags & rect_ops::FILL_RRECT_FLAG_WIDE_COLOR) != 0;
+    let needed = 56 + if has_local { 24 } else { 0 } + if wide_color { 16 } else { 4 };
+    let mut w = SliceVertexWriter::new(slice::from_raw_parts_mut(dst, needed));
     rect_ops::fill_rrect_write_instance(&mut w, &vm, &rr, local_is_matrix, lr, &lm,
         PMColor4f::new(c[0], c[1], c[2], c[3]), processor_flags,);
-    let bytes = w.as_slice();
-    core::ptr::copy_nonoverlapping(bytes.as_ptr(), dst, bytes.len());
-    bytes.len()
+    w.written()
 }
 
 #[no_mangle]
@@ -453,14 +449,14 @@ pub unsafe extern "C" fn skia_rs_ganesh_ops_draw_generate_aa_stroke_rect_geometr
     miter_stroke: bool, degenerate: bool, dev_half_x: f32, dev_half_y: f32, uses_msaa_surface: bool,
     tweak_alpha_for_coverage: bool, dst: *mut u8,) -> usize {
     let c = slice::from_raw_parts(color4, 4);
-    let mut w = VertexBufWriter::with_capacity(24 * 28);
+    let vcnt = if miter_stroke { 16usize } else { 24usize };
+    let stride = 8 + if wide_color { 16 } else { 4 } + if tweak_alpha_for_coverage { 0 } else { 4 };
+    let mut w = SliceVertexWriter::new(slice::from_raw_parts_mut(dst, vcnt * stride));
     rect_ops::generate_aa_stroke_rect_geometry(&mut w, PMColor4f::new(c[0], c[1], c[2], c[3]), wide_color,
         rect_from_4(&*(dev_outside4 as *const [f32; 4])), rect_from_4(&*(dev_outside_assist4 as *const [f32; 4])),
         rect_from_4(&*(dev_inside4 as *const [f32; 4])), miter_stroke, degenerate,
         Point::new(dev_half_x, dev_half_y), uses_msaa_surface, tweak_alpha_for_coverage,);
-    let bytes = w.as_slice();
-    core::ptr::copy_nonoverlapping(bytes.as_ptr(), dst, bytes.len());
-    bytes.len()
+    w.written()
 }
 
 #[no_mangle]
@@ -484,12 +480,11 @@ pub unsafe extern "C" fn skia_rs_ganesh_ops_draw_stroke_rect_classify_nested(max
 pub unsafe extern "C" fn skia_rs_ganesh_ops_draw_region_write_rect(irect4: *const i32, color4: *const f32,
     wide_color: bool, dst: *mut u8,) -> usize {
     let c = slice::from_raw_parts(color4, 4);
-    let mut w = VertexBufWriter::with_capacity(4 * 24);
+    let needed = 4 * (8 + if wide_color { 16 } else { 4 });
+    let mut w = SliceVertexWriter::new(slice::from_raw_parts_mut(dst, needed));
     rect_ops::region_op_write_rect(&mut w, irect_from_4(&*(irect4 as *const [i32; 4])),
         PMColor4f::new(c[0], c[1], c[2], c[3]), wide_color,);
-    let bytes = w.as_slice();
-    core::ptr::copy_nonoverlapping(bytes.as_ptr(), dst, bytes.len());
-    bytes.len()
+    w.written()
 }
 
 #[no_mangle]
@@ -498,13 +493,12 @@ pub unsafe extern "C" fn skia_rs_ganesh_ops_draw_lattice_write_cell(src_irect4: 
     color4: *const f32, wide_color: bool, dst: *mut u8,) -> usize {
     let vm = matrix_from_9(&*(view_m9 as *const [f32; 9]));
     let c = slice::from_raw_parts(color4, 4);
-    let mut w = VertexBufWriter::with_capacity(4 * 48);
+    let needed = 4 * (32 + if wide_color { 16 } else { 4 });
+    let mut w = SliceVertexWriter::new(slice::from_raw_parts_mut(dst, needed));
     rect_ops::lattice_write_cell(&mut w, irect_from_4(&*(src_irect4 as *const [i32; 4])),
         rect_from_4(&*(dst_rect4 as *const [f32; 4])), proxy_width, proxy_height, bottom_left_origin,
         is_scale_translate, &vm, PMColor4f::new(c[0], c[1], c[2], c[3]), wide_color,);
-    let bytes = w.as_slice();
-    core::ptr::copy_nonoverlapping(bytes.as_ptr(), dst, bytes.len());
-    bytes.len()
+    w.written()
 }
 
 // 4. shadow_rrect_op (ShadowRRectOp)
@@ -555,16 +549,22 @@ pub unsafe extern "C" fn skia_rs_ganesh_ops_draw_shadow_emit(geo_ptr: *const Ffi
         color: g.color, outer_radius: g.outer_radius, umbra_inset: g.umbra_inset, inner_radius: g.inner_radius,
         blur_radius: g.blur_radius, dev_bounds: rect_from_4(&g.dev_bounds),
         rrect_type: ShadowRRectType::from_i32(g.rrect_type), is_circle: g.is_circle, };
-    let mut vw = VertexBufWriter::with_capacity(28 * 24);
-    let mut idxs = Vec::with_capacity(96);
+    let (vcap, icap) = if geo.is_circle {
+        if geo.rrect_type == ShadowRRectType::Stroke {
+            (shadow_rrect_op::VERTS_PER_STROKE_CIRCLE as usize * 24, shadow_rrect_op::STROKE_CIRCLE_INDICES.len())
+        } else {
+            (shadow_rrect_op::VERTS_PER_FILL_CIRCLE as usize * 24, shadow_rrect_op::FILL_CIRCLE_INDICES.len())
+        }
+    } else {
+        (geo.rrect_type.vert_count() as usize * 24, geo.rrect_type.index_count())
+    };
+    let mut vw = SliceVertexWriter::new(slice::from_raw_parts_mut(dst_verts, vcap));
+    let mut idxs = SliceIndexWriter::new(slice::from_raw_parts_mut(dst_indices, icap));
     let vcount = if geo.is_circle {
         shadow_rrect_op::shadow_emit_circle(&geo, start_vertex, &mut vw, &mut idxs)
     } else { shadow_rrect_op::shadow_emit_rrect(&geo, start_vertex, &mut vw, &mut idxs) };
-    let vb = vw.as_slice();
-    core::ptr::copy_nonoverlapping(vb.as_ptr(), dst_verts, vb.len());
-    core::ptr::copy_nonoverlapping(idxs.as_ptr(), dst_indices, idxs.len());
-    *out_vert_bytes = vb.len();
-    *out_index_count = idxs.len();
+    *out_vert_bytes = vw.written();
+    *out_index_count = idxs.written();
     vcount
 }
 
@@ -669,17 +669,21 @@ pub unsafe extern "C" fn skia_rs_ganesh_ops_draw_circle_op_emit(color4: *const f
     let ip = *(isect_plane3 as *const [f32; 3]);
     let up = *(union_plane3 as *const [f32; 3]);
     let rc = *(round_caps4 as *const [f32; 4]);
-    let mut vw = VertexBufWriter::with_capacity(16 * 96);
-    let mut idxs = Vec::with_capacity(48);
+    let stride = 24
+        + if wide_color { 16 } else { 4 }
+        + if op_clip { 12 } else { 0 }
+        + if op_isect { 12 } else { 0 }
+        + if op_union { 12 } else { 0 }
+        + if op_round_caps { 16 } else { 0 };
+    let (vcnt, icnt) = if stroked { (16usize, 48usize) } else { (9usize, 24usize) };
+    let mut vw = SliceVertexWriter::new(slice::from_raw_parts_mut(dst_verts, vcnt * stride));
+    let mut idxs = SliceIndexWriter::new(slice::from_raw_parts_mut(dst_indices, icnt));
     let n = oval_ops::circle_op_emit_circle(PMColor4f::new(c[0], c[1], c[2], c[3]), wide_color, inner_radius,
         outer_radius, cp, ip, up, [Point::new(rc[0], rc[1]), Point::new(rc[2], rc[3])],
         rect_from_4(&*(dev_bounds4 as *const [f32; 4])), stroked, op_clip, op_isect, op_union, op_round_caps,
         start_vertex, &mut vw, &mut idxs,);
-    let vb = vw.as_slice();
-    core::ptr::copy_nonoverlapping(vb.as_ptr(), dst_verts, vb.len());
-    core::ptr::copy_nonoverlapping(idxs.as_ptr(), dst_indices, idxs.len());
-    *out_vert_bytes = vb.len();
-    *out_index_count = idxs.len();
+    *out_vert_bytes = vw.written();
+    *out_index_count = idxs.written();
     n
 }
 
@@ -707,16 +711,14 @@ pub unsafe extern "C" fn skia_rs_ganesh_ops_draw_dashed_circle_emit(color4: *con
     dev_bounds4: *const f32, start_vertex: u16, dst_verts: *mut u8, dst_indices: *mut u16,
     out_vert_bytes: *mut usize, out_index_count: *mut usize,) -> i32 {
     let c = slice::from_raw_parts(color4, 4);
-    let mut vw = VertexBufWriter::with_capacity(16 * 64);
-    let mut idxs = Vec::with_capacity(48);
+    let stride = 40 + if wide_color { 16 } else { 4 };
+    let mut vw = SliceVertexWriter::new(slice::from_raw_parts_mut(dst_verts, 16 * stride));
+    let mut idxs = SliceIndexWriter::new(slice::from_raw_parts_mut(dst_indices, 48));
     let n = oval_ops::dashed_circle_op_emit(PMColor4f::new(c[0], c[1], c[2], c[3]), wide_color, outer_radius,
         inner_radius, on_angle, total_angle, start_angle, phase_angle,
         rect_from_4(&*(dev_bounds4 as *const [f32; 4])), start_vertex, &mut vw, &mut idxs,);
-    let vb = vw.as_slice();
-    core::ptr::copy_nonoverlapping(vb.as_ptr(), dst_verts, vb.len());
-    core::ptr::copy_nonoverlapping(idxs.as_ptr(), dst_indices, idxs.len());
-    *out_vert_bytes = vb.len();
-    *out_index_count = idxs.len();
+    *out_vert_bytes = vw.written();
+    *out_index_count = idxs.written();
     n
 }
 
@@ -743,13 +745,12 @@ pub unsafe extern "C" fn skia_rs_ganesh_ops_draw_ellipse_op_emit(color4: *const 
     x_radius: f32, y_radius: f32, inner_x_radius: f32, inner_y_radius: f32, dev_bounds4: *const f32, stroked: bool,
     use_scale: bool, uses_msaa_surface: bool, dst_verts: *mut u8,) -> usize {
     let c = slice::from_raw_parts(color4, 4);
-    let mut vw = VertexBufWriter::with_capacity(4 * 56);
+    let stride = 32 + if wide_color { 16 } else { 4 } + if use_scale { 4 } else { 0 };
+    let mut vw = SliceVertexWriter::new(slice::from_raw_parts_mut(dst_verts, 4 * stride));
     oval_ops::ellipse_op_emit_quad(PMColor4f::new(c[0], c[1], c[2], c[3]), wide_color, x_radius, y_radius,
         inner_x_radius, inner_y_radius, rect_from_4(&*(dev_bounds4 as *const [f32; 4])), stroked, use_scale,
         uses_msaa_surface, &mut vw,);
-    let vb = vw.as_slice();
-    core::ptr::copy_nonoverlapping(vb.as_ptr(), dst_verts, vb.len());
-    vb.len()
+    vw.written()
 }
 
 #[repr(C)]
@@ -776,13 +777,12 @@ pub unsafe extern "C" fn skia_rs_ganesh_ops_draw_di_ellipse_op_emit(color4: *con
     x_radius: f32, y_radius: f32, inner_x_radius: f32, inner_y_radius: f32, geo_dx: f32, geo_dy: f32,
     bounds4: *const f32, style: u32, use_scale: bool, uses_msaa_surface: bool, dst_verts: *mut u8,) -> usize {
     let c = slice::from_raw_parts(color4, 4);
-    let mut vw = VertexBufWriter::with_capacity(4 * 56);
+    let stride = 24 + if wide_color { 16 } else { 4 } + if use_scale { 4 } else { 0 };
+    let mut vw = SliceVertexWriter::new(slice::from_raw_parts_mut(dst_verts, 4 * stride));
     oval_ops::di_ellipse_op_emit_quad(PMColor4f::new(c[0], c[1], c[2], c[3]), wide_color, x_radius, y_radius,
         inner_x_radius, inner_y_radius, geo_dx, geo_dy, rect_from_4(&*(bounds4 as *const [f32; 4])),
         DIEllipseStyle::from_u32(style), use_scale, uses_msaa_surface, &mut vw,);
-    let vb = vw.as_slice();
-    core::ptr::copy_nonoverlapping(vb.as_ptr(), dst_verts, vb.len());
-    vb.len()
+    vw.written()
 }
 
 #[repr(C)]
@@ -806,16 +806,16 @@ pub unsafe extern "C" fn skia_rs_ganesh_ops_draw_circular_rrect_emit(color4: *co
     inner_radius: f32, outer_radius: f32, dev_bounds4: *const f32, rrect_type: i32, start_vertex: u16,
     dst_verts: *mut u8, dst_indices: *mut u16, out_vert_bytes: *mut usize, out_index_count: *mut usize,) -> i32 {
     let c = slice::from_raw_parts(color4, 4);
-    let mut vw = VertexBufWriter::with_capacity(24 * 40);
-    let mut idxs = Vec::with_capacity(72);
+    let rt = OvalRRectType::from_i32(rrect_type);
+    let stride = 24 + if wide_color { 16 } else { 4 };
+    let vcap = (oval_ops::oval_rrect_vert_count(rt) as usize) * stride;
+    let icap = oval_ops::oval_rrect_index_count(rt);
+    let mut vw = SliceVertexWriter::new(slice::from_raw_parts_mut(dst_verts, vcap));
+    let mut idxs = SliceIndexWriter::new(slice::from_raw_parts_mut(dst_indices, icap));
     let n = oval_ops::circular_rrect_op_emit(PMColor4f::new(c[0], c[1], c[2], c[3]), wide_color, inner_radius,
-        outer_radius, rect_from_4(&*(dev_bounds4 as *const [f32; 4])), OvalRRectType::from_i32(rrect_type),
-        start_vertex, &mut vw, &mut idxs,);
-    let vb = vw.as_slice();
-    core::ptr::copy_nonoverlapping(vb.as_ptr(), dst_verts, vb.len());
-    core::ptr::copy_nonoverlapping(idxs.as_ptr(), dst_indices, idxs.len());
-    *out_vert_bytes = vb.len();
-    *out_index_count = idxs.len();
+        outer_radius, rect_from_4(&*(dev_bounds4 as *const [f32; 4])), rt, start_vertex, &mut vw, &mut idxs,);
+    *out_vert_bytes = vw.written();
+    *out_index_count = idxs.written();
     n
 }
 
@@ -851,13 +851,12 @@ pub unsafe extern "C" fn skia_rs_ganesh_ops_draw_elliptical_rrect_emit(color4: *
     x_radius: f32, y_radius: f32, inner_x_radius: f32, inner_y_radius: f32, dev_bounds4: *const f32, stroked: bool,
     use_scale: bool, uses_msaa_surface: bool, dst_verts: *mut u8,) -> usize {
     let c = slice::from_raw_parts(color4, 4);
-    let mut vw = VertexBufWriter::with_capacity(16 * 56);
+    let stride = 32 + if wide_color { 16 } else { 4 } + if use_scale { 4 } else { 0 };
+    let mut vw = SliceVertexWriter::new(slice::from_raw_parts_mut(dst_verts, 16 * stride));
     oval_ops::elliptical_rrect_op_emit(PMColor4f::new(c[0], c[1], c[2], c[3]), wide_color, x_radius, y_radius,
         inner_x_radius, inner_y_radius, rect_from_4(&*(dev_bounds4 as *const [f32; 4])), stroked, use_scale,
         uses_msaa_surface, &mut vw,);
-    let vb = vw.as_slice();
-    core::ptr::copy_nonoverlapping(vb.as_ptr(), dst_verts, vb.len());
-    vb.len()
+    vw.written()
 }
 
 #[no_mangle]
@@ -988,8 +987,13 @@ pub unsafe extern "C" fn skia_rs_ganesh_ops_draw_texture_set_next_clump(aa_type:
 // 7. mesh_atlas_dash_ops (DrawAtlasOp, DrawMeshOp, DashOp)
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_ganesh_ops_draw_atlas_build_vertices(color4: *const f32, sprite_count: usize,
-    xforms_f32x4: *const f32, rects_f32x4: *const f32, colors_u32: *const u32, out_bounds4: *mut f32,
-    out_cb: Option<FfiBytesCallback>, out_ctx: *mut c_void,) -> bool {
+    xforms_f32x4: *const f32, rects_f32x4: *const f32, colors_u32: *const u32, dst_verts: *mut u8, dst_cap: usize,
+    out_bounds4: *mut f32,) -> bool {
+    let has_colors = !colors_u32.is_null();
+    let stride = if has_colors { 20usize } else { 16usize };
+    if sprite_count > (i32::MAX as usize) / (4 * stride) { return false; }
+    let needed = sprite_count * 4 * stride;
+    if dst_cap < needed { return false; }
     let c = slice::from_raw_parts(color4, 4);
     let xf_raw = if sprite_count == 0 {
         &[]
@@ -997,21 +1001,18 @@ pub unsafe extern "C" fn skia_rs_ganesh_ops_draw_atlas_build_vertices(color4: *c
     let rc_raw = if sprite_count == 0 {
         &[]
     } else { slice::from_raw_parts(rects_f32x4, sprite_count * 4) };
-    let mut xforms = Vec::with_capacity(sprite_count);
-    let mut rects = Vec::with_capacity(sprite_count);
-    for i in 0..sprite_count {
-        xforms.push(RSXform::new(xf_raw[4 * i], xf_raw[4 * i + 1], xf_raw[4 * i + 2], xf_raw[4 * i + 3],));
-        rects.push(Rect::from_ltrb(rc_raw[4 * i], rc_raw[4 * i + 1], rc_raw[4 * i + 2], rc_raw[4 * i + 3],));
-    }
-    let cols = if colors_u32.is_null() {
+    let cols = if !has_colors {
         None
     } else if sprite_count == 0 {
         Some(&[][..])
     } else { Some(slice::from_raw_parts(colors_u32, sprite_count)) };
-    if let Some((verts, bounds)) = mesh_atlas_dash_ops::draw_atlas_build_vertices(
-        PMColor4f::new(c[0], c[1], c[2], c[3]), &xforms, &rects, cols,) {
+    let dst_slice = if needed == 0 || dst_verts.is_null() {
+        &mut [][..]
+    } else { slice::from_raw_parts_mut(dst_verts, needed) };
+    let mut w = SliceVertexWriter::new(dst_slice);
+    if let Some(bounds) = mesh_atlas_dash_ops::draw_atlas_write_vertices_raw(
+        &mut w, PMColor4f::new(c[0], c[1], c[2], c[3]), sprite_count, xf_raw, rc_raw, cols,) {
         *(out_bounds4 as *mut [f32; 4]) = rect_to_4(bounds);
-        emit_bytes(out_cb, out_ctx, &verts);
         true
     } else { false }
 }
@@ -1040,29 +1041,22 @@ pub unsafe extern "C" fn skia_rs_ganesh_ops_draw_mesh_make_vertices_sksl(has_col
 pub unsafe extern "C" fn skia_rs_ganesh_ops_draw_mesh_write_sk_vertices(vertex_count: usize,
     positions_f32x2: *const f32, colors_u32: *const u32, tex_coords_f32x2: *const f32, spec_has_colors: bool,
     transform: bool, view_m9: *const f32, dst: *mut u8,) -> usize {
-    let pos_raw = if vertex_count == 0 {
-        &[]
-    } else { slice::from_raw_parts(positions_f32x2, vertex_count * 2) };
-    let mut positions = Vec::with_capacity(vertex_count);
-    for i in 0..vertex_count { positions.push(Point::new(pos_raw[2 * i], pos_raw[2 * i + 1])); }
+    if vertex_count == 0 { return 0; }
+    let pos_raw = slice::from_raw_parts(positions_f32x2, vertex_count * 2);
     let colors = if colors_u32.is_null() {
         None
     } else { Some(slice::from_raw_parts(colors_u32, vertex_count)) };
-    let tex_vec: Option<Vec<Point>> = if tex_coords_f32x2.is_null() {
+    let tex_raw = if tex_coords_f32x2.is_null() {
         None
-    } else {
-        let raw = slice::from_raw_parts(tex_coords_f32x2, vertex_count * 2);
-        let mut v = Vec::with_capacity(vertex_count);
-        for i in 0..vertex_count { v.push(Point::new(raw[2 * i], raw[2 * i + 1])); }
-        Some(v)
-    };
+    } else { Some(slice::from_raw_parts(tex_coords_f32x2, vertex_count * 2)) };
     let vm = matrix_from_9(&*(view_m9 as *const [f32; 9]));
-    let mut w = VertexBufWriter::with_capacity(vertex_count * 20);
-    mesh_atlas_dash_ops::mesh_write_sk_vertices(&mut w, &positions, colors, tex_vec.as_deref(), spec_has_colors,
-        transform, &vm,);
-    let bytes = w.as_slice();
-    core::ptr::copy_nonoverlapping(bytes.as_ptr(), dst, bytes.len());
-    bytes.len()
+    let stride = 8
+        + if spec_has_colors && colors.is_some() { 4 } else { 0 }
+        + if tex_raw.is_some() { 8 } else { 0 };
+    let mut w = SliceVertexWriter::new(slice::from_raw_parts_mut(dst, vertex_count * stride));
+    mesh_atlas_dash_ops::mesh_write_sk_vertices_raw(&mut w, vertex_count, pos_raw, colors, tex_raw,
+        spec_has_colors, transform, &vm,);
+    w.written()
 }
 
 #[no_mangle]
@@ -1126,22 +1120,27 @@ pub unsafe extern "C" fn skia_rs_ganesh_ops_draw_dash_make_line_data(view_m9: *c
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_ganesh_ops_draw_dash_prepare_vertices(lines_ptr: *const FfiDashLineData,
     line_count: usize, cap: i32, aa_mode: i32, full_dash: bool, out_rect_count: *mut i32,
-    out_cb: Option<FfiBytesCallback>, out_ctx: *mut c_void,) -> bool {
+    alloc_cb: Option<FfiAllocVertsCallback>, alloc_ctx: *mut c_void,) -> bool {
     let raw = if line_count == 0 {
         &[]
     } else { slice::from_raw_parts(lines_ptr, line_count) };
-    let mut lines = Vec::with_capacity(line_count);
-    for l in raw {
-        lines.push(DashLineData {
+    let get_line = |i: usize| {
+        let l = &raw[i];
+        DashLineData {
             view_matrix: matrix_from_9(&l.view_matrix), src_rot_inv: matrix_from_9(&l.src_rot_inv),
             pts_rot: [Point::new(l.pts_rot[0], l.pts_rot[1]), Point::new(l.pts_rot[2], l.pts_rot[3])],
             src_stroke_width: l.src_stroke_width, phase: l.phase, intervals: l.intervals,
-            parallel_scale: l.parallel_scale, perpendicular_scale: l.perpendicular_scale, });
-    }
-    if let Some((rc, bytes)) = mesh_atlas_dash_ops::dash_prepare_vertices(&lines, cap,
-        DashAAMode::from_i32(aa_mode), full_dash,) {
+            parallel_scale: l.parallel_scale, perpendicular_scale: l.perpendicular_scale, }
+    };
+    if let Some(rc) = mesh_atlas_dash_ops::dash_prepare_vertices_direct(line_count, get_line, cap,
+        DashAAMode::from_i32(aa_mode), full_dash, |rect_count, byte_size| {
+            let cb = alloc_cb?;
+            let ptr = cb(alloc_ctx, rect_count, byte_size);
+            if ptr.is_null() {
+                None
+            } else { Some(slice::from_raw_parts_mut(ptr, byte_size)) }
+        },) {
         *out_rect_count = rc;
-        emit_bytes(out_cb, out_ctx, &bytes);
         true
     } else { false }
 }

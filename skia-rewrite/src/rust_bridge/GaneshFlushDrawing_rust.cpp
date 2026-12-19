@@ -148,8 +148,7 @@ void GrOpsRenderPass::bindPipeline(const GrProgramInfo& programInfo, const SkRec
     programInfo.checkMSAAAndMIPSAreResolved();
 #endif
     this->resetActiveBuffers();
-    if (!skia_rs_ganesh_tasks_check_bind_pipeline_attributes(programInfo.geomProc().numVertexAttributes(),
-                this->gpu()->caps()->maxVertexAttributes())) {
+    if (programInfo.geomProc().numVertexAttributes() > this->gpu()->caps()->maxVertexAttributes()) {
         fDrawPipelineStatus = DrawPipelineStatus::kFailedToBind;
         return;
     }
@@ -157,24 +156,23 @@ void GrOpsRenderPass::bindPipeline(const GrProgramInfo& programInfo, const SkRec
         fDrawPipelineStatus = DrawPipelineStatus::kFailedToBind;
         return;
     }
-    bool hasTextures = false;
 #ifdef SK_DEBUG
-    hasTextures = (programInfo.geomProc().numTextureSamplers() > 0);
+    bool hasTextures = (programInfo.geomProc().numTextureSamplers() > 0);
     if (!hasTextures) {
         programInfo.pipeline().visitProxies([&hasTextures](GrSurfaceProxy*, skgpu::Mipmapped) { hasTextures = true; });
     }
-#endif
     FfiBoundDynamicStates ds{};
     skia_rs_ganesh_tasks_compute_bound_dynamic_states(programInfo.pipeline().isScissorTestEnabled(), hasTextures,
             programInfo.geomProc().hasInstanceAttributes(), programInfo.geomProc().hasVertexAttributes(), &ds);
-#ifdef SK_DEBUG
     fScissorStatus = static_cast<DynamicStateStatus>(ds.scissor);
     fTextureBindingStatus = static_cast<DynamicStateStatus>(ds.texture_binding);
     fHasIndexBuffer = ds.has_index_buffer;
     fInstanceBufferStatus = static_cast<DynamicStateStatus>(ds.instance_buffer);
     fVertexBufferStatus = static_cast<DynamicStateStatus>(ds.vertex_buffer);
-#endif
     fDrawPipelineStatus = static_cast<DrawPipelineStatus>(ds.pipeline_status);
+#else
+    fDrawPipelineStatus = DrawPipelineStatus::kOk;
+#endif
     fXferBarrierType = programInfo.pipeline().xferBarrierType(*this->gpu()->caps());
 }
 
@@ -234,17 +232,16 @@ void GrOpsRenderPass::bindBuffers(sk_sp<const GrBuffer> indexBuffer, sk_sp<const
 }
 
 bool GrOpsRenderPass::prepareToDraw() {
-    FfiPrepareToDrawDecision decision{};
-    skia_rs_ganesh_tasks_plan_prepare_to_draw(static_cast<int32_t>(fDrawPipelineStatus),
-            static_cast<int32_t>(fXferBarrierType), &decision);
-    if (!decision.ok) {
+    if (DrawPipelineStatus::kOk != fDrawPipelineStatus) {
         SkASSERT(DrawPipelineStatus::kNotConfigured != fDrawPipelineStatus);
-        if (decision.inc_failed_draws) { this->gpu()->stats()->incNumFailedDraws(); }
+        this->gpu()->stats()->incNumFailedDraws();
         return false;
     }
     SkASSERT(DynamicStateStatus::kUninitialized != fScissorStatus);
     SkASSERT(DynamicStateStatus::kUninitialized != fTextureBindingStatus);
-    if (decision.issue_xfer_barrier) { this->gpu()->xferBarrier(fRenderTarget, fXferBarrierType); }
+    if (kNone_GrXferBarrierType != fXferBarrierType) {
+        this->gpu()->xferBarrier(fRenderTarget, fXferBarrierType);
+    }
     return true;
 }
 
@@ -295,7 +292,7 @@ bool GrOpsRenderPass::drawIndirect(const GrBuffer* drawIndirectBuffer, size_t bu
     SkASSERT(!fHasIndexBuffer);
     SkASSERT(DynamicStateStatus::kUninitialized != fInstanceBufferStatus);
     SkASSERT(DynamicStateStatus::kUninitialized != fVertexBufferStatus);
-    if (skia_rs_ganesh_tasks_should_polyfill_draw_indirect(this->gpu()->caps()->nativeDrawIndirectSupport())) {
+    if (!this->gpu()->caps()->nativeDrawIndirectSupport()) {
         SkASSERT(drawIndirectBuffer->isCpuBuffer());
         auto* cpuIndirectBuffer = static_cast<const GrCpuBuffer*>(drawIndirectBuffer);
         auto* cmds = reinterpret_cast<const GrDrawIndirectCommand*>(cpuIndirectBuffer->data() + bufferOffset);
@@ -316,8 +313,8 @@ bool GrOpsRenderPass::drawIndexedIndirect(const GrBuffer* drawIndirectBuffer, si
     SkASSERT(fHasIndexBuffer);
     SkASSERT(DynamicStateStatus::kUninitialized != fInstanceBufferStatus);
     SkASSERT(DynamicStateStatus::kUninitialized != fVertexBufferStatus);
-    if (skia_rs_ganesh_tasks_should_polyfill_draw_indexed_indirect(this->gpu()->caps()->nativeDrawIndirectSupport(),
-                this->gpu()->caps()->nativeDrawIndexedIndirectIsBroken())) {
+    if (!this->gpu()->caps()->nativeDrawIndirectSupport() ||
+        this->gpu()->caps()->nativeDrawIndexedIndirectIsBroken()) {
         SkASSERT(drawIndirectBuffer->isCpuBuffer());
         auto* cpuIndirectBuffer = static_cast<const GrCpuBuffer*>(drawIndirectBuffer);
         auto* cmds = reinterpret_cast<const GrDrawIndexedIndirectCommand*>(cpuIndirectBuffer->data() + bufferOffset);
@@ -364,7 +361,7 @@ bool GrOpFlushState::executeDrawsAndUploadsForMeshDrawOp(const GrOp* op, const S
             }
             ++fCurrUpload;
         }
-        if (skia_rs_ganesh_tasks_should_skip_draw_after_uploads(drawUploadFailure, fDeferredUploadFailed)) {
+        if (drawUploadFailure || fDeferredUploadFailed) {
             fGpu->stats()->incNumFailedDraws();
             result = false;
         } else {
@@ -521,11 +518,11 @@ uint16_t* GrOpFlushState::makeIndexSpaceAtLeast(int minIndexCount, int fallbackI
 }
 
 void GrOpFlushState::putBackIndices(int indexCount) {
-    fIndexPool.putBack(skia_rs_ganesh_tasks_put_back_indices_bytes(indexCount));
+    fIndexPool.putBack(static_cast<size_t>(indexCount) * sizeof(uint16_t));
 }
 
 void GrOpFlushState::putBackVertices(int vertices, size_t vertexStride) {
-    fVertexPool.putBack(skia_rs_ganesh_tasks_put_back_vertices_bytes(vertices, vertexStride));
+    fVertexPool.putBack(static_cast<size_t>(vertices) * vertexStride);
 }
 
 GrAppliedClip GrOpFlushState::detachAppliedClip() {
@@ -543,13 +540,12 @@ skgpu::ganesh::SmallPathAtlasMgr* GrOpFlushState::smallPathAtlasManager() const 
 
 bool GrOpFlushState::drawMesh(const GrSimpleMesh& mesh) {
     SkASSERT(mesh.fIsInitialized);
-    int32_t kind = skia_rs_ganesh_tasks_classify_mesh_draw(mesh.fIndexBuffer != nullptr, mesh.fPatternRepeatCount);
-    if (kind == 0) {
+    if (!mesh.fIndexBuffer) {
         this->bindBuffers(nullptr, nullptr, mesh.fVertexBuffer);
         return this->draw(mesh.fVertexCount, mesh.fBaseVertex);
     }
     this->bindBuffers(mesh.fIndexBuffer, nullptr, mesh.fVertexBuffer, mesh.fPrimitiveRestart);
-    if (kind == 1) {
+    if (0 == mesh.fPatternRepeatCount) {
         return this->drawIndexed(mesh.fIndexCount, mesh.fBaseIndex, mesh.fMinIndexValue, mesh.fMaxIndexValue,
                                  mesh.fBaseVertex);
     }
@@ -587,7 +583,7 @@ uint32_t GrMeshDrawTarget::contextUniqueID() const { return this->resourceProvid
 skgpu::VertexWriter GrMeshDrawTarget::makeVertexWriter(
         size_t vertexSize, int vertexCount, sk_sp<const GrBuffer>* buffer, int* startVertex) {
     void* p = this->makeVertexSpace(vertexSize, vertexCount, buffer, startVertex);
-    return p ? skgpu::VertexWriter{p, skia_rs_ganesh_tasks_vertex_writer_byte_size(vertexCount, vertexSize)}
+    return p ? skgpu::VertexWriter{p, static_cast<size_t>(vertexCount) * vertexSize}
              : skgpu::VertexWriter{};
 }
 
@@ -596,7 +592,7 @@ skgpu::VertexWriter GrMeshDrawTarget::makeVertexWriterAtLeast(
         sk_sp<const GrBuffer>* buffer, int* startVertex, int* actualVertexCount) {
     void* p = this->makeVertexSpaceAtLeast(vertexSize, minVertexCount, fallbackVertexCount,
                                            buffer, startVertex, actualVertexCount);
-    return p ? skgpu::VertexWriter{p, skia_rs_ganesh_tasks_vertex_writer_byte_size(*actualVertexCount, vertexSize)}
+    return p ? skgpu::VertexWriter{p, static_cast<size_t>(*actualVertexCount) * vertexSize}
              : skgpu::VertexWriter{};
 }
 

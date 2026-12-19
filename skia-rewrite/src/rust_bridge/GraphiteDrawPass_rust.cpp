@@ -114,7 +114,10 @@ inline void apply_writer_transition(uint32_t transition,
 
 inline bool check_proxy_ready(const skgpu::graphite::TextureProxy* p) {
     SkASSERT(p->textureInfo().isValid());
-    if (!skia_rs_graphite_tasks_draw_pass_is_proxy_ready(p->isInstantiated(), p->isLazy())) {
+    if (p->isInstantiated()) {
+        return true;
+    }
+    if (!skia_rs_graphite_tasks_draw_pass_is_proxy_ready(false, p->isLazy())) {
         SKIA_LOG_W("Cannot sample from an uninstantiated TextureProxy, label %s", p->label());
         return false;
     }
@@ -195,9 +198,12 @@ std::pair<DrawParams*, Layer*> DrawContext::recordDraw(
               "Image %dx%d, scissor %d,%d,%d,%d", this->imageInfo().width(), this->imageInfo().height(),
               clip.scissor().left(), clip.scissor().top(), clip.scissor().right(), clip.scissor().bottom());
 
-    BarrierType barrier = static_cast<BarrierType>(skia_rs_graphite_tasks_draw_context_compute_barrier(
-            static_cast<uint8_t>(fDstReadStrategy), static_cast<uint8_t>(dstUsage.value()),
-            fSupportsHardwareAdvancedBlend, fAdvancedBlendsRequireBarrier));
+    BarrierType barrier = BarrierType::kNone;
+    if (SkToBool(dstUsage & (DstUsage::kDstReadRequired | DstUsage::kAdvancedBlend))) {
+        barrier = static_cast<BarrierType>(skia_rs_graphite_tasks_draw_context_compute_barrier(
+                static_cast<uint8_t>(fDstReadStrategy), static_cast<uint8_t>(dstUsage.value()),
+                fSupportsHardwareAdvancedBlend, fAdvancedBlendsRequireBarrier));
+    }
 
     return fPendingDraws->recordDraw(renderer, localToDevice, geometry, clip, ordering, paintID,
                                      dstUsage, barrier, gatherer, &fStorageContext, stroke, lastInsertion);
@@ -542,11 +548,20 @@ std::pair<DrawParams*, Layer*> DrawListLayer::recordDraw(
     SkASSERT(localToDevice.valid() && !geometry.isEmpty() && !clip.drawBounds().isEmptyNegativeOrNaN());
     SkASSERT((!renderer->requiresDepth() && paintID.isValid()) || !fAvoidDepth);
 
-    FfiDrawLayerMasks masks = skia_rs_graphite_tasks_draw_list_layer_compute_masks(
+    const int numSteps = renderer->numRenderSteps();
+    SkASSERT(numSteps <= Renderer::kMaxRenderSteps);
+    uint32_t stepDsFlags[4] = {};
+    uint8_t stepShadingBits = 0;
+    for (int i = 0; i < numSteps; ++i) {
+        const RenderStep* const s = renderer->steps()[i];
+        stepDsFlags[i] = static_cast<uint32_t>(s->depthStencilFlags().value());
+        if (s->performsShading()) { stepShadingBits |= static_cast<uint8_t>(1u << i); }
+    }
+    FfiDrawLayerPrep prep = skia_rs_graphite_tasks_draw_list_layer_prepare_draw(
             static_cast<uint32_t>(renderer->depthStencilFlags().value()), paintID.isValid(),
             static_cast<uint8_t>(dstUsage.value()), fAvoidDepth,
-            static_cast<uint8_t>(barrierBeforeDraws), renderer->numRenderSteps());
-    SkEnumBitMask<BoundsFlags> testMask = static_cast<BoundsFlags>(masks.test_mask);
+            static_cast<uint8_t>(barrierBeforeDraws), numSteps, stepDsFlags, stepShadingBits);
+    SkEnumBitMask<BoundsFlags> testMask = static_cast<BoundsFlags>(prep.test_mask);
 
     DrawParams* drawParams = fStorage.make<DrawParams>(
             this->deduplicateTransform(localToDevice), geometry, clip, ordering, stroke,
@@ -554,13 +569,13 @@ std::pair<DrawParams*, Layer*> DrawListLayer::recordDraw(
 
     Layer* insertionLayer = nullptr;
     BindingList* lastStepBinding = nullptr;
-    if (masks.can_jump_to_early_layer) {
+    if (prep.can_jump_to_early_layer) {
         SkASSERT(!fAvoidDepth);
         insertionLayer = lastInsertion ? lastInsertion : fLayers.head();
     }
 
     SkEnumBitMask<BoundsFlags> allLayerMasks;
-    for (int stepIndex = renderer->numRenderSteps() - 1; stepIndex >= 0; --stepIndex) {
+    for (int stepIndex = numSteps - 1; stepIndex >= 0; --stepIndex) {
         const RenderStep* const step = renderer->steps()[stepIndex];
         const bool performsShading = step->performsShading() && paintID.isValid();
         if (storageContext && step->storageUniformStride() > 0) {
@@ -576,10 +591,7 @@ std::pair<DrawParams*, Layer*> DrawListLayer::recordDraw(
         TextureDataCache::Index textureIndex = combinedTextures ? fTextureDataCache.insert(combinedTextures)
                                                                 : TextureDataCache::kInvalidIndex;
 
-        SkEnumBitMask<BoundsFlags> layerMask = static_cast<BoundsFlags>(
-                skia_rs_graphite_tasks_draw_list_layer_compute_step_mask(
-                        masks.base_layer_mask, static_cast<uint32_t>(step->depthStencilFlags().value()),
-                        step->performsShading(), paintID.isValid()));
+        SkEnumBitMask<BoundsFlags> layerMask = static_cast<BoundsFlags>(prep.step_layer_masks[stepIndex]);
         LayerKey key{pipelineIndex, textureIndex,
                      fStorageBufferSupport ? UniformDataCache::kInvalidIndex : uniformIndex, layerMask};
         allLayerMasks |= layerMask;
@@ -592,7 +604,7 @@ std::pair<DrawParams*, Layer*> DrawListLayer::recordDraw(
             lastStepBinding = this->findOrCreateBindingInLayer(insertionLayer, lastStepBinding, step, key);
         }
         SkASSERT(lastStepBinding);
-        lastStepBinding->addDraw(&fStorage, drawParams, uniformIndex, /*backToFront=*/masks.depends_on_dst);
+        lastStepBinding->addDraw(&fStorage, drawParams, uniformIndex, /*backToFront=*/prep.depends_on_dst);
         gatherer->rewindForRenderStep();
     }
 
@@ -642,11 +654,21 @@ std::unique_ptr<DrawPass> DrawListLayer::snapDrawPass(Recorder* recorder, Storag
         drawPass->fPipelineDrawAreas[key.fPipelineIndex] += drawParams.drawBounds().area();
         std::optional<SkIRect> newScissor = renderStep->getScissor(drawParams, lastScissor, targetBounds, dstCopyBounds);
 
-        FfiDrawStepStatePlan stepPlan = skia_rs_graphite_tasks_draw_list_layer_plan_step(
-                bindingsAreInvariant, key.fPipelineIndex, lastPipeline, uniformBindingChange,
-                texTrackerChanged, rebindTexturesOnPipelineChange, key.fTextureIndex,
-                TextureDataCache::kInvalidIndex, newScissor.has_value(),
-                static_cast<uint8_t>(drawParams.barrierBeforeDraws()), startOfLayer);
+        FfiDrawStepStatePlan stepPlan{};
+        if (bindingsAreInvariant) {
+            // When bindingsAreInvariant is true, startOfLayer is always false, pipeline_change and
+            // texture_bindings_change are false, and writer_transition is NewDynamicState iff
+            // uniformBindingChange || newScissor.has_value().
+            const bool stateChange = uniformBindingChange || newScissor.has_value();
+            stepPlan.state_change = stateChange;
+            stepPlan.writer_transition = stateChange ? 2u : 0u;
+        } else {
+            stepPlan = skia_rs_graphite_tasks_draw_list_layer_plan_step(
+                    false, key.fPipelineIndex, lastPipeline, uniformBindingChange,
+                    texTrackerChanged, rebindTexturesOnPipelineChange, key.fTextureIndex,
+                    TextureDataCache::kInvalidIndex, newScissor.has_value(),
+                    static_cast<uint8_t>(drawParams.barrierBeforeDraws()), startOfLayer);
+        }
 
         apply_writer_transition(stepPlan.writer_transition, drawWriter, *renderStep, drawParams);
         if (stepPlan.pipeline_change) {

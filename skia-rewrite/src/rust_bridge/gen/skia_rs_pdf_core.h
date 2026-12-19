@@ -165,6 +165,11 @@ struct SkiaRsPdfMetadataFields {
 };
 #endif
 
+#ifndef SKIA_RS_TYPE_SkiaRsPdfReadCb_DEFINED
+#define SKIA_RS_TYPE_SkiaRsPdfReadCb_DEFINED
+typedef size_t (*SkiaRsPdfReadCb)(void* ctx, uint8_t* buf, size_t len);
+#endif
+
 #ifndef SKIA_RS_TYPE_SkiaRsPdfSubsetHasCb_DEFINED
 #define SKIA_RS_TYPE_SkiaRsPdfSubsetHasCb_DEFINED
 typedef bool (*SkiaRsPdfSubsetHasCb)(void* ctx, uint16_t gid);
@@ -210,14 +215,15 @@ SkiaRsPdfBytes skia_rs_pdf_write_name_escaped(const uint8_t* name, size_t len);
 SkiaRsPdfBytes skia_rs_pdf_write_byte_string(const uint8_t* data, size_t len);
 SkiaRsPdfBytes skia_rs_pdf_write_text_string(const uint8_t* data, size_t len, bool* out_valid_utf8);
 SkiaRsPdfBytes skia_rs_pdf_write_indirect_ref(int32_t obj_num);
-bool skia_rs_pdf_prepare_stream(int32_t compression_level, bool compress_enabled, const uint8_t* dict_ptr, size_t dict_len, const uint8_t* data_ptr, size_t data_len, SkiaRsPdfBytes* out_dict_bytes, SkiaRsPdfBytes* out_compressed);
+bool skia_rs_pdf_prepare_stream_slice(int32_t compression_level, bool compress_enabled, const uint8_t* dict_ptr, size_t dict_len, const uint8_t* data_ptr, size_t data_len, SkiaRsPdfWriteCb write_cb, void* write_ctx, SkiaRsPdfBytes* out_dict_bytes);
+bool skia_rs_pdf_prepare_stream_chunked(int32_t compression_level, bool compress_enabled, const uint8_t* dict_ptr, size_t dict_len, size_t raw_len, SkiaRsPdfReadCb read_cb, void* read_ctx, SkiaRsPdfWriteCb write_cb, void* write_ctx, SkiaRsPdfBytes* out_dict_bytes);
 size_t skia_rs_pdf_color_to_decimal(uint8_t value, uint8_t* out_buf);
 size_t skia_rs_pdf_color_to_decimal_f(float value, uint8_t* out_buf);
 SkiaRsPdfBytes skia_rs_pdf_append_rectangle(float l, float t, float r, float b);
 SkiaRsPdfBytes skia_rs_pdf_paint_path(uint32_t style, uint32_t fill_type);
 SkiaRsPdfBytes skia_rs_pdf_apply_graphic_state(int32_t object_index);
 SkiaRsPdfBytes skia_rs_pdf_append_transform(const float* affine);
-SkiaRsPdfBytes skia_rs_pdf_emit_path_verbs(const uint8_t* verbs, size_t verb_count, const float* pts, size_t pt_count, bool preserve_empty_verbs, bool discard_empty_area, bool* out_wrote_content);
+bool skia_rs_pdf_emit_path_verbs(const uint8_t* verbs, size_t verb_count, const float* pts, size_t pt_count, bool preserve_empty_verbs, bool discard_empty_area, SkiaRsPdfWriteCb write_cb, void* write_ctx);
 SkiaRsPdfBytes skia_rs_pdf_make_doc_info_dict(const SkiaRsPdfMetadataFields* meta);
 void skia_rs_pdf_create_uuid(const SkiaRsPdfMetadataFields* meta, double msec, const SkiaRsPdfDateTime* now, uint8_t* out_uuid);
 SkiaRsPdfBytes skia_rs_pdf_make_xmp_xml(const SkiaRsPdfMetadataFields* meta, const uint8_t* doc_uuid, const uint8_t* instance_uuid);

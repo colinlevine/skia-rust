@@ -638,6 +638,58 @@ pub struct DawnTexSamplerBindEntry {
     pub command_index: i32,
 }
 
+/// Zero-allocation version of [`plan_bind_textures_and_samplers`] that invokes `emit` for each
+/// planned entry in exact binding order.
+///
+/// Returns `true` if the single-dynamic fast path applies (in which case `emit` is not called).
+#[inline]
+pub fn for_each_bind_texture_and_sampler<F: FnMut(DawnTexSamplerBindEntry)>(
+    num_cmd_tex_samplers: i32,
+    dst_read_strategy: u8,
+    is_static_sampler: &[u8],
+    mut emit: F,
+) -> bool {
+    let is_dst_copy = dst_read_strategy == (DstReadStrategy::TextureCopy as u8);
+    let total_pairs = num_cmd_tex_samplers + if is_dst_copy { 1 } else { 0 };
+    let using_single_static =
+        num_cmd_tex_samplers == 1 && is_static_sampler.first().copied().unwrap_or(0) != 0;
+
+    if total_pairs == 1 && !using_single_static {
+        return true;
+    }
+
+    for i in 0..num_cmd_tex_samplers {
+        let is_static = is_static_sampler.get(i as usize).copied().unwrap_or(0) != 0;
+        if !is_static {
+            emit(DawnTexSamplerBindEntry {
+                binding: (2 * i) as u32,
+                kind: tex_sampler_entry_kind::SAMPLER,
+                command_index: i,
+            });
+        }
+        emit(DawnTexSamplerBindEntry {
+            binding: (2 * i + 1) as u32,
+            kind: tex_sampler_entry_kind::TEXTURE,
+            command_index: i,
+        });
+    }
+
+    if is_dst_copy {
+        emit(DawnTexSamplerBindEntry {
+            binding: (2 * total_pairs - 2) as u32,
+            kind: tex_sampler_entry_kind::DST_COPY_SAMPLER,
+            command_index: -1,
+        });
+        emit(DawnTexSamplerBindEntry {
+            binding: (2 * total_pairs - 1) as u32,
+            kind: tex_sampler_entry_kind::DST_COPY_TEXTURE,
+            command_index: -1,
+        });
+    }
+
+    false
+}
+
 /// Exact port of `DawnCommandBuffer::bindTextureAndSamplers` entry layout & fast-path check.
 ///
 /// Returns `(use_single_dynamic_fast_path, entries)`.
@@ -647,45 +699,20 @@ pub fn plan_bind_textures_and_samplers(
     is_static_sampler: &[u8],
 ) -> (bool, Vec<DawnTexSamplerBindEntry>) {
     let is_dst_copy = dst_read_strategy == (DstReadStrategy::TextureCopy as u8);
-    let total_pairs = num_cmd_tex_samplers + if is_dst_copy { 1 } else { 0 };
-    let using_single_static =
-        num_cmd_tex_samplers == 1 && is_static_sampler.first().copied().unwrap_or(0) != 0;
-
-    if total_pairs == 1 && !using_single_static {
-        return (true, Vec::new());
-    }
-
-    let mut entries = Vec::with_capacity((total_pairs as usize) * 2);
-    for i in 0..num_cmd_tex_samplers {
-        let is_static = is_static_sampler.get(i as usize).copied().unwrap_or(0) != 0;
-        if !is_static {
-            entries.push(DawnTexSamplerBindEntry {
-                binding: (2 * i) as u32,
-                kind: tex_sampler_entry_kind::SAMPLER,
-                command_index: i,
-            });
-        }
-        entries.push(DawnTexSamplerBindEntry {
-            binding: (2 * i + 1) as u32,
-            kind: tex_sampler_entry_kind::TEXTURE,
-            command_index: i,
-        });
-    }
-
-    if is_dst_copy {
-        entries.push(DawnTexSamplerBindEntry {
-            binding: (2 * total_pairs - 2) as u32,
-            kind: tex_sampler_entry_kind::DST_COPY_SAMPLER,
-            command_index: -1,
-        });
-        entries.push(DawnTexSamplerBindEntry {
-            binding: (2 * total_pairs - 1) as u32,
-            kind: tex_sampler_entry_kind::DST_COPY_TEXTURE,
-            command_index: -1,
-        });
-    }
-
-    (false, entries)
+    let total_pairs = (num_cmd_tex_samplers + if is_dst_copy { 1 } else { 0 }).max(0) as usize;
+    let mut entries = Vec::new();
+    let fast = for_each_bind_texture_and_sampler(
+        num_cmd_tex_samplers,
+        dst_read_strategy,
+        is_static_sampler,
+        |entry| {
+            if entries.is_empty() {
+                entries.reserve(total_pairs * 2);
+            }
+            entries.push(entry);
+        },
+    );
+    (fast, entries)
 }
 
 #[cfg(test)]

@@ -151,13 +151,11 @@ impl DQuad {
 
     #[inline]
     pub fn other_pts(&self, odd_man: usize) -> [DPoint; 2] {
-        let mut out = [DPoint::default(); 2];
-        for opp in 1..Self::POINT_COUNT {
-            let mut end = (odd_man ^ opp) as i32 - odd_man as i32;
-            end &= !(end >> 2);
-            out[opp - 1] = self.pts[end as usize];
+        match odd_man {
+            0 => [self.pts[1], self.pts[2]],
+            1 => [self.pts[0], self.pts[2]],
+            _ => [self.pts[1], self.pts[0]],
         }
-        out
     }
 
     pub fn hull_intersects_quad(&self, q2: &DQuad, is_linear: &mut bool) -> bool {
@@ -431,6 +429,30 @@ impl DQuad {
 
     pub fn vertical_intersect(&self, x_intercept: f64, roots: &mut [f64; 2]) -> usize {
         Intersections::vertical_intercept_quad(self, x_intercept, roots)
+    }
+
+    #[inline]
+    pub fn set_self_bounds(&self) -> DRect {
+        let mut r = DRect {
+            left: self.pts[0].x,
+            top: self.pts[0].y,
+            right: self.pts[0].x,
+            bottom: self.pts[0].y,
+        };
+        r.add(self.pts[2]);
+        if !self.monotonic_in_x() {
+            let mut tv = [0.0; 1];
+            if Self::find_extrema(self.pts[0].x, self.pts[1].x, self.pts[2].x, &mut tv) == 1 {
+                r.add(self.pt_at_t(tv[0]));
+            }
+        }
+        if !self.monotonic_in_y() {
+            let mut tv = [0.0; 1];
+            if Self::find_extrema(self.pts[0].y, self.pts[1].y, self.pts[2].y, &mut tv) == 1 {
+                r.add(self.pt_at_t(tv[0]));
+            }
+        }
+        r
     }
 
     pub fn set_bounds(&self, sub: &DQuad, start_t: f64, end_t: f64) -> DRect {

@@ -425,9 +425,17 @@ void ResourceCache::purgeResource(Resource* r) {
 
 void ResourceCache::purgeAsNeeded() {
     ASSERT_SINGLE_OWNER
-    if (skia_rs_graphite_core_cache_overbudget(reinterpret_cast<size_t>(this)) && fProxyCache) {
+    if (fBudgetedBytes <= fMaxBytes) {
+        this->validate();
+        return;
+    }
+    if (fProxyCache) {
         fProxyCache->freeUniquelyHeld();
         this->processReturnedResources();
+        if (fBudgetedBytes <= fMaxBytes) {
+            this->validate();
+            return;
+        }
     }
     ResourceCacheCounters c = skia_rs_graphite_core_cache_purge_as_needed(
             reinterpret_cast<size_t>(this),

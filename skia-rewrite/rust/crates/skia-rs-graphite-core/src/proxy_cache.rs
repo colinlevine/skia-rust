@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use crate::resource_cache::KeyWords;
+use crate::resource_cache::{FxBuildHasher, KeyWords};
 
 /// Exact port of `make_bitmap_key` payload construction in `ProxyCache.cpp`.
 /// Computes `[gen_id, left, top, right, bottom]` where `subset = MakePtSize(origin, dims)`.
@@ -51,7 +51,7 @@ pub const fn should_purge_proxy_resource(
 /// Pure safe Rust model of `ProxyCache` entry table for unit testing & bookkeeping.
 #[derive(Default, Debug)]
 pub struct ProxyCacheTable {
-    entries: HashMap<KeyWords, (usize, bool)>, // key -> (proxy_handle, has_listener)
+    entries: HashMap<KeyWords, (usize, bool), FxBuildHasher>, // key -> (proxy_handle, has_listener)
 }
 
 impl ProxyCacheTable {
@@ -102,7 +102,7 @@ mod tests {
     #[test]
     fn proxy_cache_table_ops() {
         let mut table = ProxyCacheTable::new();
-        let k = KeyWords(vec![1, 2, 3]);
+        let k = KeyWords::from_raw(&[1, 2, 3]);
         assert_eq!(table.count(), 0);
         table.insert(k.clone(), 0x1000, true);
         assert_eq!(table.count(), 1);

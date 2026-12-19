@@ -6,7 +6,8 @@
 use crate::oval_ops::{CAP_BUTT, CAP_ROUND, CAP_SQUARE};
 use crate::{
     matrix_map_point, matrix_map_vector, point_distance, point_length, rect_largest_inverted,
-    rect_outset, scalar_nearly_zero, tri_strip_corners, PMColor4f, VertexBufWriter,
+    rect_outset, scalar_nearly_zero, tri_strip_corners, PMColor4f, SliceVertexWriter,
+    VertexBufWriter, VertexSink,
 };
 use skia_rs_ganesh_geom::quad::Quad;
 use skia_rs_geometry::{Matrix, Point, RSXform, Rect};
@@ -34,6 +35,77 @@ pub fn sk_color_to_premul_gr_color(c: u32) -> u32 {
         b = mul_div_255_round(b, a);
     }
     (a << 24) | (b << 16) | (g << 8) | r
+}
+
+/// Packs all sprites for `DrawAtlasOpImpl` directly into `out` from flat `f32x4` slices
+/// (zero intermediate `Vec<RSXform>`, `Vec<Rect>`, or `Vec<u8>` allocations).
+/// Returns `Some(bounds)` or `None` if `sprite_count` would overflow `i32` allocation size.
+pub fn draw_atlas_write_vertices_raw<W: VertexSink>(
+    out: &mut W,
+    paint_color: PMColor4f,
+    sprite_count: usize,
+    xforms_f32x4: &[f32],
+    rects_f32x4: &[f32],
+    colors: Option<&[u32]>,
+) -> Option<Rect> {
+    let has_colors = colors.is_some();
+    let vertex_stride: usize = if has_colors { 20 } else { 16 };
+
+    if sprite_count > (i32::MAX as usize) / (4 * vertex_stride) {
+        return None;
+    }
+
+    let mut bounds = rect_largest_inverted();
+    let paint_alpha = (paint_color.to_bytes_rgba() >> 24) & 0xFF;
+
+    for i in 0..sprite_count {
+        let base = 4 * i;
+        let curr_rect = Rect::from_ltrb(
+            rects_f32x4[base],
+            rects_f32x4[base + 1],
+            rects_f32x4[base + 2],
+            rects_f32x4[base + 3],
+        );
+        let xf = RSXform::new(
+            xforms_f32x4[base],
+            xforms_f32x4[base + 1],
+            xforms_f32x4[base + 2],
+            xforms_f32x4[base + 3],
+        );
+        let strip = xf.to_tri_strip(curr_rect.width(), curr_rect.height());
+
+        let gr_color = if let Some(col_slice) = colors {
+            let mut sc = col_slice[i];
+            if paint_alpha != 255 {
+                let new_a = mul_div_255_round((sc >> 24) & 0xFF, paint_alpha);
+                sc = (sc & 0x00FF_FFFF) | (new_a << 24);
+            }
+            sk_color_to_premul_gr_color(sc)
+        } else {
+            0
+        };
+
+        let uvs = [
+            Point::new(curr_rect.left, curr_rect.top),
+            Point::new(curr_rect.left, curr_rect.bottom),
+            Point::new(curr_rect.right, curr_rect.top),
+            Point::new(curr_rect.right, curr_rect.bottom),
+        ];
+
+        for k in 0..4 {
+            out.write_point(strip[k]);
+            if has_colors {
+                out.write_u32(gr_color);
+            }
+            out.write_point(uvs[k]);
+            bounds.left = bounds.left.min(strip[k].x);
+            bounds.top = bounds.top.min(strip[k].y);
+            bounds.right = bounds.right.max(strip[k].x);
+            bounds.bottom = bounds.bottom.max(strip[k].y);
+        }
+    }
+
+    Some(bounds)
 }
 
 /// Packs all sprites for `DrawAtlasOpImpl` into vertex bytes and returns `(verts, bounds)`.
@@ -150,9 +222,9 @@ pub fn mesh_make_vertices_sksl(has_colors: bool, has_tex: bool) -> (String, Stri
     (vs, fs, size)
 }
 
-/// Packs `SkVertices` data into a vertex buffer matching `MeshOp::Mesh::writeVertices`.
-pub fn mesh_write_sk_vertices(
-    out: &mut VertexBufWriter,
+/// Packs `SkVertices` data into a vertex sink matching `MeshOp::Mesh::writeVertices`.
+pub fn mesh_write_sk_vertices<W: VertexSink>(
+    out: &mut W,
     positions: &[Point],
     colors: Option<&[u32]>,
     tex_coords: Option<&[Point]>,
@@ -170,6 +242,32 @@ pub fn mesh_write_sk_vertices(
         }
         if let Some(texs) = tex_coords {
             out.write_point(texs[i]);
+        }
+    }
+}
+
+/// Zero-allocation variant of [`mesh_write_sk_vertices`] reading directly from flat `f32x2`
+/// position/tex-coord slices into `out`.
+pub fn mesh_write_sk_vertices_raw<W: VertexSink>(
+    out: &mut W,
+    vertex_count: usize,
+    positions_f32x2: &[f32],
+    colors: Option<&[u32]>,
+    tex_coords_f32x2: Option<&[f32]>,
+    spec_has_colors: bool,
+    transform: bool,
+    view_matrix: &Matrix,
+) {
+    let write_colors = if spec_has_colors { colors } else { None };
+    for i in 0..vertex_count {
+        let p = Point::new(positions_f32x2[2 * i], positions_f32x2[2 * i + 1]);
+        let pos = if transform { matrix_map_point(view_matrix, p) } else { p };
+        out.write_point(pos);
+        if let Some(cols) = write_colors {
+            out.write_u32(cols[i]);
+        }
+        if let Some(texs) = tex_coords_f32x2 {
+            out.write_f32x2([texs[2 * i], texs[2 * i + 1]]);
         }
     }
 }
@@ -458,16 +556,16 @@ fn bounds_of_2_pts(p0: Point, p1: Point) -> Rect {
     )
 }
 
-fn write_gr_quad_pos_only(out: &mut VertexBufWriter, q: &Quad) {
+fn write_gr_quad_pos_only<W: VertexSink>(out: &mut W, q: &Quad) {
     for i in 0..4 {
         out.write_f32(q.x[i]);
         out.write_f32(q.y[i]);
     }
 }
 
-fn setup_dashed_rect(
+fn setup_dashed_rect<W: VertexSink>(
     rect: Rect,
-    out: &mut VertexBufWriter,
+    out: &mut W,
     matrix: &Matrix,
     offset: f32,
     bloat_x: f32,
@@ -519,23 +617,60 @@ fn setup_dashed_rect(
     }
 }
 
-/// Complete two-pass dash geometry generator matching `DashOpImpl::onPrepareDraws`.
-/// Note: `lines[i].src_rot_inv` MUST already have `view_matrix` post-concatenated (as done in `DashOpImpl` ctor).
-/// Returns `Some((total_rect_count, vertex_bytes))` or `None` on overflow.
-pub fn dash_prepare_vertices(
-    lines: &[DashLineData],
+impl Default for DashDrawInternal {
+    fn default() -> Self {
+        Self {
+            intervals: [0.0; 2],
+            start_offset: 0.0,
+            stroke_width: 0.0,
+            line_length: 0.0,
+            dev_bloat_x: 0.0,
+            perpendicular_scale: 0.0,
+            line_done: true,
+            has_start_rect: false,
+            has_end_rect: false,
+            bounds_rect: Rect::EMPTY,
+            start_rect: Rect::EMPTY,
+            end_rect: Rect::EMPTY,
+        }
+    }
+}
+
+/// Two-pass direct-slice dash geometry generator matching `DashOpImpl::onPrepareDraws`.
+///
+/// Uses stack storage for up to 8 dashed lines (zero heap allocation in the common case),
+/// invokes `alloc_dst(total_rect_count, total_bytes)` once after Pass 1 to obtain the mapped
+/// GPU destination slice, and emits vertices directly into it in Pass 2.
+pub fn dash_prepare_vertices_direct<'a, G, F>(
+    line_count: usize,
+    mut get_line: G,
     cap: i32,
     aa_mode: DashAAMode,
     full_dash: bool,
-) -> Option<(i32, Vec<u8>)> {
+    alloc_dst: F,
+) -> Option<i32>
+where
+    G: FnMut(usize) -> DashLineData,
+    F: FnOnce(i32, usize) -> Option<&'a mut [u8]>,
+{
     let use_aa = aa_mode != DashAAMode::None;
     let is_round_cap = cap == CAP_ROUND;
     let has_cap = cap != CAP_BUTT;
 
-    let mut draws = Vec::with_capacity(lines.len());
+    const INLINE_LINES: usize = 8;
+    let mut stack_draws = [DashDrawInternal::default(); INLINE_LINES];
+    let mut heap_draws = Vec::new();
+    let draws: &mut [DashDrawInternal] = if line_count <= INLINE_LINES {
+        &mut stack_draws[..line_count]
+    } else {
+        heap_draws.resize(line_count, DashDrawInternal::default());
+        &mut heap_draws[..]
+    };
+
     let mut total_rect_count: i32 = 0;
 
-    for args in lines {
+    for (idx, draw_slot) in draws.iter_mut().enumerate() {
+        let args = get_line(idx);
         let mut pts_rot = args.pts_rot;
         let mut intervals = args.intervals;
         let mut phase = args.phase;
@@ -664,7 +799,7 @@ pub fn dash_prepare_vertices(
             end_rect = rect_outset(end_rect, bloat_x, bloat_y);
         }
 
-        draws.push(DashDrawInternal {
+        *draw_slot = DashDrawInternal {
             intervals,
             start_offset,
             stroke_width,
@@ -677,11 +812,11 @@ pub fn dash_prepare_vertices(
             bounds_rect,
             start_rect,
             end_rect,
-        });
+        };
     }
 
     if total_rect_count == 0 {
-        return Some((0, Vec::new()));
+        return Some(0);
     }
 
     let stride = if !full_dash {
@@ -691,9 +826,12 @@ pub fn dash_prepare_vertices(
     } else {
         36
     };
-    let mut out = VertexBufWriter::with_capacity((total_rect_count as usize) * 4 * stride);
+    let total_bytes = (total_rect_count as usize).checked_mul(4 * stride)?;
+    let dst = alloc_dst(total_rect_count, total_bytes)?;
+    let mut out = SliceVertexWriter::new(dst);
 
-    for (geom, draw) in lines.iter().zip(draws.iter()) {
+    for (idx, draw) in draws.iter().enumerate() {
+        let geom = get_line(idx);
         if !draw.line_done {
             if full_dash {
                 setup_dashed_rect(
@@ -762,7 +900,31 @@ pub fn dash_prepare_vertices(
         }
     }
 
-    Some((total_rect_count, out.into_vec()))
+    Some(total_rect_count)
+}
+
+/// Complete two-pass dash geometry generator matching `DashOpImpl::onPrepareDraws`.
+/// Note: `lines[i].src_rot_inv` MUST already have `view_matrix` post-concatenated (as done in `DashOpImpl` ctor).
+/// Returns `Some((total_rect_count, vertex_bytes))` or `None` on overflow.
+pub fn dash_prepare_vertices(
+    lines: &[DashLineData],
+    cap: i32,
+    aa_mode: DashAAMode,
+    full_dash: bool,
+) -> Option<(i32, Vec<u8>)> {
+    let mut buf = Vec::new();
+    let rc = dash_prepare_vertices_direct(
+        lines.len(),
+        |i| lines[i],
+        cap,
+        aa_mode,
+        full_dash,
+        |_rc, byte_size| {
+            buf.resize(byte_size, 0);
+            Some(buf.as_mut_slice())
+        },
+    )?;
+    Some((rc, buf))
 }
 
 /// Computes the 32-bit GP key for `DashingCircleEffect` and `DashingLineEffect`.
@@ -867,6 +1029,21 @@ mod tests {
             draw_atlas_build_vertices(PMColor4f::WHITE, &xforms, &rects, Some(&colors)).unwrap();
         assert_eq!(verts.len(), 4 * 20);
         assert_eq!(bounds, Rect::from_ltrb(10.0, 20.0, 42.0, 36.0));
+
+        // Direct-slice raw packing matches byte-for-byte
+        let mut raw_buf = [0u8; 4 * 20];
+        let mut sw = SliceVertexWriter::new(&mut raw_buf);
+        let bounds2 = draw_atlas_write_vertices_raw(
+            &mut sw,
+            PMColor4f::WHITE,
+            1,
+            &[1.0, 0.0, 10.0, 20.0],
+            &[0.0, 0.0, 32.0, 16.0],
+            Some(&colors),
+        )
+        .unwrap();
+        assert_eq!(bounds2, bounds);
+        assert_eq!(sw.as_slice(), verts.as_slice());
     }
 
     #[test]

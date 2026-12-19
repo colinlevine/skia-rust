@@ -397,6 +397,80 @@ pub const fn compute_vertex_instance_bindings(
     }
 }
 
+/// Bitmask flags returned by [`plan_cmd_bind_buffers`].
+pub const BIND_BUFFER_MASK_VERTEX: u32 = 1 << 0;
+pub const BIND_BUFFER_MASK_INSTANCE: u32 = 1 << 1;
+pub const BIND_BUFFER_MASK_INDEX: u32 = 1 << 2;
+
+/// Coalesced Vulkan buffer bind plan for `GrVkOpsRenderPass::onBindBuffers()`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CmdBindBuffersPlan {
+    /// Bitmask of newly bound buffers (`BIND_BUFFER_MASK_*`).
+    pub bound_mask: u32,
+    /// First vertex buffer binding slot for `vkCmdBindVertexBuffers`.
+    pub first_vertex_binding: u32,
+    /// Number of vertex/instance buffers to bind in a single `vkCmdBindVertexBuffers` call (0, 1, or 2).
+    pub vertex_binding_count: u32,
+    /// Buffer handles to pass to `vkCmdBindVertexBuffers`.
+    pub vertex_buffers: [u64; 2],
+    /// Whether `vkCmdBindIndexBuffer` must be invoked.
+    pub bind_index: bool,
+}
+
+/// Computes coalesced vertex/instance/index buffer bind commands against the cached command-buffer
+/// bindings. When both vertex (binding 0) and instance (binding 1) change, they coalesce into a
+/// single 2-binding `vkCmdBindVertexBuffers(cb, 0, 2, ...)` driver call.
+#[inline]
+pub const fn plan_cmd_bind_buffers(
+    vertex_vk: u64,
+    instance_vk: u64,
+    index_vk: u64,
+    cached_input_0: u64,
+    cached_input_1: u64,
+    cached_index: u64,
+) -> CmdBindBuffersPlan {
+    let bindings = compute_vertex_instance_bindings(vertex_vk != 0, instance_vk != 0);
+    let bind_vertex = bindings.has_vertex && vertex_vk != cached_input_0;
+    let inst_cached = if bindings.instance_binding == 0 {
+        cached_input_0
+    } else {
+        cached_input_1
+    };
+    let bind_instance = bindings.has_instance && instance_vk != inst_cached;
+    let bind_index = index_vk != 0 && index_vk != cached_index;
+
+    let mut bound_mask = 0u32;
+    if bind_vertex {
+        bound_mask |= BIND_BUFFER_MASK_VERTEX;
+    }
+    if bind_instance {
+        bound_mask |= BIND_BUFFER_MASK_INSTANCE;
+    }
+    if bind_index {
+        bound_mask |= BIND_BUFFER_MASK_INDEX;
+    }
+
+    let (first_vertex_binding, vertex_binding_count, vertex_buffers) =
+        if bind_vertex && bind_instance {
+            // vertex_binding == 0, instance_binding == 1 -> coalesce into 1 driver call!
+            (0, 2, [vertex_vk, instance_vk])
+        } else if bind_vertex {
+            (bindings.vertex_binding, 1, [vertex_vk, 0])
+        } else if bind_instance {
+            (bindings.instance_binding, 1, [instance_vk, 0])
+        } else {
+            (0, 0, [0, 0])
+        };
+
+    CmdBindBuffersPlan {
+        bound_mask,
+        first_vertex_binding,
+        vertex_binding_count,
+        vertex_buffers,
+        bind_index,
+    }
+}
+
 /// A single chunk of an indirect draw call constrained by `maxDrawIndirectDrawCount`.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -580,5 +654,40 @@ mod tests {
         assert_eq!(b.instance_binding, 0);
         let b2 = compute_vertex_instance_bindings(true, true);
         assert_eq!((b2.vertex_binding, b2.instance_binding), (0, 1));
+    }
+
+    #[test]
+    fn coalesced_cmd_bind_buffers() {
+        // Both vertex & instance change -> single 2-binding call starting at 0
+        let p = plan_cmd_bind_buffers(100, 200, 300, 0, 0, 0);
+        assert_eq!(
+            p.bound_mask,
+            BIND_BUFFER_MASK_VERTEX | BIND_BUFFER_MASK_INSTANCE | BIND_BUFFER_MASK_INDEX
+        );
+        assert_eq!(p.first_vertex_binding, 0);
+        assert_eq!(p.vertex_binding_count, 2);
+        assert_eq!(p.vertex_buffers, [100, 200]);
+        assert!(p.bind_index);
+
+        // All already cached -> zero binds
+        let p_cached = plan_cmd_bind_buffers(100, 200, 300, 100, 200, 300);
+        assert_eq!(p_cached.bound_mask, 0);
+        assert_eq!(p_cached.vertex_binding_count, 0);
+        assert!(!p_cached.bind_index);
+
+        // Only instance changes when vertex is also present -> binding 1
+        let p_inst1 = plan_cmd_bind_buffers(100, 201, 300, 100, 200, 300);
+        assert_eq!(p_inst1.bound_mask, BIND_BUFFER_MASK_INSTANCE);
+        assert_eq!(p_inst1.first_vertex_binding, 1);
+        assert_eq!(p_inst1.vertex_binding_count, 1);
+        assert_eq!(p_inst1.vertex_buffers[0], 201);
+
+        // Instance only (no vertex) -> binding 0
+        let p_inst0 = plan_cmd_bind_buffers(0, 201, 0, 100, 200, 300);
+        assert_eq!(p_inst0.bound_mask, BIND_BUFFER_MASK_INSTANCE);
+        assert_eq!(p_inst0.first_vertex_binding, 0);
+        assert_eq!(p_inst0.vertex_binding_count, 1);
+        assert_eq!(p_inst0.vertex_buffers[0], 201);
+        assert!(!p_inst0.bind_index);
     }
 }

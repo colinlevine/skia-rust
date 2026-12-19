@@ -602,24 +602,27 @@ mod tests {
         let events = [
             UsageEvent {
                 id: 1,
-                kind: UsageEventKind::VarDecl as i32,
+                count: 1,
+                kind: UsageEventKind::VarDecl as i8,
                 ref_kind: 0,
                 has_init_value: true,
-                _pad: [0; 2],
+                _pad: 0,
             },
             UsageEvent {
                 id: 1,
-                kind: UsageEventKind::VariableRef as i32,
+                count: 1,
+                kind: UsageEventKind::VariableRef as i8,
                 ref_kind: VariableRefKind::ReadWrite as i8,
                 has_init_value: false,
-                _pad: [0; 2],
+                _pad: 0,
             },
             UsageEvent {
                 id: 99,
-                kind: UsageEventKind::FunctionCall as i32,
+                count: 0, // 0 is treated as 1
+                kind: UsageEventKind::FunctionCall as i8,
                 ref_kind: 0,
                 has_init_value: false,
-                _pad: [0; 2],
+                _pad: 0,
             },
         ];
 
@@ -656,6 +659,95 @@ mod tests {
             false,
             VariableCounts::default()
         ));
+    }
+
+    #[test]
+    fn test_program_usage_weighted_and_small_batch_fast_path() {
+        let weighted = [
+            UsageEvent {
+                id: 10,
+                count: 43_663,
+                kind: UsageEventKind::FunctionCall as i8,
+                ref_kind: 0,
+                has_init_value: false,
+                _pad: 0,
+            },
+            UsageEvent {
+                id: 20,
+                count: 43_668,
+                kind: UsageEventKind::StructUse as i8,
+                ref_kind: 0,
+                has_init_value: false,
+                _pad: 0,
+            },
+            UsageEvent {
+                id: 21,
+                count: 4_192_224,
+                kind: UsageEventKind::StructUse as i8,
+                ref_kind: 0,
+                has_init_value: false,
+                _pad: 0,
+            },
+            UsageEvent {
+                id: 20,
+                count: 2,
+                kind: UsageEventKind::StructUse as i8,
+                ref_kind: 0,
+                has_init_value: false,
+                _pad: 0,
+            },
+        ];
+
+        let mut got_calls = Vec::new();
+        let mut got_structs = Vec::new();
+        crate::program_usage::compute_usage_deltas_with(&weighted, 1, |vars, calls, structs| {
+            assert!(vars.is_empty());
+            got_calls.extend_from_slice(calls);
+            got_structs.extend_from_slice(structs);
+        });
+        assert_eq!(got_calls.len(), 1);
+        assert_eq!(got_calls[0].symbol_id, 10);
+        assert_eq!(got_calls[0].count_delta, 43_663);
+
+        let mut struct_map = std::collections::HashMap::new();
+        for s in got_structs {
+            struct_map.insert(s.symbol_id, s.count_delta);
+        }
+        assert_eq!(struct_map.get(&20), Some(&43_670));
+        assert_eq!(struct_map.get(&21), Some(&4_192_224));
+
+        // Verify negative delta (remove) matches positive delta cancellation.
+        let mut state = ProgramUsageState::default();
+        state.apply_events(&weighted, 1);
+        assert_eq!(state.get_call(10), 43_663);
+        assert_eq!(state.get_struct(20), 43_670);
+        assert_eq!(state.get_struct(21), 4_192_224);
+        state.apply_events(&weighted, -1);
+        assert!(state.equals(&ProgramUsageState::default()));
+
+        // Verify large batch (>16) produces identical totals via compute_usage_deltas_with.
+        let mut large = Vec::new();
+        for i in 0..32usize {
+            large.push(UsageEvent {
+                id: (i % 5) + 1,
+                count: 3,
+                kind: UsageEventKind::StructUse as i8,
+                ref_kind: 0,
+                has_init_value: false,
+                _pad: 0,
+            });
+        }
+        let expected = compute_usage_deltas(&large, 1);
+        let mut actual_map = std::collections::HashMap::new();
+        crate::program_usage::compute_usage_deltas_with(&large, 1, |_, _, structs| {
+            for s in structs {
+                actual_map.insert(s.symbol_id, s.count_delta);
+            }
+        });
+        assert_eq!(actual_map.len(), expected.structs.len());
+        for s in expected.structs {
+            assert_eq!(actual_map.get(&s.symbol_id), Some(&s.count_delta));
+        }
     }
 
     // ------------------------------------------------------------------------

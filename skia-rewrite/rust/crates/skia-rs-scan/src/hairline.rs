@@ -4,7 +4,7 @@
 
 use crate::antihair::anti_hair_line_rgn;
 use crate::blitter::{Blitter, RegionClip};
-use crate::edge_builder::conic_to_quads;
+use crate::edge_builder::{conic_to_quads_stack, CONIC_QUAD_BUF_LEN};
 use crate::fixed::{
     abs32, clz_u32, fdot6_round, fdot6_to_fixed, fixed_div, float_ceil2int, float_floor2int,
     float_to_fdot6, int_to_fdot6, irect_contains, irect_make_sorted, SK_FDOT6_ONE,
@@ -472,8 +472,8 @@ impl<'a, BOrig: Blitter + ?Sized, BClip: Blitter + ?Sized, R: RegionClip + ?Size
         self.hair_quad_subdivide(pts, use_clip, level);
     }
 
-    fn hairconic(&mut self, pts: &[Point; 3], weight: f32, quad_buf: &mut Vec<Point>) {
-        let count = conic_to_quads(pts, weight, 0.25, quad_buf);
+    fn hairconic(&mut self, pts: &[Point; 3], weight: f32, quad_buf: &mut [Point; CONIC_QUAD_BUF_LEN]) {
+        let count = conic_to_quads_stack(pts, weight, 0.25, quad_buf);
         for i in 0..count {
             let q = [quad_buf[i * 2], quad_buf[i * 2 + 1], quad_buf[i * 2 + 2]];
             let level = compute_quad_level(&q);
@@ -604,7 +604,7 @@ pub fn hair_path_clipped<BOrig, BClip, R>(
     let mut pts = [Point::ZERO; 4];
     let mut first_pt = Point::ZERO;
     let mut last_pt = Point::ZERO;
-    let mut quad_buf = Vec::new();
+    let mut quad_buf = [Point::ZERO; CONIC_QUAD_BUF_LEN];
     let mut is_closed = false;
     let is_butt_cap = cap_style == HairCapStyle::Butt;
     let mut prev_verb: Option<Verb> = None;

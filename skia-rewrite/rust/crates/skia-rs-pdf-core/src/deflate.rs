@@ -60,6 +60,12 @@ impl DeflateBuffer {
             return false;
         }
         while !data.is_empty() {
+            if self.in_buffer_len == 0 && data.len() >= INPUT_BUFFER_SIZE {
+                flush_chunk(&data[..INPUT_BUFFER_SIZE]);
+                self.total_in += INPUT_BUFFER_SIZE;
+                data = &data[INPUT_BUFFER_SIZE..];
+                continue;
+            }
             let space = INPUT_BUFFER_SIZE - self.in_buffer_len;
             let to_copy = data.len().min(space);
             self.in_buffer[self.in_buffer_len..self.in_buffer_len + to_copy]
@@ -136,5 +142,25 @@ mod tests {
         assert!(!buf.write(b"FOO", |_| panic!("inactive")));
         assert!(!buf.finalize(|_| panic!("inactive")));
         assert_eq!(buf.bytes_written(), 0);
+    }
+
+    #[test]
+    fn test_deflate_buffer_zero_copy_fast_path_parity() {
+        let data: Vec<u8> = (0..13_579usize).map(|i| ((i * 73 + 19) & 0xFF) as u8).collect();
+        let collect = |step: usize| -> (Vec<Vec<u8>>, Vec<u8>) {
+            let mut buf = DeflateBuffer::new(true, -1, false);
+            let mut flushed = Vec::new();
+            for chunk in data.chunks(step) {
+                assert!(buf.write(chunk, |c| flushed.push(c.to_vec())));
+            }
+            let mut tail = Vec::new();
+            assert!(buf.finalize(|c| tail.extend_from_slice(c)));
+            assert_eq!(buf.bytes_written(), data.len());
+            (flushed, tail)
+        };
+        let baseline = collect(1000);
+        for step in [1usize, 3072, 4096, 8192, data.len()] {
+            assert_eq!(collect(step), baseline, "mismatch for step={step}");
+        }
     }
 }

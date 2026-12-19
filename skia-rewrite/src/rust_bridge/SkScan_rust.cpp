@@ -163,11 +163,16 @@ SkiaRsPathRawView to_path_raw_view(const SkPathRaw& raw) {
 
 }  // namespace skia_rs_scan_bridge
 
+namespace skia_rs_region_bridge {
+const int32_t* get_complex_runs(const SkRegion& rgn, size_t* out_len);
+}  // namespace skia_rs_region_bridge
+
 using namespace skia_rs_scan_bridge;
 
 namespace {
 bool clip_to_limit(const SkRegion& orig, SkRegion* reduced) {
-    SkIRect limitR = from_rs(skia_rs_scan_clip_limit_rect());
+    constexpr int32_t kLimit = 32767 >> 1;
+    const SkIRect limitR = SkIRect::MakeLTRB(-kLimit, -kLimit, kLimit, kLimit);
     if (limitR.contains(orig.getBounds())) {
         return false;
     }
@@ -306,6 +311,26 @@ void SkScan::FillPath(const SkPathRaw& raw, const SkRegion& origClip, SkBlitter*
     if (ir.isEmpty()) {
         if (raw.isInverseFillType()) {
             blitter->blitRegion(*clipPtr);
+        }
+        return;
+    }
+
+    if (clipPtr->isComplex()) {
+        const SkIRect& clipBounds = clipPtr->getBounds();
+        if (!raw.isInverseFillType() && !SkIRect::Intersects(clipBounds, ir)) {
+            return;
+        }
+        if (raw.isInverseFillType()) {
+            sk_blit_above(blitter, ir, *clipPtr);
+        }
+        size_t clipRunLen = 0;
+        const int32_t* clipRuns = skia_rs_region_bridge::get_complex_runs(*clipPtr, &clipRunLen);
+        SkiaRsPathRawView view = to_path_raw_view(raw);
+        SkiaRsBlitterVTable bvt = make_blitter_vtable(blitter);
+        skia_rs_scan_fill_path_rgn_clipped(
+                &view, rs(&clipBounds), clipRuns, clipRunLen, &bvt, ir.fTop, ir.fBottom);
+        if (raw.isInverseFillType()) {
+            sk_blit_below(blitter, ir, *clipPtr);
         }
         return;
     }

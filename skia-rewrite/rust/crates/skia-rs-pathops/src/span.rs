@@ -16,7 +16,7 @@ impl OpState {
 
     #[inline]
     pub fn pt_t_segment(&self, pt_t: PtTId) -> SegmentId {
-        self.spans[self.pt_ts[pt_t].span].segment
+        self.pt_ts[pt_t].segment
     }
 
     #[inline]
@@ -537,10 +537,12 @@ impl OpState {
         self.coincidence_fix_up(this_pt_t, kept);
         self.pt_ts[this_pt_t].deleted = true;
         let kept_span = self.pt_ts[kept].span;
+        let kept_seg = self.spans[kept_span].segment;
         let mut test_pt_t = this_pt_t;
         loop {
             if self.pt_ts[test_pt_t].span == this {
                 self.pt_ts[test_pt_t].span = kept_span;
+                self.pt_ts[test_pt_t].segment = kept_seg;
             }
             test_pt_t = self.pt_ts[test_pt_t].next;
             if test_pt_t == this_pt_t {

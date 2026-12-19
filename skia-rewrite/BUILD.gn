@@ -2098,6 +2098,13 @@ config("skia_rs_ffi_link") {
   if (is_linux) {
     libs += [ "dl" ]
   }
+  if (is_linux && !is_component_build) {
+    # Keep Rust FFI and internal Rust symbols out of .dynsym under -rdynamic
+    # so --gc-sections can discard unreferenced Rust functions and shrink
+    # .dynsym/.dynstr while preserving static resolution inside executables.
+    ldflags = [ "-Wl,--version-script=" +
+                rebase_path("gn/skia_rs_ffi.ver", root_build_dir) ]
+  }
 }
 
 group("skia_rs_ffi") {

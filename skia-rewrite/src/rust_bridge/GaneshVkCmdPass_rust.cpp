@@ -107,6 +107,20 @@ inline VkClearRect make_clear_rect(GrSurfaceOrigin origin, int w, int h, const G
             0, 1};
 }
 
+// ISO-C++ pointer-to-member access to GrVkCommandBuffer's protected cached state for batched
+// per-draw FFI execution without modifying GrVkCommandBuffer.h.
+struct CmdBufferAccess : GrVkCommandBuffer {
+    static constexpr VkCommandBuffer GrVkCommandBuffer::* kCmdBuffer = &CmdBufferAccess::fCmdBuffer;
+    static constexpr VkViewport GrVkCommandBuffer::* kCachedViewport = &CmdBufferAccess::fCachedViewport;
+    static constexpr VkRect2D GrVkCommandBuffer::* kCachedScissor = &CmdBufferAccess::fCachedScissor;
+    static constexpr float (GrVkCommandBuffer::* kCachedBlendConstant)[4] =
+            &CmdBufferAccess::fCachedBlendConstant;
+    static constexpr VkBuffer (GrVkCommandBuffer::* kBoundInputBuffers)[kMaxInputBuffers] =
+            &CmdBufferAccess::fBoundInputBuffers;
+    static constexpr VkBuffer GrVkCommandBuffer::* kBoundIndexBuffer = &CmdBufferAccess::fBoundIndexBuffer;
+    static constexpr bool GrVkCommandBuffer::* kIsActive = &CmdBufferAccess::fIsActive;
+};
+
 }  // namespace
 
 // ============================================================================
@@ -987,9 +1001,6 @@ void GrVkOpsRenderPass::onEnd() {
 
 bool GrVkOpsRenderPass::onBindPipeline(const GrProgramInfo& programInfo, const SkRect& drawBounds) {
     if (!fCurrentRenderPass) { SkASSERT(fGpu->isDeviceLost()); return false; }
-    fCurrentPipelineBounds = from_ffi_irect(skia_rs_ganesh_vk_gpu_ops_compute_pipeline_bounds(
-            to_ffi_irect(fBounds), drawBounds.fLeft, drawBounds.fTop, drawBounds.fRight,
-            drawBounds.fBottom, to_ffi_irect(programInfo.pipeline().dstReadBounds())));
 
     GrVkCommandBuffer* cb = this->currentCommandBuffer();
     fCurrentPipelineState = fGpu->resourceProvider().findOrCreateCompatiblePipelineState(
@@ -1000,20 +1011,41 @@ bool GrVkOpsRenderPass::onBindPipeline(const GrProgramInfo& programInfo, const S
 
     auto dims = fFramebuffer->colorAttachment()->dimensions();
     if (!fCurrentPipelineState->setAndBindUniforms(fGpu, dims, programInfo, cb)) { return false; }
-    if (!programInfo.pipeline().isScissorTestEnabled()) {
-        GrVkPipeline::SetDynamicScissorRectState(fGpu, cb, dims, fOrigin, fCurrentPipelineBounds);
-    }
-    GrVkPipeline::SetDynamicViewportState(fGpu, cb, dims);
-    GrVkPipeline::SetDynamicBlendConstantState(
-            fGpu, cb, programInfo.pipeline().writeSwizzle(), programInfo.pipeline().getXferProcessor());
+
+    SkASSERT(cb->*CmdBufferAccess::kIsActive);
+    const auto& pl = programInfo.pipeline();
+    const auto& bi = pl.getXferProcessor().getBlendInfo();
+    float blendConst[4] = {
+            bi.fBlendConstant.fR, bi.fBlendConstant.fG, bi.fBlendConstant.fB, bi.fBlendConstant.fA};
+    SkiaRsVkIRect outBounds = {};
+    skia_rs_ganesh_vk_gpu_cmd_apply_pipeline_dynamic_state(
+            VkCtx(fGpu), cb->*CmdBufferAccess::kCmdBuffer,
+            to_ffi_irect(fBounds), drawBounds.fLeft, drawBounds.fTop,
+            drawBounds.fRight, drawBounds.fBottom, to_ffi_irect(pl.dstReadBounds()),
+            dims.width(), dims.height(), static_cast<int32_t>(fOrigin),
+            !pl.isScissorTestEnabled(),
+            static_cast<uint8_t>(bi.fSrcBlend), static_cast<uint8_t>(bi.fDstBlend),
+            pl.writeSwizzle().asKey(), blendConst,
+            &(cb->*CmdBufferAccess::kCachedViewport),
+            &(cb->*CmdBufferAccess::kCachedScissor),
+            cb->*CmdBufferAccess::kCachedBlendConstant,
+            &outBounds);
+    fCurrentPipelineBounds = from_ffi_irect(outBounds);
+    SkASSERT(!pl.isScissorTestEnabled()
+             ? (fCurrentPipelineBounds.isEmpty() || SkIRect::MakeSize(dims).contains(fCurrentPipelineBounds))
+             : true);
     return true;
 }
 
 void GrVkOpsRenderPass::onSetScissorRect(const SkIRect& scissor) {
-    SkIRect combined = from_ffi_irect(skia_rs_ganesh_vk_gpu_ops_compute_combined_scissor(
-            to_ffi_irect(fCurrentPipelineBounds), to_ffi_irect(scissor)));
-    GrVkPipeline::SetDynamicScissorRectState(
-            fGpu, this->currentCommandBuffer(), fFramebuffer->colorAttachment()->dimensions(), fOrigin, combined);
+    GrVkCommandBuffer* cb = this->currentCommandBuffer();
+    SkASSERT(cb->*CmdBufferAccess::kIsActive);
+    auto dims = fFramebuffer->colorAttachment()->dimensions();
+    skia_rs_ganesh_vk_gpu_cmd_set_combined_scissor(
+            VkCtx(fGpu), cb->*CmdBufferAccess::kCmdBuffer,
+            to_ffi_irect(fCurrentPipelineBounds), to_ffi_irect(scissor),
+            dims.width(), dims.height(), static_cast<int32_t>(fOrigin),
+            &(cb->*CmdBufferAccess::kCachedScissor));
 }
 
 #ifdef SK_DEBUG
@@ -1055,15 +1087,47 @@ void GrVkOpsRenderPass::onBindBuffers(
     GrVkCommandBuffer* cb = this->currentCommandBuffer();
     SkASSERT(cb);
 
-    auto bindings = skia_rs_ganesh_vk_gpu_ops_compute_vertex_instance_bindings(
-            SkToBool(vertexBuffer), SkToBool(instanceBuffer));
     auto assertBuf = [](const GrBuffer* b) {
         SkDEBUGCODE(const auto* gb = static_cast<const GrGpuBuffer*>(b));
         SkASSERT(!gb->isCpuBuffer() && !gb->isMapped());
     };
-    if (bindings.has_vertex) { assertBuf(vertexBuffer.get()); cb->bindInputBuffer(fGpu, bindings.vertex_binding, std::move(vertexBuffer)); }
-    if (bindings.has_instance) { assertBuf(instanceBuffer.get()); cb->bindInputBuffer(fGpu, bindings.instance_binding, std::move(instanceBuffer)); }
-    if (indexBuffer) { assertBuf(indexBuffer.get()); cb->bindIndexBuffer(fGpu, std::move(indexBuffer)); }
+    VkBuffer vVk = VK_NULL_HANDLE;
+    VkBuffer iVk = VK_NULL_HANDLE;
+    VkBuffer idxVk = VK_NULL_HANDLE;
+    if (vertexBuffer) {
+        assertBuf(vertexBuffer.get());
+        vVk = static_cast<const GrVkBuffer*>(vertexBuffer.get())->vkBuffer();
+        SkASSERT(vVk != VK_NULL_HANDLE);
+    }
+    if (instanceBuffer) {
+        assertBuf(instanceBuffer.get());
+        iVk = static_cast<const GrVkBuffer*>(instanceBuffer.get())->vkBuffer();
+        SkASSERT(iVk != VK_NULL_HANDLE);
+    }
+    if (indexBuffer) {
+        assertBuf(indexBuffer.get());
+        idxVk = static_cast<const GrVkBuffer*>(indexBuffer.get())->vkBuffer();
+        SkASSERT(idxVk != VK_NULL_HANDLE);
+    }
+
+    auto& cachedInputs = cb->*CmdBufferAccess::kBoundInputBuffers;
+    auto& cachedIndex = cb->*CmdBufferAccess::kBoundIndexBuffer;
+    uint32_t boundMask = skia_rs_ganesh_vk_gpu_cmd_bind_buffers(
+            VkCtx(fGpu), cb->*CmdBufferAccess::kCmdBuffer,
+            vk_to_u64(vVk), vk_to_u64(iVk), vk_to_u64(idxVk),
+            vk_to_u64(cachedInputs[0]), vk_to_u64(cachedInputs[1]), vk_to_u64(cachedIndex));
+    if (boundMask & 1u) {
+        cachedInputs[0] = vVk;
+        cb->addGrBuffer(std::move(vertexBuffer));
+    }
+    if (boundMask & 2u) {
+        cachedInputs[vVk != VK_NULL_HANDLE ? 1 : 0] = iVk;
+        cb->addGrBuffer(std::move(instanceBuffer));
+    }
+    if (boundMask & 4u) {
+        cachedIndex = idxVk;
+        cb->addGrBuffer(std::move(indexBuffer));
+    }
 }
 
 void GrVkOpsRenderPass::onDrawInstanced(int instanceCount, int baseInstance, int vertexCount, int baseVertex) {

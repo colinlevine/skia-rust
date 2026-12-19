@@ -557,6 +557,44 @@ pub unsafe extern "C" fn skia_rs_gl_flush_scissor_rect(h: *mut SkiaRsGlExecutor,
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn skia_rs_gl_flush_scissor(
+    h: *mut SkiaRsGlExecutor,
+    enabled: bool,
+    rect: SkiaRsGlIRect,
+    rt_h: i32,
+    origin: i32,
+) {
+    if let Some(s) = h.as_mut() {
+        s.exec.flush_scissor(&mut s.drv, enabled, rect, rt_h, SurfaceOrigin::from_i32(origin));
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn skia_rs_gl_bind_pipeline_bounds_and_scissor(
+    h: *mut SkiaRsGlExecutor,
+    rt_w: i32,
+    rt_h: i32,
+    origin: i32,
+    has_dst_read_bounds: bool,
+    dst_read_bounds: SkiaRsGlIRect,
+    flush_scissor_now: bool,
+) -> SkiaRsGlIRect {
+    if let Some(s) = h.as_mut() {
+        s.exec.bind_pipeline_bounds_and_scissor(
+            &mut s.drv,
+            rt_w,
+            rt_h,
+            SurfaceOrigin::from_i32(origin),
+            has_dst_read_bounds,
+            dst_read_bounds,
+            flush_scissor_now,
+        )
+    } else {
+        ops_render_pass::compute_pipeline_bounds(rt_w, rt_h, has_dst_read_bounds, dst_read_bounds)
+    }
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn skia_rs_gl_flush_viewport(h: *mut SkiaRsGlExecutor, rect: SkiaRsGlIRect, rt_h: i32, origin: i32) {
     if let Some(s) = h.as_mut() { s.exec.flush_viewport(&mut s.drv, rect, rt_h, SurfaceOrigin::from_i32(origin)); }
 }
@@ -610,6 +648,74 @@ pub unsafe extern "C" fn skia_rs_gl_flush_blend_and_color_write(
         let c = if bc.is_null() { [0.0; 4] } else { let sl = slice::from_raw_parts(bc, 4); [sl[0], sl[1], sl[2], sl[3]] };
         s.exec.flush_blend_and_color_write(&mut s.drv, eq, src, dst, c, writes_color, swizzle_key);
     }
+}
+
+/// Fused per-draw GL state flush for `GrGLGpu::flushGLState()`.
+/// Returns `true` if C++ still needs to bind the render target (`flushRenderTarget`).
+#[no_mangle]
+pub unsafe extern "C" fn skia_rs_ganesh_gl_gpu_flush_draw_state(
+    h: *mut SkiaRsGlExecutor,
+    program_id: u32,
+    blend_eq: u8,
+    blend_src: u8,
+    blend_dst: u8,
+    blend_const: *const f32,
+    writes_color: bool,
+    swizzle_key: u16,
+    stencil_desc: *const SkiaRsGlStencilDesc,
+    origin: i32,
+    rt_w: i32,
+    rt_h: i32,
+    win_is_exclusive: bool,
+    win_rects: *const SkiaRsGlIRect,
+    win_count: usize,
+    conservative_raster: bool,
+    wireframe: bool,
+    rt_uid: u32,
+    use_msaa_fbo: bool,
+    rt_must_rebind: bool,
+    srgb_write_control: bool,
+    is_format_srgb: bool,
+) -> bool {
+    let Some(s) = h.as_mut() else {
+        return true;
+    };
+    let bc = if blend_const.is_null() {
+        [0.0; 4]
+    } else {
+        let sl = slice::from_raw_parts(blend_const, 4);
+        [sl[0], sl[1], sl[2], sl[3]]
+    };
+    let default_stencil = SkiaRsGlStencilDesc::default();
+    let sd = stencil_desc.as_ref().unwrap_or(&default_stencil);
+    let rects = if win_count == 0 || win_rects.is_null() {
+        &[]
+    } else {
+        slice::from_raw_parts(win_rects, win_count)
+    };
+    s.exec.flush_draw_state(
+        &mut s.drv,
+        program_id,
+        blend_eq,
+        blend_src,
+        blend_dst,
+        bc,
+        writes_color,
+        swizzle_key,
+        sd,
+        origin,
+        rt_w,
+        rt_h,
+        win_is_exclusive,
+        rects,
+        conservative_raster,
+        wireframe,
+        rt_uid,
+        use_msaa_fbo,
+        rt_must_rebind,
+        srgb_write_control,
+        is_format_srgb,
+    )
 }
 
 #[no_mangle]

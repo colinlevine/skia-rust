@@ -195,6 +195,7 @@ IRect skia_rs_scan_clip_limit_rect(void);
 void skia_rs_scan_compute_fill_path_bounds(const Rect* raw_bounds, IRect* out_ir, bool* out_pre_clipped);
 IRect skia_rs_scan_conservative_round_to_int(const Rect* src);
 void skia_rs_scan_fill_path_clipped(const SkiaRsPathRawView* raw, const IRect* clip_rect, const SkiaRsBlitterVTable* blitter, int32_t start_y, int32_t stop_y, bool path_contained_in_clip);
+void skia_rs_scan_fill_path_rgn_clipped(const SkiaRsPathRawView* raw, const IRect* clip_rect, const int32_t* clip_runs, size_t clip_run_count, const SkiaRsBlitterVTable* blitter, int32_t start_y, int32_t stop_y);
 void skia_rs_scan_fill_triangle_clipped(const SkiaRsPoint* pts, const IRect* clip_rect, const SkiaRsBlitterVTable* blitter, const IRect* ir);
 int32_t skia_rs_scan_classify_anti_fill_path(const Rect* path_bounds, const IRect* clip_bounds, bool is_inverse, IRect* out_ir);
 void skia_rs_scan_aaa_fill_path(const SkiaRsPathRawView* raw, const SkiaRsBlitterVTable* blitter, const IRect* ir, const IRect* clip_bounds, bool force_rle);

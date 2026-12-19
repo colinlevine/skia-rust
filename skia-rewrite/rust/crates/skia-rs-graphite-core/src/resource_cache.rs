@@ -1,20 +1,179 @@
 //! Safe Rust port of `src/gpu/graphite/ResourceCache.cpp` and `src/gpu/graphite/ResourceCache.h`.
 
+use std::borrow::Borrow;
 use std::collections::{HashMap, HashSet};
+use std::hash::{BuildHasherDefault, Hash, Hasher};
 
 use crate::types::Shareable;
+
+/// Fast, non-cryptographic, 100% safe FxHash-style hasher for internal cache tables.
+#[derive(Clone, Debug, Default)]
+pub struct FxHasher {
+    hash: usize,
+}
+
+#[cfg(target_pointer_width = "64")]
+const FX_SEED: usize = 0x517c_c1b7_2722_0a95;
+#[cfg(not(target_pointer_width = "64"))]
+const FX_SEED: usize = 0x9e37_79b9;
+
+impl FxHasher {
+    #[inline]
+    fn add_word(&mut self, word: usize) {
+        self.hash = (self.hash.rotate_left(5) ^ word).wrapping_mul(FX_SEED);
+    }
+}
+
+impl Hasher for FxHasher {
+    #[inline]
+    fn finish(&self) -> u64 {
+        self.hash as u64
+    }
+
+    #[inline]
+    fn write(&mut self, mut bytes: &[u8]) {
+        #[cfg(target_pointer_width = "64")]
+        while bytes.len() >= 8 {
+            let (chunk, rest) = bytes.split_at(8);
+            self.add_word(u64::from_ne_bytes([
+                chunk[0], chunk[1], chunk[2], chunk[3], chunk[4], chunk[5], chunk[6], chunk[7],
+            ]) as usize);
+            bytes = rest;
+        }
+        while bytes.len() >= 4 {
+            let (chunk, rest) = bytes.split_at(4);
+            self.add_word(u32::from_ne_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]) as usize);
+            bytes = rest;
+        }
+        if bytes.len() >= 2 {
+            let (chunk, rest) = bytes.split_at(2);
+            self.add_word(u16::from_ne_bytes([chunk[0], chunk[1]]) as usize);
+            bytes = rest;
+        }
+        if let Some(&b) = bytes.first() {
+            self.add_word(b as usize);
+        }
+    }
+
+    #[inline]
+    fn write_u8(&mut self, i: u8) {
+        self.add_word(i as usize);
+    }
+
+    #[inline]
+    fn write_u16(&mut self, i: u16) {
+        self.add_word(i as usize);
+    }
+
+    #[inline]
+    fn write_u32(&mut self, i: u32) {
+        self.add_word(i as usize);
+    }
+
+    #[inline]
+    fn write_u64(&mut self, i: u64) {
+        #[cfg(target_pointer_width = "64")]
+        self.add_word(i as usize);
+        #[cfg(not(target_pointer_width = "64"))]
+        {
+            self.add_word(i as usize);
+            self.add_word((i >> 32) as usize);
+        }
+    }
+
+    #[inline]
+    fn write_usize(&mut self, i: usize) {
+        self.add_word(i);
+    }
+}
+
+pub type FxBuildHasher = BuildHasherDefault<FxHasher>;
 
 /// Reserved maximum use token assigned to zero-sized resources so they sit at the back of the
 /// purgeable min-heap and are never evicted for budget pressure.
 pub const MAX_USE_TOKEN: u32 = 0xFFFF_FFFF;
 
+/// Inline capacity (in `u32` words) for [`KeyWords`] before spilling to heap.
+/// Covers virtually all Graphite buffer/texture/pipeline keys (typically 3–6 words) with zero
+/// heap allocation.
+pub const INLINE_KEY_WORDS: usize = 8;
+
 /// Raw key words (`[hash, domain|(count<<16), data...]`) matching `GraphiteResourceKey`.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
-pub struct KeyWords(pub Vec<u32>);
+/// Stores up to [`INLINE_KEY_WORDS`] inline and spills to `Vec<u32>` only for oversized keys.
+/// Implements `Borrow<[u32]>` with slice-consistent `Hash`/`Eq` for zero-allocation lookups.
+#[derive(Clone, Debug)]
+pub enum KeyWords {
+    Inline {
+        len: u8,
+        words: [u32; INLINE_KEY_WORDS],
+    },
+    Heap(Vec<u32>),
+}
+
+impl Default for KeyWords {
+    #[inline]
+    fn default() -> Self {
+        Self::Inline {
+            len: 0,
+            words: [0; INLINE_KEY_WORDS],
+        }
+    }
+}
 
 impl KeyWords {
+    #[inline]
     pub fn from_raw(words: &[u32]) -> Self {
-        Self(words.to_vec())
+        if words.len() <= INLINE_KEY_WORDS {
+            let mut buf = [0u32; INLINE_KEY_WORDS];
+            buf[..words.len()].copy_from_slice(words);
+            Self::Inline {
+                len: words.len() as u8,
+                words: buf,
+            }
+        } else {
+            Self::Heap(words.to_vec())
+        }
+    }
+
+    #[inline]
+    pub fn as_slice(&self) -> &[u32] {
+        match self {
+            Self::Inline { len, words } => &words[..(*len as usize)],
+            Self::Heap(v) => v.as_slice(),
+        }
+    }
+
+    #[inline]
+    pub fn len(&self) -> usize {
+        self.as_slice().len()
+    }
+
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+}
+
+impl PartialEq for KeyWords {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        self.as_slice() == other.as_slice()
+    }
+}
+
+impl Eq for KeyWords {}
+
+impl Hash for KeyWords {
+    #[inline]
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.as_slice().hash(state);
+    }
+}
+
+impl Borrow<[u32]> for KeyWords {
+    #[inline]
+    fn borrow(&self) -> &[u32] {
+        self.as_slice()
     }
 }
 
@@ -95,10 +254,10 @@ pub struct PurgedResourceInfo {
 /// - Exact `MAX_USE_TOKEN` (0xFFFFFFFF) wraparound re-indexing merge pass
 /// - Budget tracking (`budgeted_bytes`, `purgeable_bytes`, `overbudget()`)
 pub struct ResourceCacheState {
-    entries: HashMap<usize, CachedResourceEntry>,
+    entries: HashMap<usize, CachedResourceEntry, FxBuildHasher>,
     purgeable_queue: Vec<usize>,
     nonpurgeable_resources: Vec<usize>,
-    resource_map: HashMap<KeyWords, Vec<usize>>,
+    resource_map: HashMap<KeyWords, Vec<usize>, FxBuildHasher>,
     findable_count: usize,
 
     max_bytes: usize,
@@ -110,10 +269,10 @@ pub struct ResourceCacheState {
 impl ResourceCacheState {
     pub fn new(max_bytes: usize) -> Self {
         Self {
-            entries: HashMap::new(),
+            entries: HashMap::with_hasher(FxBuildHasher::default()),
             purgeable_queue: Vec::new(),
             nonpurgeable_resources: Vec::new(),
-            resource_map: HashMap::new(),
+            resource_map: HashMap::with_hasher(FxBuildHasher::default()),
             findable_count: 0,
             max_bytes,
             budgeted_bytes: 0,
@@ -291,30 +450,29 @@ impl ResourceCacheState {
     }
 
     fn add_to_resource_map(&mut self, handle: usize) {
-        let key = {
-            let entry = self.entries.get_mut(&handle).unwrap();
-            debug_assert!(!entry.available_for_reuse);
-            entry.available_for_reuse = true;
-            entry.key.clone()
-        };
-        self.resource_map.entry(key).or_default().push(handle);
+        let entry = self.entries.get_mut(&handle).unwrap();
+        debug_assert!(!entry.available_for_reuse);
+        entry.available_for_reuse = true;
+        if let Some(bucket) = self.resource_map.get_mut(entry.key.as_slice()) {
+            bucket.push(handle);
+        } else {
+            self.resource_map.insert(entry.key.clone(), vec![handle]);
+        }
         self.findable_count += 1;
     }
 
     fn remove_from_resource_map(&mut self, handle: usize) {
-        let key = {
-            let entry = self.entries.get_mut(&handle).unwrap();
-            debug_assert!(entry.available_for_reuse);
-            entry.available_for_reuse = false;
-            entry.key.clone()
-        };
-        if let Some(bucket) = self.resource_map.get_mut(&key) {
+        let entry = self.entries.get_mut(&handle).unwrap();
+        debug_assert!(entry.available_for_reuse);
+        entry.available_for_reuse = false;
+        let key_slice = entry.key.as_slice();
+        if let Some(bucket) = self.resource_map.get_mut(key_slice) {
             if let Some(pos) = bucket.iter().position(|&h| h == handle) {
                 bucket.swap_remove(pos);
                 self.findable_count -= 1;
             }
             if bucket.is_empty() {
-                self.resource_map.remove(&key);
+                self.resource_map.remove(key_slice);
             }
         }
     }
@@ -466,16 +624,45 @@ impl ResourceCacheState {
     ) -> (FindResourceResult, Vec<(usize, u32)>) {
         debug_assert!(shareable == Shareable::No || budgeted);
         debug_assert!(shareable != Shareable::Scratch || unavailable.is_some());
+        self.find_and_ref_resource_with_pred(key.as_slice(), budgeted, shareable, |h| {
+            unavailable.is_some_and(|u| u.contains(&h))
+        })
+    }
 
-        // Find matching handle in resource_map.
+    /// Zero-allocation slice-based variant of [`Self::find_and_ref_resource`] using `Borrow<[u32]>`
+    /// lookup and direct linear scan over `unavailable` (typically 1–4 scratch handles).
+    pub fn find_and_ref_resource_slice(
+        &mut self,
+        key: &[u32],
+        budgeted: bool,
+        shareable: Shareable,
+        unavailable: Option<&[usize]>,
+    ) -> (FindResourceResult, Vec<(usize, u32)>) {
+        debug_assert!(shareable == Shareable::No || budgeted);
+        debug_assert!(shareable != Shareable::Scratch || unavailable.is_some());
+        self.find_and_ref_resource_with_pred(key, budgeted, shareable, |h| {
+            unavailable.is_some_and(|u| u.contains(&h))
+        })
+    }
+
+    fn find_and_ref_resource_with_pred<F>(
+        &mut self,
+        key: &[u32],
+        budgeted: bool,
+        shareable: Shareable,
+        is_unavailable: F,
+    ) -> (FindResourceResult, Vec<(usize, u32)>)
+    where
+        F: Fn(usize) -> bool,
+    {
+        // Find matching handle in resource_map (zero allocation via Borrow<[u32]>).
         let found_handle = self.resource_map.get(key).and_then(|bucket| {
             // Iterate in reverse (most recently added first, mirroring SkTMultiMap's front-insert)
             // or forward; either is valid, reverse mirrors SkTMultiMap LIFO behavior closely.
             bucket.iter().rev().copied().find(|&h| {
                 let r = &self.entries[&h];
                 (r.shareable == Shareable::No || r.shareable == shareable)
-                    && (shareable != Shareable::Scratch
-                        || !unavailable.is_some_and(|u| u.contains(&h)))
+                    && (shareable != Shareable::Scratch || !is_unavailable(h))
             })
         });
 
@@ -705,7 +892,34 @@ mod tests {
     use super::*;
 
     fn key(id: u32) -> KeyWords {
-        KeyWords(vec![id, 1 | (1 << 16), id])
+        KeyWords::from_raw(&[id, 1 | (1 << 16), id])
+    }
+
+    #[test]
+    fn key_words_inline_and_heap_borrow_consistency() {
+        let small = KeyWords::from_raw(&[10, 20, 30]);
+        assert!(matches!(small, KeyWords::Inline { len: 3, .. }));
+        assert_eq!(small.as_slice(), &[10, 20, 30]);
+
+        let big_words: [u32; 12] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
+        let big = KeyWords::from_raw(&big_words);
+        assert!(matches!(big, KeyWords::Heap(_)));
+        assert_eq!(big.as_slice(), &big_words);
+
+        let mut cache = ResourceCacheState::new(1000);
+        cache.insert_resource(1, big.clone(), 16, false, true, Shareable::Yes, 10);
+        let (res, _) = cache.find_and_ref_resource_slice(&big_words, true, Shareable::Yes, None);
+        assert!(res.found);
+        assert_eq!(res.handle, 1);
+
+        // Slice-based scratch lookup with unavailable slice
+        cache.insert_resource(2, key(42), 16, false, true, Shareable::Scratch, 20);
+        let k42 = [42, 1 | (1 << 16), 42];
+        let (r_hit, _) = cache.find_and_ref_resource_slice(&k42, true, Shareable::Scratch, Some(&[999]));
+        assert!(r_hit.found);
+        assert_eq!(r_hit.handle, 2);
+        let (r_miss, _) = cache.find_and_ref_resource_slice(&k42, true, Shareable::Scratch, Some(&[999, 2]));
+        assert!(!r_miss.found);
     }
 
     #[test]

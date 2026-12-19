@@ -45,6 +45,34 @@ static_assert(static_cast<uint8_t>(Layout::kMetal) == 5);
 
 int UniformOffsetCalculator::advanceOffset(SkSLType type, int count) {
     SkASSERT(SkSLTypeCanBeUniformValue(type));
+    if (count == Uniform::kNonArray) {
+        int align = 0;
+        int size = 0;
+        switch (type) {
+            case SkSLType::kFloat:
+            case SkSLType::kInt:
+            case SkSLType::kUInt:
+                align = 4; size = 4; break;
+            case SkSLType::kFloat2:
+            case SkSLType::kInt2:
+            case SkSLType::kUInt2:
+                align = 8; size = 8; break;
+            case SkSLType::kFloat4:
+            case SkSLType::kInt4:
+            case SkSLType::kUInt4:
+                align = 16; size = 16; break;
+            case SkSLType::kFloat4x4:
+                align = 16; size = 64; break;
+            default:
+                break;
+        }
+        if (align != 0) {
+            int alignedOffset = SkAlignTo(fOffset, align);
+            fOffset = alignedOffset + size;
+            fReqAlignment = std::max(fReqAlignment, align);
+            return alignedOffset;
+        }
+    }
     return skia_rs_graphite_geom_uniform_advance_offset(
             static_cast<uint8_t>(fLayout), &fOffset, &fReqAlignment,
             static_cast<int8_t>(type), count);
@@ -52,10 +80,13 @@ int UniformOffsetCalculator::advanceOffset(SkSLType type, int count) {
 
 int UniformOffsetCalculator::advanceStruct(const UniformOffsetCalculator& substruct, int count) {
     SkASSERT(substruct.fLayout == fLayout);
-    return skia_rs_graphite_geom_uniform_advance_struct(
-            static_cast<uint8_t>(fLayout), &fOffset, &fReqAlignment,
-            static_cast<uint8_t>(substruct.fLayout), substruct.fOffset,
-            substruct.fReqAlignment, count);
+    const int baseAlignment = substruct.fReqAlignment;
+    SkASSERT(!LayoutRules::AlignArraysTo16(fLayout) || (baseAlignment & 15) == 0);
+    const int alignedSize = SkAlignTo(substruct.fOffset, baseAlignment);
+    const int alignedOffset = SkAlignTo(fOffset, baseAlignment);
+    fOffset = alignedOffset + alignedSize * std::max(count, 1);
+    fReqAlignment = std::max(fReqAlignment, baseAlignment);
+    return alignedOffset;
 }
 
 void UniformManager::resetWithNewLayout(Layout layout) {
@@ -86,17 +117,46 @@ void UniformManager::rewindToMark() {
 
 void UniformManager::write(const Uniform& u, const void* data) {
     SkASSERT(SkSLTypeCanBeUniformValue(u.type()) && !u.isPaintColor());
-    UniformWritePlan plan = skia_rs_graphite_geom_uniform_plan_write(
+    if (u.count() == Uniform::kNonArray && SkIsAlign4(reinterpret_cast<intptr_t>(data))) {
+        switch (u.type()) {
+            case SkSLType::kFloat:    this->write<SkSLType::kFloat>(data);    return;
+            case SkSLType::kFloat2:   this->write<SkSLType::kFloat2>(data);   return;
+            case SkSLType::kFloat4:   this->write<SkSLType::kFloat4>(data);   return;
+            case SkSLType::kInt:      this->write<SkSLType::kInt>(data);      return;
+            case SkSLType::kInt2:     this->write<SkSLType::kInt2>(data);     return;
+            case SkSLType::kInt4:     this->write<SkSLType::kInt4>(data);     return;
+            case SkSLType::kUInt:     this->write<SkSLType::kUInt>(data);     return;
+            case SkSLType::kUInt2:    this->write<SkSLType::kUInt2>(data);    return;
+            case SkSLType::kUInt4:    this->write<SkSLType::kUInt4>(data);    return;
+            case SkSLType::kFloat4x4: this->writeArray<SkSLType::kFloat4>(data, 4); return;
+            default: break;
+        }
+    }
+    struct AllocCtx {
+        skia_private::TArray<char>* storage;
+        char* dst = nullptr;
+    } ctx{&fStorage, nullptr};
+#if defined(SK_DEBUG)
+    UniformWritePlan plan{};
+    UniformWritePlan* planPtr = &plan;
+#else
+    UniformWritePlan* planPtr = nullptr;
+#endif
+    skia_rs_graphite_geom_uniform_write_alloc(
             static_cast<uint8_t>(fLayout), fStorage.size(),
-            static_cast<int8_t>(u.type()), u.count());
+            static_cast<int8_t>(u.type()), u.count(), &fReqAlignment,
+            static_cast<const uint8_t*>(data),
+            [](void* raw, int32_t totalBytes) -> uint8_t* {
+                auto* c = static_cast<AllocCtx*>(raw);
+                c->dst = c->storage->push_back_n(totalBytes);
+                return reinterpret_cast<uint8_t*>(c->dst);
+            },
+            &ctx, planPtr);
+#if defined(SK_DEBUG)
     SkASSERT(fStructBaseAlignment <= 0 || plan.alignment <= fStructBaseAlignment);
-
-    char* dst = fStorage.push_back_n(plan.total_append_bytes);
-    fReqAlignment = std::max(fReqAlignment, plan.alignment);
-    SkDEBUGCODE(this->checkExpected(SK_UNSAFE_TODO(dst + plan.pre_padding),
-                                    static_cast<SkSLType>(plan.flat_type), plan.flat_count));
-    skia_rs_graphite_geom_uniform_encode_write(
-            &plan, static_cast<const uint8_t*>(data), reinterpret_cast<uint8_t*>(dst));
+    this->checkExpected(SK_UNSAFE_TODO(ctx.dst + plan.pre_padding),
+                        static_cast<SkSLType>(plan.flat_type), plan.flat_count);
+#endif
 }
 
 #if defined(SK_DEBUG)
@@ -231,6 +291,11 @@ std::pair<float*, int> StorageContext::allocateGradientData(int numStops,
 
 void StorageContext::recordAlignment(size_t stride, size_t align) {
     SkASSERT(stride > 0 && align > 0 && !fFinalized);
+    size_t effAlign = fStorageBufferSupport ? align : std::max<size_t>(align, 16);
+    size_t effStride = fStorageBufferSupport ? stride : SkAlignTo(stride, size_t{16});
+    if (fRunningLCM % effStride == 0 && fRunningLCM % effAlign == 0) {
+        return;
+    }
     fRunningLCM = skia_rs_graphite_geom_storage_record_alignment(
             fRunningLCM, stride, align, fStorageBufferSupport);
 }
@@ -248,9 +313,13 @@ uint32_t StorageContext::appendVertices(const void* data, size_t count, size_t s
         SK_UNSAFE_TODO(memset(fVertexData.append(static_cast<int>(plan.pad_bytes)), 0, plan.pad_bytes));
     }
     char* dst = fVertexData.append(static_cast<int>(plan.required_bytes));
-    skia_rs_graphite_geom_storage_copy_padded_vertices(
-            static_cast<const uint8_t*>(data), reinterpret_cast<uint8_t*>(dst),
-            count, stride, plan.padded_stride);
+    if (plan.padded_stride == stride) {
+        SK_UNSAFE_TODO(memcpy(dst, data, count * stride));
+    } else {
+        skia_rs_graphite_geom_storage_copy_padded_vertices(
+                static_cast<const uint8_t*>(data), reinterpret_cast<uint8_t*>(dst),
+                count, stride, plan.padded_stride);
+    }
     return plan.return_offset;
 }
 

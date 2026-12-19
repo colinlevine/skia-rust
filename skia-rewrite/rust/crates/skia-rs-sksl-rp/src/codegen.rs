@@ -94,7 +94,7 @@ pub struct IrVariable {
     pub initial_value: Option<ExprId>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Debug)]
 pub struct IrGlobalVarDecl {
     pub var_id: VarId,
     pub value: Option<ExprId>,
@@ -116,7 +116,7 @@ pub struct IrFunction {
     pub body: StmtId,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Debug)]
 pub struct IrSwitchCase {
     pub is_default: bool,
     pub value: i32,
@@ -324,46 +324,49 @@ impl SlotManager {
     fn add_slot_debug_info_for_group(
         &mut self,
         types: &[IrType],
-        var_name: &str,
+        name_buf: &mut String,
         type_id: TypeId,
         pos: IrPos,
         group_index: &mut i32,
         is_function_return_value: bool,
     ) {
+        use std::fmt::Write;
         let ty = &types[type_id as usize];
         match ty.type_kind {
             TypeKind::Array => {
                 let nslots = ty.columns;
                 let elem_type = ty.component_type_id;
+                let base_len = name_buf.len();
                 for slot in 0..nslots {
-                    let elem_name = format!("{}[{}]", var_name, slot);
+                    name_buf.truncate(base_len);
+                    let _ = write!(name_buf, "[{}]", slot);
                     self.add_slot_debug_info_for_group(
                         types,
-                        &elem_name,
+                        name_buf,
                         elem_type,
                         pos,
                         group_index,
                         is_function_return_value,
                     );
                 }
+                name_buf.truncate(base_len);
             }
             TypeKind::Struct => {
-                let fields: Vec<(String, TypeId)> = ty
-                    .fields
-                    .iter()
-                    .map(|f| (f.name.clone(), f.type_id))
-                    .collect();
-                for (fname, ftype) in fields {
-                    let field_name = format!("{}.{}", var_name, fname);
+                let base_len = name_buf.len();
+                for field in &ty.fields {
+                    name_buf.truncate(base_len);
+                    name_buf.push('.');
+                    name_buf.push_str(&field.name);
                     self.add_slot_debug_info_for_group(
                         types,
-                        &field_name,
-                        ftype,
+                        name_buf,
+                        field.type_id,
                         pos,
                         group_index,
                         is_function_return_value,
                     );
                 }
+                name_buf.truncate(base_len);
             }
             _ => {
                 let number_kind = ty.component_number_kind;
@@ -374,7 +377,7 @@ impl SlotManager {
                     let gi = *group_index;
                     *group_index += 1;
                     self.debug_info.push(DumpSlotDebugInfo {
-                        name: var_name.to_string(),
+                        name: name_buf.clone(),
                         columns: cols,
                         rows,
                         component_index: slot as u8,
@@ -411,9 +414,11 @@ impl SlotManager {
             debug_assert_eq!(self.debug_info.len(), self.slot_count as usize);
             self.debug_info.reserve(nslots);
             let mut group_index = 0;
+            let mut name_buf = String::with_capacity(name.len() + 32);
+            name_buf.push_str(name);
             self.add_slot_debug_info_for_group(
                 types,
-                name,
+                &mut name_buf,
                 type_id,
                 pos,
                 &mut group_index,
@@ -454,8 +459,12 @@ impl SlotManager {
         if let Some(&range) = self.slot_map.get(&SlotKey::CallSite(call_site_id)) {
             return range;
         }
-        let name = format!("[{}].result", func.name);
-        let range = self.create_slots(types, &name, func.return_type_id, func.pos, true);
+        let range = if self.collect_debug_info {
+            let name = format!("[{}].result", func.name);
+            self.create_slots(types, &name, func.return_type_id, func.pos, true)
+        } else {
+            self.create_slots(types, "", func.return_type_id, func.pos, true)
+        };
         self.slot_map.insert(SlotKey::CallSite(call_site_id), range);
         range
     }
@@ -595,7 +604,8 @@ enum LValue {
     },
     Swizzle {
         parent: Box<LValue>,
-        components: Vec<i8>,
+        components: [i8; 4],
+        len: u8,
     },
     Slice {
         parent: Box<LValue>,
@@ -622,7 +632,9 @@ impl LValue {
 
     fn swizzle(&self) -> &[i8] {
         match self {
-            LValue::Swizzle { components, .. } => components,
+            LValue::Swizzle {
+                components, len, ..
+            } => &components[..(*len as usize)],
             _ => &[],
         }
     }
@@ -750,11 +762,20 @@ impl LValue {
                 }
                 true
             }
-            LValue::Swizzle { parent, components } => {
+            LValue::Swizzle {
+                parent,
+                components,
+                len,
+            } => {
                 if !swizzle.is_empty() {
                     return false;
                 }
-                parent.push_inner(gen, fixed_offset, dynamic_offset, components)
+                parent.push_inner(
+                    gen,
+                    fixed_offset,
+                    dynamic_offset,
+                    &components[..(*len as usize)],
+                )
             }
             LValue::Slice { parent, .. } | LValue::DynamicIndex { parent, .. } => {
                 parent.push_inner(gen, fixed_offset, dynamic_offset, swizzle)
@@ -811,11 +832,20 @@ impl LValue {
                 }
                 true
             }
-            LValue::Swizzle { parent, components } => {
+            LValue::Swizzle {
+                parent,
+                components,
+                len,
+            } => {
                 if !swizzle.is_empty() {
                     return false;
                 }
-                parent.store_inner(gen, fixed_offset, dynamic_offset, components)
+                parent.store_inner(
+                    gen,
+                    fixed_offset,
+                    dynamic_offset,
+                    &components[..(*len as usize)],
+                )
             }
             LValue::Slice { parent, .. } | LValue::DynamicIndex { parent, .. } => {
                 parent.store_inner(gen, fixed_offset, dynamic_offset, swizzle)
@@ -899,7 +929,7 @@ struct Generator {
 
     immutable_slot_map: HashMap<ImmutableBits, SkSlotHashSet>,
     immutable_variables: HashSet<VarId>,
-    immutable_var_bits: HashMap<VarId, Vec<ImmutableBits>>,
+    immutable_var_bits: HashMap<VarId, ExprId>,
 
     inside_compound_statement: i32,
     line_offsets: Vec<i32>,
@@ -1097,17 +1127,15 @@ impl Generator {
     }
 
     fn get_function_debug_info(&mut self, func_id: FuncId) -> i32 {
-        let mut name = self.ir.funcs[func_id as usize].description.clone();
-        if let Some(stripped) = name.strip_prefix("noinline ") {
-            name = stripped.to_string();
-        }
+        let raw = self.ir.funcs[func_id as usize].description.as_str();
+        let name = raw.strip_prefix("noinline ").unwrap_or(raw);
         for (idx, existing) in self.func_debug_names.iter().enumerate() {
-            if *existing == name {
+            if existing == name {
                 return idx as i32;
             }
         }
         let slot = self.func_debug_names.len() as i32;
-        self.func_debug_names.push(name);
+        self.func_debug_names.push(name.to_string());
         slot
     }
 
@@ -1132,10 +1160,11 @@ impl Generator {
     // ---- LValue construction & helpers ----
 
     fn make_lvalue(&mut self, expr_id: ExprId, allow_scratch: bool) -> Option<LValue> {
-        let kind = self.ir.exprs[expr_id as usize].kind.clone();
-        let type_id = self.ir.exprs[expr_id as usize].type_id;
-        match kind {
+        let expr = &self.ir.exprs[expr_id as usize];
+        let type_id = expr.type_id;
+        match &expr.kind {
             IrExprKind::VariableReference { var_id, .. } => {
+                let var_id = *var_id;
                 if self.immutable_variables.contains(&var_id) {
                     Some(LValue::Immutable { var_id })
                 } else {
@@ -1143,21 +1172,29 @@ impl Generator {
                 }
             }
             IrExprKind::Swizzle { base, components } => {
+                let base = *base;
+                let sliceable = is_sliceable_swizzle(components);
+                let mut comps = [0i8; 4];
+                let comp_len = components.len();
+                debug_assert!(comp_len <= 4);
+                comps[..comp_len].copy_from_slice(components);
                 let base_lv = self.make_lvalue(base, allow_scratch)?;
-                if is_sliceable_swizzle(&components) {
+                if sliceable {
                     Some(LValue::Slice {
                         parent: Box::new(base_lv),
-                        initial_slot: components[0] as i32,
-                        num_slots: components.len() as i32,
+                        initial_slot: comps[0] as i32,
+                        num_slots: comp_len as i32,
                     })
                 } else {
                     Some(LValue::Swizzle {
                         parent: Box::new(base_lv),
-                        components,
+                        components: comps,
+                        len: comp_len as u8,
                     })
                 }
             }
             IrExprKind::FieldAccess { base, initial_slot } => {
+                let (base, initial_slot) = (*base, *initial_slot);
                 let base_lv = self.make_lvalue(base, allow_scratch)?;
                 let slot_count = self.ir.types[type_id as usize].slot_count as i32;
                 Some(LValue::Slice {
@@ -1172,6 +1209,8 @@ impl Generator {
                 const_index,
                 rewritten_swizzle,
             } => {
+                let (base, index, const_index, rewritten_swizzle) =
+                    (*base, *index, *const_index, *rewritten_swizzle);
                 if let Some(rewritten) = rewritten_swizzle {
                     return self.make_lvalue(rewritten, allow_scratch);
                 }
@@ -1317,19 +1356,33 @@ impl Generator {
 
     // ---- Immutable data deduplication ----
 
-    fn store_immutable_value_to_slots(&mut self, values: &[ImmutableBits], mut slots: SlotRange) {
+    fn store_immutable_value_to_slots_inner(
+        immutable_slot_map: &mut HashMap<ImmutableBits, SkSlotHashSet>,
+        builder: &mut RpBuilder<Vec<Instruction>>,
+        values: &[ImmutableBits],
+        mut slots: SlotRange,
+    ) {
         for &bits in values.iter().take(slots.count as usize) {
             let slot = slots.index;
             slots.index += 1;
-            self.builder.store_immutable_value_i(slot, bits);
-            self.immutable_slot_map.entry(bits).or_default().add(slot);
+            builder.store_immutable_value_i(slot, bits);
+            immutable_slot_map.entry(bits).or_default().add(slot);
         }
     }
 
-    fn find_preexisting_immutable_data(&self, values: &[ImmutableBits]) -> Option<SlotRange> {
+    fn find_preexisting_immutable_data_inner(
+        immutable_slot_map: &HashMap<ImmutableBits, SkSlotHashSet>,
+        values: &[ImmutableBits],
+    ) -> Option<SlotRange> {
+        if values.is_empty()
+            || immutable_slot_map.is_empty()
+            || !immutable_slot_map.contains_key(&values[0])
+        {
+            return None;
+        }
         let mut slot_sets: Vec<&SkSlotHashSet> = Vec::with_capacity(values.len());
         for &v in values {
-            let set = self.immutable_slot_map.get(&v)?;
+            let set = immutable_slot_map.get(&v)?;
             slot_sets.push(set);
         }
 
@@ -1359,20 +1412,29 @@ impl Generator {
     }
 
     fn push_immutable_data(&mut self, expr_id: ExprId) -> bool {
-        let Some(values) = self.ir.exprs[expr_id as usize].immutable_bits.clone() else {
+        let expr = &self.ir.exprs[expr_id as usize];
+        let Some(values) = expr.immutable_bits.as_deref() else {
             return false;
         };
-        if let Some(preexisting) = self.find_preexisting_immutable_data(&values) {
+        if let Some(preexisting) =
+            Self::find_preexisting_immutable_data_inner(&self.immutable_slot_map, values)
+        {
             self.builder.push_immutable(preexisting);
             return true;
         }
-        let desc = self.ir.exprs[expr_id as usize].description.clone();
-        let type_id = self.ir.exprs[expr_id as usize].type_id;
-        let pos = self.ir.exprs[expr_id as usize].pos;
-        let range = self
-            .immutable_slots
-            .create_slots(&self.ir.types, &desc, type_id, pos, false);
-        self.store_immutable_value_to_slots(&values, range);
+        let range = self.immutable_slots.create_slots(
+            &self.ir.types,
+            &expr.description,
+            expr.type_id,
+            expr.pos,
+            false,
+        );
+        Self::store_immutable_value_to_slots_inner(
+            &mut self.immutable_slot_map,
+            &mut self.builder,
+            values,
+            range,
+        );
         self.builder.push_immutable(range);
         true
     }
@@ -1400,12 +1462,13 @@ impl Generator {
             self.calculate_line_offsets();
         }
 
-        let main_params = self.ir.funcs[main_id as usize].params.clone();
+        let main_param_count = self.ir.funcs[main_id as usize].params.len();
         let main_coords = self.ir.funcs[main_id as usize].main_coords_param;
         let main_input = self.ir.funcs[main_id as usize].main_input_color_param;
         let main_dest = self.ir.funcs[main_id as usize].main_dest_color_param;
 
-        for param in main_params {
+        for idx in 0..main_param_count {
+            let param = self.ir.funcs[main_id as usize].params[idx];
             if Some(param) == main_coords {
                 let frag_coord = self.get_variable_slots(param);
                 debug_assert_eq!(frag_coord.count, 2);
@@ -1430,7 +1493,7 @@ impl Generator {
         }
 
         let main_call_site = self.ir.main_call_site_id;
-        let Some(main_result) = self.write_function(main_call_site, main_id, &[]) else {
+        let Some(main_result) = self.write_function(main_call_site, main_id, None) else {
             return false;
         };
 
@@ -1451,8 +1514,9 @@ impl Generator {
     }
 
     fn write_globals(&mut self) -> bool {
-        let globals = self.ir.globals.clone();
-        for g in globals {
+        let global_count = self.ir.globals.len();
+        for idx in 0..global_count {
+            let g = self.ir.globals[idx];
             let var = &self.ir.vars[g.var_id as usize];
             let type_id = var.type_id;
             let is_effect_child = self.ir.types[type_id as usize].is_effect_child();
@@ -1496,11 +1560,30 @@ impl Generator {
         !self.has_overflowed()
     }
 
+    #[inline]
+    fn call_arg_count(&self, call_expr_id: Option<ExprId>) -> usize {
+        match call_expr_id {
+            Some(id) => match &self.ir.exprs[id as usize].kind {
+                IrExprKind::FunctionCall { args, .. } => args.len(),
+                _ => 0,
+            },
+            None => 0,
+        }
+    }
+
+    #[inline]
+    fn call_arg(&self, call_expr_id: ExprId, index: usize) -> ExprId {
+        match &self.ir.exprs[call_expr_id as usize].kind {
+            IrExprKind::FunctionCall { args, .. } => args[index],
+            _ => unreachable!(),
+        }
+    }
+
     fn write_function(
         &mut self,
         call_site_id: CallSiteId,
         func_id: FuncId,
-        arguments: &[ExprId],
+        call_expr_id: Option<ExprId>,
     ) -> Option<SlotRange> {
         let mut func_index = -1i32;
         if self.ir.has_debug_trace {
@@ -1513,8 +1596,9 @@ impl Generator {
         }
 
         let is_main = self.ir.funcs[func_id as usize].is_main;
-        let params = self.ir.funcs[func_id as usize].params.clone();
+        let param_count = self.ir.funcs[func_id as usize].params.len();
         let body = self.ir.funcs[func_id as usize].body;
+        let arg_count = self.call_arg_count(call_expr_id);
 
         let mut lvalues: Vec<Option<LValue>> = Vec::new();
         let mut remapped_slot_ranges: Vec<(VarId, Option<SlotRange>)> = Vec::new();
@@ -1522,15 +1606,16 @@ impl Generator {
         if is_main {
             if self.should_write_trace_ops() {
                 let sid = self.trace_mask_stack_id();
-                for &param in &params {
+                for idx in 0..param_count {
+                    let param = self.ir.funcs[func_id as usize].params[idx];
                     let slots = self.get_variable_slots(param);
                     self.builder.trace_var(sid, slots);
                 }
             }
-        } else {
-            lvalues.resize_with(arguments.len(), || None);
-            for (index, &arg_id) in arguments.iter().enumerate() {
-                let param_id = params[index];
+        } else if let Some(cid) = call_expr_id {
+            for index in 0..arg_count {
+                let arg_id = self.call_arg(cid, index);
+                let param_id = self.ir.funcs[func_id as usize].params[index];
                 let arg_type_id = self.ir.exprs[arg_id as usize].type_id;
 
                 if self.ir.types[arg_type_id as usize].is_effect_child() {
@@ -1563,6 +1648,9 @@ impl Generator {
                         }
                         let slots = self.get_variable_slots(param_id);
                         self.pop_to_slot_range_unmasked(slots);
+                    }
+                    if lvalues.is_empty() {
+                        lvalues.resize_with(arg_count, || None);
                     }
                     lvalues[index] = Some(lv);
                     continue;
@@ -1651,7 +1739,7 @@ impl Generator {
         // Copy out- and inout-parameters back to their homes.
         for (index, opt_lv) in lvalues.iter_mut().enumerate() {
             if let Some(lv) = opt_lv {
-                let param_id = params[index];
+                let param_id = self.ir.funcs[func_id as usize].params[index];
                 let param_slots = self.get_variable_slots(param_id);
                 self.builder.push_slots(param_slots);
                 if !self.store_lvalue(lv) {
@@ -1674,10 +1762,14 @@ impl Generator {
             }
         }
 
-        for (index, &arg_id) in arguments.iter().enumerate() {
-            let arg_type_id = self.ir.exprs[arg_id as usize].type_id;
-            if self.ir.types[arg_type_id as usize].is_effect_child() {
-                self.child_effect_map.remove(&params[index]);
+        if let Some(cid) = call_expr_id {
+            for index in 0..arg_count {
+                let arg_id = self.call_arg(cid, index);
+                let arg_type_id = self.ir.exprs[arg_id as usize].type_id;
+                if self.ir.types[arg_type_id as usize].is_effect_child() {
+                    let param_id = self.ir.funcs[func_id as usize].params[index];
+                    self.child_effect_map.remove(&param_id);
+                }
             }
         }
 
@@ -1696,25 +1788,30 @@ impl Generator {
             return false;
         }
         let pos = self.ir.stmts[stmt_id as usize].pos;
-        let kind = self.ir.stmts[stmt_id as usize].kind.clone();
-        match &kind {
+        match &self.ir.stmts[stmt_id as usize].kind {
             IrStmtKind::Block { .. } | IrStmtKind::For { .. } => {}
             _ => self.emit_trace_line(pos),
         }
 
-        match kind {
-            IrStmtKind::Block {
-                block_kind,
-                children,
-            } => self.write_block(pos, block_kind, &children),
+        match &self.ir.stmts[stmt_id as usize].kind {
+            IrStmtKind::Block { block_kind, .. } => {
+                let block_kind = *block_kind;
+                self.write_block(pos, block_kind, stmt_id)
+            }
             IrStmtKind::Break => self.write_break_statement(),
             IrStmtKind::Continue => self.write_continue_statement(),
             IrStmtKind::Do {
                 stmt,
                 test,
                 has_continue,
-            } => self.write_do_statement(stmt, test, has_continue),
-            IrStmtKind::Expression { expr } => self.write_expression_statement(expr),
+            } => {
+                let (stmt, test, has_continue) = (*stmt, *test, *has_continue);
+                self.write_do_statement(stmt, test, has_continue)
+            }
+            IrStmtKind::Expression { expr } => {
+                let expr = *expr;
+                self.write_expression_statement(expr)
+            }
             IrStmtKind::For {
                 initializer,
                 test,
@@ -1724,35 +1821,69 @@ impl Generator {
                 has_continue,
                 has_break,
                 has_return,
-            } => self.write_for_statement(
-                pos,
-                initializer,
-                test,
-                next,
-                stmt,
-                unroll_count,
-                has_continue,
-                has_break,
-                has_return,
-            ),
+            } => {
+                let (
+                    initializer,
+                    test,
+                    next,
+                    stmt,
+                    unroll_count,
+                    has_continue,
+                    has_break,
+                    has_return,
+                ) = (
+                    *initializer,
+                    *test,
+                    *next,
+                    *stmt,
+                    *unroll_count,
+                    *has_continue,
+                    *has_break,
+                    *has_return,
+                );
+                self.write_for_statement(
+                    pos,
+                    initializer,
+                    test,
+                    next,
+                    stmt,
+                    unroll_count,
+                    has_continue,
+                    has_break,
+                    has_return,
+                )
+            }
             IrStmtKind::If {
                 test,
                 if_true,
                 if_false,
-            } => self.write_if_statement(test, if_true, if_false),
+            } => {
+                let (test, if_true, if_false) = (*test, *if_true, *if_false);
+                self.write_if_statement(test, if_true, if_false)
+            }
             IrStmtKind::Nop => true,
-            IrStmtKind::Return { expr } => self.write_return_statement(expr),
-            IrStmtKind::Switch { value, cases } => self.write_switch_statement(value, &cases),
+            IrStmtKind::Return { expr } => {
+                let expr = *expr;
+                self.write_return_statement(expr)
+            }
+            IrStmtKind::Switch { value, .. } => {
+                let value = *value;
+                self.write_switch_statement(value, stmt_id)
+            }
             IrStmtKind::VarDeclaration {
                 var_id,
                 value,
                 constant_value_for_var,
-            } => self.write_var_declaration(var_id, value, constant_value_for_var),
+            } => {
+                let (var_id, value, constant_value_for_var) =
+                    (*var_id, *value, *constant_value_for_var);
+                self.write_var_declaration(var_id, value, constant_value_for_var)
+            }
             IrStmtKind::Unsupported => false,
         }
     }
 
-    fn write_block(&mut self, pos: IrPos, block_kind: BlockKind, children: &[StmtId]) -> bool {
+    fn write_block(&mut self, pos: IrPos, block_kind: BlockKind, stmt_id: StmtId) -> bool {
         if block_kind == BlockKind::CompoundStatement {
             self.emit_trace_line(pos);
             self.inside_compound_statement += 1;
@@ -1761,7 +1892,15 @@ impl Generator {
             self.emit_trace_scope(1);
         }
 
-        for &child in children {
+        let child_count = match &self.ir.stmts[stmt_id as usize].kind {
+            IrStmtKind::Block { children, .. } => children.len(),
+            _ => 0,
+        };
+        for i in 0..child_count {
+            let child = match &self.ir.stmts[stmt_id as usize].kind {
+                IrStmtKind::Block { children, .. } => children[i],
+                _ => unreachable!(),
+            };
             if !self.write_statement(child) {
                 return false;
             }
@@ -2141,7 +2280,7 @@ impl Generator {
         true
     }
 
-    fn write_switch_statement(&mut self, value: ExprId, cases: &[IrSwitchCase]) -> bool {
+    fn write_switch_statement(&mut self, value: ExprId, stmt_id: StmtId) -> bool {
         let break_target = self.builder.next_label_id();
         let prev_break_target = self.current_break_target;
         self.current_break_target = break_target;
@@ -2157,8 +2296,16 @@ impl Generator {
         self.builder.mask_off_loop_mask();
 
         let mut found_default_case = false;
-        let last_idx = cases.len().saturating_sub(1);
-        for (i, sc) in cases.iter().enumerate() {
+        let case_count = match &self.ir.stmts[stmt_id as usize].kind {
+            IrStmtKind::Switch { cases, .. } => cases.len(),
+            _ => 0,
+        };
+        let last_idx = case_count.saturating_sub(1);
+        for i in 0..case_count {
+            let sc = match &self.ir.stmts[stmt_id as usize].kind {
+                IrStmtKind::Switch { cases, .. } => cases[i],
+                _ => unreachable!(),
+            };
             let skip_label_id = self.builder.next_label_id();
             if sc.is_default {
                 found_default_case = true;
@@ -2205,21 +2352,32 @@ impl Generator {
         let Some(init_expr_id) = constant_value_for_var else {
             return false;
         };
-        let Some(immutable_values) = self.ir.exprs[init_expr_id as usize].immutable_bits.clone()
+        let Some(immutable_values) = self.ir.exprs[init_expr_id as usize]
+            .immutable_bits
+            .as_deref()
         else {
             return false;
         };
 
         self.immutable_variables.insert(var_id);
-        self.immutable_var_bits
-            .insert(var_id, immutable_values.clone());
+        self.immutable_var_bits.insert(var_id, init_expr_id);
 
-        if let Some(preexisting) = self.find_preexisting_immutable_data(&immutable_values) {
+        if let Some(preexisting) =
+            Self::find_preexisting_immutable_data_inner(&self.immutable_slot_map, immutable_values)
+        {
             self.immutable_slots
                 .map_variable_to_slots(var_id, preexisting);
         } else {
-            let slots = self.get_immutable_slots(var_id);
-            self.store_immutable_value_to_slots(&immutable_values, slots);
+            debug_assert!(!self.ir.vars[var_id as usize].is_uniform);
+            let slots =
+                self.immutable_slots
+                    .get_variable_slots(&self.ir.types, &self.ir.vars, var_id);
+            Self::store_immutable_value_to_slots_inner(
+                &mut self.immutable_slot_map,
+                &mut self.builder,
+                immutable_values,
+                slots,
+            );
         }
         true
     }
@@ -2249,23 +2407,34 @@ impl Generator {
     // ---- Expressions ----
 
     fn push_expression(&mut self, expr_id: ExprId, uses_result: bool) -> bool {
-        let kind = self.ir.exprs[expr_id as usize].kind.clone();
-        match kind {
-            IrExprKind::Binary { left, op, right } => self.push_binary_expression(left, op, right),
+        match &self.ir.exprs[expr_id as usize].kind {
+            IrExprKind::Binary { left, op, right } => {
+                let (left, op, right) = (*left, *op, *right);
+                self.push_binary_expression(left, op, right)
+            }
             IrExprKind::ChildCall { child_var_id, args } => {
-                self.push_child_call(child_var_id, &args)
+                let child_var_id = *child_var_id;
+                let arg0 = args[0];
+                let arg1 = args.get(1).copied();
+                self.push_child_call(child_var_id, arg0, arg1)
             }
-            IrExprKind::ConstructorCompound { args } => {
-                self.push_constructor_compound(expr_id, &args)
+            IrExprKind::ConstructorCompound { .. } => self.push_constructor_compound(expr_id),
+            IrExprKind::ConstructorCast { arg } => {
+                let arg = *arg;
+                self.push_constructor_cast(expr_id, arg)
             }
-            IrExprKind::ConstructorCast { arg } => self.push_constructor_cast(expr_id, arg),
             IrExprKind::ConstructorDiagonalMatrix { arg } => {
+                let arg = *arg;
                 self.push_constructor_diagonal_matrix(expr_id, arg)
             }
             IrExprKind::ConstructorMatrixResize { arg } => {
+                let arg = *arg;
                 self.push_constructor_matrix_resize(expr_id, arg)
             }
-            IrExprKind::ConstructorSplat { arg } => self.push_constructor_splat(expr_id, arg),
+            IrExprKind::ConstructorSplat { arg } => {
+                let arg = *arg;
+                self.push_constructor_splat(expr_id, arg)
+            }
             IrExprKind::Empty => true,
             IrExprKind::FieldAccess { .. } => self.push_field_access(expr_id),
             IrExprKind::FunctionCall {
@@ -2273,27 +2442,49 @@ impl Generator {
                 intrinsic_kind,
                 func_id,
                 call_site_id,
-                args,
-            } => self.push_function_call(is_intrinsic, intrinsic_kind, func_id, call_site_id, &args),
+                ..
+            } => {
+                let (is_intrinsic, intrinsic_kind, func_id, call_site_id) =
+                    (*is_intrinsic, *intrinsic_kind, *func_id, *call_site_id);
+                self.push_function_call(is_intrinsic, intrinsic_kind, func_id, call_site_id, expr_id)
+            }
             IrExprKind::Index { .. } => self.push_index_expression(expr_id),
             IrExprKind::Literal { value_bits } => {
+                let value_bits = *value_bits;
                 self.builder.push_constant_i(value_bits, 1);
                 true
             }
-            IrExprKind::Prefix { op, operand } => self.push_prefix_expression(op, operand),
+            IrExprKind::Prefix { op, operand } => {
+                let (op, operand) = (*op, *operand);
+                self.push_prefix_expression(op, operand)
+            }
             IrExprKind::Postfix { op, operand } => {
+                let (op, operand) = (*op, *operand);
                 self.push_postfix_expression(expr_id, op, operand, uses_result)
             }
-            IrExprKind::Swizzle { base, components } => self.push_swizzle(base, &components),
+            IrExprKind::Swizzle { base, components } => {
+                let base = *base;
+                let mut comps = [0i8; 4];
+                let comp_len = components.len();
+                debug_assert!(comp_len <= 4);
+                comps[..comp_len].copy_from_slice(components);
+                self.push_swizzle(base, &comps[..comp_len])
+            }
             IrExprKind::Ternary {
                 test,
                 if_true,
                 if_false,
-            } => self.push_ternary_expression(test, if_true, if_false),
+            } => {
+                let (test, if_true, if_false) = (*test, *if_true, *if_false);
+                self.push_ternary_expression(test, if_true, if_false)
+            }
             IrExprKind::VariableReference {
                 var_id,
                 constant_value_expr,
-            } => self.push_variable_reference(expr_id, var_id, constant_value_expr),
+            } => {
+                let (var_id, constant_value_expr) = (*var_id, *constant_value_expr);
+                self.push_variable_reference(expr_id, var_id, constant_value_expr)
+            }
             IrExprKind::Unsupported => false,
         }
     }
@@ -2339,34 +2530,45 @@ impl Generator {
         right_offset: i32,
         type_id: TypeId,
     ) -> bool {
-        let ty = self.ir.types[type_id as usize].clone();
-        if ty.is_struct() {
+        let (is_struct, is_array, columns, slot_count, component_type_id, field_count) = {
+            let ty = &self.ir.types[type_id as usize];
+            (
+                ty.is_struct(),
+                ty.is_array(),
+                ty.columns,
+                ty.slot_count,
+                ty.component_type_id,
+                ty.fields.len(),
+            )
+        };
+        if is_struct {
             let mut current_slot = 0;
-            for field in &ty.fields {
-                let field_slots = self.ir.types[field.type_id as usize].slot_count as i32;
+            for field_idx in 0..field_count {
+                let field_type_id = self.ir.types[type_id as usize].fields[field_idx].type_id;
+                let field_slots = self.ir.types[field_type_id as usize].slot_count as i32;
                 if !self.push_structured_comparison(
                     left_root,
                     left_offset + current_slot,
                     op,
                     right_root,
                     right_offset + current_slot,
-                    field.type_id,
+                    field_type_id,
                 ) {
                     return false;
                 }
                 current_slot += field_slots;
             }
-            self.fold_comparison_op(op, ty.fields.len() as i32);
+            self.fold_comparison_op(op, field_count as i32);
             return true;
         }
 
-        if ty.is_array() {
-            let indexed_type_id = ty.component_type_id;
+        if is_array {
+            let indexed_type_id = component_type_id;
             let indexed_ty = &self.ir.types[indexed_type_id as usize];
             if indexed_ty.number_kind == NumberKind::Nonnumeric {
                 let indexed_slots = indexed_ty.slot_count as i32;
                 let mut current_slot = 0;
-                for _ in 0..ty.columns {
+                for _ in 0..columns {
                     if !self.push_structured_comparison(
                         left_root,
                         left_offset + current_slot,
@@ -2379,12 +2581,12 @@ impl Generator {
                     }
                     current_slot += indexed_slots;
                 }
-                self.fold_comparison_op(op, ty.columns);
+                self.fold_comparison_op(op, columns);
                 return true;
             }
         }
 
-        let num_slots = ty.slot_count as i32;
+        let num_slots = slot_count as i32;
         if !push_lvalue_slice(self, left_root, left_offset, num_slots)
             || !push_lvalue_slice(self, right_root, right_offset, num_slots)
         {
@@ -2634,12 +2836,20 @@ impl Generator {
         result
     }
 
-    fn push_constructor_compound(&mut self, expr_id: ExprId, args: &[ExprId]) -> bool {
+    fn push_constructor_compound(&mut self, expr_id: ExprId) -> bool {
         let type_id = self.ir.exprs[expr_id as usize].type_id;
         if self.ir.types[type_id as usize].slot_count > 1 && self.push_immutable_data(expr_id) {
             return true;
         }
-        for &arg in args {
+        let arg_count = match &self.ir.exprs[expr_id as usize].kind {
+            IrExprKind::ConstructorCompound { args } => args.len(),
+            _ => 0,
+        };
+        for i in 0..arg_count {
+            let arg = match &self.ir.exprs[expr_id as usize].kind {
+                IrExprKind::ConstructorCompound { args } => args[i],
+                _ => unreachable!(),
+            };
             if !self.push_expression(arg, true) {
                 return false;
             }
@@ -2647,14 +2857,13 @@ impl Generator {
         true
     }
 
-    fn push_child_call(&mut self, child_var_id: VarId, args: &[ExprId]) -> bool {
+    fn push_child_call(&mut self, child_var_id: VarId, arg0: ExprId, arg1: Option<ExprId>) -> bool {
         let child_idx = *self
             .child_effect_map
             .get(&child_var_id)
             .expect("missing child effect index");
-        debug_assert!(!args.is_empty());
 
-        if !self.push_expression(args[0], true) {
+        if !self.push_expression(arg0, true) {
             return false;
         }
 
@@ -2670,7 +2879,10 @@ impl Generator {
                 self.builder.invoke_color_filter(child_idx);
             }
             TypeKind::Blender => {
-                if !self.push_expression(args[1], true) {
+                let Some(arg1) = arg1 else {
+                    return false;
+                };
+                if !self.push_expression(arg1, true) {
                     return false;
                 }
                 self.builder.pop_dst_rgba();
@@ -2803,13 +3015,22 @@ impl Generator {
         intrinsic_kind: IntrinsicKind,
         func_id: Option<FuncId>,
         call_site_id: CallSiteId,
-        args: &[ExprId],
+        call_expr_id: ExprId,
     ) -> bool {
         if is_intrinsic {
-            return match args.len() {
-                1 => self.push_intrinsic_1(intrinsic_kind, args[0]),
-                2 => self.push_intrinsic_2(intrinsic_kind, args[0], args[1]),
-                3 => self.push_intrinsic_3(intrinsic_kind, args[0], args[1], args[2]),
+            let (len, a0, a1, a2) = match &self.ir.exprs[call_expr_id as usize].kind {
+                IrExprKind::FunctionCall { args, .. } => (
+                    args.len(),
+                    args.first().copied().unwrap_or(0),
+                    args.get(1).copied().unwrap_or(0),
+                    args.get(2).copied().unwrap_or(0),
+                ),
+                _ => (0, 0, 0, 0),
+            };
+            return match len {
+                1 => self.push_intrinsic_1(intrinsic_kind, a0),
+                2 => self.push_intrinsic_2(intrinsic_kind, a0, a1),
+                3 => self.push_intrinsic_3(intrinsic_kind, a0, a1, a2),
                 _ => false,
             };
         }
@@ -2823,7 +3044,7 @@ impl Generator {
         let skip_label_id = self.builder.next_label_id();
         self.builder.branch_if_no_lanes_active(skip_label_id);
 
-        let Some(r) = self.write_function(call_site_id, target_func, args) else {
+        let Some(r) = self.write_function(call_site_id, target_func, Some(call_expr_id)) else {
             self.current_function = last_func;
             return false;
         };
@@ -3584,14 +3805,16 @@ impl Generator {
             self.builder.push_uniform(r);
         } else if self.immutable_variables.contains(&var_id) {
             if subset.count == 1 {
-                if let Some(bits) = self
-                    .immutable_var_bits
-                    .get(&var_id)
-                    .and_then(|v| v.get(subset.index as usize))
-                    .copied()
-                {
-                    self.builder.push_constant_i(bits, 1);
-                    return true;
+                if let Some(&init_expr_id) = self.immutable_var_bits.get(&var_id) {
+                    if let Some(bits) = self.ir.exprs[init_expr_id as usize]
+                        .immutable_bits
+                        .as_deref()
+                        .and_then(|v| v.get(subset.index as usize))
+                        .copied()
+                    {
+                        self.builder.push_constant_i(bits, 1);
+                        return true;
+                    }
                 }
             }
             let mut r = self.get_immutable_slots(var_id);

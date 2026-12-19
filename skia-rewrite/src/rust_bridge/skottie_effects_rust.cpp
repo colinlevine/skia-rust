@@ -27,6 +27,7 @@
 #include "include/effects/SkImageFilters.h"
 #include "include/effects/SkRuntimeEffect.h"
 #include "include/private/SkLog.h"
+#include "include/private/SkMutex.h"
 #include "include/private/SkTo.h"
 #include "modules/jsonreader/SkJSONReader.h"
 #include "modules/skottie/include/Skottie.h"
@@ -50,6 +51,7 @@
 #include "src/rust_bridge/gen/skia_rs_skottie_effects.h"
 
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -72,20 +74,39 @@ SkString rust_sksl(uint32_t id) {
     return SkString(reinterpret_cast<const char*>(p), len);
 }
 
-sk_sp<SkRuntimeEffect> cached_cf_effect(uint32_t id) {
-    static SkRuntimeEffect* cache[5] = {};
-    if (!cache[id]) {
-        cache[id] = SkRuntimeEffect::MakeForColorFilter(rust_sksl(id), {}).effect.release();
+SkMutex& runtime_effect_cache_mutex() {
+    static SkMutex& mutex = *(new SkMutex);
+    return mutex;
+}
+
+template <typename MakeFn>
+sk_sp<SkRuntimeEffect> get_or_compile_effect(std::atomic<SkRuntimeEffect*>& slot, MakeFn&& make) {
+    if (SkRuntimeEffect* e = slot.load(std::memory_order_acquire)) {
+        return sk_ref_sp(e);
     }
-    return sk_ref_sp(cache[id]);
+    SkAutoMutexExclusive lock(runtime_effect_cache_mutex());
+    SkRuntimeEffect* e = slot.load(std::memory_order_relaxed);
+    if (!e) {
+        e = make().release();
+        slot.store(e, std::memory_order_release);
+    }
+    return sk_ref_sp(e);
+}
+
+sk_sp<SkRuntimeEffect> cached_cf_effect(uint32_t id) {
+    if (id >= 5) return nullptr;
+    static std::atomic<SkRuntimeEffect*> cache[5]{};
+    return get_or_compile_effect(cache[id], [id]() {
+        return SkRuntimeEffect::MakeForColorFilter(rust_sksl(id), {}).effect;
+    });
 }
 
 sk_sp<SkRuntimeEffect> cached_shader_effect(uint32_t id) {
-    static SkRuntimeEffect* cache[7] = {};
-    if (!cache[id]) {
-        cache[id] = SkRuntimeEffect::MakeForShader(rust_sksl(id), {}).effect.release();
-    }
-    return sk_ref_sp(cache[id]);
+    if (id >= 7) return nullptr;
+    static std::atomic<SkRuntimeEffect*> cache[7]{};
+    return get_or_compile_effect(cache[id], [id]() {
+        return SkRuntimeEffect::MakeForShader(rust_sksl(id), {}).effect;
+    });
 }
 
 SkColorMatrix to_cm(const float m[20]) {
@@ -253,16 +274,16 @@ public:
     void update(const FfiFractalNoiseOutput& o) { fOut = o; this->invalidate(); }
 private:
     static sk_sp<SkRuntimeEffect> noise_eff(float oct, uint32_t flt, uint32_t frc) {
-        static SkRuntimeEffect* cache[6][3][4] = {};
+        static std::atomic<SkRuntimeEffect*> cache[6][3][4]{};
         const size_t bin = skia_rs_skottie_effects_fractal_noise_bin(oct, nullptr);
-        auto& e = cache[bin][flt][frc];
-        if (!e) {
+        if (bin >= 6 || flt >= 3 || frc >= 4) return nullptr;
+        return get_or_compile_effect(cache[bin][flt][frc], [bin, flt, frc]() {
             const size_t n = skia_rs_skottie_effects_build_fractal_noise_sksl(bin, flt, frc, nullptr, 0);
             std::string src(n, '\0');
-            skia_rs_skottie_effects_build_fractal_noise_sksl(bin, flt, frc, reinterpret_cast<uint8_t*>(src.data()), n);
-            e = SkRuntimeEffect::MakeForShader(SkString(src.data(), src.size()), {}).effect.release();
-        }
-        return sk_ref_sp(e);
+            skia_rs_skottie_effects_build_fractal_noise_sksl(
+                    bin, flt, frc, reinterpret_cast<uint8_t*>(src.data()), n);
+            return SkRuntimeEffect::MakeForShader(SkString(src.data(), src.size()), {}).effect;
+        });
     }
     SkRect onRevalidate(sksg::InvalidationController* ic, const SkMatrix& ctm) override {
         const auto bounds = this->children()[0]->revalidate(ic, ctm);
@@ -384,15 +405,14 @@ public:
     void update(const FfiSphereOutput& o) { fOut = o; this->invalidate(); }
 private:
     static sk_sp<SkRuntimeEffect> sphere_eff(bool fancy) {
-        static SkRuntimeEffect* cache[2] = {};
-        auto& e = cache[fancy ? 1 : 0];
-        if (!e) {
+        static std::atomic<SkRuntimeEffect*> cache[2]{};
+        return get_or_compile_effect(cache[fancy ? 1 : 0], [fancy]() {
             const size_t n = skia_rs_skottie_effects_build_sphere_sksl(fancy, nullptr, 0);
             std::string src(n, '\0');
-            skia_rs_skottie_effects_build_sphere_sksl(fancy, reinterpret_cast<uint8_t*>(src.data()), n);
-            e = SkRuntimeEffect::MakeForShader(SkString(src.data(), src.size()), {}).effect.release();
-        }
-        return sk_ref_sp(e);
+            skia_rs_skottie_effects_build_sphere_sksl(
+                    fancy, reinterpret_cast<uint8_t*>(src.data()), n);
+            return SkRuntimeEffect::MakeForShader(SkString(src.data(), src.size()), {}).effect;
+        });
     }
     sk_sp<SkShader> buildSide(float sel) {
         if (!fContent || this->hasChildrenInval()) {
@@ -554,7 +574,7 @@ EffectBuilder::EffectBuilder(const AnimationBuilder* ab, const SkSize& sz, Compo
     : fBuilder(ab), fCompBuilder(cb), fLayerSize(sz) {}
 
 const skjson::Value& EffectBuilder::GetPropValue(const skjson::ArrayValue& jp, size_t idx) {
-    static skjson::NullValue kNull;
+    static const skjson::NullValue kNull;
     if (idx >= jp.size()) return kNull;
     const skjson::ObjectValue* p = jp[idx];
     return p ? (*p)["v"] : kNull;

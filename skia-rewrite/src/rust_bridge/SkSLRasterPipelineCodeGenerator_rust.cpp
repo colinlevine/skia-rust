@@ -114,11 +114,19 @@ struct IrDeleter {
 
 class AstLowerer {
 public:
+    enum ExprFlag : uint8_t {
+        kNeedConstValue  = 1 << 0,
+        kNeedSideEffects = 1 << 1,
+        kNeedDynUniform  = 1 << 2,
+        kNeedTrivial     = 1 << 3,
+    };
+
     AstLowerer(const SkSL::Program& program,
                SkSL::DebugTracePriv* debugTrace,
                bool writeTraceOps)
             : fProgram(program)
             , fContext(program.fContext->fTypes, *program.fContext->fErrors)
+            , fHasDebugTrace(debugTrace != nullptr)
             , fWriteTraceOps(debugTrace && writeTraceOps) {
         fContext.fConfig = program.fConfig.get();
         fContext.fModule = program.fContext->fModule;
@@ -127,11 +135,16 @@ public:
 #if defined(SK_USE_RSQRT_IN_RP_NORMALIZE)
         useRsqrt = true;
 #endif
-        const std::string& src = *program.fSource;
+        const uint8_t* srcPtr = nullptr;
+        size_t srcLen = 0;
+        if (fHasDebugTrace && program.fSource) {
+            srcPtr = reinterpret_cast<const uint8_t*>(program.fSource->data());
+            srcLen = program.fSource->size();
+        }
         fIr.reset(skia_rs_sksl_rp_ir_new(
-                reinterpret_cast<const uint8_t*>(src.data()),
-                src.size(),
-                debugTrace != nullptr,
+                srcPtr,
+                srcLen,
+                fHasDebugTrace,
                 writeTraceOps,
                 debugTrace ? debugTrace->fTraceCoord.fX : 0,
                 debugTrace ? debugTrace->fTraceCoord.fY : 0,
@@ -139,6 +152,7 @@ public:
     }
 
     void* ir() const { return fIr.get(); }
+    std::unique_ptr<void, IrDeleter> takeIr() { return std::move(fIr); }
 
     uint32_t lowerType(const SkSL::Type& rawType) {
         const SkSL::Type& type = rawType.resolve();
@@ -147,24 +161,22 @@ public:
         }
 
         std::vector<SkiaRsIrFieldDesc> fields;
-        std::vector<std::string_view> fieldNames;
         if (type.isStruct()) {
             SkSpan<const SkSL::Field> fspan = type.fields();
             fields.reserve(fspan.size());
             for (const SkSL::Field& f : fspan) {
                 uint32_t ftype = this->lowerType(*f.fType);
                 SkiaRsIrFieldDesc fd{};
-                fd.name_ptr = reinterpret_cast<const uint8_t*>(f.fName.data());
-                fd.name_len = f.fName.size();
+                if (fHasDebugTrace) {
+                    fd.name_ptr = reinterpret_cast<const uint8_t*>(f.fName.data());
+                    fd.name_len = f.fName.size();
+                }
                 fd.type_id = ftype;
                 fields.push_back(fd);
             }
         }
 
-        std::string desc = type.description();
         SkiaRsIrTypeDesc td{};
-        td.desc_ptr = reinterpret_cast<const uint8_t*>(desc.data());
-        td.desc_len = desc.size();
         td.slot_count = type.slotCount();
         td.component_type_id = 0;
         td.columns = type.isArray() || type.isVector() || type.isMatrix() || type.isScalar()
@@ -191,11 +203,13 @@ public:
         }
         uint32_t typeId = this->lowerType(var.type());
         SkSL::ProgramUsage::VariableCounts counts = fProgram.fUsage->get(var);
-        std::string_view name = var.name();
 
         SkiaRsIrVarDesc vd{};
-        vd.name_ptr = reinterpret_cast<const uint8_t*>(name.data());
-        vd.name_len = name.size();
+        if (fHasDebugTrace) {
+            std::string_view name = var.name();
+            vd.name_ptr = reinterpret_cast<const uint8_t*>(name.data());
+            vd.name_len = name.size();
+        }
         vd.pos_start_offset = var.fPosition.valid() ? var.fPosition.startOffset() : 0;
         vd.type_id = typeId;
         vd.builtin = var.layout().fBuiltin;
@@ -261,14 +275,17 @@ public:
         }
 
         uint32_t bodyId = this->lowerStmt(*func.body());
-        std::string_view name = decl.name();
-        std::string desc = decl.description();
+        std::string desc;
 
         SkiaRsIrFuncDesc fd{};
-        fd.name_ptr = reinterpret_cast<const uint8_t*>(name.data());
-        fd.name_len = name.size();
-        fd.desc_ptr = reinterpret_cast<const uint8_t*>(desc.data());
-        fd.desc_len = desc.size();
+        if (fHasDebugTrace) {
+            std::string_view name = decl.name();
+            desc = decl.description();
+            fd.name_ptr = reinterpret_cast<const uint8_t*>(name.data());
+            fd.name_len = name.size();
+            fd.desc_ptr = reinterpret_cast<const uint8_t*>(desc.data());
+            fd.desc_len = desc.size();
+        }
         fd.pos_start_offset = decl.fPosition.valid() ? decl.fPosition.startOffset() : 0;
         fd.return_type_id = retTypeId;
         fd.main_coords_param = coordsId;
@@ -380,7 +397,8 @@ public:
             case SkSL::Statement::Kind::kIf: {
                 const SkSL::IfStatement& i = s.as<SkSL::IfStatement>();
                 sd.tag = kStmtIf;
-                sd.i0 = static_cast<int32_t>(this->lowerExpr(*i.test(), true, false));
+                sd.i0 = static_cast<int32_t>(
+                        this->lowerExpr(*i.test(), true, false, kNeedDynUniform));
                 sd.i1 = static_cast<int32_t>(this->lowerStmt(*i.ifTrue()));
                 if (i.ifFalse()) {
                     sd.i2 = static_cast<int32_t>(this->lowerStmt(*i.ifFalse()));
@@ -480,10 +498,15 @@ public:
         return true;
     }
 
-    uint32_t lowerExpr(const SkSL::Expression& e, bool cache, bool extractImmutables) {
+    uint32_t lowerExpr(const SkSL::Expression& e,
+                       bool cache,
+                       bool extractImmutables,
+                       uint8_t neededFlags = 0) {
         if (cache) {
-            if (uint32_t* found = fExprMap.find(&e)) {
-                return *found;
+            if (CachedExpr* found = fExprMap.find(&e)) {
+                if ((found->flags & neededFlags) == neededFlags) {
+                    return found->id;
+                }
             }
         }
 
@@ -496,11 +519,19 @@ public:
         ed.i1 = -1;
         ed.i2 = -1;
 
-        double unusedConst = 0.0;
-        ed.has_constant_value = SkSL::ConstantFolder::GetConstantValue(e, &unusedConst);
-        ed.has_side_effects = SkSL::Analysis::HasSideEffects(e);
-        ed.is_dynamically_uniform = SkSL::Analysis::IsDynamicallyUniformExpression(e);
-        ed.is_trivial = SkSL::Analysis::IsTrivialExpression(e);
+        if (neededFlags & kNeedConstValue) {
+            double unusedConst = 0.0;
+            ed.has_constant_value = SkSL::ConstantFolder::GetConstantValue(e, &unusedConst);
+        }
+        if (neededFlags & kNeedSideEffects) {
+            ed.has_side_effects = SkSL::Analysis::HasSideEffects(e);
+        }
+        if (neededFlags & kNeedDynUniform) {
+            ed.is_dynamically_uniform = SkSL::Analysis::IsDynamicallyUniformExpression(e);
+        }
+        if (neededFlags & kNeedTrivial) {
+            ed.is_trivial = SkSL::Analysis::IsTrivialExpression(e);
+        }
 
         std::vector<uint32_t> args;
         std::vector<int8_t> swizzle;
@@ -512,10 +543,35 @@ public:
         switch (e.kind()) {
             case SkSL::Expression::Kind::kBinary: {
                 const SkSL::BinaryExpression& b = e.as<SkSL::BinaryExpression>();
+                const SkSL::OperatorKind op = b.getOperator().kind();
                 ed.tag = kExprBinary;
-                ed.op_u8 = static_cast<uint8_t>(b.getOperator().kind());
-                ed.i0 = static_cast<int32_t>(this->lowerExpr(*b.left(), cache, false));
-                ed.i1 = static_cast<int32_t>(this->lowerExpr(*b.right(), cache, false));
+                ed.op_u8 = static_cast<uint8_t>(op);
+                uint8_t leftFlags = 0;
+                uint8_t rightFlags = 0;
+                switch (op) {
+                    case SkSL::OperatorKind::EQEQ:
+                    case SkSL::OperatorKind::NEQ:
+                    case SkSL::OperatorKind::PLUS:
+                    case SkSL::OperatorKind::STAR:
+                    case SkSL::OperatorKind::BITWISEAND:
+                    case SkSL::OperatorKind::BITWISEXOR:
+                    case SkSL::OperatorKind::LOGICALXOR:
+                        leftFlags |= kNeedConstValue;
+                        rightFlags |= kNeedConstValue;
+                        break;
+                    case SkSL::OperatorKind::COMMA:
+                        leftFlags |= kNeedSideEffects;
+                        break;
+                    case SkSL::OperatorKind::LOGICALAND:
+                    case SkSL::OperatorKind::LOGICALOR:
+                        leftFlags |= kNeedDynUniform;
+                        rightFlags |= kNeedSideEffects | kNeedTrivial;
+                        break;
+                    default:
+                        break;
+                }
+                ed.i0 = static_cast<int32_t>(this->lowerExpr(*b.left(), cache, false, leftFlags));
+                ed.i1 = static_cast<int32_t>(this->lowerExpr(*b.right(), cache, false, rightFlags));
                 break;
             }
             case SkSL::Expression::Kind::kChildCall: {
@@ -583,17 +639,33 @@ public:
             }
             case SkSL::Expression::Kind::kFunctionCall: {
                 const SkSL::FunctionCall& fc = e.as<SkSL::FunctionCall>();
+                const SkSL::FunctionDeclaration& fn = fc.function();
                 ed.tag = kExprFunctionCall;
-                ed.flag0 = fc.function().isIntrinsic();
-                ed.intrinsic_i8 = static_cast<int8_t>(fc.function().intrinsicKind());
+                ed.flag0 = fn.isIntrinsic();
+                ed.intrinsic_i8 = static_cast<int8_t>(fn.intrinsicKind());
                 ed.i1 = static_cast<int32_t>(this->getCallSiteId(&fc));
-                if (!fc.function().isIntrinsic() && fc.function().definition()) {
-                    ed.i0 = static_cast<int32_t>(
-                            this->lowerFunction(*fc.function().definition()));
+                const bool hasUserDef = !fn.isIntrinsic() && fn.definition() != nullptr;
+                if (hasUserDef) {
+                    ed.i0 = static_cast<int32_t>(this->lowerFunction(*fn.definition()));
                 }
-                args.reserve(fc.arguments().size());
-                for (const std::unique_ptr<SkSL::Expression>& a : fc.arguments()) {
-                    args.push_back(this->lowerExpr(*a, cache, false));
+                const SkSpan<SkSL::Variable* const> params = fn.parameters();
+                const size_t numArgs = fc.arguments().size();
+                args.reserve(numArgs);
+                for (size_t i = 0; i < numArgs; ++i) {
+                    uint8_t argFlags = 0;
+                    if (hasUserDef && i < params.size()) {
+                        const SkSL::Variable* param = params[i];
+                        SkSL::ModifierFlags inOut =
+                                param->modifierFlags() &
+                                (SkSL::ModifierFlag::kIn | SkSL::ModifierFlag::kOut);
+                        bool isOutOrInOut =
+                                (inOut == SkSL::ModifierFlag::kOut) ||
+                                (inOut == (SkSL::ModifierFlag::kIn | SkSL::ModifierFlag::kOut));
+                        if (!isOutOrInOut && fProgram.fUsage->get(*param).fRead == 0) {
+                            argFlags = kNeedSideEffects;
+                        }
+                    }
+                    args.push_back(this->lowerExpr(*fc.arguments()[i], cache, false, argFlags));
                 }
                 break;
             }
@@ -660,9 +732,12 @@ public:
             case SkSL::Expression::Kind::kTernary: {
                 const SkSL::TernaryExpression& t = e.as<SkSL::TernaryExpression>();
                 ed.tag = kExprTernary;
-                ed.i0 = static_cast<int32_t>(this->lowerExpr(*t.test(), cache, false));
-                ed.i1 = static_cast<int32_t>(this->lowerExpr(*t.ifTrue(), cache, false));
-                ed.i2 = static_cast<int32_t>(this->lowerExpr(*t.ifFalse(), cache, false));
+                ed.i0 = static_cast<int32_t>(
+                        this->lowerExpr(*t.test(), cache, false, kNeedDynUniform));
+                ed.i1 = static_cast<int32_t>(
+                        this->lowerExpr(*t.ifTrue(), cache, false, kNeedSideEffects | kNeedTrivial));
+                ed.i2 = static_cast<int32_t>(
+                        this->lowerExpr(*t.ifFalse(), cache, false, kNeedSideEffects));
                 break;
             }
             case SkSL::Expression::Kind::kVariableReference: {
@@ -685,9 +760,11 @@ public:
         if (wantImmutables) {
             if (extractImmutableValues(e, &immBits)) {
                 ed.has_immutable_bits = true;
-                descStr = e.description();
-                ed.desc_ptr = reinterpret_cast<const uint8_t*>(descStr.data());
-                ed.desc_len = descStr.size();
+                if (fHasDebugTrace) {
+                    descStr = e.description();
+                    ed.desc_ptr = reinterpret_cast<const uint8_t*>(descStr.data());
+                    ed.desc_len = descStr.size();
+                }
             }
         }
 
@@ -700,21 +777,34 @@ public:
                                                   immBits.data(),
                                                   immBits.size());
         if (cache) {
-            fExprMap.set(&e, id);
+            if (CachedExpr* existing = fExprMap.find(&e)) {
+                if ((existing->flags & ~neededFlags) == 0) {
+                    existing->id = id;
+                    existing->flags = neededFlags;
+                }
+            } else {
+                fExprMap.set(&e, CachedExpr{id, neededFlags});
+            }
         }
         return id;
     }
 
 private:
+    struct CachedExpr {
+        uint32_t id;
+        uint8_t flags;
+    };
+
     const SkSL::Program& fProgram;
     SkSL::Context fContext;
+    bool fHasDebugTrace = false;
     bool fWriteTraceOps = false;
     std::unique_ptr<void, IrDeleter> fIr;
     THashMap<const SkSL::Type*, uint32_t> fTypeMap;
     THashMap<const SkSL::Variable*, uint32_t> fVarMap;
     THashMap<const SkSL::FunctionDefinition*, uint32_t> fFuncMap;
     THashMap<const SkSL::IRNode*, uint32_t> fCallSiteMap;
-    THashMap<const SkSL::Expression*, uint32_t> fExprMap;
+    THashMap<const SkSL::Expression*, CachedExpr> fExprMap;
     uint32_t fNextCallSiteId = 0;
 };
 
@@ -751,11 +841,17 @@ std::unique_ptr<RP::Program> MakeRasterPipelineProgram(const SkSL::Program& prog
         debugTrace->setSource(*program.fSource);
     }
 
-    AstLowerer lowerer(program, debugTrace, writeTraceOps);
-    lowerer.lowerGlobals();
-    uint32_t mainFuncId = lowerer.lowerFunction(function);
-    uint32_t mainCallSiteId = lowerer.getCallSiteId(&function);
-    skia_rs_sksl_rp_ir_set_main(lowerer.ir(), mainFuncId, mainCallSiteId);
+    // Scope AstLowerer so all C++ lowering maps (`fExprMap`, `fCallSiteMap`, etc.)
+    // are freed immediately before Rust codegen allocates instructions and slots.
+    std::unique_ptr<void, IrDeleter> ir;
+    {
+        AstLowerer lowerer(program, debugTrace, writeTraceOps);
+        lowerer.lowerGlobals();
+        uint32_t mainFuncId = lowerer.lowerFunction(function);
+        uint32_t mainCallSiteId = lowerer.getCallSiteId(&function);
+        skia_rs_sksl_rp_ir_set_main(lowerer.ir(), mainFuncId, mainCallSiteId);
+        ir = lowerer.takeIr();
+    }
 
     struct OutputCapture {
         DebugTracePriv* debugTrace;
@@ -794,7 +890,9 @@ std::unique_ptr<RP::Program> MakeRasterPipelineProgram(const SkSL::Program& prog
                                                      cap->debugTrace);
     };
 
-    if (!skia_rs_sksl_rp_codegen_run(lowerer.ir(), resultCb, &capture)) {
+    const bool ok = skia_rs_sksl_rp_codegen_run(ir.get(), resultCb, &capture);
+    ir.reset();
+    if (!ok) {
         return nullptr;
     }
     return std::move(capture.program);

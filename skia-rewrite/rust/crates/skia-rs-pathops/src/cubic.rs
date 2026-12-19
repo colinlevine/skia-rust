@@ -65,7 +65,7 @@ fn derivative_at_t(a: f64, b: f64, c: f64, d: f64, t: f64) -> f64 {
     3.0 * ((b - a) * one_t * one_t + 2.0 * (c - b) * t * one_t + (d - c) * t * t)
 }
 
-#[inline]
+#[inline(always)]
 fn interp_cubic_coord(s0: f64, s1: f64, s2: f64, s3: f64, t: f64) -> f64 {
     let ab = d_interp(s0, s1, t);
     let bc = d_interp(s1, s2, t);
@@ -83,34 +83,40 @@ fn formulate_f1_dot_f2(s0: f64, s1: f64, s2: f64, s3: f64) -> [f64; 4] {
     [c * c, 3.0 * b * c, 2.0 * b * b + c * a, a * b]
 }
 
-fn rotate_cubic(cubic: &DCubic, zero: usize, index: usize) -> Option<DCubic> {
-    let dy = cubic.pts[index].y - cubic.pts[zero].y;
-    let dx = cubic.pts[index].x - cubic.pts[zero].x;
+#[inline]
+fn rotate_cubic_sides(
+    cubic: &DCubic,
+    zero: usize,
+    index: usize,
+    side1: usize,
+    side2: usize,
+) -> Option<(f64, f64)> {
+    let p0 = cubic.pts[zero & 3];
+    let pi = cubic.pts[index & 3];
+    let ps1 = cubic.pts[side1 & 3];
+    let ps2 = cubic.pts[side2 & 3];
+    let dy = pi.y - p0.y;
+    let dx = pi.x - p0.x;
     if approximately_zero(dy) {
         if approximately_zero(dx) {
             return None;
         }
-        let mut rot_path = *cubic;
+        let mut y1 = ps1.y;
+        let mut y2 = ps2.y;
         if dy != 0.0 {
-            rot_path.pts[index].y = cubic.pts[zero].y;
-            let mask = other_two(index, zero);
-            let side1 = index ^ mask;
-            let side2 = zero ^ mask;
-            if approximately_equal(cubic.pts[side1].y, cubic.pts[zero].y) {
-                rot_path.pts[side1].y = cubic.pts[zero].y;
+            if approximately_equal(y1, p0.y) {
+                y1 = p0.y;
             }
-            if approximately_equal(cubic.pts[side2].y, cubic.pts[zero].y) {
-                rot_path.pts[side2].y = cubic.pts[zero].y;
+            if approximately_equal(y2, p0.y) {
+                y2 = p0.y;
             }
         }
-        return Some(rot_path);
+        return Some((y1 - p0.y, y2 - p0.y));
     }
-    let mut rot_path = DCubic::default();
-    for i in 0..4 {
-        rot_path.pts[i].x = cubic.pts[i].x * dx + cubic.pts[i].y * dy;
-        rot_path.pts[i].y = cubic.pts[i].y * dx - cubic.pts[i].x * dy;
-    }
-    Some(rot_path)
+    let ry0 = p0.y * dx - p0.x * dy;
+    let ry1 = ps1.y * dx - ps1.x * dy;
+    let ry2 = ps2.y * dx - ps2.x * dy;
+    Some((ry1 - ry0, ry2 - ry0))
 }
 
 #[inline]
@@ -238,47 +244,59 @@ impl DCubic {
             / (Self::PRECISION_UNIT as f64)
     }
 
+    #[inline]
     pub fn chop_at(&self, t: f64) -> DCubicPair {
-        let mut dst = DCubicPair::default();
+        let p0 = self.pts[0];
+        let p1 = self.pts[1];
+        let p2 = self.pts[2];
+        let p3 = self.pts[3];
         if t == 0.5 {
-            dst.pts[0] = self.pts[0];
-            dst.pts[1].x = (self.pts[0].x + self.pts[1].x) / 2.0;
-            dst.pts[1].y = (self.pts[0].y + self.pts[1].y) / 2.0;
-            dst.pts[2].x = (self.pts[0].x + 2.0 * self.pts[1].x + self.pts[2].x) / 4.0;
-            dst.pts[2].y = (self.pts[0].y + 2.0 * self.pts[1].y + self.pts[2].y) / 4.0;
-            dst.pts[3].x =
-                (self.pts[0].x + 3.0 * (self.pts[1].x + self.pts[2].x) + self.pts[3].x) / 8.0;
-            dst.pts[3].y =
-                (self.pts[0].y + 3.0 * (self.pts[1].y + self.pts[2].y) + self.pts[3].y) / 8.0;
-            dst.pts[4].x = (self.pts[1].x + 2.0 * self.pts[2].x + self.pts[3].x) / 4.0;
-            dst.pts[4].y = (self.pts[1].y + 2.0 * self.pts[2].y + self.pts[3].y) / 4.0;
-            dst.pts[5].x = (self.pts[2].x + self.pts[3].x) / 2.0;
-            dst.pts[5].y = (self.pts[2].y + self.pts[3].y) / 2.0;
-            dst.pts[6] = self.pts[3];
-            return dst;
+            return DCubicPair {
+                pts: [
+                    p0,
+                    DPoint::new((p0.x + p1.x) / 2.0, (p0.y + p1.y) / 2.0),
+                    DPoint::new(
+                        (p0.x + 2.0 * p1.x + p2.x) / 4.0,
+                        (p0.y + 2.0 * p1.y + p2.y) / 4.0,
+                    ),
+                    DPoint::new(
+                        (p0.x + 3.0 * (p1.x + p2.x) + p3.x) / 8.0,
+                        (p0.y + 3.0 * (p1.y + p2.y) + p3.y) / 8.0,
+                    ),
+                    DPoint::new(
+                        (p1.x + 2.0 * p2.x + p3.x) / 4.0,
+                        (p1.y + 2.0 * p2.y + p3.y) / 4.0,
+                    ),
+                    DPoint::new((p2.x + p3.x) / 2.0, (p2.y + p3.y) / 2.0),
+                    p3,
+                ],
+            };
         }
-        let abx = d_interp(self.pts[0].x, self.pts[1].x, t);
-        let bcx = d_interp(self.pts[1].x, self.pts[2].x, t);
-        let cdx = d_interp(self.pts[2].x, self.pts[3].x, t);
+        let abx = d_interp(p0.x, p1.x, t);
+        let bcx = d_interp(p1.x, p2.x, t);
+        let cdx = d_interp(p2.x, p3.x, t);
         let abcx = d_interp(abx, bcx, t);
         let bcdx = d_interp(bcx, cdx, t);
         let abcdx = d_interp(abcx, bcdx, t);
 
-        let aby = d_interp(self.pts[0].y, self.pts[1].y, t);
-        let bcy = d_interp(self.pts[1].y, self.pts[2].y, t);
-        let cdy = d_interp(self.pts[2].y, self.pts[3].y, t);
+        let aby = d_interp(p0.y, p1.y, t);
+        let bcy = d_interp(p1.y, p2.y, t);
+        let cdy = d_interp(p2.y, p3.y, t);
         let abcy = d_interp(aby, bcy, t);
         let bcdy = d_interp(bcy, cdy, t);
         let abcdy = d_interp(abcy, bcdy, t);
 
-        dst.pts[0] = self.pts[0];
-        dst.pts[1] = DPoint::new(abx, aby);
-        dst.pts[2] = DPoint::new(abcx, abcy);
-        dst.pts[3] = DPoint::new(abcdx, abcdy);
-        dst.pts[4] = DPoint::new(bcdx, bcdy);
-        dst.pts[5] = DPoint::new(cdx, cdy);
-        dst.pts[6] = self.pts[3];
-        dst
+        DCubicPair {
+            pts: [
+                p0,
+                DPoint::new(abx, aby),
+                DPoint::new(abcx, abcy),
+                DPoint::new(abcdx, abcdy),
+                DPoint::new(bcdx, bcdy),
+                DPoint::new(cdx, cdy),
+                p3,
+            ],
+        }
     }
 
     #[inline]
@@ -303,9 +321,9 @@ impl DCubic {
     pub fn convex_hull(&self, order: &mut [u8; 4]) -> usize {
         let mut y_min = 0usize;
         for index in 1..4 {
-            if self.pts[y_min].y > self.pts[index].y
-                || (self.pts[y_min].y == self.pts[index].y
-                    && self.pts[y_min].x > self.pts[index].x)
+            if self.pts[y_min & 3].y > self.pts[index].y
+                || (self.pts[y_min & 3].y == self.pts[index].y
+                    && self.pts[y_min & 3].x > self.pts[index].x)
             {
                 y_min = index;
             }
@@ -319,18 +337,17 @@ impl DCubic {
                     continue;
                 }
                 let mask = other_two(y_min, index);
-                let side1 = y_min ^ mask;
-                let side2 = index ^ mask;
-                let rot_path = match rotate_cubic(self, y_min, index) {
-                    Some(rp) => rp,
+                let side1 = (y_min ^ mask) & 3;
+                let side2 = (index ^ mask) & 3;
+                let (dy1, dy2) = match rotate_cubic_sides(self, y_min, index, side1, side2) {
+                    Some(d) => d,
                     None => {
                         order[1] = side1 as u8;
                         order[2] = side2 as u8;
                         return 3;
                     }
                 };
-                let mut sides = hull_side(rot_path.pts[side1].y - rot_path.pts[y_min].y);
-                sides ^= hull_side(rot_path.pts[side2].y - rot_path.pts[y_min].y);
+                let sides = hull_side(dy1) ^ hull_side(dy2);
                 if sides == 2 {
                     if mid_x >= 0 {
                         order[0] = 0;
@@ -365,25 +382,28 @@ impl DCubic {
             if backup_y_min < 0 {
                 break;
             }
-            y_min = backup_y_min as usize;
+            y_min = (backup_y_min as usize) & 3;
             backup_y_min = -1;
         }
-        let mid_x = if mid_x < 0 { y_min ^ 3 } else { mid_x as usize };
+        let mid_x = if mid_x < 0 {
+            (y_min ^ 3) & 3
+        } else {
+            (mid_x as usize) & 3
+        };
         let mask = other_two(y_min, mid_x);
-        let least = y_min ^ mask;
-        let most = mid_x ^ mask;
+        let least = (y_min ^ mask) & 3;
+        let most = (mid_x ^ mask) & 3;
         order[0] = y_min as u8;
         order[1] = least as u8;
 
-        let mid_path = match rotate_cubic(self, least, most) {
-            Some(mp) => mp,
+        let (mdy1, mdy2) = match rotate_cubic_sides(self, least, most, y_min, mid_x) {
+            Some(d) => d,
             None => {
                 order[2] = mid_x as u8;
                 return 3;
             }
         };
-        let mut mid_sides = hull_side(mid_path.pts[y_min].y - mid_path.pts[least].y);
-        mid_sides ^= hull_side(mid_path.pts[mid_x].y - mid_path.pts[least].y);
+        let mid_sides = hull_side(mdy1) ^ hull_side(mdy2);
         if mid_sides != 2 {
             order[2] = most as u8;
             return 3;
@@ -397,22 +417,27 @@ impl DCubic {
         let mut linear = true;
         let mut hull_order = [0u8; 4];
         let hull_count = self.convex_hull(&mut hull_order);
-        let mut end1 = hull_order[0] as usize;
+        let mut end1 = (hull_order[0] as usize) & 3;
         let mut hull_index = 0usize;
         let mut end_pt0 = self.pts[end1];
         loop {
-            hull_index = (hull_index + 1) % hull_count;
-            let end2 = hull_order[hull_index] as usize;
+            hull_index += 1;
+            if hull_index == hull_count {
+                hull_index = 0;
+            }
+            let end2 = (hull_order[hull_index & 3] as usize) & 3;
             let end_pt1 = self.pts[end2];
             let orig_x = end_pt0.x;
             let orig_y = end_pt0.y;
             let adj = end_pt1.x - orig_x;
             let opp = end_pt1.y - orig_y;
             let odd_man_mask = other_two(end1, end2);
-            let odd_man = end1 ^ odd_man_mask;
-            let mut sign = (self.pts[odd_man].y - orig_y) * adj - (self.pts[odd_man].x - orig_x) * opp;
-            let odd_man2 = end2 ^ odd_man_mask;
-            let sign2 = (self.pts[odd_man2].y - orig_y) * adj - (self.pts[odd_man2].x - orig_x) * opp;
+            let odd_man = (end1 ^ odd_man_mask) & 3;
+            let mut sign =
+                (self.pts[odd_man].y - orig_y) * adj - (self.pts[odd_man].x - orig_x) * opp;
+            let odd_man2 = (end2 ^ odd_man_mask) & 3;
+            let sign2 =
+                (self.pts[odd_man2].y - orig_y) * adj - (self.pts[odd_man2].x - orig_x) * opp;
             if sign * sign2 < 0.0 {
                 if hull_index == 0 {
                     break;
@@ -883,27 +908,102 @@ impl DCubic {
     }
 
     pub fn sub_divide(&self, t1: f64, t2: f64) -> Self {
+        let p0 = self.pts[0];
+        let p1 = self.pts[1];
+        let p2 = self.pts[2];
+        let p3 = self.pts[3];
         if t1 == 0.0 || t2 == 1.0 {
             if t1 == 0.0 && t2 == 1.0 {
                 return *self;
             }
-            let pair = self.chop_at(if t1 == 0.0 { t2 } else { t1 });
-            return if t1 == 0.0 {
-                pair.first()
+            if t1 == 0.0 {
+                if t2 == 0.5 {
+                    return DCubic {
+                        pts: [
+                            p0,
+                            DPoint::new((p0.x + p1.x) / 2.0, (p0.y + p1.y) / 2.0),
+                            DPoint::new(
+                                (p0.x + 2.0 * p1.x + p2.x) / 4.0,
+                                (p0.y + 2.0 * p1.y + p2.y) / 4.0,
+                            ),
+                            DPoint::new(
+                                (p0.x + 3.0 * (p1.x + p2.x) + p3.x) / 8.0,
+                                (p0.y + 3.0 * (p1.y + p2.y) + p3.y) / 8.0,
+                            ),
+                        ],
+                    };
+                }
+                let abx = d_interp(p0.x, p1.x, t2);
+                let bcx = d_interp(p1.x, p2.x, t2);
+                let cdx = d_interp(p2.x, p3.x, t2);
+                let abcx = d_interp(abx, bcx, t2);
+                let bcdx = d_interp(bcx, cdx, t2);
+                let abcdx = d_interp(abcx, bcdx, t2);
+
+                let aby = d_interp(p0.y, p1.y, t2);
+                let bcy = d_interp(p1.y, p2.y, t2);
+                let cdy = d_interp(p2.y, p3.y, t2);
+                let abcy = d_interp(aby, bcy, t2);
+                let bcdy = d_interp(bcy, cdy, t2);
+                let abcdy = d_interp(abcy, bcdy, t2);
+                return DCubic {
+                    pts: [
+                        p0,
+                        DPoint::new(abx, aby),
+                        DPoint::new(abcx, abcy),
+                        DPoint::new(abcdx, abcdy),
+                    ],
+                };
             } else {
-                pair.second()
-            };
+                if t1 == 0.5 {
+                    return DCubic {
+                        pts: [
+                            DPoint::new(
+                                (p0.x + 3.0 * (p1.x + p2.x) + p3.x) / 8.0,
+                                (p0.y + 3.0 * (p1.y + p2.y) + p3.y) / 8.0,
+                            ),
+                            DPoint::new(
+                                (p1.x + 2.0 * p2.x + p3.x) / 4.0,
+                                (p1.y + 2.0 * p2.y + p3.y) / 4.0,
+                            ),
+                            DPoint::new((p2.x + p3.x) / 2.0, (p2.y + p3.y) / 2.0),
+                            p3,
+                        ],
+                    };
+                }
+                let abx = d_interp(p0.x, p1.x, t1);
+                let bcx = d_interp(p1.x, p2.x, t1);
+                let cdx = d_interp(p2.x, p3.x, t1);
+                let abcx = d_interp(abx, bcx, t1);
+                let bcdx = d_interp(bcx, cdx, t1);
+                let abcdx = d_interp(abcx, bcdx, t1);
+
+                let aby = d_interp(p0.y, p1.y, t1);
+                let bcy = d_interp(p1.y, p2.y, t1);
+                let cdy = d_interp(p2.y, p3.y, t1);
+                let abcy = d_interp(aby, bcy, t1);
+                let bcdy = d_interp(bcy, cdy, t1);
+                let abcdy = d_interp(abcy, bcdy, t1);
+                return DCubic {
+                    pts: [
+                        DPoint::new(abcdx, abcdy),
+                        DPoint::new(bcdx, bcdy),
+                        DPoint::new(cdx, cdy),
+                        p3,
+                    ],
+                };
+            }
         }
-        let ax = interp_cubic_coord(self.pts[0].x, self.pts[1].x, self.pts[2].x, self.pts[3].x, t1);
-        let ay = interp_cubic_coord(self.pts[0].y, self.pts[1].y, self.pts[2].y, self.pts[3].y, t1);
+        let ax = interp_cubic_coord(p0.x, p1.x, p2.x, p3.x, t1);
+        let ay = interp_cubic_coord(p0.y, p1.y, p2.y, p3.y, t1);
         let t_e = (t1 * 2.0 + t2) / 3.0;
-        let ex = interp_cubic_coord(self.pts[0].x, self.pts[1].x, self.pts[2].x, self.pts[3].x, t_e);
-        let ey = interp_cubic_coord(self.pts[0].y, self.pts[1].y, self.pts[2].y, self.pts[3].y, t_e);
+        let ex = interp_cubic_coord(p0.x, p1.x, p2.x, p3.x, t_e);
+        let ey = interp_cubic_coord(p0.y, p1.y, p2.y, p3.y, t_e);
         let t_f = (t1 + t2 * 2.0) / 3.0;
-        let fx = interp_cubic_coord(self.pts[0].x, self.pts[1].x, self.pts[2].x, self.pts[3].x, t_f);
-        let fy = interp_cubic_coord(self.pts[0].y, self.pts[1].y, self.pts[2].y, self.pts[3].y, t_f);
-        let dx = interp_cubic_coord(self.pts[0].x, self.pts[1].x, self.pts[2].x, self.pts[3].x, t2);
-        let dy = interp_cubic_coord(self.pts[0].y, self.pts[1].y, self.pts[2].y, self.pts[3].y, t2);
+        let fx = interp_cubic_coord(p0.x, p1.x, p2.x, p3.x, t_f);
+        let fy = interp_cubic_coord(p0.y, p1.y, p2.y, p3.y, t_f);
+        let dx = interp_cubic_coord(p0.x, p1.x, p2.x, p3.x, t2);
+        let dy = interp_cubic_coord(p0.y, p1.y, p2.y, p3.y, t2);
         let mx = ex * 27.0 - ax * 8.0 - dx;
         let my = ey * 27.0 - ay * 8.0 - dy;
         let nx = fx * 27.0 - ax - dx * 8.0;
@@ -1011,6 +1111,44 @@ impl DCubic {
 
     pub fn vertical_intersect(&self, x_intercept: f64, roots: &mut [f64; 3]) -> usize {
         Intersections::vertical_intercept_cubic(self, x_intercept, roots)
+    }
+
+    #[inline]
+    pub fn set_self_bounds(&self) -> DRect {
+        let mut r = DRect {
+            left: self.pts[0].x,
+            top: self.pts[0].y,
+            right: self.pts[0].x,
+            bottom: self.pts[0].y,
+        };
+        r.add(self.pts[3]);
+        if !self.monotonic_in_x() {
+            let mut tv = [0.0; 2];
+            let n = Self::find_extrema(
+                self.pts[0].x,
+                self.pts[1].x,
+                self.pts[2].x,
+                self.pts[3].x,
+                &mut tv,
+            );
+            for &v in tv.iter().take(n) {
+                r.add(self.pt_at_t(v));
+            }
+        }
+        if !self.monotonic_in_y() {
+            let mut tv = [0.0; 2];
+            let n = Self::find_extrema(
+                self.pts[0].y,
+                self.pts[1].y,
+                self.pts[2].y,
+                self.pts[3].y,
+                &mut tv,
+            );
+            for &v in tv.iter().take(n) {
+                r.add(self.pt_at_t(v));
+            }
+        }
+        r
     }
 
     pub fn set_bounds(&self, sub: &DCubic, start_t: f64, end_t: f64) -> DRect {

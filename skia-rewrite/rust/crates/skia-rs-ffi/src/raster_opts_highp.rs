@@ -6,6 +6,7 @@
 //! this file; the entire stage engine and SkRP VM execute inside `#![forbid(unsafe_code)]`
 //! `skia-rs-raster-opts-highp`.
 
+use std::cell::Cell;
 use std::ffi::c_void;
 use std::mem::MaybeUninit;
 use std::ptr;
@@ -438,51 +439,43 @@ struct RasterOptsHighpCTraceVarCtx {
 }
 
 // ============================================================================
-// Zero-allocation inline list for common-case pipelines
+// Reusable TLS scratch vector (zero per-span heap allocs on RuntimeEffects!)
 // ============================================================================
 
-struct SmallList<T: Copy, const CAP: usize> {
-    inline: [MaybeUninit<T>; CAP],
-    len: usize,
-    overflow: Vec<T>,
-}
+struct ScratchVec<T>(Vec<T>);
 
-impl<T: Copy, const CAP: usize> SmallList<T, CAP> {
+impl<T> ScratchVec<T> {
     #[inline(always)]
-    fn new() -> Self {
-        Self {
-            inline: [const { MaybeUninit::uninit() }; CAP],
-            len: 0,
-            overflow: Vec::new(),
-        }
+    const fn new() -> Self {
+        Self(Vec::new())
     }
 
     #[inline(always)]
     fn push(&mut self, val: T) -> usize {
-        if self.overflow.is_empty() {
-            if self.len < CAP {
-                let id = self.len;
-                self.inline[id].write(val);
-                self.len += 1;
-                return id;
-            }
-            self.overflow.reserve(CAP * 2);
-            let slice = unsafe {
-                std::slice::from_raw_parts(self.inline.as_ptr() as *const T, self.len)
-            };
-            self.overflow.extend_from_slice(slice);
-        }
-        let id = self.overflow.len();
-        self.overflow.push(val);
+        let id = self.0.len();
+        self.0.push(val);
         id
     }
 
     #[inline(always)]
     fn as_slice(&self) -> &[T] {
-        if self.overflow.is_empty() {
-            unsafe { std::slice::from_raw_parts(self.inline.as_ptr() as *const T, self.len) }
-        } else {
-            &self.overflow
+        &self.0
+    }
+
+    #[inline(always)]
+    fn clear(&mut self) {
+        self.0.clear();
+    }
+
+    #[inline(always)]
+    fn capacity(&self) -> usize {
+        self.0.capacity()
+    }
+
+    #[inline]
+    fn cap_to(&mut self, max_cap: usize) {
+        if self.0.capacity() > max_cap {
+            self.0.shrink_to(max_cap);
         }
     }
 }
@@ -1439,55 +1432,129 @@ unsafe fn fast_unpremul_8888_rows_scalar(
 }
 
 // ============================================================================
-// Raw-pointer `HighpMemory` builder & finalized flat-slice executor
+// Raw-pointer `HighpMemory` builder, TLS scratch pool & flat-slice executor
 // ============================================================================
 
+const HIGHP_STAGES_MAX_CAP: usize = 2048; // ~48 KB cap per thread
+const HIGHP_SLOT_PTRS_MAX_CAP: usize = 2048; // 16 KB cap per thread
+const HIGHP_SIDE_TABLE_MAX_CAP: usize = 32;
+
 struct FfiHighpBuilder {
-    mems: SmallList<RasterOptsHighpCMemoryCtx, 8>,
-    gathers: SmallList<RasterOptsHighpCGatherCtx, 4>,
-    grads: SmallList<RasterOptsHighpCGradientCtx, 4>,
-    grads2: SmallList<([f32; 4], [f32; 4]), 2>,
-    tables: SmallList<RasterOptsHighpCTablesCtx, 2>,
-    perlins: SmallList<RasterOptsHighpCPerlinNoiseCtx, 2>,
-    samplers: SmallList<*mut RasterOptsHighpCSamplerCtx, 2>,
-    mipmaps: SmallList<*mut RasterOptsHighpCMipmapCtx, 2>,
-    decals: SmallList<(f32, f32, f32, f32), 2>,
-    matrices: SmallList<[f32; 20], 4>,
-    tfs: SmallList<TransferFn, 4>,
-    callbacks: SmallList<*mut RasterOptsHighpCCallbackCtx, 2>,
-    slot_ptrs: SmallList<*mut u8, 32>,
-    shuffles: SmallList<ShuffleDesc, 4>,
-    swizzle_copies: SmallList<SwizzleCopyDesc, 4>,
-    indirects: SmallList<IndirectDesc, 4>,
-    trace_vars: SmallList<TraceVarDesc, 4>,
-    tail_ptrs: SmallList<*mut u8, 4>,
-    trace_hooks: SmallList<*mut c_void, 2>,
+    mems: ScratchVec<RasterOptsHighpCMemoryCtx>,
+    gathers: ScratchVec<RasterOptsHighpCGatherCtx>,
+    grads: ScratchVec<RasterOptsHighpCGradientCtx>,
+    grads2: ScratchVec<([f32; 4], [f32; 4])>,
+    tables: ScratchVec<RasterOptsHighpCTablesCtx>,
+    perlins: ScratchVec<RasterOptsHighpCPerlinNoiseCtx>,
+    samplers: ScratchVec<*mut RasterOptsHighpCSamplerCtx>,
+    mipmaps: ScratchVec<*mut RasterOptsHighpCMipmapCtx>,
+    decals: ScratchVec<(f32, f32, f32, f32)>,
+    matrices: ScratchVec<[f32; 20]>,
+    tfs: ScratchVec<TransferFn>,
+    callbacks: ScratchVec<*mut RasterOptsHighpCCallbackCtx>,
+    slot_ptrs: ScratchVec<*mut u8>,
+    shuffles: ScratchVec<ShuffleDesc>,
+    swizzle_copies: ScratchVec<SwizzleCopyDesc>,
+    indirects: ScratchVec<IndirectDesc>,
+    trace_vars: ScratchVec<TraceVarDesc>,
+    tail_ptrs: ScratchVec<*mut u8>,
+    trace_hooks: ScratchVec<*mut c_void>,
 }
 
 impl FfiHighpBuilder {
     #[inline(always)]
-    fn new() -> Self {
+    const fn new() -> Self {
         Self {
-            mems: SmallList::new(),
-            gathers: SmallList::new(),
-            grads: SmallList::new(),
-            grads2: SmallList::new(),
-            tables: SmallList::new(),
-            perlins: SmallList::new(),
-            samplers: SmallList::new(),
-            mipmaps: SmallList::new(),
-            decals: SmallList::new(),
-            matrices: SmallList::new(),
-            tfs: SmallList::new(),
-            callbacks: SmallList::new(),
-            slot_ptrs: SmallList::new(),
-            shuffles: SmallList::new(),
-            swizzle_copies: SmallList::new(),
-            indirects: SmallList::new(),
-            trace_vars: SmallList::new(),
-            tail_ptrs: SmallList::new(),
-            trace_hooks: SmallList::new(),
+            mems: ScratchVec::new(),
+            gathers: ScratchVec::new(),
+            grads: ScratchVec::new(),
+            grads2: ScratchVec::new(),
+            tables: ScratchVec::new(),
+            perlins: ScratchVec::new(),
+            samplers: ScratchVec::new(),
+            mipmaps: ScratchVec::new(),
+            decals: ScratchVec::new(),
+            matrices: ScratchVec::new(),
+            tfs: ScratchVec::new(),
+            callbacks: ScratchVec::new(),
+            slot_ptrs: ScratchVec::new(),
+            shuffles: ScratchVec::new(),
+            swizzle_copies: ScratchVec::new(),
+            indirects: ScratchVec::new(),
+            trace_vars: ScratchVec::new(),
+            tail_ptrs: ScratchVec::new(),
+            trace_hooks: ScratchVec::new(),
         }
+    }
+
+    #[inline(always)]
+    fn clear(&mut self) {
+        self.mems.clear();
+        self.gathers.clear();
+        self.grads.clear();
+        self.grads2.clear();
+        self.tables.clear();
+        self.perlins.clear();
+        self.samplers.clear();
+        self.mipmaps.clear();
+        self.decals.clear();
+        self.matrices.clear();
+        self.tfs.clear();
+        self.callbacks.clear();
+        self.slot_ptrs.clear();
+        self.shuffles.clear();
+        self.swizzle_copies.clear();
+        self.indirects.clear();
+        self.trace_vars.clear();
+        self.tail_ptrs.clear();
+        self.trace_hooks.clear();
+    }
+
+    #[inline(always)]
+    fn exceeds_cap(&self) -> bool {
+        self.slot_ptrs.capacity() > HIGHP_SLOT_PTRS_MAX_CAP
+            || self.mems.capacity() > HIGHP_SIDE_TABLE_MAX_CAP
+            || self.gathers.capacity() > HIGHP_SIDE_TABLE_MAX_CAP
+            || self.grads.capacity() > HIGHP_SIDE_TABLE_MAX_CAP
+            || self.grads2.capacity() > HIGHP_SIDE_TABLE_MAX_CAP
+            || self.tables.capacity() > HIGHP_SIDE_TABLE_MAX_CAP
+            || self.perlins.capacity() > HIGHP_SIDE_TABLE_MAX_CAP
+            || self.samplers.capacity() > HIGHP_SIDE_TABLE_MAX_CAP
+            || self.mipmaps.capacity() > HIGHP_SIDE_TABLE_MAX_CAP
+            || self.decals.capacity() > HIGHP_SIDE_TABLE_MAX_CAP
+            || self.matrices.capacity() > HIGHP_SIDE_TABLE_MAX_CAP
+            || self.tfs.capacity() > HIGHP_SIDE_TABLE_MAX_CAP
+            || self.callbacks.capacity() > HIGHP_SIDE_TABLE_MAX_CAP
+            || self.shuffles.capacity() > HIGHP_SIDE_TABLE_MAX_CAP
+            || self.swizzle_copies.capacity() > HIGHP_SIDE_TABLE_MAX_CAP
+            || self.indirects.capacity() > HIGHP_SIDE_TABLE_MAX_CAP
+            || self.trace_vars.capacity() > HIGHP_SIDE_TABLE_MAX_CAP
+            || self.tail_ptrs.capacity() > HIGHP_SIDE_TABLE_MAX_CAP
+            || self.trace_hooks.capacity() > HIGHP_SIDE_TABLE_MAX_CAP
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn shrink_oversized(&mut self) {
+        self.slot_ptrs.cap_to(HIGHP_SLOT_PTRS_MAX_CAP);
+        self.mems.cap_to(HIGHP_SIDE_TABLE_MAX_CAP);
+        self.gathers.cap_to(HIGHP_SIDE_TABLE_MAX_CAP);
+        self.grads.cap_to(HIGHP_SIDE_TABLE_MAX_CAP);
+        self.grads2.cap_to(HIGHP_SIDE_TABLE_MAX_CAP);
+        self.tables.cap_to(HIGHP_SIDE_TABLE_MAX_CAP);
+        self.perlins.cap_to(HIGHP_SIDE_TABLE_MAX_CAP);
+        self.samplers.cap_to(HIGHP_SIDE_TABLE_MAX_CAP);
+        self.mipmaps.cap_to(HIGHP_SIDE_TABLE_MAX_CAP);
+        self.decals.cap_to(HIGHP_SIDE_TABLE_MAX_CAP);
+        self.matrices.cap_to(HIGHP_SIDE_TABLE_MAX_CAP);
+        self.tfs.cap_to(HIGHP_SIDE_TABLE_MAX_CAP);
+        self.callbacks.cap_to(HIGHP_SIDE_TABLE_MAX_CAP);
+        self.shuffles.cap_to(HIGHP_SIDE_TABLE_MAX_CAP);
+        self.swizzle_copies.cap_to(HIGHP_SIDE_TABLE_MAX_CAP);
+        self.indirects.cap_to(HIGHP_SIDE_TABLE_MAX_CAP);
+        self.trace_vars.cap_to(HIGHP_SIDE_TABLE_MAX_CAP);
+        self.tail_ptrs.cap_to(HIGHP_SIDE_TABLE_MAX_CAP);
+        self.trace_hooks.cap_to(HIGHP_SIDE_TABLE_MAX_CAP);
     }
 
     #[inline(always)]
@@ -1519,6 +1586,85 @@ impl FfiHighpBuilder {
             trace_hooks: self.trace_hooks.as_slice(),
             tail_ptr,
             trace_fns,
+        }
+    }
+}
+
+struct HighpScratch {
+    stages: ScratchVec<HighpStage>,
+    mem: FfiHighpBuilder,
+}
+
+impl HighpScratch {
+    #[cold]
+    #[inline(never)]
+    fn new_boxed() -> Box<Self> {
+        Box::new(Self {
+            stages: ScratchVec::new(),
+            mem: FfiHighpBuilder::new(),
+        })
+    }
+
+    #[inline(always)]
+    fn clear_and_cap(&mut self) {
+        self.stages.clear();
+        self.mem.clear();
+        if self.stages.capacity() > HIGHP_STAGES_MAX_CAP || self.mem.exceeds_cap() {
+            self.shrink_oversized();
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn shrink_oversized(&mut self) {
+        self.stages.cap_to(HIGHP_STAGES_MAX_CAP);
+        self.mem.shrink_oversized();
+    }
+}
+
+thread_local! {
+    static HIGHP_SCRATCH: Cell<Option<Box<HighpScratch>>> = const { Cell::new(None) };
+}
+
+struct HighpScratchGuard(Option<Box<HighpScratch>>);
+
+impl HighpScratchGuard {
+    #[inline(always)]
+    fn take() -> Self {
+        let scratch = HIGHP_SCRATCH
+            .try_with(|cell| cell.take())
+            .ok()
+            .flatten()
+            .unwrap_or_else(HighpScratch::new_boxed);
+        Self(Some(scratch))
+    }
+
+    #[inline(always)]
+    fn get_mut(&mut self) -> &mut HighpScratch {
+        // SAFETY: `self.0` is always `Some` until `Drop`.
+        unsafe { self.0.as_mut().unwrap_unchecked() }
+    }
+}
+
+impl Drop for HighpScratchGuard {
+    #[inline(always)]
+    fn drop(&mut self) {
+        if let Some(mut scratch) = self.0.take() {
+            scratch.clear_and_cap();
+            let _ = HIGHP_SCRATCH.try_with(|cell| {
+                let prev = cell.replace(Some(scratch));
+                if let Some(existing) = prev {
+                    // Rare re-entrancy case (e.g. Callback stage re-entering highp_run):
+                    // keep whichever scratch retains the larger stage capacity.
+                    if let Some(cur) = cell.take() {
+                        cell.set(Some(if existing.stages.capacity() > cur.stages.capacity() {
+                            existing
+                        } else {
+                            cur
+                        }));
+                    }
+                }
+            });
         }
     }
 }
@@ -3463,8 +3609,10 @@ pub unsafe extern "C" fn skia_rs_raster_opts_highp_run(
         ptr::read_unaligned(trace_fns)
     };
 
-    let mut stages: SmallList<HighpStage, 64> = SmallList::new();
-    let mut mem = FfiHighpBuilder::new();
+    let mut scratch_guard = HighpScratchGuard::take();
+    let scratch = scratch_guard.get_mut();
+    let stages = &mut scratch.stages;
+    let mut mem = &mut scratch.mem;
 
     let mut i = 0usize;
     loop {
@@ -4641,4 +4789,65 @@ pub unsafe extern "C" fn skia_rs_raster_opts_highp_run(
     }
     let mut exec_mem = mem.build::<false>(tail_ptr, tfns);
     run_pipeline(x0, y0, xlimit, ylimit, stages.as_slice(), &mut exec_mem);
+}
+
+#[cfg(test)]
+mod scratch_tests {
+    use super::*;
+
+    #[test]
+    fn highp_scratch_reuses_buffers_reentrantly_and_caps_memory() {
+        // 1. Warm up scratch with RuntimeEffect-scale stage & slot_ptr counts (> 512 / > 256).
+        let (stages_ptr_1, slots_ptr_1) = {
+            let mut g = HighpScratchGuard::take();
+            let s = g.get_mut();
+            for _ in 0..768 {
+                s.stages.push(HighpStage::Clamp01);
+            }
+            for k in 0..384usize {
+                s.mem.slot_ptrs.push(k as *mut u8);
+            }
+            (
+                s.stages.as_slice().as_ptr(),
+                s.mem.slot_ptrs.as_slice().as_ptr(),
+            )
+        };
+
+        // 2. Subsequent span reuses the exact same allocations (zero heap allocs per span!).
+        {
+            let mut g = HighpScratchGuard::take();
+            let s = g.get_mut();
+            assert!(s.stages.as_slice().is_empty());
+            assert!(s.mem.slot_ptrs.as_slice().is_empty());
+            for _ in 0..768 {
+                s.stages.push(HighpStage::Clamp01);
+            }
+            for k in 0..384usize {
+                s.mem.slot_ptrs.push(k as *mut u8);
+            }
+            assert_eq!(s.stages.as_slice().as_ptr(), stages_ptr_1);
+            assert_eq!(s.mem.slot_ptrs.as_slice().as_ptr(), slots_ptr_1);
+
+            // 3. Re-entrant nested take while outer guard is held must not panic or alias.
+            let mut nested = HighpScratchGuard::take();
+            let ns = nested.get_mut();
+            ns.stages.push(HighpStage::BlackColor);
+            assert_ne!(ns.stages.as_slice().as_ptr(), stages_ptr_1);
+        }
+
+        // 4. Oversized spike (> HIGHP_STAGES_MAX_CAP) is trimmed back on drop.
+        {
+            let mut g = HighpScratchGuard::take();
+            let s = g.get_mut();
+            for _ in 0..(HIGHP_STAGES_MAX_CAP + 1024) {
+                s.stages.push(HighpStage::Clamp01);
+            }
+            assert!(s.stages.capacity() > HIGHP_STAGES_MAX_CAP);
+        }
+        {
+            let mut g = HighpScratchGuard::take();
+            let s = g.get_mut();
+            assert!(s.stages.capacity() <= HIGHP_STAGES_MAX_CAP);
+        }
+    }
 }

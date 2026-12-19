@@ -31,9 +31,9 @@ use skia_rs_ganesh_vk_gpu::resource_provider;
 use skia_rs_ganesh_vk_gpu::uniform_varying::{self, AlignedOffsetResult};
 use skia_rs_ganesh_vk_gpu::vk_constants::{
     IRect, VkRect2DData, VkViewportData, VK_IMAGE_ASPECT_COLOR_BIT,
-    VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_COMPILE_REQUIRED,
-    VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT_EXT, VK_SUCCESS, VK_TIMEOUT, VK_TRUE,
-    VK_UUID_SIZE,
+    VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_INCOMPLETE, VK_NOT_READY,
+    VK_PIPELINE_COMPILE_REQUIRED, VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT_EXT,
+    VK_SUCCESS, VK_TIMEOUT, VK_TRUE, VK_UUID_SIZE,
 };
 use skia_rs_gpu_vk_shared::interface::VkProcSlot;
 
@@ -248,18 +248,17 @@ pub unsafe extern "C" fn skia_rs_ganesh_vk_gpu_cmd_image_barrier_overlaps_raw(
         base_array_layer: cand.subresource_range.base_array_layer,
         layer_count: cand.subresource_range.layer_count,
     };
-    let ranges: Vec<QueuedImageBarrierRange> = existing
-        .iter()
-        .map(|b| QueuedImageBarrierRange {
+    command_buffer::image_barrier_overlaps_iter(
+        existing.iter().map(|b| QueuedImageBarrierRange {
             image: b.image,
             aspect_mask: b.subresource_range.aspect_mask,
             base_mip_level: b.subresource_range.base_mip_level,
             level_count: b.subresource_range.level_count,
             base_array_layer: b.subresource_range.base_array_layer,
             layer_count: b.subresource_range.layer_count,
-        })
-        .collect();
-    command_buffer::image_barrier_overlaps_batch(&ranges, &cand_range)
+        }),
+        &cand_range,
+    )
 }
 
 #[no_mangle]
@@ -336,6 +335,57 @@ pub unsafe extern "C" fn skia_rs_ganesh_vk_gpu_cmd_bind_index_buffer(
     if let Some(f) = vk_abi::load_fn::<Pfn>((*ctx).fns, VkProcSlot::CmdBindIndexBuffer) {
         f(cb, vk_buffer, 0, VK_INDEX_TYPE_UINT16);
     }
+}
+
+/// Fused vertex/instance/index buffer binding for `GrVkOpsRenderPass::onBindBuffers()`.
+/// Coalesces vertex + instance into a single 2-binding `vkCmdBindVertexBuffers` when both change
+/// and returns a bitmask of newly bound buffers (bit 0 = vertex, bit 1 = instance, bit 2 = index).
+#[no_mangle]
+pub unsafe extern "C" fn skia_rs_ganesh_vk_gpu_cmd_bind_buffers(
+    ctx: *const SkiaRsVkDeviceCtx,
+    cb: *mut c_void,
+    vertex_vk: u64,
+    instance_vk: u64,
+    index_vk: u64,
+    cached_input_0: u64,
+    cached_input_1: u64,
+    cached_index: u64,
+) -> u32 {
+    if ctx.is_null() || cb.is_null() {
+        return 0;
+    }
+    let plan = ops_render_pass::plan_cmd_bind_buffers(
+        vertex_vk,
+        instance_vk,
+        index_vk,
+        cached_input_0,
+        cached_input_1,
+        cached_index,
+    );
+    if plan.bound_mask == 0 {
+        return 0;
+    }
+    let fns = (*ctx).fns;
+    if plan.vertex_binding_count > 0 {
+        type Pfn = unsafe extern "system" fn(*mut c_void, u32, u32, *const u64, *const u64);
+        if let Some(f) = vk_abi::load_fn::<Pfn>(fns, VkProcSlot::CmdBindVertexBuffers) {
+            let offsets = [0u64; 2];
+            f(
+                cb,
+                plan.first_vertex_binding,
+                plan.vertex_binding_count,
+                plan.vertex_buffers.as_ptr(),
+                offsets.as_ptr(),
+            );
+        }
+    }
+    if plan.bind_index {
+        type Pfn = unsafe extern "system" fn(*mut c_void, u64, u64, u32);
+        if let Some(f) = vk_abi::load_fn::<Pfn>(fns, VkProcSlot::CmdBindIndexBuffer) {
+            f(cb, index_vk, 0, VK_INDEX_TYPE_UINT16);
+        }
+    }
+    plan.bound_mask
 }
 
 #[no_mangle]
@@ -580,6 +630,168 @@ pub unsafe extern "C" fn skia_rs_ganesh_vk_gpu_cmd_set_blend_constants(
             f(cb, blend_constants);
         }
         b.copy_from_slice(a);
+    }
+}
+
+/// Fused per-draw dynamic pipeline state application for `GrVkOpsRenderPass::onBindPipeline()`.
+/// Computes `pipeline_bounds` and conditionally emits `vkCmdSetScissor`, `vkCmdSetViewport`, and
+/// `vkCmdSetBlendConstants` against the command buffer's cached state in a single FFI call.
+#[no_mangle]
+pub unsafe extern "C" fn skia_rs_ganesh_vk_gpu_cmd_apply_pipeline_dynamic_state(
+    ctx: *const SkiaRsVkDeviceCtx,
+    cb: *mut c_void,
+    rp_bounds: SkiaRsVkIRect,
+    draw_left: f32,
+    draw_top: f32,
+    draw_right: f32,
+    draw_bottom: f32,
+    dst_read_bounds: SkiaRsVkIRect,
+    dims_w: i32,
+    dims_h: i32,
+    origin: i32,
+    set_scissor: bool,
+    blend_src_coeff: u8,
+    blend_dst_coeff: u8,
+    write_swizzle_key: u16,
+    blend_const: *const f32,
+    cached_viewport_io: *mut c_void,
+    cached_scissor_io: *mut c_void,
+    cached_blend_io: *mut f32,
+    out_pipeline_bounds: *mut SkiaRsVkIRect,
+) {
+    let pipeline_bounds = ops_render_pass::compute_pipeline_bounds(
+        rp_bounds.into(),
+        draw_left,
+        draw_top,
+        draw_right,
+        draw_bottom,
+        dst_read_bounds.into(),
+    );
+    if !out_pipeline_bounds.is_null() {
+        *out_pipeline_bounds = pipeline_bounds.into();
+    }
+    if ctx.is_null() || cb.is_null() {
+        return;
+    }
+    let fns = (*ctx).fns;
+
+    if set_scissor && !cached_scissor_io.is_null() {
+        let sc = pipeline::compute_dynamic_scissor(dims_w, dims_h, origin, pipeline_bounds);
+        let cached = &mut *(cached_scissor_io as *mut vk_abi::VkRect2D);
+        if sc.offset_x != cached.offset.x
+            || sc.offset_y != cached.offset.y
+            || sc.extent_width != cached.extent.width
+            || sc.extent_height != cached.extent.height
+        {
+            let vk_sc = vk_abi::VkRect2D {
+                offset: vk_abi::VkOffset2D {
+                    x: sc.offset_x,
+                    y: sc.offset_y,
+                },
+                extent: vk_abi::VkExtent2D {
+                    width: sc.extent_width,
+                    height: sc.extent_height,
+                },
+            };
+            type Pfn = unsafe extern "system" fn(*mut c_void, u32, u32, *const c_void);
+            if let Some(f) = vk_abi::load_fn::<Pfn>(fns, VkProcSlot::CmdSetScissor) {
+                f(cb, 0, 1, &vk_sc as *const _ as *const c_void);
+            }
+            *cached = vk_sc;
+        }
+    }
+
+    if !cached_viewport_io.is_null() {
+        let vp = pipeline::compute_dynamic_viewport(dims_w, dims_h);
+        let cached = &mut *(cached_viewport_io as *mut vk_abi::VkViewport);
+        let cached_data = VkViewportData {
+            x: cached.x,
+            y: cached.y,
+            width: cached.width,
+            height: cached.height,
+            min_depth: cached.min_depth,
+            max_depth: cached.max_depth,
+        };
+        if !command_buffer::viewport_bits_eq(&vp, &cached_data) {
+            let vk_vp = vk_abi::VkViewport {
+                x: vp.x,
+                y: vp.y,
+                width: vp.width,
+                height: vp.height,
+                min_depth: vp.min_depth,
+                max_depth: vp.max_depth,
+            };
+            type Pfn = unsafe extern "system" fn(*mut c_void, u32, u32, *const c_void);
+            if let Some(f) = vk_abi::load_fn::<Pfn>(fns, VkProcSlot::CmdSetViewport) {
+                f(cb, 0, 1, &vk_vp as *const _ as *const c_void);
+            }
+            *cached = vk_vp;
+        }
+    }
+
+    if !blend_const.is_null() && !cached_blend_io.is_null() {
+        let in_c = slice::from_raw_parts(blend_const, 4);
+        let bc = pipeline::compute_dynamic_blend_constants(
+            blend_src_coeff,
+            blend_dst_coeff,
+            write_swizzle_key,
+            [in_c[0], in_c[1], in_c[2], in_c[3]],
+        );
+        if bc.should_set {
+            let cached = slice::from_raw_parts_mut(cached_blend_io, 4);
+            if !command_buffer::f32x4_bits_eq(
+                &bc.constants,
+                &[cached[0], cached[1], cached[2], cached[3]],
+            ) {
+                type Pfn = unsafe extern "system" fn(*mut c_void, *const f32);
+                if let Some(f) = vk_abi::load_fn::<Pfn>(fns, VkProcSlot::CmdSetBlendConstants) {
+                    f(cb, bc.constants.as_ptr());
+                }
+                cached.copy_from_slice(&bc.constants);
+            }
+        }
+    }
+}
+
+/// Fused combined scissor computation + cached `vkCmdSetScissor` for
+/// `GrVkOpsRenderPass::onSetScissorRect()`.
+#[no_mangle]
+pub unsafe extern "C" fn skia_rs_ganesh_vk_gpu_cmd_set_combined_scissor(
+    ctx: *const SkiaRsVkDeviceCtx,
+    cb: *mut c_void,
+    pipeline_bounds: SkiaRsVkIRect,
+    scissor: SkiaRsVkIRect,
+    dims_w: i32,
+    dims_h: i32,
+    origin: i32,
+    cached_scissor_io: *mut c_void,
+) {
+    if ctx.is_null() || cb.is_null() || cached_scissor_io.is_null() {
+        return;
+    }
+    let combined = ops_render_pass::compute_combined_scissor(pipeline_bounds.into(), scissor.into());
+    let sc = pipeline::compute_dynamic_scissor(dims_w, dims_h, origin, combined);
+    let cached = &mut *(cached_scissor_io as *mut vk_abi::VkRect2D);
+    if sc.offset_x != cached.offset.x
+        || sc.offset_y != cached.offset.y
+        || sc.extent_width != cached.extent.width
+        || sc.extent_height != cached.extent.height
+    {
+        let vk_sc = vk_abi::VkRect2D {
+            offset: vk_abi::VkOffset2D {
+                x: sc.offset_x,
+                y: sc.offset_y,
+            },
+            extent: vk_abi::VkExtent2D {
+                width: sc.extent_width,
+                height: sc.extent_height,
+            },
+        };
+        type Pfn = unsafe extern "system" fn(*mut c_void, u32, u32, *const c_void);
+        if let Some(f) = vk_abi::load_fn::<Pfn>((*ctx).fns, VkProcSlot::CmdSetScissor) {
+            f(cb, 0, 1, &vk_sc as *const _ as *const c_void);
+        }
+        *cached = vk_sc;
     }
 }
 
@@ -890,10 +1102,18 @@ pub unsafe extern "C" fn skia_rs_ganesh_vk_gpu_cmd_submit_to_queue(
         p_next = &frame_boundary as *const _ as *const c_void;
     }
 
-    let wait_stages: Vec<u32> = if wait_count > 0 {
+    let wait_stages_inline = [pnext_plan.wait_stage_mask; 8];
+    let wait_stages_heap: Vec<u32> = if wait_count > 8 {
         vec![pnext_plan.wait_stage_mask; wait_count as usize]
     } else {
         Vec::new()
+    };
+    let wait_stages_ptr = if wait_count == 0 {
+        ptr::null()
+    } else if wait_count <= 8 {
+        wait_stages_inline.as_ptr()
+    } else {
+        wait_stages_heap.as_ptr()
     };
 
     let submit_info = vk_abi::VkSubmitInfo {
@@ -905,11 +1125,7 @@ pub unsafe extern "C" fn skia_rs_ganesh_vk_gpu_cmd_submit_to_queue(
         } else {
             ptr::null()
         },
-        p_wait_dst_stage_mask: if wait_count > 0 {
-            wait_stages.as_ptr()
-        } else {
-            ptr::null()
-        },
+        p_wait_dst_stage_mask: wait_stages_ptr,
         command_buffer_count: 1,
         p_command_buffers: &cb,
         signal_semaphore_count: signal_count,
@@ -974,7 +1190,9 @@ pub unsafe extern "C" fn skia_rs_ganesh_vk_gpu_cmd_force_sync(
     let mut result = VK_TIMEOUT;
     while command_buffer::should_retry_wait_for_fences(result) {
         result = wait_fn(ctx.device, 1, &fence, VK_TRUE, u64::MAX);
-        vk_abi::check_vk_result(ctx, result, b"WaitForFences\0", false);
+        if result != VK_SUCCESS && result != VK_TIMEOUT {
+            vk_abi::check_vk_result(ctx, result, b"WaitForFences\0", false);
+        }
     }
     result
 }
@@ -1007,10 +1225,16 @@ pub unsafe extern "C" fn skia_rs_ganesh_vk_gpu_cmd_fence_finished(
         return 2;
     };
     let err = status_fn(ctx.device, fence);
-    vk_abi::check_vk_result(ctx, err, b"GetFenceStatus\0", false);
     if !out_vk_err.is_null() {
         *out_vk_err = err;
     }
+    if err == VK_SUCCESS {
+        return 0; // Finished
+    }
+    if err == VK_NOT_READY {
+        return 1; // NotReady (normal poll outcome — avoid check_vk_result C++ callback bounce)
+    }
+    vk_abi::check_vk_result(ctx, err, b"GetFenceStatus\0", false);
     command_buffer::classify_fence_status(err) as u32
 }
 
@@ -1749,7 +1973,9 @@ pub unsafe extern "C" fn skia_rs_ganesh_vk_gpu_create_graphics_pipeline(
     if desc.supports_cache_control {
         create_info.flags |= VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT_EXT;
         err = create_fn(ctx.device, cache, 1, &create_info, ptr::null(), &mut vk_pipeline);
-        vk_abi::check_vk_result(ctx, err, b"CreateGraphicsPipelines\0", false);
+        if err != VK_SUCCESS && err != VK_PIPELINE_COMPILE_REQUIRED {
+            vk_abi::check_vk_result(ctx, err, b"CreateGraphicsPipelines\0", false);
+        }
     }
 
     if pipeline::needs_compile_pass_after_cache_lookup(err) {
@@ -1843,6 +2069,35 @@ pub unsafe extern "C" fn skia_rs_ganesh_vk_gpu_create_pipeline_layout(
     }
     *out_layout = layout;
     true
+}
+
+/// Batched `vkUpdateDescriptorSets` execution for `GrVkPipelineState::setAndBindTextures()`.
+#[no_mangle]
+pub unsafe extern "C" fn skia_rs_ganesh_vk_gpu_update_descriptor_sets(
+    ctx: *const SkiaRsVkDeviceCtx,
+    write_count: u32,
+    writes: *const c_void,
+) {
+    if ctx.is_null() || write_count == 0 || writes.is_null() {
+        return;
+    }
+    let ctx = &*ctx;
+    type Pfn = unsafe extern "system" fn(
+        *mut c_void,
+        u32,
+        *const vk_abi::VkWriteDescriptorSet,
+        u32,
+        *const c_void,
+    );
+    if let Some(f) = vk_abi::load_fn::<Pfn>(ctx.fns, VkProcSlot::UpdateDescriptorSets) {
+        f(
+            ctx.device,
+            write_count,
+            writes as *const vk_abi::VkWriteDescriptorSet,
+            0,
+            ptr::null(),
+        );
+    }
 }
 
 #[no_mangle]
@@ -2217,7 +2472,9 @@ pub unsafe extern "C" fn skia_rs_ganesh_vk_gpu_rp_get_pipeline_cache_data(
         &mut data_size,
         buf.as_mut_ptr() as *mut c_void,
     );
-    vk_abi::check_vk_result(ctx, res2, b"GetPipelineCacheData\0", false);
+    if res2 != VK_SUCCESS && res2 != VK_INCOMPLETE {
+        vk_abi::check_vk_result(ctx, res2, b"GetPipelineCacheData\0", false);
+    }
     if !resource_provider::is_pipeline_cache_get_data_ok(res2) {
         return res2;
     }

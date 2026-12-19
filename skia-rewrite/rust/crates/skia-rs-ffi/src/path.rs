@@ -304,11 +304,23 @@ pub unsafe extern "C" fn skia_rs_path_iter_step(
     p_index: *mut usize, v_index: *mut usize, c_index: *mut usize,
     close_storage: *mut SkiaRsPoint,
 ) -> FfiPathIterStep {
+    if *v_index >= vb_count || vbs.is_null() {
+        return FfiPathIterStep {
+            has_rec: false,
+            verb: 0,
+            is_close_storage: false,
+            pt_len: 0,
+            pt_offset: 0,
+            conic_weight: -1.0,
+        };
+    }
     match iter::path_iter_step_u8(
         pts_from_raw(pts, pt_count),
-        slice_from_raw(vbs, vb_count),
+        core::slice::from_raw_parts(vbs, vb_count),
         slice_from_raw(conics, conic_count),
-        &mut *p_index, &mut *v_index, &mut *c_index,
+        &mut *p_index,
+        &mut *v_index,
+        &mut *c_index,
         &mut *(close_storage as *mut [Point; 2]),
     ) {
         Some((verb, start, pt_len, w)) => {

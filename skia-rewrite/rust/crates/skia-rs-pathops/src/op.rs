@@ -8,6 +8,7 @@ use skia_rs_path::types::{Direction, FillType, PathDataBuf, Verb};
 
 use crate::arena::{ContourId, OpState, SegmentId, SpanId, SK_MIN_S32};
 use crate::edge_builder::OpEdgeBuilder;
+use crate::intersections::Intersections;
 use crate::path_writer::PathWriter;
 use crate::simplify::simplify;
 use crate::types::{PathOp, PathOpsMask};
@@ -176,15 +177,16 @@ fn bridge_op(
     let mut unsortable = false;
     let mut last_simple;
     let mut simple = false;
-    loop {
+    let mut chase = core::mem::take(&mut state.scratch_chase);
+    let ok = 'outer: loop {
         let span = match state.find_sortable_top(contour_list) {
             Some(s) => s,
-            None => break,
+            None => break 'outer true,
         };
         let mut current = state.spans[span].segment;
         let mut start = state.spans[span].next.unwrap();
         let mut end = span;
-        let mut chase: Vec<SpanId> = Vec::new();
+        chase.clear();
         loop {
             if state.seg_active_op(current, start, end, xor_mask, xor_op_mask, op) {
                 loop {
@@ -214,18 +216,18 @@ fn bridge_op(
                                 && !writer.is_closed(state)
                             {
                                 if !state.seg_add_curve_to(current, start, end, writer) {
-                                    return false;
+                                    break 'outer false;
                                 }
                             } else if last_simple
                                 && !state.seg_add_curve_to(current, start, end, writer)
                             {
-                                return false;
+                                break 'outer false;
                             }
                             break;
                         }
                     };
                     if !state.seg_add_curve_to(current, start, end, writer) {
-                        return false;
+                        break 'outer false;
                     }
                     current = next_seg;
                     start = next_start;
@@ -244,7 +246,7 @@ fn bridge_op(
                     let span_start = state.span_starter(start, end);
                     if !state.spans[span_start].done {
                         if !state.seg_add_curve_to(current, start, end, writer) {
-                            return false;
+                            break 'outer false;
                         }
                         state.seg_mark_done(current, span_start);
                     }
@@ -253,7 +255,7 @@ fn bridge_op(
             } else {
                 let mut last: Option<SpanId> = None;
                 if !state.seg_mark_and_chase_done(current, start, end, Some(&mut last)) {
-                    return false;
+                    break 'outer false;
                 }
                 if let Some(l) = last {
                     if !state.spans[l].chased {
@@ -264,15 +266,16 @@ fn bridge_op(
             }
             let mut next_cur: Option<SegmentId> = None;
             if !find_chase_op(state, &mut chase, &mut start, &mut end, &mut next_cur) {
-                return false;
+                break 'outer false;
             }
             match next_cur {
                 Some(c) => current = c,
                 None => break,
             }
         }
-    }
-    true
+    };
+    state.scratch_chase = chase;
+    ok
 }
 
 pub fn op(one: &PathDataBuf, two: &PathDataBuf, mut path_op: PathOp) -> Option<PathDataBuf> {
@@ -331,59 +334,64 @@ pub fn op(one: &PathDataBuf, two: &PathDataBuf, mut path_op: PathOp) -> Option<P
         return simplify(&work);
     }
 
-    let mut state = OpState::new();
-    let mut contour_list = state.contour_head;
-    let (minuend, subtrahend, eff_op) = if path_op == PathOp::ReverseDifference {
-        (two, one, PathOp::Difference)
-    } else {
-        (one, two, path_op)
-    };
+    OpState::with_pooled(|state| {
+        let mut contour_list = state.contour_head;
+        let (minuend, subtrahend, eff_op) = if path_op == PathOp::ReverseDifference {
+            (two, one, PathOp::Difference)
+        } else {
+            (one, two, path_op)
+        };
 
-    let mut builder = OpEdgeBuilder::new(minuend, contour_list);
-    if builder.unparseable() {
-        return None;
-    }
-    let xor_mask = builder.xor_mask();
-    builder.add_operand(subtrahend);
-    if !builder.finish(&mut state) {
-        return None;
-    }
-    let xor_op_mask = builder.xor_mask();
-    if !state.sort_contour_list(
-        &mut contour_list,
-        xor_mask == PathOpsMask::EvenOdd,
-        xor_op_mask == PathOpsMask::EvenOdd,
-    ) {
-        return Some(PathDataBuf::new(fill_type));
-    }
-
-    let mut current_opt = Some(contour_list);
-    while let Some(current) = current_opt {
-        let mut next_opt = Some(current);
-        while let Some(next) = next_opt {
-            if !state.add_intersect_ts(current, next) {
-                break;
-            }
-            next_opt = state.contours[next].next;
+        let mut builder = OpEdgeBuilder::new_with_scratch(minuend, contour_list, state);
+        if builder.unparseable() {
+            builder.return_scratch(state);
+            return None;
         }
-        current_opt = state.contours[current].next;
-    }
+        let xor_mask = builder.xor_mask();
+        builder.add_operand(subtrahend);
+        if !builder.finish(state) {
+            return None;
+        }
+        let xor_op_mask = builder.xor_mask();
+        if !state.sort_contour_list(
+            &mut contour_list,
+            xor_mask == PathOpsMask::EvenOdd,
+            xor_op_mask == PathOpsMask::EvenOdd,
+        ) {
+            return Some(PathDataBuf::new(fill_type));
+        }
 
-    if !state.handle_coincidence(contour_list) {
-        return None;
-    }
+        let mut ts = Intersections::new();
+        let mut current_opt = Some(contour_list);
+        while let Some(current) = current_opt {
+            let mut next_opt = Some(current);
+            while let Some(next) = next_opt {
+                if !state.add_intersect_ts_with_scratch(current, next, &mut ts) {
+                    break;
+                }
+                next_opt = state.contours[next].next;
+            }
+            current_opt = state.contours[current].next;
+        }
 
-    let mut wrapper = PathWriter::new(fill_type);
-    if !bridge_op(
-        &mut state,
-        contour_list,
-        eff_op,
-        xor_mask as i32,
-        xor_op_mask as i32,
-        &mut wrapper,
-    ) {
-        return None;
-    }
-    wrapper.assemble(&mut state);
-    Some(wrapper.native_path())
+        if !state.handle_coincidence(contour_list) {
+            return None;
+        }
+
+        let mut wrapper = PathWriter::with_scratch(fill_type, state);
+        if !bridge_op(
+            state,
+            contour_list,
+            eff_op,
+            xor_mask as i32,
+            xor_op_mask as i32,
+            &mut wrapper,
+        ) {
+            wrapper.return_scratch(state);
+            return None;
+        }
+        wrapper.assemble(state);
+        wrapper.return_scratch(state);
+        Some(wrapper.native_path())
+    })
 }

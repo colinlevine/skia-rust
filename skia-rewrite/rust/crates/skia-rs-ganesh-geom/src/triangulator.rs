@@ -2,9 +2,10 @@
 //! `src/gpu/ganesh/geometry/GrAATriangulator.cpp`.
 //!
 //! All graph structures (`Vertex`, `Edge`, `MonotonePoly`, `Poly`, `SSVertex`, `SSEdge`, `Event`)
-//! are stored in typed arena vectors indexed by `usize` handles (`Option<usize>`), guaranteeing
-//! `#![forbid(unsafe_code)]` with zero raw pointers while matching Skia's sweep-line algorithms
-//! bit-for-bit.
+//! are stored in typed 2-level paged slabs (`PagedVec`) indexed by compact 4-byte `NonZeroU32`
+//! handles (`Option<Id>` is also 4 bytes via niche optimization), guaranteeing
+//! `#![forbid(unsafe_code)]` with zero raw pointers and zero flat-`Vec` doubling `realloc` spikes
+//! while matching Skia's sweep-line algorithms bit-for-bit.
 
 use crate::path_utils::{cubic_point_count, MAX_POINTS_PER_CURVE};
 use crate::sk_float_round;
@@ -14,18 +15,147 @@ use skia_rs_path::iter::LegacyPathIter;
 use skia_rs_path::{FillType, Verb};
 use std::cmp::Ordering;
 use std::collections::{BinaryHeap, HashMap, VecDeque};
+use std::marker::PhantomData;
+use std::num::NonZeroU32;
+use std::ops::{Index, IndexMut};
 
 const MAX_MERGE_COLLINEAR_CALLS: i32 = 64;
 const COS_MITER_ANGLE: f32 = 0.97;
 const ONE_OVER_255: f32 = 1.0_f32 / 255.0_f32;
 
-type VId = usize;
-type EId = usize;
-type MId = usize;
-type PId = usize;
-type SSVId = usize;
-type SSEId = usize;
-type EvId = usize;
+const PAGED_CHUNK_SHIFT: usize = 9;
+const PAGED_CHUNK_SIZE: usize = 1 << PAGED_CHUNK_SHIFT;
+const PAGED_CHUNK_MASK: usize = PAGED_CHUNK_SIZE - 1;
+const PAGED_INITIAL_CHUNK_CAP: usize = 16;
+
+trait ArenaId: Copy {
+    fn from_index(idx: usize) -> Self;
+    fn index(self) -> usize;
+}
+
+macro_rules! define_arena_id {
+    ($name:ident) => {
+        #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+        struct $name(NonZeroU32);
+
+        impl ArenaId for $name {
+            #[inline]
+            fn from_index(idx: usize) -> Self {
+                let raw = idx
+                    .checked_add(1)
+                    .and_then(|v| u32::try_from(v).ok())
+                    .and_then(NonZeroU32::new)
+                    .expect("triangulator arena index overflow");
+                Self(raw)
+            }
+
+            #[inline]
+            fn index(self) -> usize {
+                (self.0.get() - 1) as usize
+            }
+        }
+    };
+}
+
+define_arena_id!(VId);
+define_arena_id!(EId);
+define_arena_id!(MId);
+define_arena_id!(PId);
+define_arena_id!(SSVId);
+define_arena_id!(SSEId);
+define_arena_id!(EvId);
+
+/// 2-level fixed-chunk slab that grows chunk 0 lazily up to `PAGED_CHUNK_SIZE` for tiny paths
+/// and allocates fixed `PAGED_CHUNK_SIZE` chunks thereafter with zero `realloc` doubling spikes.
+struct PagedVec<T, Id> {
+    chunks: Vec<Vec<T>>,
+    len: usize,
+    _marker: PhantomData<fn(Id) -> Id>,
+}
+
+impl<T, Id: ArenaId> PagedVec<T, Id> {
+    #[inline]
+    fn new() -> Self {
+        Self {
+            chunks: Vec::new(),
+            len: 0,
+            _marker: PhantomData,
+        }
+    }
+
+    #[inline]
+    fn len(&self) -> usize {
+        self.len
+    }
+
+    #[inline]
+    fn push(&mut self, value: T) -> Id {
+        let idx = self.len;
+        let chunk_idx = idx >> PAGED_CHUNK_SHIFT;
+        if chunk_idx == self.chunks.len() {
+            self.grow_chunk(chunk_idx);
+        } else if chunk_idx == 0 {
+            let chunk = &mut self.chunks[0];
+            if chunk.len() == chunk.capacity() {
+                Self::grow_initial_chunk(chunk);
+            }
+        }
+        self.chunks[chunk_idx].push(value);
+        self.len = idx + 1;
+        Id::from_index(idx)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn grow_chunk(&mut self, chunk_idx: usize) {
+        let cap = if chunk_idx == 0 {
+            PAGED_INITIAL_CHUNK_CAP
+        } else {
+            PAGED_CHUNK_SIZE
+        };
+        self.chunks.push(Vec::with_capacity(cap));
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn grow_initial_chunk(chunk: &mut Vec<T>) {
+        let target = chunk
+            .capacity()
+            .saturating_mul(2)
+            .clamp(PAGED_INITIAL_CHUNK_CAP, PAGED_CHUNK_SIZE);
+        if target > chunk.len() {
+            chunk.reserve_exact(target - chunk.len());
+        }
+    }
+
+    #[cfg(test)]
+    fn chunk_count(&self) -> usize {
+        self.chunks.len()
+    }
+
+    #[cfg(test)]
+    fn chunk_capacities(&self) -> Vec<usize> {
+        self.chunks.iter().map(Vec::capacity).collect()
+    }
+}
+
+impl<T, Id: ArenaId> Index<Id> for PagedVec<T, Id> {
+    type Output = T;
+
+    #[inline]
+    fn index(&self, id: Id) -> &Self::Output {
+        let idx = id.index();
+        &self.chunks[idx >> PAGED_CHUNK_SHIFT][idx & PAGED_CHUNK_MASK]
+    }
+}
+
+impl<T, Id: ArenaId> IndexMut<Id> for PagedVec<T, Id> {
+    #[inline]
+    fn index_mut(&mut self, id: Id) -> &mut Self::Output {
+        let idx = id.index();
+        &mut self.chunks[idx >> PAGED_CHUNK_SHIFT][idx & PAGED_CHUNK_MASK]
+    }
+}
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum Side {
@@ -435,6 +565,27 @@ struct Event {
     alpha: u8,
 }
 
+const _: () = {
+    assert!(core::mem::size_of::<VId>() == 4);
+    assert!(core::mem::size_of::<Option<VId>>() == 4);
+    assert!(core::mem::size_of::<EId>() == 4);
+    assert!(core::mem::size_of::<Option<EId>>() == 4);
+    assert!(core::mem::size_of::<MId>() == 4);
+    assert!(core::mem::size_of::<Option<MId>>() == 4);
+    assert!(core::mem::size_of::<PId>() == 4);
+    assert!(core::mem::size_of::<Option<PId>>() == 4);
+    assert!(core::mem::size_of::<SSVId>() == 4);
+    assert!(core::mem::size_of::<Option<SSVId>>() == 4);
+    assert!(core::mem::size_of::<SSEId>() == 4);
+    assert!(core::mem::size_of::<Option<SSEId>>() == 4);
+    assert!(core::mem::size_of::<EvId>() == 4);
+    assert!(core::mem::size_of::<Option<EvId>>() == 4);
+    assert!(core::mem::size_of::<Edge>() <= 96);
+    assert!(core::mem::size_of::<Vertex>() <= 56);
+    assert!(core::mem::size_of::<MonotonePoly>() <= 24);
+    assert!(core::mem::size_of::<Poly>() <= 28);
+};
+
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 enum EventOp {
     LessThan,
@@ -553,13 +704,13 @@ pub struct TriangulateOutput {
 }
 
 struct Arena {
-    verts: Vec<Vertex>,
-    edges: Vec<Edge>,
-    monotones: Vec<MonotonePoly>,
-    polys: Vec<Poly>,
-    ss_verts: Vec<SSVertex>,
-    ss_edges: Vec<SSEdge>,
-    events: Vec<Event>,
+    verts: PagedVec<Vertex, VId>,
+    edges: PagedVec<Edge, EId>,
+    monotones: PagedVec<MonotonePoly, MId>,
+    polys: PagedVec<Poly, PId>,
+    ss_verts: PagedVec<SSVertex, SSVId>,
+    ss_edges: PagedVec<SSEdge, SSEId>,
+    events: PagedVec<Event, EvId>,
     fill_type: FillType,
     round_vertices_to_quarter_pixel: bool,
     emit_coverage: bool,
@@ -574,13 +725,13 @@ struct Arena {
 impl Arena {
     fn new(cfg: &TriangulateConfig) -> Self {
         Self {
-            verts: Vec::new(),
-            edges: Vec::new(),
-            monotones: Vec::new(),
-            polys: Vec::new(),
-            ss_verts: Vec::new(),
-            ss_edges: Vec::new(),
-            events: Vec::new(),
+            verts: PagedVec::new(),
+            edges: PagedVec::new(),
+            monotones: PagedVec::new(),
+            polys: PagedVec::new(),
+            ss_verts: PagedVec::new(),
+            ss_edges: PagedVec::new(),
+            events: PagedVec::new(),
             fill_type: cfg.fill_type,
             round_vertices_to_quarter_pixel: cfg.round_vertices_to_quarter_pixel,
             emit_coverage: cfg.emit_coverage,
@@ -595,15 +746,12 @@ impl Arena {
 
     #[inline]
     fn alloc_vertex(&mut self, point: Point, alpha: u8) -> VId {
-        let id = self.verts.len();
-        self.verts.push(Vertex::new(point, alpha));
-        id
+        self.verts.push(Vertex::new(point, alpha))
     }
 
     #[inline]
     fn alloc_edge(&mut self, top: VId, bottom: VId, winding: i32, edge_type: EdgeType) -> EId {
         let line = Line::from_points(self.verts[top].point, self.verts[bottom].point);
-        let id = self.edges.len();
         self.edges.push(Edge {
             winding,
             top: Some(top),
@@ -624,14 +772,12 @@ impl Arena {
             used_in_left_poly: false,
             used_in_right_poly: false,
             line,
-        });
-        id
+        })
     }
 
     #[inline]
     fn alloc_monotone_poly(&mut self, edge: EId, side: Side, winding: i32) -> MId {
-        let id = self.monotones.len();
-        self.monotones.push(MonotonePoly {
+        let id = self.monotones.push(MonotonePoly {
             side,
             first_edge: None,
             last_edge: None,
@@ -645,8 +791,7 @@ impl Arena {
 
     #[inline]
     fn make_poly(&mut self, head: &mut Option<PId>, v: VId, winding: i32) -> PId {
-        let id = self.polys.len();
-        self.polys.push(Poly {
+        let id = self.polys.push(Poly {
             first_vertex: v,
             winding,
             head: None,
@@ -2782,8 +2927,7 @@ impl Arena {
             self.verts[next].alpha,
             self.verts[next_partner].alpha,
         ) {
-            let ev_id = self.events.len();
-            self.events.push(Event {
+            let ev_id = self.events.push(Event {
                 edge: Some(ss_edge),
                 point: p,
                 alpha,
@@ -2822,8 +2966,7 @@ impl Arena {
         let alpha = self.verts[dest].alpha;
         if let Some(p) = line.intersect(&bisector_line) {
             if !c.sweep_lt(p, self.verts[top].point) && c.sweep_lt(p, self.verts[bottom].point) {
-                let ev_id = self.events.len();
-                self.events.push(Event {
+                let ev_id = self.events.push(Event {
                     edge: Some(ss_edge),
                     point: p,
                     alpha,
@@ -2877,8 +3020,7 @@ impl Arena {
 
         let dest = self.make_sorted_vertex(f_point, f_alpha, mesh, Some(prev), c);
         self.verts[dest].synthetic = true;
-        let ssv = self.ss_verts.len();
-        self.ss_verts.push(SSVertex {
+        let ssv = self.ss_verts.push(SSVertex {
             vertex: dest,
             prev: Some(prev_edge),
             next: Some(next_edge),
@@ -2976,25 +3118,20 @@ impl Arena {
                         self.edges[e].bottom.unwrap()
                     };
                     let ss_prev = *ss_vertices_map.entry(prev_vertex).or_insert_with(|| {
-                        let id = self.ss_verts.len();
                         self.ss_verts.push(SSVertex {
                             vertex: prev_vertex,
                             prev: None,
                             next: None,
-                        });
-                        id
+                        })
                     });
                     let ss_next = *ss_vertices_map.entry(next_vertex).or_insert_with(|| {
-                        let id = self.ss_verts.len();
                         self.ss_verts.push(SSVertex {
                             vertex: next_vertex,
                             prev: None,
                             next: None,
-                        });
-                        id
+                        })
                     });
-                    let ss_edge = self.ss_edges.len();
-                    self.ss_edges.push(SSEdge {
+                    let ss_edge = self.ss_edges.push(SSEdge {
                         edge: Some(e),
                         event: None,
                         prev: ss_prev,
@@ -3552,5 +3689,108 @@ mod tests {
         assert!(out.success);
         assert!(!out.is_linear);
         assert!(out.vertex_floats.len() >= 18 && out.vertex_floats.len() % 6 == 0);
+    }
+
+    #[test]
+    fn test_compact_handle_and_struct_sizes() {
+        use core::mem::size_of;
+        assert_eq!(size_of::<VId>(), 4);
+        assert_eq!(size_of::<Option<VId>>(), 4);
+        assert_eq!(size_of::<EId>(), 4);
+        assert_eq!(size_of::<Option<EId>>(), 4);
+        assert_eq!(size_of::<MId>(), 4);
+        assert_eq!(size_of::<Option<MId>>(), 4);
+        assert_eq!(size_of::<PId>(), 4);
+        assert_eq!(size_of::<Option<PId>>(), 4);
+        assert_eq!(size_of::<SSVId>(), 4);
+        assert_eq!(size_of::<Option<SSVId>>(), 4);
+        assert_eq!(size_of::<SSEId>(), 4);
+        assert_eq!(size_of::<Option<SSEId>>(), 4);
+        assert_eq!(size_of::<EvId>(), 4);
+        assert_eq!(size_of::<Option<EvId>>(), 4);
+
+        assert_eq!(size_of::<Vertex>(), 48);
+        assert_eq!(size_of::<Edge>(), 88);
+        assert_eq!(size_of::<MonotonePoly>(), 24);
+        assert_eq!(size_of::<Poly>(), 28);
+        assert_eq!(size_of::<SSVertex>(), 12);
+        assert_eq!(size_of::<SSEdge>(), 16);
+        assert_eq!(size_of::<Event>(), 16);
+        assert_eq!(size_of::<VertexList>(), 8);
+        assert_eq!(size_of::<EdgeList>(), 8);
+        assert_eq!(size_of::<HeapEvent>(), 8);
+    }
+
+    #[test]
+    fn test_paged_vec_multi_chunk_and_lazy_initial_growth() {
+        let mut slab: PagedVec<u64, VId> = PagedVec::new();
+        assert_eq!(slab.len(), 0);
+        assert_eq!(slab.chunk_count(), 0);
+
+        // Small path stays small (lazy chunk 0).
+        let mut ids = Vec::new();
+        for i in 0..10u64 {
+            ids.push(slab.push(i * 3 + 7));
+        }
+        assert_eq!(slab.len(), 10);
+        assert_eq!(slab.chunk_count(), 1);
+        assert_eq!(slab.chunk_capacities()[0], PAGED_INITIAL_CHUNK_CAP);
+
+        // Grow past multiple chunks (> 10,000 elements).
+        const TOTAL: usize = 12_345;
+        for i in 10..TOTAL {
+            ids.push(slab.push((i as u64) * 3 + 7));
+        }
+        assert_eq!(slab.len(), TOTAL);
+        let expected_chunks = (TOTAL + PAGED_CHUNK_SIZE - 1) / PAGED_CHUNK_SIZE;
+        assert_eq!(slab.chunk_count(), expected_chunks);
+
+        // Every chunk must have capacity == PAGED_CHUNK_SIZE (never over-grown or doubled).
+        for cap in slab.chunk_capacities() {
+            assert_eq!(cap, PAGED_CHUNK_SIZE);
+        }
+
+        // Verify read & mutable write across all chunk boundaries.
+        for (i, &id) in ids.iter().enumerate() {
+            assert_eq!(slab[id], (i as u64) * 3 + 7);
+            slab[id] ^= 0x55AA_55AA;
+        }
+        for (i, &id) in ids.iter().enumerate() {
+            assert_eq!(slab[id], ((i as u64) * 3 + 7) ^ 0x55AA_55AA);
+        }
+    }
+
+    #[test]
+    fn test_triangulate_multi_chunk_polygon() {
+        // 1,500-vertex convex polygon spans multiple PagedVec chunks for both vertices and edges.
+        const N: usize = 1_500;
+        let mut verbs = Vec::with_capacity(N + 1);
+        let mut pts = Vec::with_capacity(N);
+        verbs.push(0u8); // Move
+        for i in 0..N {
+            let angle = (i as f32) * (core::f32::consts::TAU / (N as f32));
+            pts.push(Point::new(500.0 + 400.0 * angle.cos(), 500.0 + 400.0 * angle.sin()));
+            if i > 0 {
+                verbs.push(1u8); // Line
+            }
+        }
+        verbs.push(5u8); // Close
+        let cfg = TriangulateConfig {
+            fill_type: FillType::Winding,
+            path_bounds: Rect::new(100.0, 100.0, 900.0, 900.0),
+            tolerance: 0.25,
+            clip_bounds: Rect::new(0.0, 0.0, 1000.0, 1000.0),
+            round_vertices_to_quarter_pixel: false,
+            emit_coverage: false,
+            preserve_collinear_vertices: false,
+            collect_breadcrumb_triangles: false,
+            is_aa: false,
+        };
+        let out = triangulate_path(&verbs, &pts, &[], &cfg);
+        assert!(out.success);
+        assert!(out.is_linear);
+        assert!(out.has_polys);
+        // N-gon -> (N - 2) triangles = 3 * (N - 2) vertices = 6 * (N - 2) floats
+        assert_eq!(out.vertex_floats.len(), 6 * (N - 2));
     }
 }

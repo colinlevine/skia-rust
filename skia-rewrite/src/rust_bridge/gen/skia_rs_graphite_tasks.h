@@ -44,6 +44,10 @@ typedef struct FfiDrawContextFlushPlan FfiDrawContextFlushPlan;
 #define SKIA_RS_FWD_FfiDrawLayerMasks_DEFINED
 typedef struct FfiDrawLayerMasks FfiDrawLayerMasks;
 #endif
+#ifndef SKIA_RS_FWD_FfiDrawLayerPrep_DEFINED
+#define SKIA_RS_FWD_FfiDrawLayerPrep_DEFINED
+typedef struct FfiDrawLayerPrep FfiDrawLayerPrep;
+#endif
 #ifndef SKIA_RS_FWD_FfiDrawStepStatePlan_DEFINED
 #define SKIA_RS_FWD_FfiDrawStepStatePlan_DEFINED
 typedef struct FfiDrawStepStatePlan FfiDrawStepStatePlan;
@@ -208,6 +212,17 @@ struct FfiDrawLayerMasks {
     uint32_t base_layer_mask;
     bool depends_on_dst;
     bool can_jump_to_early_layer;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_FfiDrawLayerPrep_DEFINED
+#define SKIA_RS_TYPE_FfiDrawLayerPrep_DEFINED
+struct FfiDrawLayerPrep {
+    uint32_t test_mask;
+    uint32_t base_layer_mask;
+    bool depends_on_dst;
+    bool can_jump_to_early_layer;
+    uint32_t step_layer_masks[4];
 };
 #endif
 
@@ -416,6 +431,7 @@ FfiDrawStepStatePlan skia_rs_graphite_tasks_draw_list_plan_step(uint32_t pipelin
 FfiDrawStepStatePlan skia_rs_graphite_tasks_draw_list_layer_plan_step(bool bindings_are_invariant, uint32_t pipeline_index, uint32_t last_pipeline, bool uniform_binding_change, bool texture_binding_tracker_changed, bool rebind_textures_on_pipeline_change, uint32_t texture_binding_index, uint32_t invalid_texture_index, bool has_new_scissor, uint8_t barrier_before_draws, bool start_of_layer);
 FfiDrawLayerMasks skia_rs_graphite_tasks_draw_list_layer_compute_masks(uint32_t renderer_ds_flags, bool paint_id_valid, uint8_t usage, bool avoid_depth, uint8_t barrier_before_draws, int32_t num_render_steps);
 uint32_t skia_rs_graphite_tasks_draw_list_layer_compute_step_mask(uint32_t base_layer_mask, uint32_t step_ds_flags, bool step_performs_shading, bool paint_id_valid);
+FfiDrawLayerPrep skia_rs_graphite_tasks_draw_list_layer_prepare_draw(uint32_t renderer_ds_flags, bool paint_id_valid, uint8_t usage, bool avoid_depth, uint8_t barrier_before_draws, int32_t num_render_steps, const uint32_t* step_ds_flags, uint8_t step_performs_shading_bits);
 bool skia_rs_graphite_tasks_draw_pass_is_proxy_ready(bool is_instantiated, bool is_lazy);
 FfiDrawWriterFlushPlan skia_rs_graphite_tasks_draw_writer_plan_flush(uint8_t render_state, uint8_t primitive_type, uint8_t barrier_to_issue, uint32_t static_stride, uint32_t append_stride, uint32_t template_count, uint32_t pending_count, BufferBinding append_data, BufferBinding static_data, BufferBinding indices, BufferBinding bound_append, BufferBinding bound_static, BufferBinding bound_indices);
 uint32_t skia_rs_graphite_tasks_clear_buffers_status(bool all_succeeded);

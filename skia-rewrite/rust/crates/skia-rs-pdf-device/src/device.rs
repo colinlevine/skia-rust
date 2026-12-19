@@ -283,6 +283,60 @@ pub fn emit_points_content(mode: i32, points: &[[f32; 2]], out: &mut Vec<u8>) {
     }
 }
 
+/// Streams PDF content stream operators for `SkPDFDevice::drawPoints` in ~4 KB chunks
+/// directly to `on_chunk`, avoiding multi-MB contiguous allocations for large point clouds.
+pub fn emit_points_content_streaming(
+    mode: i32,
+    points: &[[f32; 2]],
+    mut on_chunk: impl FnMut(&[u8]),
+) {
+    const FLUSH_THRESHOLD: usize = 4096;
+    let count = points.len();
+    if count == 0 {
+        return;
+    }
+    let mut buf = Vec::with_capacity(FLUSH_THRESHOLD.min(count.saturating_mul(24).max(64)));
+    match mode {
+        2 => {
+            utils::move_to(points[0][0], points[0][1], &mut buf);
+            for pt in &points[1..] {
+                utils::append_line(pt[0], pt[1], &mut buf);
+                if buf.len() >= FLUSH_THRESHOLD {
+                    on_chunk(&buf);
+                    buf.clear();
+                }
+            }
+            buf.extend_from_slice(b"S\n");
+        }
+        1 => {
+            for i in 0..(count / 2) {
+                utils::move_to(points[i * 2][0], points[i * 2][1], &mut buf);
+                utils::append_line(points[i * 2 + 1][0], points[i * 2 + 1][1], &mut buf);
+                buf.extend_from_slice(b"S\n");
+                if buf.len() >= FLUSH_THRESHOLD {
+                    on_chunk(&buf);
+                    buf.clear();
+                }
+            }
+        }
+        0 => {
+            for pt in points {
+                utils::move_to(pt[0], pt[1], &mut buf);
+                utils::close_path(&mut buf);
+                buf.extend_from_slice(b"S\n");
+                if buf.len() >= FLUSH_THRESHOLD {
+                    on_chunk(&buf);
+                    buf.clear();
+                }
+            }
+        }
+        _ => {}
+    }
+    if !buf.is_empty() {
+        on_chunk(&buf);
+    }
+}
+
 /// Emits `/Span<</ActualText <text_string> >> BDC\n`.
 pub fn emit_actual_text_begin(utf8_bytes: &[u8], out: &mut Vec<u8>) {
     out.extend_from_slice(b"/Span<</ActualText ");
@@ -558,5 +612,24 @@ EMC\n"
         assert!(!p_empty_src.make_src_xobject);
         assert_eq!(p_empty_src.count, 1);
         assert_eq!(p_empty_src.steps[0].kind, 2); // reduced to Clear with shape
+    }
+
+    #[test]
+    fn test_emit_points_streaming_bit_exact_parity() {
+        let pts: Vec<[f32; 2]> = (0..1000)
+            .map(|i| [i as f32 * 1.25, (i % 13) as f32 * 0.5])
+            .collect();
+        for mode in [0, 1, 2] {
+            let mut expected = Vec::new();
+            emit_points_content(mode, &pts, &mut expected);
+            let mut streamed = Vec::new();
+            let mut chunks = 0usize;
+            emit_points_content_streaming(mode, &pts, |c| {
+                chunks += 1;
+                streamed.extend_from_slice(c);
+            });
+            assert_eq!(streamed, expected, "mode={mode}");
+            assert!(chunks > 1, "expected multi-chunk streaming for mode={mode}");
+        }
     }
 }

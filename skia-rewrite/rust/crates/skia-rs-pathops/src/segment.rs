@@ -646,17 +646,31 @@ impl OpState {
     }
 
     pub fn seg_add_t_pt(&mut self, seg: SegmentId, t: f64, pt: Point) -> Option<PtTId> {
-        let mut span_base = self.segments[seg].head;
         let tail = self.segments[seg].tail;
+        if t == 1.0 {
+            let tail_pt_t = self.spans[tail].pt_t;
+            if self.pt_ts[tail_pt_t].t == 1.0 {
+                self.spans[tail].span_adds += 1;
+                return Some(tail_pt_t);
+            }
+        }
+        let mut span_base = self.segments[seg].head;
+        let not_zero_or_one = !zero_or_one(t);
         loop {
             let result = self.spans[span_base].pt_t;
-            let res_t = self.pt_ts[result].t;
-            if t == res_t || (!zero_or_one(t) && self.seg_match(seg, result, seg, t, pt)) {
+            let pt_t_entry = self.pt_ts[result];
+            let res_t = pt_t_entry.t;
+            if t == res_t
+                || (not_zero_or_one
+                    && (precisely_equal(res_t, t)
+                        || (DPoint::approximately_equal_pts(pt, pt_t_entry.pt)
+                            && !self.seg_pts_disjoint(seg, res_t, pt_t_entry.pt, t, pt))))
+            {
                 self.spans[span_base].span_adds += 1;
                 return Some(result);
             }
             if t < res_t {
-                let prev = self.spans[self.pt_ts[result].span].prev?;
+                let prev = self.spans[pt_t_entry.span].prev?;
                 let span = self.seg_insert_span(seg, prev, t, pt);
                 self.spans[span].span_adds += 1;
                 return Some(self.spans[span].pt_t);
@@ -1508,6 +1522,7 @@ impl OpState {
         true
     }
 
+    #[inline]
     pub fn seg_match(
         &self,
         seg: SegmentId,
@@ -1577,14 +1592,21 @@ impl OpState {
                 (other, found_span, other_end)
             }
             Some(a) => {
-                let loop_count = self.angle_loop_count(a);
-                if loop_count > 2 {
+                let next1 = self.angles[a].next;
+                let more_than_two = match next1 {
+                    Some(n1) if n1 != a => match self.angles[n1].next {
+                        Some(n2) => n2 != a,
+                        None => false,
+                    },
+                    _ => false,
+                };
+                if more_than_two {
                     if let Some(l) = last {
                         *l = Some(end_span);
                     }
                     return None;
                 }
-                let next = self.angles[a].next?;
+                let next = next1?;
                 let other = self.angle_segment(next);
                 let found_span = self.angles[next].start.unwrap();
                 end_span = found_span;
@@ -1684,7 +1706,7 @@ impl OpState {
                             let mut walk = self.pt_ts[prior_stop_pt_t].next;
                             while walk != prior_stop_pt_t {
                                 if !self.pt_ts[walk].deleted
-                                    && self.spans[self.pt_ts[walk].span].segment == opp
+                                    && self.pt_t_segment(walk) == opp
                                 {
                                     prior = Some(pt_span);
                                     prior_opp = Some(opp);
@@ -2087,7 +2109,10 @@ impl OpState {
                         break;
                     }
                 }
-                if self.angle_loop_count(base_angle) == 1 {
+                if match self.angles[base_angle].next {
+                    None => true,
+                    Some(n) => n == base_angle,
+                } {
                     self.spans[span].from_angle = None;
                     if to_angle.is_some() {
                         self.spans[span].to_angle = None;

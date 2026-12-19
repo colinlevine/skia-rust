@@ -272,6 +272,44 @@ impl DConic {
         (chopped.pts.pts[1], chopped.weight)
     }
 
+    #[inline]
+    pub fn set_self_bounds(&self) -> DRect {
+        let mut r = DRect {
+            left: self.pts.pts[0].x,
+            top: self.pts.pts[0].y,
+            right: self.pts.pts[0].x,
+            bottom: self.pts.pts[0].y,
+        };
+        r.add(self.pts.pts[2]);
+        if !self.monotonic_in_x() {
+            let mut tv = [0.0; 1];
+            if Self::find_extrema(
+                self.pts.pts[0].x,
+                self.pts.pts[1].x,
+                self.pts.pts[2].x,
+                self.weight,
+                &mut tv,
+            ) == 1
+            {
+                r.add(self.pt_at_t(tv[0]));
+            }
+        }
+        if !self.monotonic_in_y() {
+            let mut tv = [0.0; 1];
+            if Self::find_extrema(
+                self.pts.pts[0].y,
+                self.pts.pts[1].y,
+                self.pts.pts[2].y,
+                self.weight,
+                &mut tv,
+            ) == 1
+            {
+                r.add(self.pt_at_t(tv[0]));
+            }
+        }
+        r
+    }
+
     pub fn set_bounds(&self, sub: &DConic, start_t: f64, end_t: f64) -> DRect {
         let mut r = DRect::default();
         r.set_pt(sub.pts.pts[0]);

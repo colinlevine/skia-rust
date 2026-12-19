@@ -74,15 +74,23 @@ pub unsafe extern "C" fn skia_rs_pmcolor_get_b(c: u32, is_bgra: bool) -> u8 {
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_color_rgb_to_hsv(r: u32, g: u32, b: u32, out_hsv: *mut f32) {
-    let hsv = color::rgb_to_hsv(r, g, b);
-    let out = std::slice::from_raw_parts_mut(out_hsv, 3);
-    out.copy_from_slice(&hsv);
+    let [h, s, v] = color::rgb_to_hsv(r, g, b);
+    *out_hsv = h;
+    *out_hsv.add(1) = s;
+    *out_hsv.add(2) = v;
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_color_hsv_to_color(a: u32, hsv: *const f32) -> u32 {
-    let s = std::slice::from_raw_parts(hsv, 3);
-    color::hsv_to_color(a, [s[0], s[1], s[2]])
+    let v = [*hsv, *hsv.add(1), *hsv.add(2)];
+    #[cfg(target_arch = "x86_64")]
+    {
+        color::hsv_to_color_sse2(a, v)
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        color::hsv_to_color(a, v)
+    }
 }
 
 #[no_mangle]

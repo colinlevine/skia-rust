@@ -136,7 +136,7 @@ inline GrNativeRect from_rs_native_rect(const SkiaRsGlNativeRect& r) {
 
 inline void maybe_check_gl_err(const GrGLInterface* iface) {
 #if GR_GL_CHECK_ERROR
-    if (gCheckErrorGL) {
+    if (gCheckErrorGL) SK_UNLIKELY {
         GrGLCheckErr(iface, "", "");
     }
 #else
@@ -518,13 +518,10 @@ bool GrGLOpsRenderPass::onBindPipeline(const GrProgramInfo& programInfo, const S
     const GrPipeline& pipeline = programInfo.pipeline();
     SkiaRsGlIRect dstRead =
             pipeline.hasDstReadBounds() ? to_rs_irect(pipeline.dstReadBounds()) : SkiaRsGlIRect{0, 0, 0, 0};
-    fCurrentPipelineBounds = from_rs_irect(skia_rs_ganesh_gl_gpu_compute_pipeline_bounds(
-            fRenderTarget->width(), fRenderTarget->height(), pipeline.hasDstReadBounds(), dstRead));
-    if (!pipeline.isScissorTestEnabled()) {
-        GrScissorState scissorState(fRenderTarget->dimensions());
-        scissorState.set(fCurrentPipelineBounds);
-        fGpu->flushScissor(scissorState, fRenderTarget->height(), fOrigin);
-    }
+    fCurrentPipelineBounds = from_rs_irect(skia_rs_gl_bind_pipeline_bounds_and_scissor(
+            fGpu->rustGl(), fRenderTarget->width(), fRenderTarget->height(),
+            static_cast<int32_t>(fOrigin), pipeline.hasDstReadBounds(), dstRead,
+            !pipeline.isScissorTestEnabled()));
     return true;
 }
 
@@ -576,13 +573,11 @@ void GrGLOpsRenderPass::onBindBuffers(sk_sp<const GrBuffer> indexBuffer,
 }
 
 const void* GrGLOpsRenderPass::offsetForBaseIndex(int baseIndex) const {
-    bool hasIdx = fActiveIndexBuffer != nullptr;
-    bool isCpu = hasIdx && fActiveIndexBuffer->isCpuBuffer();
-    size_t cpuAddr = isCpu ? reinterpret_cast<uintptr_t>(
-                                     static_cast<const GrCpuBuffer*>(fActiveIndexBuffer.get())->data())
-                           : 0;
-    return reinterpret_cast<const void*>(
-            skia_rs_ganesh_gl_gpu_compute_index_buffer_address(hasIdx, isCpu, cpuAddr, baseIndex));
+    const size_t byteOffset = static_cast<size_t>(static_cast<ptrdiff_t>(baseIndex) * 2);
+    if (fActiveIndexBuffer && fActiveIndexBuffer->isCpuBuffer()) {
+        return static_cast<const GrCpuBuffer*>(fActiveIndexBuffer.get())->data() + byteOffset;
+    }
+    return reinterpret_cast<const void*>(byteOffset);
 }
 
 void GrGLOpsRenderPass::bindInstanceBuffer(const GrBuffer* instanceBuffer, int baseInstance) {
@@ -1389,10 +1384,10 @@ sk_sp<GrGpuBuffer> GrGLGpu::onCreateBuffer(size_t size, GrGpuBufferType intended
 
 void GrGLGpu::flushScissor(const GrScissorState& scissorState, int rtHeight,
                            GrSurfaceOrigin rtOrigin) {
-    skia_rs_gl_flush_scissor_test(fRustGl, scissorState.enabled());
-    if (scissorState.enabled()) {
-        this->flushScissorRect(scissorState.rect(), rtHeight, rtOrigin);
-    }
+    skia_rs_gl_flush_scissor(
+            fRustGl, scissorState.enabled(),
+            scissorState.enabled() ? to_rs_irect(scissorState.rect()) : SkiaRsGlIRect{0, 0, 0, 0},
+            rtHeight, static_cast<int32_t>(rtOrigin));
 }
 
 void GrGLGpu::flushScissorRect(const SkIRect& scissor, int rtHeight, GrSurfaceOrigin rtOrigin) {
@@ -1417,17 +1412,22 @@ bool GrGLGpu::flushGLState(GrRenderTarget* renderTarget, bool useMultisampleFBO,
         GrCapsDebugf(this->caps(), "Failed to create program!\n");
         return false;
     }
-    this->flushProgram(std::move(program));
-    this->flushBlendAndColorWrite(programInfo.pipeline().getXferProcessor().getBlendInfo(),
-                                  programInfo.pipeline().writeSwizzle());
-    fHWProgram->updateUniforms(renderTarget, programInfo);
+    const GrGLuint programID = program->programID();
+    if (program != fHWProgram) {
+        fHWProgram = std::move(program);
+    }
 
     auto* glRT = static_cast<GrGLRenderTarget*>(renderTarget);
+    const GrPipeline& pipeline = programInfo.pipeline();
+    const auto& b = pipeline.getXferProcessor().getBlendInfo();
+    const float bc[4] = {
+            b.fBlendConstant.fR, b.fBlendConstant.fG, b.fBlendConstant.fB, b.fBlendConstant.fA};
+
     GrStencilSettings stencil;
     if (programInfo.isStencilEnabled()) {
         SkASSERT(glRT->getStencilAttachment(useMultisampleFBO));
         stencil.reset(*programInfo.userStencilSettings(),
-                      programInfo.pipeline().hasStencilClip(),
+                      pipeline.hasStencilClip(),
                       glRT->numStencilBits(useMultisampleFBO));
     }
     auto fillFace = [](const GrStencilSettings::Face& f) -> GlStencilFaceDesc {
@@ -1446,19 +1446,35 @@ bool GrGLGpu::flushGLState(GrRenderTarget* renderTarget, bool useMultisampleFBO,
             sd.back = fillFace(stencil.postOriginCCWFace(programInfo.origin()));
         }
     }
-    skia_rs_gl_flush_stencil(fRustGl, &sd, static_cast<int32_t>(programInfo.origin()));
 
-    const auto& ws = programInfo.pipeline().getWindowRectsState();
-    int nWin = std::min(ws.numWindows(), int(GrWindowRectangles::kMaxWindows));
+    const auto& ws = pipeline.getWindowRectsState();
+    const int nWin = std::min(ws.numWindows(), int(GrWindowRectangles::kMaxWindows));
     SkiaRsGlIRect winRects[GrWindowRectangles::kMaxWindows];
     for (int i = 0; i < nWin; ++i) { winRects[i] = to_rs_irect(ws.windows().data()[i]); }
-    skia_rs_gl_flush_window_rectangles(
-            fRustGl, static_cast<int32_t>(programInfo.origin()), glRT->width(), glRT->height(),
-            ws.mode() == GrWindowRectsState::Mode::kExclusive, winRects, static_cast<size_t>(nWin));
 
-    skia_rs_gl_flush_conservative_raster(fRustGl, programInfo.pipeline().usesConservativeRaster());
-    skia_rs_gl_flush_wireframe(fRustGl, programInfo.pipeline().isWireframe());
-    this->flushRenderTarget(glRT, useMultisampleFBO);
+    const bool srgbControl = this->glCaps().srgbWriteControl();
+    const bool isSRGB = srgbControl && this->caps()->isFormatSRGB(glRT->backendFormat());
+    const bool needRtRebind = skia_rs_ganesh_gl_gpu_flush_draw_state(
+            fRustGl, programID,
+            static_cast<uint8_t>(b.fEquation), static_cast<uint8_t>(b.fSrcBlend),
+            static_cast<uint8_t>(b.fDstBlend), bc, b.fWritesColor,
+            pipeline.writeSwizzle().asKey(),
+            &sd, static_cast<int32_t>(programInfo.origin()),
+            glRT->width(), glRT->height(),
+            ws.mode() == GrWindowRectsState::Mode::kExclusive,
+            winRects, static_cast<size_t>(nWin),
+            pipeline.usesConservativeRaster(), pipeline.isWireframe(),
+            glRT->uniqueID().asUInt(), useMultisampleFBO,
+            glRT->mustRebind(useMultisampleFBO), srgbControl, isSRGB);
+
+    fHWProgram->updateUniforms(renderTarget, programInfo);
+    if (needRtRebind) {
+        this->flushRenderTarget(glRT, useMultisampleFBO);
+    } else if (this->glCaps().shouldQueryImplementationReadSupport(glRT->format())) {
+        GrGLint fmt = 0, ty = 0;
+        skia_rs_gl_query_impl_color_read(fRustGl, &fmt, &ty);
+        this->glCaps().didQueryImplementationReadSupport(glRT->format(), fmt, ty);
+    }
     return true;
 }
 

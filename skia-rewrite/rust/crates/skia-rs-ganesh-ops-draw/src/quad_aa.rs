@@ -6,7 +6,7 @@
 //! `QuadPerEdgeAAGeometryProcessor` key & GLSL VS/FS shader code generation.
 
 use crate::{
-    rect_outset, PMColor4f, VertexBufWriter, MAX_NUM_AA_QUADS, MAX_NUM_NON_AA_QUADS,
+    rect_outset, PMColor4f, VertexSink, MAX_NUM_AA_QUADS, MAX_NUM_NON_AA_QUADS,
     NUM_INDICES_PER_AA_QUAD, NUM_INDICES_PER_NON_AA_QUAD, NUM_VERTS_PER_AA_QUAD,
     NUM_VERTS_PER_NON_AA_QUAD,
 };
@@ -354,8 +354,8 @@ pub fn select_write_quad_proc(spec: &VertexSpec) -> WriteQuadProcKind {
 /// Writes 4 vertices for a quad into `out` according to `spec`.
 /// Matches the exact attribute order in `QuadPerEdgeAA.cpp` (`write_quad_generic` and all
 /// specialized `write_2d_*` functions).
-pub fn write_quad_vertices(
-    out: &mut VertexBufWriter,
+pub fn write_quad_vertices<W: VertexSink>(
+    out: &mut W,
     spec: &VertexSpec,
     device_quad: &Quad,
     local_quad: Option<&Quad>,
@@ -424,9 +424,9 @@ impl QuadTessellator {
     }
 
     /// Matches `QuadPerEdgeAA::Tessellator::append(...)`, writing either 4 or 8 vertices into `out`.
-    pub fn append(
+    pub fn append<W: VertexSink>(
         &mut self,
-        out: &mut VertexBufWriter,
+        out: &mut W,
         device_quad: &mut Quad,
         mut local_quad: Option<&mut Quad>,
         color: PMColor4f,
@@ -616,6 +616,7 @@ pub fn quad_gp_emit_coverage_fs(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::VertexBufWriter;
 
     #[test]
     fn test_vertex_spec_sizes_and_modes() {

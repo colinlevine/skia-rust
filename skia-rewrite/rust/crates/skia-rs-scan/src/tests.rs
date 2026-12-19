@@ -725,3 +725,149 @@ fn test_distance_field_compute_size_and_gen() {
     assert!(generate_distance_field_from_bw_image(&mut df_bw, &bw, w as i32, h as i32, 1));
     assert_eq!(df_a8, df_bw);
 }
+
+#[test]
+fn test_fill_path_rgn_clipped_bit_exact() {
+    use crate::fixed::{sk_tqsort, sk_tqsort_copy};
+    use crate::scan_path::fill_path_rgn_clipped;
+    use skia_rs_path::{SEG_CONIC, SEG_CUBIC, SEG_QUAD};
+
+    // Complex clip region: 32x32 with a hole [8, 8, 24, 24] and an empty gap [26..28]
+    const S: i32 = 0x7FFF_FFFF;
+    let clip_bounds = IRect::make_ltrb(0, 0, 32, 32);
+    let clip_runs: [i32; 27] = [
+        0, // top
+        8, 1, 0, 32, S, // [0..8): [0..32)
+        24, 2, 0, 8, 24, 32, S, // [8..24): [0..8), [24..32)
+        26, 1, 0, 32, S, // [24..26): [0..32)
+        28, 0, S, // [26..28): empty gap!
+        32, 1, 4, 28, S, // [28..32): [4..28)
+        S, // Y-sentinel
+    ];
+
+    let clip_mask = |x: i32, y: i32| -> bool {
+        if !(0..32).contains(&x) || !(0..32).contains(&y) {
+            return false;
+        }
+        if y < 8 {
+            true
+        } else if y < 24 {
+            x < 8 || x >= 24
+        } else if y < 26 {
+            true
+        } else if y < 28 {
+            false
+        } else {
+            (4..28).contains(&x)
+        }
+    };
+
+    // 1. Convex polygon spanning the whole 32x32 area
+    let poly_pts = [
+        Point::new(16.0, 1.0),
+        Point::new(31.0, 16.0),
+        Point::new(16.0, 31.0),
+        Point::new(1.0, 16.0),
+    ];
+    let poly_verbs = [Verb::Move, Verb::Line, Verb::Line, Verb::Line, Verb::Close];
+
+    // 2. Concave mixed-curve path (line + quad + conic + cubic)
+    let curve_pts = [
+        Point::new(2.0, 2.0),
+        Point::new(30.0, 2.0),
+        Point::new(31.0, 16.0),
+        Point::new(26.0, 30.0),
+        Point::new(16.0, 31.0),
+        Point::new(4.0, 29.0),
+        Point::new(1.0, 20.0),
+        Point::new(3.0, 10.0),
+        Point::new(2.0, 2.0),
+    ];
+    let curve_verbs = [
+        Verb::Move,
+        Verb::Line,
+        Verb::Quad,
+        Verb::Conic,
+        Verb::Cubic,
+        Verb::Close,
+    ];
+    let curve_conics = [0.707_106_77_f32];
+
+    let cases: [PathRaw<'_>; 4] = [
+        PathRaw {
+            points: &poly_pts,
+            verbs: &poly_verbs,
+            conics: &[],
+            bounds: Rect::make_ltrb(1.0, 1.0, 31.0, 31.0),
+            fill_type: FillType::Winding,
+            convexity: Convexity::ConvexCw,
+            segment_mask: SEG_LINE,
+        },
+        PathRaw {
+            points: &poly_pts,
+            verbs: &poly_verbs,
+            conics: &[],
+            bounds: Rect::make_ltrb(1.0, 1.0, 31.0, 31.0),
+            fill_type: FillType::InverseWinding,
+            convexity: Convexity::ConvexCw,
+            segment_mask: SEG_LINE,
+        },
+        PathRaw {
+            points: &curve_pts,
+            verbs: &curve_verbs,
+            conics: &curve_conics,
+            bounds: Rect::make_ltrb(1.0, 2.0, 31.0, 31.0),
+            fill_type: FillType::EvenOdd,
+            convexity: Convexity::Concave,
+            segment_mask: SEG_LINE | SEG_QUAD | SEG_CONIC | SEG_CUBIC,
+        },
+        PathRaw {
+            points: &curve_pts,
+            verbs: &curve_verbs,
+            conics: &curve_conics,
+            bounds: Rect::make_ltrb(1.0, 2.0, 31.0, 31.0),
+            fill_type: FillType::InverseEvenOdd,
+            convexity: Convexity::Concave,
+            segment_mask: SEG_LINE | SEG_QUAD | SEG_CONIC | SEG_CUBIC,
+        },
+    ];
+
+    for raw in &cases {
+        let mut unclipped = CanvasBlitter::new(32, 32);
+        fill_path_clipped(raw, clip_bounds, &mut unclipped, 0, 32, false);
+
+        let mut rgn_clipped = CanvasBlitter::new(32, 32);
+        fill_path_rgn_clipped(raw, clip_bounds, &clip_runs, &mut rgn_clipped, 0, 32);
+
+        for y in 0..32 {
+            for x in 0..32 {
+                let expected = if clip_mask(x, y) {
+                    unclipped.get(x, y)
+                } else {
+                    0
+                };
+                assert_eq!(
+                    rgn_clipped.get(x, y),
+                    expected,
+                    "pixel mismatch at ({x}, {y}) fill={:?}",
+                    raw.fill_type
+                );
+            }
+        }
+    }
+
+    // Verify sk_tqsort_copy matches sk_tqsort tie-breaking bit-for-bit on equal keys
+    let mut seed: u32 = 0xDEAD_BEEF;
+    for len in [0usize, 1, 2, 5, 16, 32, 33, 64, 100] {
+        let mut a: Vec<(i32, usize)> = (0..len)
+            .map(|i| {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                ((seed % 7) as i32, i)
+            })
+            .collect();
+        let mut b = a.clone();
+        sk_tqsort(&mut a, &|x, y| x.0 < y.0);
+        sk_tqsort_copy(&mut b, &|x, y| x.0 < y.0);
+        assert_eq!(a, b, "sk_tqsort_copy tie-breaking diverged at len={len}");
+    }
+}

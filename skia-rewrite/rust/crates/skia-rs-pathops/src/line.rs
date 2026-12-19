@@ -18,13 +18,18 @@ pub struct DLine {
 }
 
 #[inline]
-fn interpolated_largest(p0: DPoint, p1: DPoint, t: f64) -> f64 {
+fn interpolated_largest_with_extent(p0: DPoint, p1: DPoint, dx: f64, dy: f64, t: f64) -> f64 {
     const SEGMENT_EXTENT_FLOOR_SCALE: f64 = 0.001;
     let largest0 = cpp_max_f64(p0.x.abs(), p0.y.abs());
     let largest1 = cpp_max_f64(p1.x.abs(), p1.y.abs());
-    let seg_extent = cpp_max_f64((p1.x - p0.x).abs(), (p1.y - p0.y).abs());
+    let seg_extent = cpp_max_f64(dx.abs(), dy.abs());
     let min_floor = seg_extent * SEGMENT_EXTENT_FLOOR_SCALE;
     cpp_max_f64((1.0 - t) * largest0 + t * largest1, min_floor)
+}
+
+#[inline]
+fn interpolated_largest(p0: DPoint, p1: DPoint, t: f64) -> f64 {
+    interpolated_largest_with_extent(p0, p1, p1.x - p0.x, p1.y - p0.y, t)
 }
 
 impl DLine {
@@ -66,24 +71,29 @@ impl DLine {
         -1.0
     }
 
+    #[inline]
     pub fn near_point(&self, xy: DPoint, unequal: Option<&mut bool>) -> f64 {
-        if self.pts[0].x == self.pts[1].x && !almost_bequal_ulps(xy.x, self.pts[0].x) {
+        let p0 = self.pts[0];
+        let p1 = self.pts[1];
+        if p0.x == p1.x && !almost_bequal_ulps(xy.x, p0.x) {
             return -1.0;
         }
-        if self.pts[0].y == self.pts[1].y && !almost_bequal_ulps(xy.y, self.pts[0].y) {
+        if p0.y == p1.y && !almost_bequal_ulps(xy.y, p0.y) {
             return -1.0;
         }
-        let len = self.pts[1].sub(self.pts[0]);
-        let denom = len.x * len.x + len.y * len.y;
-        let ab0 = xy.sub(self.pts[0]);
-        let numer = len.x * ab0.x + ab0.y * len.y;
+        let len_x = p1.x - p0.x;
+        let len_y = p1.y - p0.y;
+        let denom = len_x * len_x + len_y * len_y;
+        let ab0_x = xy.x - p0.x;
+        let ab0_y = xy.y - p0.y;
+        let numer = len_x * ab0_x + ab0_y * len_y;
         if !between(0.0, numer, denom) {
             return -1.0;
         }
         let t = if denom != 0.0 { numer / denom } else { 0.0 };
         let real_pt = self.pt_at_t(t);
         let dist = real_pt.distance(xy);
-        let largest = interpolated_largest(self.pts[0], self.pts[1], t);
+        let largest = interpolated_largest_with_extent(p0, p1, len_x, len_y, t);
         if !almost_equal_ulps_pin(largest, largest + dist) {
             return -1.0;
         }
@@ -126,6 +136,7 @@ impl DLine {
         -1.0
     }
 
+    #[inline]
     pub fn near_point_h(xy: DPoint, left: f64, right: f64, y: f64) -> f64 {
         if !almost_bequal_ulps(xy.y, y) {
             return -1.0;
@@ -158,6 +169,7 @@ impl DLine {
         -1.0
     }
 
+    #[inline]
     pub fn near_point_v(xy: DPoint, top: f64, bottom: f64, x: f64) -> f64 {
         if !almost_bequal_ulps(xy.x, x) {
             return -1.0;

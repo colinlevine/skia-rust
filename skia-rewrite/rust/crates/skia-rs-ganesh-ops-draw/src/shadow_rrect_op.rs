@@ -2,7 +2,7 @@
 
 use crate::{
     matrix_map_rect, matrix_scale_x, matrix_skew_x, point_normalize, sk_scalar_round_to_int,
-    VertexBufWriter, SCALAR_SQRT2,
+    IndexSink, VertexSink, SCALAR_SQRT2,
 };
 use skia_rs_geometry::{Matrix, Point, Rect};
 
@@ -189,11 +189,11 @@ pub fn shadow_generate_falloff_lut() -> [u8; 128] {
 
 /// Writes circle shadow vertices (`CircleVertex`: fPos[2], fColor u32, fOffset[2], fDistanceCorrection f32 = 24 bytes)
 /// and indices offset by `start_vertex`.
-pub fn shadow_emit_circle(
+pub fn shadow_emit_circle<W: VertexSink, I: IndexSink>(
     geo: &ShadowGeometry,
     start_vertex: u16,
-    verts: &mut VertexBufWriter,
-    indices: &mut Vec<u16>,
+    verts: &mut W,
+    indices: &mut I,
 ) -> i32 {
     let is_stroked = geo.rrect_type == ShadowRRectType::Stroke;
     let color = geo.color;
@@ -246,9 +246,7 @@ pub fn shadow_emit_circle(
             verts.write_f32(dy * norm_inner_radius);
             verts.write_f32(distance_correction);
         }
-        for &idx in &STROKE_CIRCLE_INDICES {
-            indices.push(idx + start_vertex);
-        }
+        indices.extend_offset(&STROKE_CIRCLE_INDICES, start_vertex);
         VERTS_PER_STROKE_CIRCLE
     } else {
         verts.write_f32(center.x);
@@ -257,19 +255,17 @@ pub fn shadow_emit_circle(
         verts.write_f32(0.0);
         verts.write_f32(0.0);
         verts.write_f32(distance_correction);
-        for &idx in &FILL_CIRCLE_INDICES {
-            indices.push(idx + start_vertex);
-        }
+        indices.extend_offset(&FILL_CIRCLE_INDICES, start_vertex);
         VERTS_PER_FILL_CIRCLE
     }
 }
 
 /// Writes rrect shadow vertices and indices offset by `start_vertex`.
-pub fn shadow_emit_rrect(
+pub fn shadow_emit_rrect<W: VertexSink, I: IndexSink>(
     geo: &ShadowGeometry,
     start_vertex: u16,
-    verts: &mut VertexBufWriter,
-    indices: &mut Vec<u16>,
+    verts: &mut W,
+    indices: &mut I,
 ) -> i32 {
     let color = geo.color;
     let outer_radius = geo.outer_radius;
@@ -336,9 +332,7 @@ pub fn shadow_emit_rrect(
         push_vert(bounds.right - inset, bounds.bottom - inset, 0.0, 0.0);
     }
 
-    for &idx in geo.rrect_type.indices() {
-        indices.push(idx + start_vertex);
-    }
+    indices.extend_offset(geo.rrect_type.indices(), start_vertex);
 
     geo.rrect_type.vert_count()
 }
@@ -358,6 +352,7 @@ pub fn shadow_can_combine(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{SliceIndexWriter, SliceVertexWriter, VertexBufWriter};
 
     #[test]
     fn test_falloff_lut_monotonic() {
@@ -402,5 +397,14 @@ mod tests {
         assert_eq!(emitted_r, vr);
         assert_eq!(vb2.len(), (vr as usize) * 24);
         assert_eq!(ib2.len(), ir as usize);
+
+        // Verify zero-alloc direct-slice writers match byte-for-byte
+        let mut raw_v = [0u8; 28 * 24];
+        let mut raw_i = [0u16; 96];
+        let mut sv = SliceVertexWriter::new(&mut raw_v);
+        let mut si = SliceIndexWriter::new(&mut raw_i);
+        assert_eq!(shadow_emit_rrect(&geo_r, 0, &mut sv, &mut si), vr);
+        assert_eq!(sv.as_slice(), vb2.as_slice());
+        assert_eq!(si.as_slice(), ib2.as_slice());
     }
 }

@@ -160,6 +160,7 @@ impl EdgeBase {
     }
 
     /// Matches `SkEdge::setLine(p0, p1, clip)`.
+    #[inline]
     pub fn set_line(&mut self, p0: Point, p1: Point, clip: Option<IRect>) -> bool {
         let mut x0 = float_to_fdot6(p0.x);
         let mut y0 = float_to_fdot6(p0.y);
@@ -204,6 +205,7 @@ impl EdgeBase {
     }
 
     /// Matches `SkEdge::chopLineWithClip`.
+    #[inline]
     pub fn chop_line_with_clip(&mut self, clip: IRect) {
         let top = self.first_y;
         debug_assert!(top < clip.bottom);
@@ -215,6 +217,7 @@ impl EdgeBase {
     }
 
     /// Matches `SkEdge::updateLine`.
+    #[inline]
     pub fn update_line(
         &mut self,
         x_start: SkFixed,

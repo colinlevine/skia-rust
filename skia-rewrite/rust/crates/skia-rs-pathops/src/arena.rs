@@ -4,22 +4,167 @@
 //! replacing raw self-referential C++ pointers in `SkOpContour`, `SkOpSegment`,
 //! `SkOpSpanBase`, `SkOpSpan`, `SkOpPtT`, `SkOpAngle`, and `SkOpCoincidence`.
 
+use core::cell::RefCell;
+use core::marker::PhantomData;
+use core::num::NonZeroU32;
+use core::ops::{Index, IndexMut};
+
 use skia_rs_geometry::Point;
-use skia_rs_path::types::Verb;
+use skia_rs_path::builder::PathBuilder;
+use skia_rs_path::types::{FillType, Verb};
 
 use crate::conic::DConic;
 use crate::cubic::DCubic;
 use crate::curve::{DCurve, DCurveSweep};
+use crate::edge_builder::EdgeVerb;
 use crate::line::LineParameters;
 use crate::quad::DQuad;
 use crate::types::{cpp_max_f32, cpp_min_f32, pathops_verb_to_points, PathOpsBounds};
+use crate::winding::RayHit;
 
-pub type ContourId = usize;
-pub type SegmentId = usize;
-pub type SpanId = usize;
-pub type PtTId = usize;
-pub type AngleId = usize;
-pub type CoinId = usize;
+/// Compact 4-byte arena identifier backed by `NonZeroU32` (`index + 1`),
+/// so `Option<Id>` is also 4 bytes via Rust's niche optimization.
+pub trait ArenaId: Copy + Eq {
+    fn from_index(idx: usize) -> Self;
+    fn index(self) -> usize;
+}
+
+macro_rules! define_arena_id {
+    ($name:ident) => {
+        #[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+        #[repr(transparent)]
+        pub struct $name(NonZeroU32);
+
+        impl $name {
+            pub const FIRST: Self = Self(NonZeroU32::MIN);
+
+            #[inline]
+            pub fn from_index(idx: usize) -> Self {
+                let raw = (idx as u32).wrapping_add(1);
+                Self(NonZeroU32::new(raw).expect("pathops arena index overflow"))
+            }
+
+            #[inline]
+            pub const fn index(self) -> usize {
+                self.0.get().wrapping_sub(1) as usize
+            }
+        }
+
+        impl ArenaId for $name {
+            #[inline]
+            fn from_index(idx: usize) -> Self {
+                Self::from_index(idx)
+            }
+
+            #[inline]
+            fn index(self) -> usize {
+                Self::index(self)
+            }
+        }
+    };
+}
+
+define_arena_id!(ContourId);
+define_arena_id!(SegmentId);
+define_arena_id!(SpanId);
+define_arena_id!(PtTId);
+define_arena_id!(AngleId);
+define_arena_id!(CoinId);
+
+/// Typed contiguous arena indexed by compact 4-byte `ArenaId`.
+#[derive(Clone, Debug)]
+pub struct Arena<I: ArenaId, T> {
+    data: Vec<T>,
+    _marker: PhantomData<fn(I)>,
+}
+
+impl<I: ArenaId, T> Default for Arena<I, T> {
+    #[inline]
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<I: ArenaId, T> Arena<I, T> {
+    #[inline]
+    pub const fn new() -> Self {
+        Self {
+            data: Vec::new(),
+            _marker: PhantomData,
+        }
+    }
+
+    #[inline]
+    pub fn with_capacity(cap: usize) -> Self {
+        Self {
+            data: Vec::with_capacity(cap),
+            _marker: PhantomData,
+        }
+    }
+
+    #[inline]
+    pub fn len(&self) -> usize {
+        self.data.len()
+    }
+
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.data.is_empty()
+    }
+
+    #[inline]
+    pub fn capacity(&self) -> usize {
+        self.data.capacity()
+    }
+
+    #[inline]
+    pub fn next_id(&self) -> I {
+        I::from_index(self.data.len())
+    }
+
+    #[inline]
+    pub fn push(&mut self, value: T) -> I {
+        let id = I::from_index(self.data.len());
+        self.data.push(value);
+        id
+    }
+
+    #[inline]
+    pub fn clear(&mut self) {
+        self.data.clear();
+    }
+
+    #[inline]
+    pub fn capacity_bytes(&self) -> usize {
+        self.data.capacity() * core::mem::size_of::<T>()
+    }
+
+    #[inline]
+    pub fn as_slice(&self) -> &[T] {
+        &self.data
+    }
+
+    #[inline]
+    pub fn as_mut_slice(&mut self) -> &mut [T] {
+        &mut self.data
+    }
+}
+
+impl<I: ArenaId, T> Index<I> for Arena<I, T> {
+    type Output = T;
+
+    #[inline]
+    fn index(&self, id: I) -> &T {
+        &self.data[id.index()]
+    }
+}
+
+impl<I: ArenaId, T> IndexMut<I> for Arena<I, T> {
+    #[inline]
+    fn index_mut(&mut self, id: I) -> &mut T {
+        &mut self.data[id.index()]
+    }
+}
 
 pub const MAX_WINDING_TRIES: i32 = 10;
 pub const SK_MAX_S32: i32 = i32::MAX;
@@ -55,6 +200,7 @@ pub struct OpPtT {
     pub pt: Point,
     pub span: SpanId,
     pub next: PtTId,
+    pub segment: SegmentId,
     pub deleted: bool,
     pub duplicate_pt: bool,
     pub coincident: bool,
@@ -68,8 +214,6 @@ pub struct OpSpan {
     pub from_angle: Option<AngleId>,
     pub prev: Option<SpanId>,
     pub span_adds: i32,
-    pub aligned: bool,
-    pub chased: bool,
     // SkOpSpan fields (valid when !final)
     pub coincident: SpanId,
     pub to_angle: Option<AngleId>,
@@ -79,6 +223,8 @@ pub struct OpSpan {
     pub wind_value: i32,
     pub opp_value: i32,
     pub top_t_try: i32,
+    pub aligned: bool,
+    pub chased: bool,
     pub done: bool,
     pub already_added: bool,
 }
@@ -156,6 +302,8 @@ impl Default for OpContour {
 #[derive(Copy, Clone, Debug)]
 pub struct CoincidentSpans {
     pub next: Option<CoinId>,
+    pub coin_seg: SegmentId,
+    pub opp_seg: SegmentId,
     pub coin_pt_t_start: PtTId,
     pub coin_pt_t_end: PtTId,
     pub opp_pt_t_start: PtTId,
@@ -175,19 +323,51 @@ impl OpCoincidenceList {
     }
 }
 
+// Compile-time layout assertions to guarantee compact cache-dense arena structs.
+const _: () = {
+    assert!(core::mem::size_of::<Option<ContourId>>() == 4);
+    assert!(core::mem::size_of::<Option<SegmentId>>() == 4);
+    assert!(core::mem::size_of::<Option<SpanId>>() == 4);
+    assert!(core::mem::size_of::<Option<PtTId>>() == 4);
+    assert!(core::mem::size_of::<Option<AngleId>>() == 4);
+    assert!(core::mem::size_of::<Option<CoinId>>() == 4);
+    assert!(core::mem::size_of::<OpPtT>() == 32);
+    assert!(core::mem::size_of::<OpSpan>() == 60);
+    assert!(core::mem::size_of::<CoincidentSpans>() == 28);
+    assert!(core::mem::size_of::<OpContour>() == 44);
+    assert!(core::mem::size_of::<OpSegment>() == 84);
+};
+
+/// Maximum retained capacity (bytes) per thread-local pooled `OpState`.
+/// Outlier operations exceeding this cap are dropped on return so they don't pin memory.
+const OP_STATE_POOL_CAP_BYTES: usize = 64 * 1024;
+
+thread_local! {
+    static OP_STATE_POOL: RefCell<Option<OpState>> = const { RefCell::new(None) };
+}
+
 pub struct OpState {
-    pub contours: Vec<OpContour>,
-    pub segments: Vec<OpSegment>,
-    pub spans: Vec<OpSpan>,
-    pub pt_ts: Vec<OpPtT>,
-    pub angles: Vec<OpAngle>,
-    pub coin_spans: Vec<CoincidentSpans>,
+    pub contours: Arena<ContourId, OpContour>,
+    pub segments: Arena<SegmentId, OpSegment>,
+    pub spans: Arena<SpanId, OpSpan>,
+    pub pt_ts: Arena<PtTId, OpPtT>,
+    pub angles: Arena<AngleId, OpAngle>,
+    pub coin_spans: Arena<CoinId, CoincidentSpans>,
     pub contour_head: ContourId,
     pub coincidence: OpCoincidenceList,
     pub nested: i32,
     pub allocated_op_span: bool,
     pub winding_failed: bool,
     pub phase: OpPhase,
+    // Reusable scratch buffers (zero-alloc across ops & inner loops)
+    pub(crate) scratch_overlaps: Vec<CoinId>,
+    pub(crate) scratch_contours: Vec<ContourId>,
+    pub(crate) scratch_chase: Vec<SpanId>,
+    pub(crate) scratch_hits: Vec<RayHit>,
+    pub(crate) scratch_edge_pts: Vec<Point>,
+    pub(crate) scratch_edge_weights: Vec<f32>,
+    pub(crate) scratch_edge_verbs: Vec<EdgeVerb>,
+    pub(crate) scratch_writer_current: PathBuilder,
 }
 
 impl Default for OpState {
@@ -196,29 +376,118 @@ impl Default for OpState {
     }
 }
 
+struct PooledOpStateGuard {
+    state: Option<OpState>,
+}
+
+impl Drop for PooledOpStateGuard {
+    fn drop(&mut self) {
+        if let Some(state) = self.state.take() {
+            if state.estimated_capacity_bytes() <= OP_STATE_POOL_CAP_BYTES {
+                let _ = OP_STATE_POOL.try_with(|cell| {
+                    if let Ok(mut slot) = cell.try_borrow_mut() {
+                        if slot.is_none() {
+                            *slot = Some(state);
+                        }
+                    }
+                });
+            }
+        }
+    }
+}
+
 impl OpState {
     pub fn new() -> Self {
-        let mut contours = Vec::with_capacity(8);
-        contours.push(OpContour::default());
+        let mut contours = Arena::with_capacity(8);
+        let head = contours.push(OpContour::default());
         Self {
             contours,
-            segments: Vec::with_capacity(32),
-            spans: Vec::with_capacity(64),
-            pt_ts: Vec::with_capacity(64),
-            angles: Vec::with_capacity(64),
-            coin_spans: Vec::with_capacity(16),
-            contour_head: 0,
+            segments: Arena::with_capacity(32),
+            spans: Arena::with_capacity(64),
+            pt_ts: Arena::with_capacity(64),
+            angles: Arena::with_capacity(32),
+            coin_spans: Arena::with_capacity(16),
+            contour_head: head,
             coincidence: OpCoincidenceList::default(),
             nested: 0,
             allocated_op_span: false,
             winding_failed: false,
             phase: OpPhase::Intersecting,
+            scratch_overlaps: Vec::new(),
+            scratch_contours: Vec::new(),
+            scratch_chase: Vec::new(),
+            scratch_hits: Vec::new(),
+            scratch_edge_pts: Vec::new(),
+            scratch_edge_weights: Vec::new(),
+            scratch_edge_verbs: Vec::new(),
+            scratch_writer_current: PathBuilder::new(FillType::Winding),
         }
     }
 
+    pub fn reset(&mut self) {
+        self.contours.clear();
+        let head = self.contours.push(OpContour::default());
+        self.segments.clear();
+        self.spans.clear();
+        self.pt_ts.clear();
+        self.angles.clear();
+        self.coin_spans.clear();
+        self.contour_head = head;
+        self.coincidence = OpCoincidenceList::default();
+        self.nested = 0;
+        self.allocated_op_span = false;
+        self.winding_failed = false;
+        self.phase = OpPhase::Intersecting;
+        self.scratch_overlaps.clear();
+        self.scratch_contours.clear();
+        self.scratch_chase.clear();
+        self.scratch_hits.clear();
+        self.scratch_edge_pts.clear();
+        self.scratch_edge_weights.clear();
+        self.scratch_edge_verbs.clear();
+        self.scratch_writer_current.reset();
+    }
+
+    pub fn estimated_capacity_bytes(&self) -> usize {
+        self.contours.capacity_bytes()
+            + self.segments.capacity_bytes()
+            + self.spans.capacity_bytes()
+            + self.pt_ts.capacity_bytes()
+            + self.angles.capacity_bytes()
+            + self.coin_spans.capacity_bytes()
+            + self.scratch_overlaps.capacity() * core::mem::size_of::<CoinId>()
+            + self.scratch_contours.capacity() * core::mem::size_of::<ContourId>()
+            + self.scratch_chase.capacity() * core::mem::size_of::<SpanId>()
+            + self.scratch_hits.capacity() * core::mem::size_of::<RayHit>()
+            + self.scratch_edge_pts.capacity() * core::mem::size_of::<Point>()
+            + self.scratch_edge_weights.capacity() * core::mem::size_of::<f32>()
+            + self.scratch_edge_verbs.capacity() * core::mem::size_of::<EdgeVerb>()
+            + self.scratch_writer_current.buf.points.capacity() * core::mem::size_of::<Point>()
+            + self.scratch_writer_current.buf.verbs.capacity()
+            + self.scratch_writer_current.buf.conics.capacity() * core::mem::size_of::<f32>()
+    }
+
+    /// Run `f` with a thread-local pooled `OpState` (safe against re-entrancy and panics).
+    #[inline]
+    pub fn with_pooled<R>(f: impl FnOnce(&mut OpState) -> R) -> R {
+        let state = OP_STATE_POOL
+            .try_with(|cell| cell.try_borrow_mut().ok().and_then(|mut s| s.take()))
+            .ok()
+            .flatten();
+        let mut guard = PooledOpStateGuard {
+            state: Some(match state {
+                Some(mut s) => {
+                    s.reset();
+                    s
+                }
+                None => OpState::new(),
+            }),
+        };
+        f(guard.state.as_mut().unwrap())
+    }
+
     pub fn append_contour(&mut self) -> ContourId {
-        let id = self.contours.len();
-        self.contours.push(OpContour::default());
+        let id = self.contours.push(OpContour::default());
         let mut prev = self.contour_head;
         while let Some(next) = self.contours[prev].next {
             prev = next;
@@ -254,13 +523,14 @@ impl OpState {
         pt: Point,
         is_base_only: bool,
     ) -> SpanId {
-        let span_id = self.spans.len();
-        let pt_t_id = self.pt_ts.len();
+        let span_id = self.spans.next_id();
+        let pt_t_id = self.pt_ts.next_id();
         self.pt_ts.push(OpPtT {
             t,
             pt,
             span: span_id,
             next: pt_t_id,
+            segment,
             deleted: false,
             duplicate_pt: false,
             coincident: false,
@@ -272,8 +542,6 @@ impl OpState {
             from_angle: None,
             prev,
             span_adds: 0,
-            aligned: true,
-            chased: false,
             coincident: span_id,
             to_angle: None,
             next: None,
@@ -282,6 +550,8 @@ impl OpState {
             wind_value: 1,
             opp_value: 0,
             top_t_try: 0,
+            aligned: true,
+            chased: false,
             done: false,
             already_added: false,
         });
@@ -292,9 +562,7 @@ impl OpState {
     }
 
     pub fn alloc_angle(&mut self) -> AngleId {
-        let id = self.angles.len();
-        self.angles.push(OpAngle::default());
-        id
+        self.angles.push(OpAngle::default())
     }
 
     pub fn append_segment(
@@ -305,13 +573,12 @@ impl OpState {
         verb: Verb,
         bounds: PathOpsBounds,
     ) -> SegmentId {
-        let seg_id = self.segments.len();
         let prev = self.contours[contour].tail;
         let last_pt = pts[pathops_verb_to_points(verb)];
         // Placeholder head/tail, updated immediately after alloc_span.
-        self.segments.push(OpSegment {
-            head: 0,
-            tail: 0,
+        let seg_id = self.segments.push(OpSegment {
+            head: SpanId::FIRST,
+            tail: SpanId::FIRST,
             contour,
             next: None,
             prev,

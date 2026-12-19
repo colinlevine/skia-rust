@@ -62,6 +62,18 @@ impl Intersections {
         self.is_coincident = [0; 2];
     }
 
+    /// Reset all header fields (10 bytes) without zeroing the 448-byte `pt`/`pt2`/`t` arrays.
+    /// Equivalent to `Intersections::new()` since array entries are only read for indices `< used`.
+    #[inline]
+    pub fn reset_full(&mut self) {
+        self.is_coincident = [0; 2];
+        self.nearly_same = [false; 2];
+        self.used = 0;
+        self.max = 0;
+        self.allow_near = true;
+        self.swap = false;
+    }
+
     #[inline]
     pub fn used(&self) -> usize {
         self.used as usize

@@ -308,6 +308,10 @@ bool VulkanCommandBuffer::submit(VkQueue queue, const SubmitInfo& submitInfo, bo
 }
 
 bool VulkanCommandBuffer::isFinished() {
+    SkASSERT(!fActive);
+    if (VK_NULL_HANDLE == fSubmitFence) {
+        return true;
+    }
     int32_t err = VK_SUCCESS;
     uint8_t status = skia_rs_graphite_vk_exec_is_fence_finished(
             GrVkCtx(fSharedContext), vk_to_u64(fSubmitFence), &err);
@@ -317,6 +321,9 @@ bool VulkanCommandBuffer::isFinished() {
 }
 
 void VulkanCommandBuffer::waitUntilFinished() {
+    if (VK_NULL_HANDLE == fSubmitFence) {
+        return;
+    }
     skia_rs_graphite_vk_exec_wait_for_fence(
             GrVkCtx(fSharedContext), vk_to_u64(fSubmitFence),
             fSharedContext->vulkanCaps().sleepAfterLostDeviceWait());
@@ -624,8 +631,11 @@ void VulkanCommandBuffer::addBarrier(BarrierType type) {
 }
 
 void VulkanCommandBuffer::recordBufferBindingInfo(const BindBufferInfo& info, UniformSlot slot) {
-    int32_t idx = skia_rs_graphite_vk_exec_uniform_slot_to_buffer_index(static_cast<uint32_t>(slot));
-    fUniformBuffersToBind[idx >= 0 ? static_cast<unsigned int>(idx) : 0] = info;
+    unsigned int idx = (slot == UniformSlot::kStorage)
+            ? VulkanGraphicsPipeline::kStorageBufferIndex
+            : VulkanGraphicsPipeline::kCombinedUniformIndex;
+    SkASSERT(slot == UniformSlot::kCombinedUniforms || slot == UniformSlot::kStorage);
+    fUniformBuffersToBind[idx] = info;
     fBindUniformBuffers = true;
 }
 
@@ -746,7 +756,8 @@ void VulkanCommandBuffer::recordTextureAndSamplerDescSet(
         set = singleTex->getCachedSingleTextureDescriptorSet(singleSamp.get());
     }
     if (!set) {
-        TArray<DescriptorData> descs(num);
+        STArray<4, DescriptorData> descs;
+        descs.reserve(num);
         if (cmd) {
             for (int i = 0; i < cmd->fNumTexSamplers; ++i) {
                 descs.push_back({DescriptorType::kCombinedTextureSampler, 1, i,
@@ -761,7 +772,8 @@ void VulkanCommandBuffer::recordTextureAndSamplerDescSet(
         set = fResourceProvider->findOrCreateDescriptorSet({descs.data(), (size_t)descs.size()});
         if (!set) { reset(); return; }
 
-        TArray<FfiDescriptorWriteEntry> writes(num);
+        STArray<4, FfiDescriptorWriteEntry> writes;
+        writes.reserve(num);
         auto pushTex = [&](const VulkanTexture* tex, const VulkanSampler* samp, int32_t binding) {
             writes.push_back({static_cast<uint32_t>(binding), 1,
                               VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, true,
@@ -1005,7 +1017,8 @@ bool VulkanCommandBuffer::onCopyBufferToTexture(const Buffer* buffer, const Text
     auto* srcBuf = static_cast<const VulkanBuffer*>(buffer);
     auto* dstTex = static_cast<const VulkanTexture*>(texture);
     TextureFormat fmt = TextureInfoPriv::ViewFormat(dstTex->textureInfo());
-    TArray<FfiBufferTextureCopyRegion> regions(count);
+    STArray<4, FfiBufferTextureCopyRegion> regions;
+    regions.reserve(count);
     for (int i = 0; i < count; ++i) {
         const auto& c = SK_UNSAFE_TODO(copyData[i]);
         regions.push_back({c.fBufferOffset, c.fBufferRowBytes, c.fMipLevel,

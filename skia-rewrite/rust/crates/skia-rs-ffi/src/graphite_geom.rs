@@ -3,6 +3,7 @@
 //! Thin `extern "C"` wrappers delegating all algorithmic logic to
 //! `#![forbid(unsafe_code)]` crate `skia-rs-graphite-geom`.
 
+use core::ffi::c_void;
 use core::slice;
 
 use skia_rs_geometry::{ISize, M44, Matrix, Point, RRect, Rect as SkRect, V2, V4};
@@ -770,6 +771,8 @@ pub extern "C" fn skia_rs_graphite_geom_uniform_plan_write(
     )
 }
 
+pub type FfiUniformAllocFn = extern "C" fn(*mut c_void, i32) -> *mut u8;
+
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_graphite_geom_uniform_encode_write(
     plan: *const UniformWritePlan,
@@ -784,6 +787,45 @@ pub unsafe extern "C" fn skia_rs_graphite_geom_uniform_encode_write(
         p,
         slice::from_raw_parts(src, (p.src_stride as usize) * (p.elem_count as usize)),
         slice::from_raw_parts_mut(dst, p.total_append_bytes as usize),
+    );
+}
+
+/// Combined single-call plan + alignment update + storage alloc + encode for `UniformManager::write`.
+#[no_mangle]
+pub unsafe extern "C" fn skia_rs_graphite_geom_uniform_write_alloc(
+    layout: u8,
+    cur_storage_size: i32,
+    sksl_type: i8,
+    count: i32,
+    req_alignment: *mut i32,
+    src: *const u8,
+    alloc_cb: FfiUniformAllocFn,
+    alloc_ctx: *mut c_void,
+    out_plan: *mut UniformWritePlan,
+) {
+    let plan = uniform_layout::plan_uniform_write(
+        Layout::from_u8(layout),
+        cur_storage_size,
+        SkSLType::from_i8(sksl_type).unwrap_or(SkSLType::Float),
+        count,
+    );
+    if !req_alignment.is_null() {
+        let cur = *req_alignment;
+        if plan.alignment > cur {
+            *req_alignment = plan.alignment;
+        }
+    }
+    if !out_plan.is_null() {
+        *out_plan = plan;
+    }
+    let dst = alloc_cb(alloc_ctx, plan.total_append_bytes);
+    if src.is_null() || dst.is_null() {
+        return;
+    }
+    uniform_layout::encode_uniform_write(
+        &plan,
+        slice::from_raw_parts(src, (plan.src_stride as usize) * (plan.elem_count as usize)),
+        slice::from_raw_parts_mut(dst, plan.total_append_bytes as usize),
     );
 }
 

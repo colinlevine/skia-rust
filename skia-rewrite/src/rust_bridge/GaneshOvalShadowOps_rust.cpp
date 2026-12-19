@@ -89,7 +89,6 @@
 using namespace skia_private;
 using skgpu::VertexColor;
 #include "src/rust_bridge/gen/skia_rs_ganesh_ops_draw.h"
-using skgpu::VertexWriter;
 
 namespace {
 #ifndef SKIA_RS_U_void_anonymous_matrix_to_9_const_SkMatrix_float_3c0da7
@@ -581,15 +580,14 @@ private: GrProgramInfo* programInfo() override { return fProgramInfo; }
         }
         sk_sp<const GrBuffer> vertexBuffer;
         int firstVertex;
-        VertexWriter vertices = target->makeVertexWriter(
-                fProgramInfo->geomProc().vertexStride(), fVertCount, &vertexBuffer, &firstVertex);
+        uint8_t* vertices = static_cast<uint8_t*>(target->makeVertexSpace(
+                fProgramInfo->geomProc().vertexStride(), fVertCount, &vertexBuffer, &firstVertex));
         if (!vertices) { return false; }
         sk_sp<const GrBuffer> indexBuffer;
         int firstIndex = 0;
         uint16_t* indices = target->makeIndexSpace(fIndexCount, &indexBuffer, &firstIndex);
         if (!indices) { return false; }
         int currStartVertex = 0;
-        uint8_t vbuf[16 * 128];
         for (const auto& circle : fCircles) {
             float col[4] = {circle.fColor.fR, circle.fColor.fG, circle.fColor.fB, circle.fColor.fA};
             float rc[4] = {circle.fRoundCapCenters[0].fX, circle.fRoundCapCenters[0].fY,
@@ -602,8 +600,8 @@ private: GrProgramInfo* programInfo() override { return fProgramInfo; }
                                                               circle.fIsectPlane, circle.fUnionPlane, rc, db,
                                                               circle.fStroked, fClipPlane, fClipPlaneIsect,
                                                               fClipPlaneUnion, fRoundCaps, SkToU16(currStartVertex),
-                                                              vbuf, indices, &vbytes, &icnt);
-            vertices << skgpu::VertexWriter::Array(reinterpret_cast<const char*>(vbuf), vbytes);
+                                                              vertices, indices, &vbytes, &icnt);
+            vertices += vbytes;
             indices += icnt;
             currStartVertex += vcnt;
         }
@@ -734,15 +732,14 @@ private: GrProgramInfo* programInfo() override { return fProgramInfo; }
         }
         sk_sp<const GrBuffer> vertexBuffer;
         int firstVertex;
-        VertexWriter vertices = target->makeVertexWriter(
-                fProgramInfo->geomProc().vertexStride(), fVertCount, &vertexBuffer, &firstVertex);
+        uint8_t* vertices = static_cast<uint8_t*>(target->makeVertexSpace(
+                fProgramInfo->geomProc().vertexStride(), fVertCount, &vertexBuffer, &firstVertex));
         if (!vertices) { return false; }
         sk_sp<const GrBuffer> indexBuffer;
         int firstIndex = 0;
         uint16_t* indices = target->makeIndexSpace(fIndexCount, &indexBuffer, &firstIndex);
         if (!indices) { return false; }
         int currStartVertex = 0;
-        uint8_t vbuf[16 * 80];
         for (const auto& circle : fCircles) {
             float col[4] = {circle.fColor.fR, circle.fColor.fG, circle.fColor.fB, circle.fColor.fA};
             float db[4];
@@ -752,8 +749,8 @@ private: GrProgramInfo* programInfo() override { return fProgramInfo; }
                                                                   circle.fInnerRadius, circle.fOnAngle,
                                                                   circle.fTotalAngle, circle.fStartAngle,
                                                                   circle.fPhaseAngle, db, SkToU16(currStartVertex),
-                                                                  vbuf, indices, &vbytes, &icnt);
-            vertices << skgpu::VertexWriter::Array(reinterpret_cast<const char*>(vbuf), vbytes);
+                                                                  vertices, indices, &vbytes, &icnt);
+            vertices += vbytes;
             indices += icnt;
             currStartVertex += vcnt;
         }
@@ -873,18 +870,17 @@ private: GrProgramInfo* programInfo() override { return fProgramInfo; }
             if (!fProgramInfo) { return false; }
         }
         QuadHelper helper(target, fProgramInfo->geomProc().vertexStride(), fEllipses.size());
-        VertexWriter verts{helper.vertices()};
+        uint8_t* verts = static_cast<uint8_t*>(helper.vertices());
         if (!verts) { return false; }
         bool usesMSAA = target->usesMSAASurface();
-        uint8_t buf[4 * 64];
         for (const auto& ellipse : fEllipses) {
             float col[4] = {ellipse.fColor.fR, ellipse.fColor.fG, ellipse.fColor.fB, ellipse.fColor.fA};
             float db[4];
             rect_to_4(ellipse.fDevBounds, db);
             size_t n = skia_rs_ganesh_ops_draw_ellipse_op_emit(col, fWideColor, ellipse.fXRadius, ellipse.fYRadius,
                                                                ellipse.fInnerXRadius, ellipse.fInnerYRadius, db,
-                                                               fStroked, fUseScale, usesMSAA, buf);
-            verts << skgpu::VertexWriter::Array(reinterpret_cast<const char*>(buf), n);
+                                                               fStroked, fUseScale, usesMSAA, verts);
+            verts += n;
         }
         fMesh = helper.mesh();
         return true;
@@ -990,18 +986,17 @@ private: GrProgramInfo* programInfo() override { return fProgramInfo; }
             if (!fProgramInfo) { return false; }
         }
         QuadHelper helper(target, fProgramInfo->geomProc().vertexStride(), fEllipses.size());
-        VertexWriter verts{helper.vertices()};
+        uint8_t* verts = static_cast<uint8_t*>(helper.vertices());
         if (!verts) { return false; }
         bool usesMSAA = target->usesMSAASurface();
-        uint8_t buf[4 * 64];
         for (const auto& ellipse : fEllipses) {
             float col[4] = {ellipse.fColor.fR, ellipse.fColor.fG, ellipse.fColor.fB, ellipse.fColor.fA};
             float b4[4];
             rect_to_4(ellipse.fBounds, b4);
             size_t n = skia_rs_ganesh_ops_draw_di_ellipse_op_emit(col, fWideColor, ellipse.fXRadius,
                     ellipse.fYRadius, ellipse.fInnerXRadius, ellipse.fInnerYRadius, ellipse.fGeoDx, ellipse.fGeoDy,
-                    b4, static_cast<uint32_t>(fEllipses[0].fStyle), fUseScale, usesMSAA, buf);
-            verts << skgpu::VertexWriter::Array(reinterpret_cast<const char*>(buf), n);
+                    b4, static_cast<uint32_t>(fEllipses[0].fStyle), fUseScale, usesMSAA, verts);
+            verts += n;
         }
         fMesh = helper.mesh();
         return true;
@@ -1112,15 +1107,14 @@ private: GrProgramInfo* programInfo() override { return fProgramInfo; }
         }
         sk_sp<const GrBuffer> vertexBuffer;
         int firstVertex;
-        VertexWriter verts = target->makeVertexWriter(
-                fProgramInfo->geomProc().vertexStride(), fVertCount, &vertexBuffer, &firstVertex);
+        uint8_t* verts = static_cast<uint8_t*>(target->makeVertexSpace(
+                fProgramInfo->geomProc().vertexStride(), fVertCount, &vertexBuffer, &firstVertex));
         if (!verts) { return false; }
         sk_sp<const GrBuffer> indexBuffer;
         int firstIndex = 0;
         uint16_t* indices = target->makeIndexSpace(fIndexCount, &indexBuffer, &firstIndex);
         if (!indices) { return false; }
         int currStartVertex = 0;
-        uint8_t vbuf[24 * 48];
         for (const auto& rrect : fRRects) {
             float col[4] = {rrect.fColor.fR, rrect.fColor.fG, rrect.fColor.fB, rrect.fColor.fA};
             float db[4];
@@ -1128,9 +1122,9 @@ private: GrProgramInfo* programInfo() override { return fProgramInfo; }
             size_t vbytes = 0, icnt = 0;
             int vcnt = skia_rs_ganesh_ops_draw_circular_rrect_emit(col, fWideColor, rrect.fInnerRadius,
                                                                    rrect.fOuterRadius, db, rrect.fType,
-                                                                   SkToU16(currStartVertex), vbuf, indices, &vbytes,
+                                                                   SkToU16(currStartVertex), verts, indices, &vbytes,
                                                                    &icnt);
-            verts << skgpu::VertexWriter::Array(reinterpret_cast<const char*>(vbuf), vbytes);
+            verts += vbytes;
             indices += icnt;
             currStartVertex += vcnt;
         }
@@ -1258,10 +1252,9 @@ private: GrProgramInfo* programInfo() override { return fProgramInfo; }
         if (!indexBuffer) { return false; }
         PatternHelper helper(target, GrPrimitiveType::kTriangles, fProgramInfo->geomProc().vertexStride(),
                              std::move(indexBuffer), 16, static_cast<int>(idxLen), fRRects.size(), 256);
-        VertexWriter verts{helper.vertices()};
+        uint8_t* verts = static_cast<uint8_t*>(helper.vertices());
         if (!verts) { return false; }
         bool usesMSAA = target->usesMSAASurface();
-        uint8_t buf[16 * 64];
         for (const auto& rrect : fRRects) {
             float col[4] = {rrect.fColor.fR, rrect.fColor.fG, rrect.fColor.fB, rrect.fColor.fA};
             float db[4];
@@ -1269,8 +1262,8 @@ private: GrProgramInfo* programInfo() override { return fProgramInfo; }
             size_t n = skia_rs_ganesh_ops_draw_elliptical_rrect_emit(col, fWideColor, rrect.fXRadius,
                                                                      rrect.fYRadius, rrect.fInnerXRadius,
                                                                      rrect.fInnerYRadius, db, fStroked, fUseScale,
-                                                                     usesMSAA, buf);
-            verts << skgpu::VertexWriter::Array(reinterpret_cast<const char*>(buf), n);
+                                                                     usesMSAA, verts);
+            verts += n;
         }
         fMesh = helper.mesh();
         return true;

@@ -907,11 +907,10 @@ public: DEFINE_OP_CLASS_ID
             if (!fProgramInfo) { return false; }
         }
         size_t instanceStride = fProgramInfo->geomProc().instanceStride();
-        VertexWriter instanceWriter = target->makeVertexWriter(
-                instanceStride, fInstanceCount, &fInstanceBuffer, &fBaseInstance);
-        if (!instanceWriter) { return false; }
+        uint8_t* instPtr = static_cast<uint8_t*>(target->makeVertexSpace(
+                instanceStride, fInstanceCount, &fInstanceBuffer, &fBaseInstance));
+        if (!instPtr) { return false; }
         uint32_t flags = static_cast<uint32_t>(fProcessorFlags);
-        uint8_t instBuf[128];
         for (Instance* i = fHeadInstance; i; i = i->fNext) {
             float vm[9], rrRect[4], radii[8], lr[4], lm[9];
             matrix_to_9(i->fViewMatrix, vm);
@@ -927,9 +926,9 @@ public: DEFINE_OP_CLASS_ID
             } else { rect_to_4(i->fLocalCoords.fRect, lr); }
             float col[4] = {i->fColor.fR, i->fColor.fG, i->fColor.fB, i->fColor.fA};
             size_t n = skia_rs_ganesh_ops_draw_fill_rrect_write_instance(vm, rrRect, radii, localIsMat,
-                    localIsMat ? nullptr : lr, localIsMat ? lm : nullptr, col, flags, instBuf);
+                    localIsMat ? nullptr : lr, localIsMat ? lm : nullptr, col, flags, instPtr);
             SkASSERT(n == instanceStride);
-            instanceWriter << skgpu::VertexWriter::Array(reinterpret_cast<const char*>(instBuf), n);
+            instPtr += n;
         }
         size_t idxLen = 0;
         const uint16_t* idxData = skia_rs_ganesh_ops_draw_fill_rrect_index_data(&idxLen);
@@ -1335,14 +1334,13 @@ private: GrProgramInfo* programInfo() override { return fProgramInfo; }
         PatternHelper helper(target, GrPrimitiveType::kTriangles, fProgramInfo->geomProc().vertexStride(),
                              std::move(indexBuffer), verticesPerInstance, static_cast<int>(idxLen), fRects.size(),
                              maxQuads);
-        VertexWriter vertices{helper.vertices()};
+        uint8_t* vertices = static_cast<uint8_t*>(helper.vertices());
         if (!vertices) {
             SKIA_LOG_E("Could not allocate vertices");
             return false;
         }
         bool usesMSAA = target->usesMSAASurface();
         bool tweak = this->compatibleWithCoverageAsAlpha(usesMSAA);
-        uint8_t buf[24 * 32];
         for (const RectInfo& info : fRects) {
             float col[4] = {info.fColor.fR, info.fColor.fG, info.fColor.fB, info.fColor.fA};
             float o4[4], oa4[4], i4[4];
@@ -1351,8 +1349,8 @@ private: GrProgramInfo* programInfo() override { return fProgramInfo; }
             rect_to_4(info.fDevInside, i4);
             size_t n = skia_rs_ganesh_ops_draw_generate_aa_stroke_rect_geometry(col, fWideColor, o4, oa4, i4,
                     fMiterStroke, info.fDegenerate, info.fDevHalfStrokeSize.fX, info.fDevHalfStrokeSize.fY,
-                    usesMSAA, tweak, buf);
-            vertices << skgpu::VertexWriter::Array(reinterpret_cast<const char*>(buf), n);
+                    usesMSAA, tweak, vertices);
+            vertices += n;
         }
         fMesh = helper.mesh();
         return true;
@@ -1517,20 +1515,19 @@ private: GrProgramInfo* programInfo() override { return fProgramInfo; }
         if (!safeMath) { return false; }
         if (!numRects) { return true; }
         QuadHelper helper(target, fProgramInfo->geomProc().vertexStride(), numRects);
-        VertexWriter vertices{helper.vertices()};
+        uint8_t* vertices = static_cast<uint8_t*>(helper.vertices());
         if (!vertices) {
             SKIA_LOG_E("Could not allocate vertices");
             return false;
         }
-        uint8_t buf[4 * 24];
         for (const auto& r : fRegions) {
             float col[4] = {r.fColor.fR, r.fColor.fG, r.fColor.fB, r.fColor.fA};
             SkRegion::Iterator iter(r.fRegion);
             while (!iter.done()) {
                 const SkIRect& ir = iter.rect();
                 int32_t ir4[4] = {ir.fLeft, ir.fTop, ir.fRight, ir.fBottom};
-                size_t n = skia_rs_ganesh_ops_draw_region_write_rect(ir4, col, fWideColor, buf);
-                vertices << skgpu::VertexWriter::Array(reinterpret_cast<const char*>(buf), n);
+                size_t n = skia_rs_ganesh_ops_draw_region_write_rect(ir4, col, fWideColor, vertices);
+                vertices += n;
                 iter.next();
             }
         }
@@ -1741,7 +1738,7 @@ private: GrProgramInfo* programInfo() override { return fProgramInfo; }
         if (!safeMath) { return false; }
         if (!numRects) { return true; }
         QuadHelper helper(target, fProgramInfo->geomProc().vertexStride(), numRects);
-        VertexWriter vertices{helper.vertices()};
+        uint8_t* vertices = static_cast<uint8_t*>(helper.vertices());
         if (!vertices) {
             SKIA_LOG_E("Could not allocate vertices");
             return false;
@@ -1749,7 +1746,6 @@ private: GrProgramInfo* programInfo() override { return fProgramInfo; }
         int pw = fView.proxy()->width();
         int ph = fView.proxy()->height();
         bool bottomLeft = (fView.origin() == kBottomLeft_GrSurfaceOrigin);
-        uint8_t buf[4 * 48];
         for (const Patch& patch : fPatches) {
             bool isScaleTranslate = patch.fViewMatrix.isScaleTranslate();
             if (isScaleTranslate) { patch.fIter->mapDstScaleTranslate(patch.fViewMatrix); }
@@ -1763,8 +1759,8 @@ private: GrProgramInfo* programInfo() override { return fProgramInfo; }
                 float d4[4];
                 rect_to_4(dstR, d4);
                 size_t n = skia_rs_ganesh_ops_draw_lattice_write_cell(
-                        s4, d4, pw, ph, bottomLeft, isScaleTranslate, vm, col, fWideColor, buf);
-                vertices << skgpu::VertexWriter::Array(reinterpret_cast<const char*>(buf), n);
+                        s4, d4, pw, ph, bottomLeft, isScaleTranslate, vm, col, fWideColor, vertices);
+                vertices += n;
             }
         }
         fMesh = helper.mesh();

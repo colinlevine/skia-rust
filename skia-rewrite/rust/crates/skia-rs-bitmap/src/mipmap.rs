@@ -257,21 +257,6 @@ trait WideOps: Copy {
     }
 }
 
-impl WideOps for u32 {
-    #[inline]
-    fn add(self, rhs: Self) -> Self {
-        self.wrapping_add(rhs)
-    }
-    #[inline]
-    fn shr(self, bits: u32) -> Self {
-        self >> bits
-    }
-    #[inline]
-    fn shl(self, bits: u32) -> Self {
-        self.wrapping_shl(bits)
-    }
-}
-
 impl WideOps for u64 {
     #[inline]
     fn add(self, rhs: Self) -> Self {
@@ -284,31 +269,6 @@ impl WideOps for u64 {
     #[inline]
     fn shl(self, bits: u32) -> Self {
         self.wrapping_shl(bits)
-    }
-}
-
-impl WideOps for [u16; 4] {
-    #[inline]
-    fn add(self, rhs: Self) -> Self {
-        [
-            self[0].wrapping_add(rhs[0]),
-            self[1].wrapping_add(rhs[1]),
-            self[2].wrapping_add(rhs[2]),
-            self[3].wrapping_add(rhs[3]),
-        ]
-    }
-    #[inline]
-    fn shr(self, bits: u32) -> Self {
-        [self[0] >> bits, self[1] >> bits, self[2] >> bits, self[3] >> bits]
-    }
-    #[inline]
-    fn shl(self, bits: u32) -> Self {
-        [
-            self[0].wrapping_shl(bits),
-            self[1].wrapping_shl(bits),
-            self[2].wrapping_shl(bits),
-            self[3].wrapping_shl(bits),
-        ]
     }
 }
 
@@ -337,38 +297,6 @@ impl WideOps for [u32; 4] {
     }
 }
 
-impl WideOps for f32 {
-    #[inline]
-    fn add(self, rhs: Self) -> Self {
-        self + rhs
-    }
-    #[inline]
-    fn shr(self, bits: u32) -> Self {
-        self * (1.0_f32 / ((1u32 << bits) as f32))
-    }
-    #[inline]
-    fn shl(self, bits: u32) -> Self {
-        self * ((1u32 << bits) as f32)
-    }
-}
-
-impl WideOps for [f32; 2] {
-    #[inline]
-    fn add(self, rhs: Self) -> Self {
-        [self[0] + rhs[0], self[1] + rhs[1]]
-    }
-    #[inline]
-    fn shr(self, bits: u32) -> Self {
-        let s = 1.0_f32 / ((1u32 << bits) as f32);
-        [self[0] * s, self[1] * s]
-    }
-    #[inline]
-    fn shl(self, bits: u32) -> Self {
-        let s = (1u32 << bits) as f32;
-        [self[0] * s, self[1] * s]
-    }
-}
-
 impl WideOps for [f32; 4] {
     #[inline]
     fn add(self, rhs: Self) -> Self {
@@ -392,7 +320,6 @@ impl WideOps for [f32; 4] {
 }
 
 trait ColorTypeFilter {
-    const BPP: usize;
     type Wide: WideOps;
     fn load_expand(row: &[u8], idx: usize) -> Self::Wide;
     fn compact_store(row: &mut [u8], idx: usize, v: Self::Wide);
@@ -400,15 +327,14 @@ trait ColorTypeFilter {
 
 struct Filter8888;
 impl ColorTypeFilter for Filter8888 {
-    const BPP: usize = 4;
-    type Wide = [u16; 4];
+    type Wide = [u32; 4];
     #[inline]
-    fn load_expand(row: &[u8], idx: usize) -> [u16; 4] {
+    fn load_expand(row: &[u8], idx: usize) -> [u32; 4] {
         let o = idx * 4;
-        [row[o] as u16, row[o + 1] as u16, row[o + 2] as u16, row[o + 3] as u16]
+        [row[o] as u32, row[o + 1] as u32, row[o + 2] as u32, row[o + 3] as u32]
     }
     #[inline]
-    fn compact_store(row: &mut [u8], idx: usize, v: [u16; 4]) {
+    fn compact_store(row: &mut [u8], idx: usize, v: [u32; 4]) {
         let o = idx * 4;
         row[o] = v[0] as u8;
         row[o + 1] = v[1] as u8;
@@ -419,18 +345,17 @@ impl ColorTypeFilter for Filter8888 {
 
 struct Filter565;
 impl ColorTypeFilter for Filter565 {
-    const BPP: usize = 2;
-    type Wide = u32;
+    type Wide = u64;
     #[inline]
-    fn load_expand(row: &[u8], idx: usize) -> u32 {
-        const G_MASK: u32 = 0x07E0;
+    fn load_expand(row: &[u8], idx: usize) -> u64 {
+        const G_MASK: u64 = 0x07E0;
         let o = idx * 2;
-        let x = u16::from_ne_bytes([row[o], row[o + 1]]) as u32;
+        let x = u16::from_ne_bytes([row[o], row[o + 1]]) as u64;
         (x & !G_MASK) | ((x & G_MASK) << 16)
     }
     #[inline]
-    fn compact_store(row: &mut [u8], idx: usize, x: u32) {
-        const G_MASK: u32 = 0x07E0;
+    fn compact_store(row: &mut [u8], idx: usize, x: u64) {
+        const G_MASK: u64 = 0x07E0;
         let c = (((x & !G_MASK) & 0xFFFF) | ((x >> 16) & G_MASK)) as u16;
         let o = idx * 2;
         row[o..o + 2].copy_from_slice(&c.to_ne_bytes());
@@ -439,16 +364,15 @@ impl ColorTypeFilter for Filter565 {
 
 struct Filter4444;
 impl ColorTypeFilter for Filter4444 {
-    const BPP: usize = 2;
-    type Wide = u32;
+    type Wide = u64;
     #[inline]
-    fn load_expand(row: &[u8], idx: usize) -> u32 {
+    fn load_expand(row: &[u8], idx: usize) -> u64 {
         let o = idx * 2;
-        let x = u16::from_ne_bytes([row[o], row[o + 1]]) as u32;
+        let x = u16::from_ne_bytes([row[o], row[o + 1]]) as u64;
         (x & 0x0F0F) | ((x & 0xF0F0) << 12)
     }
     #[inline]
-    fn compact_store(row: &mut [u8], idx: usize, x: u32) {
+    fn compact_store(row: &mut [u8], idx: usize, x: u64) {
         let c = ((x & 0x0F0F) | ((x >> 12) & 0xF0F0)) as u16;
         let o = idx * 2;
         row[o..o + 2].copy_from_slice(&c.to_ne_bytes());
@@ -457,37 +381,34 @@ impl ColorTypeFilter for Filter4444 {
 
 struct Filter8;
 impl ColorTypeFilter for Filter8 {
-    const BPP: usize = 1;
-    type Wide = u32;
+    type Wide = u64;
     #[inline]
-    fn load_expand(row: &[u8], idx: usize) -> u32 {
-        row[idx] as u32
+    fn load_expand(row: &[u8], idx: usize) -> u64 {
+        row[idx] as u64
     }
     #[inline]
-    fn compact_store(row: &mut [u8], idx: usize, x: u32) {
+    fn compact_store(row: &mut [u8], idx: usize, x: u64) {
         row[idx] = x as u8;
     }
 }
 
 struct FilterF16;
 impl ColorTypeFilter for FilterF16 {
-    const BPP: usize = 2;
-    type Wide = f32;
+    type Wide = [f32; 4];
     #[inline]
-    fn load_expand(row: &[u8], idx: usize) -> f32 {
+    fn load_expand(row: &[u8], idx: usize) -> [f32; 4] {
         let o = idx * 2;
-        half_to_float(u16::from_ne_bytes([row[o], row[o + 1]]))
+        [half_to_float(u16::from_ne_bytes([row[o], row[o + 1]])), 0.0, 0.0, 0.0]
     }
     #[inline]
-    fn compact_store(row: &mut [u8], idx: usize, x: f32) {
+    fn compact_store(row: &mut [u8], idx: usize, x: [f32; 4]) {
         let o = idx * 2;
-        row[o..o + 2].copy_from_slice(&float_to_half(x).to_ne_bytes());
+        row[o..o + 2].copy_from_slice(&float_to_half(x[0]).to_ne_bytes());
     }
 }
 
 struct FilterRgbaF16;
 impl ColorTypeFilter for FilterRgbaF16 {
-    const BPP: usize = 8;
     type Wide = [f32; 4];
     #[inline]
     fn load_expand(row: &[u8], idx: usize) -> [f32; 4] {
@@ -511,16 +432,15 @@ impl ColorTypeFilter for FilterRgbaF16 {
 
 struct Filter88;
 impl ColorTypeFilter for Filter88 {
-    const BPP: usize = 2;
-    type Wide = u32;
+    type Wide = u64;
     #[inline]
-    fn load_expand(row: &[u8], idx: usize) -> u32 {
+    fn load_expand(row: &[u8], idx: usize) -> u64 {
         let o = idx * 2;
-        let x = u16::from_ne_bytes([row[o], row[o + 1]]) as u32;
+        let x = u16::from_ne_bytes([row[o], row[o + 1]]) as u64;
         (x & 0xFF) | ((x & 0xFF00) << 8)
     }
     #[inline]
-    fn compact_store(row: &mut [u8], idx: usize, x: u32) {
+    fn compact_store(row: &mut [u8], idx: usize, x: u64) {
         let c = ((x & 0xFF) | ((x >> 8) & 0xFF00)) as u16;
         let o = idx * 2;
         row[o..o + 2].copy_from_slice(&c.to_ne_bytes());
@@ -530,7 +450,6 @@ impl ColorTypeFilter for Filter88 {
 /// Exact port of C++ `ColorTypeFilter_1616` (preserving C++'s exact 32-bit shift & uint16_t return).
 struct Filter1616;
 impl ColorTypeFilter for Filter1616 {
-    const BPP: usize = 4;
     type Wide = u64;
     #[inline]
     fn load_expand(row: &[u8], idx: usize) -> u64 {
@@ -548,18 +467,19 @@ impl ColorTypeFilter for Filter1616 {
 
 struct FilterF16F16;
 impl ColorTypeFilter for FilterF16F16 {
-    const BPP: usize = 4;
-    type Wide = [f32; 2];
+    type Wide = [f32; 4];
     #[inline]
-    fn load_expand(row: &[u8], idx: usize) -> [f32; 2] {
+    fn load_expand(row: &[u8], idx: usize) -> [f32; 4] {
         let o = idx * 4;
         [
             half_to_float(u16::from_ne_bytes([row[o], row[o + 1]])),
             half_to_float(u16::from_ne_bytes([row[o + 2], row[o + 3]])),
+            0.0,
+            0.0,
         ]
     }
     #[inline]
-    fn compact_store(row: &mut [u8], idx: usize, x: [f32; 2]) {
+    fn compact_store(row: &mut [u8], idx: usize, x: [f32; 4]) {
         let o = idx * 4;
         row[o..o + 2].copy_from_slice(&float_to_half(x[0]).to_ne_bytes());
         row[o + 2..o + 4].copy_from_slice(&float_to_half(x[1]).to_ne_bytes());
@@ -568,7 +488,6 @@ impl ColorTypeFilter for FilterF16F16 {
 
 struct Filter16161616;
 impl ColorTypeFilter for Filter16161616 {
-    const BPP: usize = 8;
     type Wide = [u32; 4];
     #[inline]
     fn load_expand(row: &[u8], idx: usize) -> [u32; 4] {
@@ -592,15 +511,14 @@ impl ColorTypeFilter for Filter16161616 {
 
 struct Filter16;
 impl ColorTypeFilter for Filter16 {
-    const BPP: usize = 2;
-    type Wide = u32;
+    type Wide = u64;
     #[inline]
-    fn load_expand(row: &[u8], idx: usize) -> u32 {
+    fn load_expand(row: &[u8], idx: usize) -> u64 {
         let o = idx * 2;
-        u16::from_ne_bytes([row[o], row[o + 1]]) as u32
+        u16::from_ne_bytes([row[o], row[o + 1]]) as u64
     }
     #[inline]
-    fn compact_store(row: &mut [u8], idx: usize, x: u32) {
+    fn compact_store(row: &mut [u8], idx: usize, x: u64) {
         let o = idx * 2;
         row[o..o + 2].copy_from_slice(&(x as u16).to_ne_bytes());
     }
@@ -608,7 +526,6 @@ impl ColorTypeFilter for Filter16 {
 
 struct Filter1010102;
 impl ColorTypeFilter for Filter1010102 {
-    const BPP: usize = 4;
     type Wide = u64;
     #[inline]
     fn load_expand(row: &[u8], idx: usize) -> u64 {
@@ -631,7 +548,7 @@ impl ColorTypeFilter for Filter1010102 {
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
-enum DownsampleKernel {
+pub(crate) enum DownsampleKernel {
     K1x2,
     K1x3,
     K2x1,
@@ -671,6 +588,203 @@ fn select_kernel(src_w: i32, src_h: i32) -> DownsampleKernel {
     }
 }
 
+#[inline(always)]
+fn downsample_rows_impl<
+    W: WideOps,
+    L: Fn(&[u8], usize) -> W,
+    S: Fn(&mut [u8], usize, W),
+>(
+    kernel: DownsampleKernel,
+    src: &[u8],
+    src_rb: usize,
+    dst: &mut [u8],
+    dst_w: usize,
+    dst_h: usize,
+    dst_rb: usize,
+    load_expand: L,
+    compact_store: S,
+) {
+    match kernel {
+        DownsampleKernel::K1x2 => {
+            for y in 0..dst_h {
+                let src_off = y * 2 * src_rb;
+                let dst_row = &mut dst[y * dst_rb..];
+                let p0 = &src[src_off..];
+                let p1 = &src[src_off + src_rb..];
+                for i in 0..dst_w {
+                    let s = i * 2;
+                    let c = load_expand(p0, s).add(load_expand(p1, s));
+                    compact_store(dst_row, i, c.shr(1));
+                }
+            }
+        }
+        DownsampleKernel::K1x3 => {
+            for y in 0..dst_h {
+                let src_off = y * 2 * src_rb;
+                let dst_row = &mut dst[y * dst_rb..];
+                let p0 = &src[src_off..];
+                let p1 = &src[src_off + src_rb..];
+                let p2 = &src[src_off + src_rb * 2..];
+                for i in 0..dst_w {
+                    let s = i * 2;
+                    let c = W::add_121(
+                        load_expand(p0, s),
+                        load_expand(p1, s),
+                        load_expand(p2, s),
+                    );
+                    compact_store(dst_row, i, c.shr(2));
+                }
+            }
+        }
+        DownsampleKernel::K2x1 => {
+            for y in 0..dst_h {
+                let src_off = y * 2 * src_rb;
+                let dst_row = &mut dst[y * dst_rb..];
+                let p0 = &src[src_off..];
+                for i in 0..dst_w {
+                    let s = i * 2;
+                    let c = load_expand(p0, s).add(load_expand(p0, s + 1));
+                    compact_store(dst_row, i, c.shr(1));
+                }
+            }
+        }
+        DownsampleKernel::K2x2 => {
+            for y in 0..dst_h {
+                let src_off = y * 2 * src_rb;
+                let dst_row = &mut dst[y * dst_rb..];
+                let p0 = &src[src_off..];
+                let p1 = &src[src_off + src_rb..];
+                for i in 0..dst_w {
+                    let s = i * 2;
+                    let c = load_expand(p0, s)
+                        .add(load_expand(p1, s))
+                        .add(load_expand(p0, s + 1))
+                        .add(load_expand(p1, s + 1));
+                    compact_store(dst_row, i, c.shr(2));
+                }
+            }
+        }
+        DownsampleKernel::K2x3 => {
+            for y in 0..dst_h {
+                let src_off = y * 2 * src_rb;
+                let dst_row = &mut dst[y * dst_rb..];
+                let p0 = &src[src_off..];
+                let p1 = &src[src_off + src_rb..];
+                let p2 = &src[src_off + src_rb * 2..];
+                for i in 0..dst_w {
+                    let s = i * 2;
+                    let left = W::add_121(
+                        load_expand(p0, s),
+                        load_expand(p1, s),
+                        load_expand(p2, s),
+                    );
+                    let right = W::add_121(
+                        load_expand(p0, s + 1),
+                        load_expand(p1, s + 1),
+                        load_expand(p2, s + 1),
+                    );
+                    compact_store(dst_row, i, left.add(right).shr(3));
+                }
+            }
+        }
+        DownsampleKernel::K3x1 => {
+            for y in 0..dst_h {
+                let src_off = y * 2 * src_rb;
+                let dst_row = &mut dst[y * dst_rb..];
+                let p0 = &src[src_off..];
+                let mut c02 = load_expand(p0, 0);
+                for i in 0..dst_w {
+                    let s = i * 2;
+                    let c00 = c02;
+                    let c01 = load_expand(p0, s + 1);
+                    c02 = load_expand(p0, s + 2);
+                    let c = W::add_121(c00, c01, c02);
+                    compact_store(dst_row, i, c.shr(2));
+                }
+            }
+        }
+        DownsampleKernel::K3x2 => {
+            for y in 0..dst_h {
+                let src_off = y * 2 * src_rb;
+                let dst_row = &mut dst[y * dst_rb..];
+                let p0 = &src[src_off..];
+                let p1 = &src[src_off + src_rb..];
+                let mut c = load_expand(p0, 0).add(load_expand(p1, 0));
+                for i in 0..dst_w {
+                    let s = i * 2;
+                    let a = c;
+                    let b0 = load_expand(p0, s + 1);
+                    let b1 = load_expand(p1, s + 1);
+                    let b = b0.add(b0).add(b1).add(b1);
+                    c = load_expand(p0, s + 2).add(load_expand(p1, s + 2));
+                    let sum = a.add(b).add(c);
+                    compact_store(dst_row, i, sum.shr(3));
+                }
+            }
+        }
+        DownsampleKernel::K3x3 => {
+            for y in 0..dst_h {
+                let src_off = y * 2 * src_rb;
+                let dst_row = &mut dst[y * dst_rb..];
+                let p0 = &src[src_off..];
+                let p1 = &src[src_off + src_rb..];
+                let p2 = &src[src_off + src_rb * 2..];
+                let mut c = W::add_121(
+                    load_expand(p0, 0),
+                    load_expand(p1, 0),
+                    load_expand(p2, 0),
+                );
+                for i in 0..dst_w {
+                    let s = i * 2;
+                    let a = c;
+                    let b = W::add_121(
+                        load_expand(p0, s + 1),
+                        load_expand(p1, s + 1),
+                        load_expand(p2, s + 1),
+                    )
+                    .shl(1);
+                    c = W::add_121(
+                        load_expand(p0, s + 2),
+                        load_expand(p1, s + 2),
+                        load_expand(p2, s + 2),
+                    );
+                    let sum = a.add(b).add(c);
+                    compact_store(dst_row, i, sum.shr(4));
+                }
+            }
+        }
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[cold]
+#[inline(never)]
+fn downsample_rows_dyn<W: WideOps>(
+    kernel: DownsampleKernel,
+    src: &[u8],
+    src_rb: usize,
+    dst: &mut [u8],
+    dst_w: usize,
+    dst_h: usize,
+    dst_rb: usize,
+    load_expand: fn(&[u8], usize) -> W,
+    compact_store: fn(&mut [u8], usize, W),
+) {
+    downsample_rows_impl(
+        kernel,
+        src,
+        src_rb,
+        dst,
+        dst_w,
+        dst_h,
+        dst_rb,
+        load_expand,
+        compact_store,
+    );
+}
+
+#[cfg(target_arch = "x86_64")]
+#[inline(always)]
 fn downsample_rows<F: ColorTypeFilter>(
     kernel: DownsampleKernel,
     src: &[u8],
@@ -680,122 +794,40 @@ fn downsample_rows<F: ColorTypeFilter>(
     dst_h: usize,
     dst_rb: usize,
 ) {
-    let _ = F::BPP;
-    for y in 0..dst_h {
-        let src_off = y * 2 * src_rb;
-        let dst_row = &mut dst[y * dst_rb..];
-        let p0 = &src[src_off..];
-        match kernel {
-            DownsampleKernel::K1x2 => {
-                let p1 = &src[src_off + src_rb..];
-                for i in 0..dst_w {
-                    let s = i * 2;
-                    let c = F::load_expand(p0, s).add(F::load_expand(p1, s));
-                    F::compact_store(dst_row, i, c.shr(1));
-                }
-            }
-            DownsampleKernel::K1x3 => {
-                let p1 = &src[src_off + src_rb..];
-                let p2 = &src[src_off + src_rb * 2..];
-                for i in 0..dst_w {
-                    let s = i * 2;
-                    let c = F::Wide::add_121(
-                        F::load_expand(p0, s),
-                        F::load_expand(p1, s),
-                        F::load_expand(p2, s),
-                    );
-                    F::compact_store(dst_row, i, c.shr(2));
-                }
-            }
-            DownsampleKernel::K2x1 => {
-                for i in 0..dst_w {
-                    let s = i * 2;
-                    let c = F::load_expand(p0, s).add(F::load_expand(p0, s + 1));
-                    F::compact_store(dst_row, i, c.shr(1));
-                }
-            }
-            DownsampleKernel::K2x2 => {
-                let p1 = &src[src_off + src_rb..];
-                for i in 0..dst_w {
-                    let s = i * 2;
-                    let c = F::load_expand(p0, s)
-                        .add(F::load_expand(p1, s))
-                        .add(F::load_expand(p0, s + 1))
-                        .add(F::load_expand(p1, s + 1));
-                    F::compact_store(dst_row, i, c.shr(2));
-                }
-            }
-            DownsampleKernel::K2x3 => {
-                let p1 = &src[src_off + src_rb..];
-                let p2 = &src[src_off + src_rb * 2..];
-                for i in 0..dst_w {
-                    let s = i * 2;
-                    let left = F::Wide::add_121(
-                        F::load_expand(p0, s),
-                        F::load_expand(p1, s),
-                        F::load_expand(p2, s),
-                    );
-                    let right = F::Wide::add_121(
-                        F::load_expand(p0, s + 1),
-                        F::load_expand(p1, s + 1),
-                        F::load_expand(p2, s + 1),
-                    );
-                    F::compact_store(dst_row, i, left.add(right).shr(3));
-                }
-            }
-            DownsampleKernel::K3x1 => {
-                let mut c02 = F::load_expand(p0, 0);
-                for i in 0..dst_w {
-                    let s = i * 2;
-                    let c00 = c02;
-                    let c01 = F::load_expand(p0, s + 1);
-                    c02 = F::load_expand(p0, s + 2);
-                    let c = F::Wide::add_121(c00, c01, c02);
-                    F::compact_store(dst_row, i, c.shr(2));
-                }
-            }
-            DownsampleKernel::K3x2 => {
-                let p1 = &src[src_off + src_rb..];
-                let mut c = F::load_expand(p0, 0).add(F::load_expand(p1, 0));
-                for i in 0..dst_w {
-                    let s = i * 2;
-                    let a = c;
-                    let b0 = F::load_expand(p0, s + 1);
-                    let b1 = F::load_expand(p1, s + 1);
-                    let b = b0.add(b0).add(b1).add(b1);
-                    c = F::load_expand(p0, s + 2).add(F::load_expand(p1, s + 2));
-                    let sum = a.add(b).add(c);
-                    F::compact_store(dst_row, i, sum.shr(3));
-                }
-            }
-            DownsampleKernel::K3x3 => {
-                let p1 = &src[src_off + src_rb..];
-                let p2 = &src[src_off + src_rb * 2..];
-                let mut c = F::Wide::add_121(
-                    F::load_expand(p0, 0),
-                    F::load_expand(p1, 0),
-                    F::load_expand(p2, 0),
-                );
-                for i in 0..dst_w {
-                    let s = i * 2;
-                    let a = c;
-                    let b = F::Wide::add_121(
-                        F::load_expand(p0, s + 1),
-                        F::load_expand(p1, s + 1),
-                        F::load_expand(p2, s + 1),
-                    )
-                    .shl(1);
-                    c = F::Wide::add_121(
-                        F::load_expand(p0, s + 2),
-                        F::load_expand(p1, s + 2),
-                        F::load_expand(p2, s + 2),
-                    );
-                    let sum = a.add(b).add(c);
-                    F::compact_store(dst_row, i, sum.shr(4));
-                }
-            }
-        }
-    }
+    downsample_rows_dyn::<F::Wide>(
+        kernel,
+        src,
+        src_rb,
+        dst,
+        dst_w,
+        dst_h,
+        dst_rb,
+        F::load_expand,
+        F::compact_store,
+    );
+}
+
+#[cfg(not(target_arch = "x86_64"))]
+fn downsample_rows<F: ColorTypeFilter>(
+    kernel: DownsampleKernel,
+    src: &[u8],
+    src_rb: usize,
+    dst: &mut [u8],
+    dst_w: usize,
+    dst_h: usize,
+    dst_rb: usize,
+) {
+    downsample_rows_impl(
+        kernel,
+        src,
+        src_rb,
+        dst,
+        dst_w,
+        dst_h,
+        dst_rb,
+        F::load_expand,
+        F::compact_store,
+    );
 }
 
 /// Returns whether `HQDownSampler` supports the given `ColorType`.
@@ -828,7 +860,9 @@ pub const fn hq_downsample_supported(ct: ColorType) -> bool {
     )
 }
 
-/// Exact port of `HQDownSampler::buildLevel`.
+/// Exact port of `HQDownSampler::buildLevel` (portable scalar implementation).
+#[cfg_attr(target_arch = "x86_64", cold)]
+#[inline(never)]
 pub fn hq_downsample_level(
     ct: ColorType,
     src_w: i32,
@@ -846,6 +880,161 @@ pub fn hq_downsample_level(
     let kernel = select_kernel(src_w, src_h);
     let dw = dst_w as usize;
     let dh = dst_h as usize;
+    hq_downsample_level_scalar(ct, kernel, src, src_rb, dst, dw, dh, dst_rb)
+}
+
+/// Safe AVX2-accelerated `HQDownSampler::buildLevel`, bit-exact with `hq_downsample_level`.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+pub fn hq_downsample_level_avx2(
+    ct: ColorType,
+    src_w: i32,
+    src_h: i32,
+    src_rb: usize,
+    src: &[u8],
+    dst_w: i32,
+    dst_h: i32,
+    dst_rb: usize,
+    dst: &mut [u8],
+) -> bool {
+    if dst_w <= 0 || dst_h <= 0 || src_w <= 0 || src_h <= 0 {
+        return false;
+    }
+    let kernel = select_kernel(src_w, src_h);
+    let dw = dst_w as usize;
+    let dh = dst_h as usize;
+
+    if !matches!(kernel, DownsampleKernel::K1x2 | DownsampleKernel::K1x3) {
+        use crate::mipmap_avx2::{self, Format16};
+        match ct {
+            ColorType::Rgba8888
+            | ColorType::Bgra8888
+            | ColorType::Rgb888x
+            | ColorType::Bgr888x => {
+                mipmap_avx2::downsample_8888_avx2(kernel, src, src_rb, dst, dw, dh, dst_rb);
+                return true;
+            }
+            ColorType::Alpha8 | ColorType::Gray8 | ColorType::R8Unorm => {
+                mipmap_avx2::downsample_8_avx2(kernel, src, src_rb, dst, dw, dh, dst_rb);
+                return true;
+            }
+            ColorType::Rgb565 => {
+                mipmap_avx2::downsample_16bit_avx2(
+                    Format16::Rgb565,
+                    kernel,
+                    src,
+                    src_rb,
+                    dst,
+                    dw,
+                    dh,
+                    dst_rb,
+                );
+                return true;
+            }
+            ColorType::Argb4444 => {
+                mipmap_avx2::downsample_16bit_avx2(
+                    Format16::Argb4444,
+                    kernel,
+                    src,
+                    src_rb,
+                    dst,
+                    dw,
+                    dh,
+                    dst_rb,
+                );
+                return true;
+            }
+            ColorType::R8G8Unorm => {
+                mipmap_avx2::downsample_16bit_avx2(
+                    Format16::R8G8,
+                    kernel,
+                    src,
+                    src_rb,
+                    dst,
+                    dw,
+                    dh,
+                    dst_rb,
+                );
+                return true;
+            }
+            ColorType::A16Unorm | ColorType::R16Unorm => {
+                mipmap_avx2::downsample_16bit_avx2(
+                    Format16::U16,
+                    kernel,
+                    src,
+                    src_rb,
+                    dst,
+                    dw,
+                    dh,
+                    dst_rb,
+                );
+                return true;
+            }
+            ColorType::R16G16B16A16Unorm => {
+                mipmap_avx2::downsample_16161616_avx2(kernel, src, src_rb, dst, dw, dh, dst_rb);
+                return true;
+            }
+            ColorType::Rgba1010102
+            | ColorType::Bgra1010102
+            | ColorType::Rgb101010x
+            | ColorType::Bgr101010x => {
+                mipmap_avx2::downsample_1010102_avx2(kernel, src, src_rb, dst, dw, dh, dst_rb);
+                return true;
+            }
+            _ => {}
+        }
+    }
+
+    hq_downsample_level_scalar(ct, kernel, src, src_rb, dst, dw, dh, dst_rb)
+}
+
+/// Safe AVX2+F16C-accelerated `HQDownSampler::buildLevel`, bit-exact with `hq_downsample_level`.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2,f16c")]
+pub fn hq_downsample_level_avx2_f16c(
+    ct: ColorType,
+    src_w: i32,
+    src_h: i32,
+    src_rb: usize,
+    src: &[u8],
+    dst_w: i32,
+    dst_h: i32,
+    dst_rb: usize,
+    dst: &mut [u8],
+) -> bool {
+    if dst_w <= 0 || dst_h <= 0 || src_w <= 0 || src_h <= 0 {
+        return false;
+    }
+    let kernel = select_kernel(src_w, src_h);
+    if !matches!(kernel, DownsampleKernel::K1x2 | DownsampleKernel::K1x3)
+        && matches!(ct, ColorType::RgbaF16Norm | ColorType::RgbaF16)
+    {
+        crate::mipmap_avx2::downsample_rgba_f16_avx2_f16c(
+            kernel,
+            src,
+            src_rb,
+            dst,
+            dst_w as usize,
+            dst_h as usize,
+            dst_rb,
+        );
+        return true;
+    }
+    hq_downsample_level_avx2(ct, src_w, src_h, src_rb, src, dst_w, dst_h, dst_rb, dst)
+}
+
+#[cfg_attr(target_arch = "x86_64", cold)]
+#[inline(never)]
+fn hq_downsample_level_scalar(
+    ct: ColorType,
+    kernel: DownsampleKernel,
+    src: &[u8],
+    src_rb: usize,
+    dst: &mut [u8],
+    dw: usize,
+    dh: usize,
+    dst_rb: usize,
+) -> bool {
     match ct {
         ColorType::Rgba8888 | ColorType::Bgra8888 | ColorType::Rgb888x | ColorType::Bgr888x => {
             downsample_rows::<Filter8888>(kernel, src, src_rb, dst, dw, dh, dst_rb);

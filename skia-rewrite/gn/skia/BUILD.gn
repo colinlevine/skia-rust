@@ -19,6 +19,21 @@ declare_args() {
   malloc = ""
   werror = false
   xcode_sysroot = ""
+
+  # Use multi-threaded GNU gold with safe ICF on Linux when supported.
+  skia_use_gold_linker = true
+}
+
+_use_gold_linker = false
+if (skia_use_gold_linker && is_linux && !is_wasm && !is_android &&
+    !is_official_build && !is_canvaskit &&
+    current_toolchain == default_toolchain) {
+  _use_gold_linker = exec_script("//gn/build_rust_skia.py",
+                                 [
+                                   "--check-gold",
+                                   target_cxx,
+                                 ] + extra_ldflags,
+                                 "value")
 }
 
 if (is_ios && xcode_sysroot == "") {
@@ -246,6 +261,12 @@ config("default") {
 
   if (is_linux) {
     libs += [ "pthread" ]
+    if (_use_gold_linker) {
+      ldflags += [
+        "-fuse-ld=gold",
+        "-Wl,--threads",
+      ]
+    }
   }
 
   if (is_mac) {
@@ -793,6 +814,9 @@ config("optimize") {
         "-ffunction-sections",
       ]
       ldflags += [ "-Wl,--gc-sections" ]
+      if (_use_gold_linker) {
+        ldflags += [ "-Wl,--icf=safe" ]
+      }
     }
   }
 }

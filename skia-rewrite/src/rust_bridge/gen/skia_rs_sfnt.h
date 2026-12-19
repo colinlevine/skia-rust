@@ -64,6 +64,10 @@ typedef struct SfntOrderedFamilyResolveOut SfntOrderedFamilyResolveOut;
 #define SKIA_RS_FWD_SfntRect_DEFINED
 typedef struct SfntRect SfntRect;
 #endif
+#ifndef SKIA_RS_FWD_SfntSparseGlyphInput_DEFINED
+#define SKIA_RS_FWD_SfntSparseGlyphInput_DEFINED
+typedef struct SfntSparseGlyphInput SfntSparseGlyphInput;
+#endif
 
 #ifndef SKIA_RS_TYPE_SfntByteSlice_DEFINED
 #define SKIA_RS_TYPE_SfntByteSlice_DEFINED
@@ -183,6 +187,17 @@ struct SfntOrderedFamilyResolveOut {
 typedef bool (*SfntOrderedMatchFn)(void* ctx, size_t index);
 #endif
 
+#ifndef SKIA_RS_TYPE_SfntSparseGlyphInput_DEFINED
+#define SKIA_RS_TYPE_SfntSparseGlyphInput_DEFINED
+struct SfntSparseGlyphInput {
+    float advance;
+    SfntRect stored_bounds;
+    SfntRect union_bounds;
+    uint16_t glyph_id;
+    bool is_drawable;
+};
+#endif
+
 #ifndef SKIA_RS_TYPE_SfntStreamReadFn_DEFINED
 #define SKIA_RS_TYPE_SfntStreamReadFn_DEFINED
 typedef size_t (*SfntStreamReadFn)(void* ctx, uint8_t* buf, size_t size);
@@ -219,6 +234,7 @@ int32_t skia_rs_sfnt_char_to_glyph_cache_find(const SfntCharToGlyphCache* cache,
 void skia_rs_sfnt_char_to_glyph_cache_insert(SfntCharToGlyphCache* cache, int32_t index, int32_t unichar, uint16_t glyph);
 void skia_rs_sfnt_scale_font_metrics(const SfntFontMetrics* src, float sx, float sy, SfntFontMetrics* out);
 SfntCustomTypeface* skia_rs_sfnt_custom_typeface_create(int32_t style_value, const SfntFontMetrics* base_metrics, const SfntGlyphInput* glyphs, size_t glyph_count, SfntFontMetrics* out_final_metrics);
+SfntCustomTypeface* skia_rs_sfnt_custom_typeface_create_sparse(int32_t style_value, const SfntFontMetrics* base_metrics, size_t glyph_count, const SfntSparseGlyphInput* sparse_glyphs, size_t sparse_count, SfntFontMetrics* out_final_metrics);
 void skia_rs_sfnt_custom_typeface_destroy(SfntCustomTypeface* tf);
 int32_t skia_rs_sfnt_custom_typeface_glyph_count(const SfntCustomTypeface* tf);
 int32_t skia_rs_sfnt_custom_typeface_upem(const SfntCustomTypeface* tf);
