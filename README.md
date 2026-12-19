@@ -4,13 +4,13 @@ A safe Rust (`#![forbid(unsafe_code)]`, zero external `crates.io` dependencies) 
 
 > **Current State (`phase7b-complete`):** Full Skia rewrite complete (`106` `#![forbid(unsafe_code)]` crates + `1` FFI crate = `107` crates, `638.8K` LOC, `2,582 / 2,582` Rust unit tests `-D warnings`), 1:1 upstream `.gni` embedder parity, live `viewer` GUI verified, and **faster than untouched upstream C++** across CPU, export, layout, and GPU workloads. Active next work: Sub-Phase `7C` ambitious Rust-native optimizations ([`docs/phase7-perf.md`](docs/phase7-perf.md)).
 >
-> **[Benchmarks & Parity Report](BENCHMARKS.md)** · **[Master Porting Plan](PORTING.md)** · **[Phase 7 Perf Plan](docs/phase7-perf.md)**
+> **[Benchmarks & Parity Report](BENCHMARKS.md)** · **[Porting Plan](PORTING.md)**
 
 ---
 
 ## Codebase Makeup: Before vs. After
 
-![Skia Rust Rewrite — Codebase Makeup: Before vs. After](docs/images/codebase-before-after.png)
+![Skia Rust Rewrite — Codebase Makeup: Before vs. After](docs/images/codebase-makeup.png)
 
 Every single Skia implementation file (`src/` + `modules/` library sources) has been removed and replaced by safe Rust — leaving **`0` lines of original Skia C++ algorithms** (retaining only a 32-line `#define VMA_IMPLEMENTATION` macro wrapper for third-party VulkanMemoryAllocator):
 
@@ -39,7 +39,7 @@ If you inspect GitHub's language bar or browse `skia-rewrite/`, you will still s
 
 The workspace enforces a strict three-tier boundary so compiler-checked memory safety covers every algorithm in Skia:
 
-- **106 Safe Rust Crates (`500,719` LOC — `#![forbid(unsafe_code)]`, `0` external deps):** Every Skia subsystem (CPU raster & safe AVX2/FMA/F16C SIMD, codecs, 6-backend SkSL compiler, Ganesh & Graphite GPU backends, PDF, SVG, SkParagraph, SkSG, Skottie/Lottie, core runtime) is compiled with `#![forbid(unsafe_code)]`. No `unsafe` block can exist anywhere in these `106` crates.
+- **106 Safe Rust Crates (`500,719` LOC — `#![forbid(unsafe_code)]`, `0` external deps):** Every Skia subsystem (CPU raster & safe AVX2/FMA/F16C SIMD, codecs, 6-backend SkSL compiler, Ganesh & Graphite GPU backends, PDF, SVG, SkParagraph, SkSG, Skottie/Lottie, core runtime) is compiled with `#![forbid(unsafe_code)]`. No `unsafe` block can exist anywhere in these `106` crates, and pure-Rust callers using them directly need zero lines of C++ or `unsafe`.
 - **1 Narrow `unsafe` FFI Crate (`skia-rs-ffi`, `138,053` LOC):** The *only* Rust crate in the repository permitted to contain `unsafe`. Its sole job is converting raw C pointers, lengths, and opaque handles from `6,466` `extern "C"` functions into safe Rust slices, references, and typed handles before calling into the `106` safe crates.
 - **Auto-Generated FFI Headers (`tools/gen_ffi_headers/`):** All `108` C++20 FFI headers (`36,127` LOC in `skia-rewrite/src/rust_bridge/gen/`) are machine-generated directly from `skia-rs-ffi/src/*.rs` and verified via `--check` (`0` hand-written FFI declarations).
 
