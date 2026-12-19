@@ -35,7 +35,7 @@ If you inspect GitHub's language bar or browse `skia-rewrite/`, you will still s
 
 ## Architecture: Safe Rust vs. `unsafe` FFI & Thin C++ Bridges
 
-![Architecture: Safe Rust Core, Narrow unsafe FFI Gate & Thin C++ ABI Bridges](docs/images/architecture-safety-boundary.png)
+![How a C++ call reaches safe Rust](docs/images/architecture.png)
 
 The workspace enforces a strict three-tier boundary so compiler-checked memory safety covers every algorithm in Skia:
 
