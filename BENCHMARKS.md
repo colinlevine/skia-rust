@@ -16,7 +16,7 @@ Before measuring speed, every milestone is gated on **100% bit-exact output pari
 
 | Verification Suite | What It Validates | Driver / Platform | Exact Result | Reproduce Command |
 |---|---|---|---:|---|
-| **Rust Workspace Unit Tests** | All `107` crates (`106` `#![forbid(unsafe_code)]`, `0` external deps) with `-D warnings` | Linux `x86_64` & macOS `aarch64` | **`2,590+ / 2,590+` PASS** | `RUSTFLAGS="-D warnings" cargo test --manifest-path skia-rewrite/rust/Cargo.toml --workspace` |
+| **Rust Workspace Unit Tests** | All `107` crates (`106` `#![forbid(unsafe_code)]`, `0` external deps) with `-D warnings` | Linux `x86_64` & macOS `aarch64` | **`2,582 / 2,582` PASS** | `RUSTFLAGS="-D warnings" cargo test --manifest-path skia-rewrite/rust/Cargo.toml --workspace` |
 | **FFI Header Integrity** | All `108` auto-generated C++20 FFI headers (`6,466` `extern "C"` fns, `0` hand-written) | Cross-platform | **`108 / 108` exact** | `./tools/gen_ffi_headers/target/release/gen-ffi-headers --check` |
 | **Phase 1 — CPU Raster `8888`** | 1,000 golden-master scenes (MD5 pixel hashes) + all 2,656 Skia CPU C++ unit tests | Linux CPU (AVX2) | **`1,000 / 1,000`** bit-exact + **`2,656`** tests | `cargo run --release --manifest-path tools/verify_dm/Cargo.toml` |
 | **Phase 2 — Image Codecs** | PNG, JPEG, WebP, GIF, BMP, WBMP, ICO, RAW (`image` + `colorImage`, 9,820 tasks) | Linux CPU | **`7,032 / 7,032`** bit-exact | `cargo run --release --manifest-path tools/verify_dm/Cargo.toml -- --phase2-only` |

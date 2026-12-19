@@ -1,88 +1,117 @@
 # skia-rust
 
-A safe Rust (`#![forbid(unsafe_code)]`, zero external `crates.io` dependencies) rewrite of Google's [Skia](https://skia.org/) 2D graphics library, validated bit-for-bit against an unmodified upstream Skia baseline and its test suite.
+A safe Rust (`#![forbid(unsafe_code)]`, zero external `crates.io` dependencies) rewrite of Google's [Skia](https://skia.org/) 2D graphics library — **100% of Skia's `1,425` implementation files (`515.5K` LOC)** rewritten behind Skia's unchanged C++ public headers, validated **bit-for-bit (`20,283 / 20,283` MD5 hashes)** against an untouched upstream C++ Skia baseline and its own test suite.
 
-## Progress
-
-```text
-Phase 1 (CPU Raster 8888):     [####################]  19/19   modules (100.0%) - Complete (phase1-complete)
-Phase 2 (Image Codecs):        [####################]   9/9    modules (100.0%) - Complete (phase2-complete)
-Phase 3 (SkSL & Runtime):      [####################]  13/13   modules (100.0%) - Complete (phase3-complete)
-Phase 4A (Ganesh GPU):         [####################]  18/18   modules (100.0%) - Complete (phase4a-complete)
-Phase 4B (Graphite GPU):       [####################]  11/11   modules (100.0%) - Complete (phase4-complete)
-Phase 5 (PDF/SVG/Modules):     [####################]  18/18   modules (100.0%) - Complete (phase5-complete)
-Phase 5.5 (Bridge Thinning):   [####################]  15/15   tasks   (100.0%) - Complete (phase5.5-complete)
-Phase 6A (Linux Runtime/Opts): [####################]  11/11   crates  (100.0%) - Complete (phase6a-complete, +6A-Perf)
-Phase 6B (Cross-Platform/Opt): [####################]  12/12   crates  (100.0%) - Complete (phase6-complete, +macOS/Metal CI)
-Phase 7 (Parity/Demo/Perf):    [##########----------]   2/4    stages  ( 50.0%) - 7A & 7B Complete (phase7b-complete), 7C Planned, 7D Opt
------------------------------------------------------------------------------------------------------------
-Linux-Active Skia Rewrite:     [####################] 1261/1261 files  (100.0%) - 0 original Linux Skia .cpp left!
-Overall Skia Rewrite:          [####################] 1425/1425 files  (100.0%) - 107 Rust crates (627K LOC)
-```
-
-> **Current Milestone:** **Sub-Phase 7B Complete (`phase7b-complete`) — 100.0% of Skia (`1,425 / 1,425` implementation files) in safe Rust, 1:1 upstream `.gni` embedder parity, live `viewer` GUI verified, and ZERO execution regressions vs. untouched Baseline C++!**
+> **Current State (`phase7b-complete`):** Full Skia rewrite complete (`106` `#![forbid(unsafe_code)]` crates + `1` FFI crate = `107` crates, `638.8K` LOC, `2,582 / 2,582` Rust unit tests `-D warnings`), 1:1 upstream `.gni` embedder parity, live `viewer` GUI verified, and **faster than untouched upstream C++** across CPU, export, layout, and GPU workloads. Active next work: Sub-Phase `7C` ambitious Rust-native optimizations ([`docs/phase7-perf.md`](docs/phase7-perf.md)).
 >
-> Zero original Skia `.cpp` or `.mm` implementation files remain anywhere in `src/` or `modules/` (retaining only the 32-line `#define VMA_IMPLEMENTATION` third-party header wrapper `VulkanMemoryAllocatorWrapper.cpp`), backed by **`106` `#![forbid(unsafe_code)]` crates** + feature-gated `skia-rs-ffi` (**`107` crates**, `626,796` LOC, `2,552/2,552` Rust tests `-D warnings`, `0` external deps), **`108` auto-generated FFI headers** (`6,453` `extern "C"` fns, `0` hand-written), and `20` `-g1` unity bridge TUs.
-> - **Linux bit-exact parity:** **`20,283 / 20,283`** bit-exact hashes across Phases 1–5 + all `2,656` CPU, `685` Ganesh, and `552` Graphite tests + GN compile checks on available Linux optional bridges.
-> - **Apple Silicon macOS & Metal CI (verified live on GitHub Actions `macos-latest`, run `50245892493`):** `2,552/2,552` Rust tests on `aarch64-apple-darwin`, full macOS + Metal + CoreText + Graphite build (`dm`, `audioplayer`, `skunicode_apple`, `AppleExecPath_rust.cpp`, `0` original Skia files in `libskia.a`), `89/89` CoreText/CG/Shaper/Unicode tests, `22/22` CPU GMs, and **`168/168` live Metal GPU GM tasks** (`84` Ganesh `mtl` + `84` Graphite `grmtl`). *(Windows, WASM/CanvasKit, and Android NDK logic crates are 100% unit-tested in safe Rust; their platform-SDK C++ bridges remain compile/runtime-unverified without those SDKs — see [Honest Verification Tiers](docs/phase6-runtime.md#verification-tiers--actual-final-results-strict-honesty-policy).)*
-> - **Faster than untouched upstream C++ across ALL 7 measured execution workloads** (`tools/bench_ab`, `phase7b-complete`):
->   - **Lottie `8888` (187 animations):** **`-24.7%`** (`18.23s` vs `24.22s`, `1.33×` faster; peak RSS `+2.0%`, down from `+12.2%`)
->   - **CPU `8888` GMs (1,000 GMs):** **`-12.1%`** (`4.99s` vs `5.67s`, **`-2.8%`** peak RSS) | **CPU `tests` (2,644 tests):** **`-2.7%`** wall (`14.05s` vs `14.45s`), **`-0.4%`** peak RSS (`676` vs `679 MB`, down from `+38.7%`!)
->   - **SVG XML Writer (979 GMs):** **`-7.4%`** (`180.08s` vs `194.41s`) | **Paragraph:** **`-6.5%`** | **PDF (979 GMs):** **`-3.7%`** wall & **`-4.4%`** peak RSS (`-79 MB`) | **SVG DOM:** **`-1.7%`**
->   - **Clean `libskia.a` `[full]` build:** **`-62.2%`** (`160.58s` vs `424.30s`, `2.64×` faster; standalone Rust **`28.99s`**) | **`[full]` archive:** **`-61.7%`** (`554.47 MB`) | **Stripped `dm` `[cpu]`:** `43.15 MB` (`+4.1%`, `-3.95 MB` cut in `7B`) | **Incremental `.cpp` `dm` rebuild:** **`16.22s`** (`3.68×` faster via `ld.gold --threads --icf=safe`)
->
-> Next: **Sub-Phase `7C`** (Planned — `11` tasks, `9 -> 2` DAG ambitious Rust-native perf wins & Cargo feature-gating) → **Sub-Phase `7D`** (Optional Chromium demo — see [`docs/phase7-perf.md`](docs/phase7-perf.md)).
->
-> Master plan & roadmap: **[`PORTING.md`](PORTING.md)** | Phase 6 & `6A-Perf` log: **[`docs/phase6-runtime.md`](docs/phase6-runtime.md)** | Performance A/B report: **[`BENCHMARKS.md`](BENCHMARKS.md)**
+> **[Benchmarks & Parity Report](BENCHMARKS.md)** · **[Master Porting Plan](PORTING.md)** · **[Phase 7 Perf Plan](docs/phase7-perf.md)**
 
-| Phase | Scope | Files Ported | Share of Skia | Status |
-|---|---|---|---|---|
-| **Phase 1** | CPU raster backend (`config 8888`) | `314 / 314` (`19/19` modules) | `22.0%` | **Complete** (`DM: 1,000/1,000`, `phase1-complete`, [`BENCHMARKS.md`](BENCHMARKS.md)) |
-| **Phase 2** | Image codecs (`src/codec/`, `src/encode/`) | `60 / 62` (`9/9` modules; 50 ported + 10 pruned, 2 deferred to 6B) | `4.2%` | **Complete** (`7,032/7,032` image hashes, `phase2-complete`, [`BENCHMARKS.md`](BENCHMARKS.md)) |
-| **Phase 3** | SkSL shader compiler & `SkRuntimeEffect` (`src/sksl/`, `SkRuntime*`) | `122 / 128` (`13/13` modules; 117 ported + 5 `sksllex` pruned, 6 deferred) | `8.6%` | **Complete** (`3,792/3,792` SkSL hashes, `phase3-complete`, [`BENCHMARKS.md`](BENCHMARKS.md)) |
-| **Phase 4** | GPU backends (`4A` Ganesh Vk+EGL + `4B` Graphite Vk+Dawn; `src/gpu/`, `src/text/gpu/`) | `463 / 560` (`463` Linux-active, `97` OS/disabled deferred to 6B) | `32.5%` | **Complete** (`4A`: `4,245/4,245` + `685` tests; `4B`: `2,055/2,055` + `552` tests, `phase4-complete`, [`BENCHMARKS.md`](BENCHMARKS.md)) |
-| **Phase 5** | PDF, SVG, XML, `skcms`, Text, SkSG & Skottie (`src/{pdf,svg,xml,xps}/`, `modules/`) | `222 / 247` (`18/18` modules; `221` ported + `1` pruned, `25` deferred to 6B) | `15.6%` | **Complete** (`2,159/2,159` P5 hashes, `phase5-complete`, [`BENCHMARKS.md`](BENCHMARKS.md)) |
-| **Phase 5.5** | C++ Bridge Thinning, Rust-Owned State & Build Optimization (`src/rust_bridge/`, `skia-rs-ffi`, `BUILD.gn`) | `15 / 15` checkpoints (`293.9K → 179.3K` LOC, `18` unity TUs) | — | **Complete** (`20,283/20,283`, `-55.1%` build, `-59.0%` archive, `phase5.5-complete`, [`BENCHMARKS.md`](BENCHMARKS.md)) |
-| **Phase 6A** | 100% Linux Core Runtime, FreeType, Utils & `SkRasterPipeline_opts` SIMD (`6A` + `6A-Perf`) | `80 / 80` files + `7.6K` L `SkRasterPipeline_opts.h` (`11/11` crates) | `5.6%` | **Complete** (`0` Linux Skia `.cpp` left, `-38.6%` GMs, `-26.0%` Lottie, `-56.0%` build, `phase6a-complete`, [`docs/phase6-runtime.md`](docs/phase6-runtime.md)) |
-| **Phase 6B** | Cross-platform (Win/Android/WASM/Apple) & optional/alt Linux backends *(incl. deferred files; retains 1 32-line VMA wrapper)* | `164 / 164` (`12/12` crates) | `11.5%` | **Complete** (`0` original Skia files left, macOS/Metal CI green [`168/168` live Metal GMs], `phase6-complete`, [`docs/phase6-runtime.md`](docs/phase6-runtime.md)) |
-| **Phase 7** | Embedder `.gni` parity & `viewer` GUI demo (`7A`), zero regressions (`7B`), ambitious wins (`7C`), optional Chromium demo (`7D`) | `2 / 4` sub-phases (`7A` & `7B` complete; `7C` `11` planned) | — | **`7A` & `7B` Complete (`phase7b-complete`) / `7C` Planned / `7D` Opt** ([`docs/phase7-perf.md`](docs/phase7-perf.md)) |
+---
 
-## How It's Being Ported
+## Codebase Makeup: Before vs. After
 
-For the full step-by-step porting process, architecture rules, dependency graphs, per-module checklists, performance A/B methodology, and post-phase cleanup workflow, see **[`PORTING.md`](PORTING.md)**.
+![Skia Rust Rewrite — Codebase Makeup: Before vs. After](docs/images/codebase-before-after.png)
 
-At a high level, every module follows the same loop:
+Every single Skia implementation file (`src/` + `modules/` library sources) has been removed and replaced by safe Rust — leaving **`0` lines of original Skia C++ algorithms** (retaining only a 32-line `#define VMA_IMPLEMENTATION` macro wrapper for third-party VulkanMemoryAllocator):
 
-1. **Unchanged C++ API & untouched baseline:** `skia-baseline/` and `skia-rewrite/{include,gm,tests,dm,bench,resources/sksl,third_party}` stay untouched so upstream Skia's own test suite and golden masters validate every change.
-2. **Safe Rust crates + thin auto-generated FFI boundary:** Each Skia subsystem is rewritten in a `#![forbid(unsafe_code)]` Rust crate under `skia-rewrite/rust/crates/` (zero external crates.io deps), wired behind `skia-rs-ffi` (`libskia_rs_ffi.a`), auto-generated FFI headers (`tools/gen_ffi_headers/`), thin `-g1` unity C++ shims (`skia-rewrite/src/rust_bridge/`), and a per-module GN toggle (`skia_rust_<module>`) while a phase is in flight.
-3. **Bit-exact verification on every commit:** Every module must pass all Rust workspace unit tests (`RUSTFLAGS="-D warnings"`), all `2,656` Skia CPU unit tests (plus `685` Ganesh & `552` Graphite GPU tests on GPU/full gates), and bit-exact MD5 hash parity (`20,283/20,283` across Phases 1–5) via [`tools/verify_dm/`](tools/verify_dm/).
-4. **Post-phase cleanup, profiling & A/B benchmarking:** Once a phase reaches 100%, we tag `phase<N>-pre-cleanup`, delete that phase's replaced `.cpp` files and GN toggles so Rust is unconditional, amalgamate thin bridges into `-g1` unity TUs, verify a clean build, log reproducible baseline-vs-Rust A/B results (runtime, peak RSS, clean/incremental compile time, binary/archive sizes) via [`tools/bench_ab/`](tools/bench_ab/) in [`BENCHMARKS.md`](BENCHMARKS.md), and tag `phase<N>-complete`.
+| Codebase Layer | Before (`skia-baseline/`) | After (`skia-rewrite/`) | Role |
+|---|---:|---:|---|
+| **Original Skia Library C++/Obj-C++** (`src/` + `modules/` impl) | `1,425` files · **`515,541` LOC** | **`0` files · `0` LOC** *(+1 32-line VMA wrapper)* | Replaced 100% by Rust |
+| **Safe Rust Core** (`106` crates, `#![forbid(unsafe_code)]`, `0` external deps) | `0` | **`939` files · `500,719` LOC** | **100% of Skia's algorithms** (`78.4%` of all Rust) |
+| **Unsafe FFI Rust Gate** (`1` crate: `skia-rs-ffi`) | `0` | **`110` files · `138,053` LOC** | Only Rust crate allowed `unsafe`; `6,466` `extern "C"` fns (`21.6%` of Rust) |
+| **Thin C++/Obj-C++ ABI Bridges** (`src/rust_bridge/`, `20` `-g1` unity TUs) | `0` | **`320` files · `233,639` LOC** *(+`108` auto-gen `.h`: `36.1K`)* | Pure C++ ABI glue — zero graphics/codec/shader algorithms |
+| **Unchanged C++ Headers** (`include/` + internal `.h`) | `1,740` files · `254,324` LOC | `1,717` files · `250,116` LOC *(`include/`: `55.5K` identical)* | Preserves 100% drop-in C++ source compatibility |
+| **Untouched Upstream Tests & GMs** (`tests/`, `gm/`, `dm/`, `bench/`, `modules/*/tests`) | `1,233` files · `409,596` LOC | `1,233` files · **`409,596` LOC** *(100% identical)* | Proves drop-in parity, bit-exactness, and fair A/B speed |
+
+### Why Does C++ Still Exist in the Rewrite?
+
+If you inspect GitHub's language bar or browse `skia-rewrite/`, you will still see substantial C++ code. That is **100% intentional** — and none of it is Skia's graphics implementation:
+
+1. **Untouched upstream test suite (`409.6K` LOC — unchanged):** `tests/`, `gm/`, `dm/`, `bench/`, and `modules/*/tests/` remain byte-for-byte identical to `skia-baseline/`. Keeping Skia's own C++ test harness unmodified lets us run all `3,893` Skia C++ unit tests and `20,283` golden-master MD5 checks directly against our Rust library to prove exact parity and apples-to-apples performance.
+2. **Unchanged public & internal headers (`250.1K` LOC — `include/` identical):** Existing C++ embedders and Skia's `dm`/`viewer` tools compile against the exact same `SkCanvas`, `SkPath`, `SkPaint`, `GrDirectContext`, and Graphite headers with zero API changes.
+3. **Thin C++ ABI bridge shims (`233.6K` LOC across `320` files, compiled as `20` unity TUs):** Rust cannot directly implement C++ classes, templates, virtual dispatch tables, or `sk_sp<T>` smart pointers. The bridge files implement those C++ ABI surfaces, unpack arguments into plain C structs, call into Rust's `extern "C"` interface, and forward native OS/GPU C API calls (Vulkan, OpenGL/EGL, Metal, CoreText). **No graphics, codec, SkSL, PDF, SVG, or GPU algorithms live in these shims.**
+
+---
+
+## Architecture: Safe Rust vs. `unsafe` FFI & Thin C++ Bridges
+
+![Architecture: Safe Rust Core, Narrow unsafe FFI Gate & Thin C++ ABI Bridges](docs/images/architecture-safety-boundary.png)
+
+The workspace enforces a strict three-tier boundary so compiler-checked memory safety covers every algorithm in Skia:
+
+- **106 Safe Rust Crates (`500,719` LOC — `#![forbid(unsafe_code)]`, `0` external deps):** Every Skia subsystem (CPU raster & safe AVX2/FMA/F16C SIMD, codecs, 6-backend SkSL compiler, Ganesh & Graphite GPU backends, PDF, SVG, SkParagraph, SkSG, Skottie/Lottie, core runtime) is compiled with `#![forbid(unsafe_code)]`. No `unsafe` block can exist anywhere in these `106` crates.
+- **1 Narrow `unsafe` FFI Crate (`skia-rs-ffi`, `138,053` LOC):** The *only* Rust crate in the repository permitted to contain `unsafe`. Its sole job is converting raw C pointers, lengths, and opaque handles from `6,466` `extern "C"` functions into safe Rust slices, references, and typed handles before calling into the `106` safe crates.
+- **Auto-Generated FFI Headers (`tools/gen_ffi_headers/`):** All `108` C++20 FFI headers (`36,127` LOC in `skia-rewrite/src/rust_bridge/gen/`) are machine-generated directly from `skia-rs-ffi/src/*.rs` and verified via `--check` (`0` hand-written FFI declarations).
+
+---
+
+## Parity & Benchmark Highlights (`phase7b-complete`)
+
+Every benchmark below is measured programmatically via [`tools/bench_ab/`](tools/bench_ab/) against untouched `skia-baseline/` (`67badb8884`). See **[`BENCHMARKS.md`](BENCHMARKS.md)** for complete tables, peak RSS, and exact reproduce commands.
+
+| Category / Workload | Baseline C++ | Rust Rewrite (`7B`) | Delta vs. Baseline |
+|---|---:|---:|---:|
+| **Bit-Exact Parity (Linux Full Gate)** | Reference MD5s | **`20,283 / 20,283`** exact + **`3,893`** C++ tests | **`100.0%` bit-exact** |
+| **Apple Silicon Live Metal CI (`macos-latest`)** | Reference | **`168 / 168`** live Metal GMs (`mtl`+`grmtl`) + **`89`** tests | **Verified on Apple M1** |
+| **Lottie `8888`** (187 animations, CPU) | `24.22s` | **`18.23s`** | **`-24.7%` (`1.33×` faster)** |
+| **Ganesh Mock (`mock`)** (1,043 GMs, pure CPU GPU-recording) | `6.71s` | **`5.19s`** | **`-22.6%` (`1.29×` faster)** |
+| **CPU `8888` GMs** (1,000 golden masters) | `5.67s` | **`4.99s`** (`-2.8%` RSS) | **`-12.1%` (`1.14×` faster)** |
+| **SVG XML Writer** (979 GMs, `--threads 0`) | `194.41s` | **`180.08s`** | **`-7.4%` (`-14.33s` faster)** |
+| **Ganesh OpenGL (`gl`) [SW `swrast`]** (1,068 GMs) | `59.67s` | **`55.50s`** | **`-7.0%` (faster)** |
+| **Paragraph Layout** (253 rich-text tests) | `0.21s` | **`0.20s`** | **`-6.5%` (faster)** |
+| **PDF Document Export** (979 PDFs) | `16.60s` | **`15.98s`** (**`-4.4%` / `-79 MB` RSS**) | **`-3.7%` (faster)** |
+| **CPU Unit Tests** (2,644 C++ tests) | `14.45s` | **`14.05s`** (`-0.4%` RSS) | **`-2.7%` (faster)** |
+| **Ganesh Vulkan (`vk`) [SW Lavapipe]** (1,067 GMs) | `190.48s` | **`185.43s`** | **`-2.7%` (faster)** |
+| **Ganesh OpenGL ES (`gles`) [Real HW: RTX 4050]** (1,067 GMs) | `304.92s` | **`300.89s`** *(cold shader cache)* | **`-1.3%` (`-4.03s` faster)** |
+| **Ganesh OpenGL (`gl`) [Real HW: RTX 4050]** (1,068 GMs) | `322.63s` | **`321.79s`** *(cold shader cache)* | **`-0.3%` (faster)** |
+| **Clean `libskia.a` Build `[full]`** (CPU + Ganesh + Graphite Vk) | `424.30s` | **`160.58s`** *(standalone Rust `28.99s`)* | **`-62.2%` (`2.64×` faster)** |
+| **Static Archive Size `[full]`** (`libskia.a` + `libskia_rs_ffi.a`) | `1,448.11 MB` | **`554.47 MB`** (`521.77` + `32.70 MB`) | **`-61.7%` (`-893.64 MB`)** |
+| **Stripped `dm` Executable `[full]` / `[cpu]`** | `45.91` / `41.45 MB` | **`47.69` / `43.15 MB`** | `+3.9%` / `+4.1%` *(feature-gated in `7C`)* |
+
+> **Honest Cross-Platform Scope:** Linux (`x86_64`) and macOS/Apple Silicon (`aarch64`, live Metal CI run `50245892493`) are built and runtime-verified end-to-end. Windows, Android NDK, and WASM/CanvasKit Rust logic crates are 100% unit-tested in safe Rust (`cargo test --workspace`), while their platform-SDK C++ bridges remain compile/runtime-unverified without those SDKs (see [Verification Tiers](docs/phase6-runtime.md#verification-tiers--actual-final-results-strict-honesty-policy)).
+
+---
+
+## How It Was Ported
+
+For the full porting methodology, architecture rules, and phase-by-phase roadmap, see **[`PORTING.md`](PORTING.md)**. Every subsystem followed the same loop:
+
+1. **Unchanged C++ API & untouched baseline:** `skia-baseline/` and `skia-rewrite/{include,gm,tests,dm,bench,resources/sksl,third_party}` stay untouched so upstream Skia's own test suite validates every change.
+2. **Safe Rust crates + auto-generated FFI boundary:** Each subsystem was rewritten in `#![forbid(unsafe_code)]` Rust with zero external `crates.io` dependencies, wired through `skia-rs-ffi` and thin C++ ABI shims.
+3. **Bit-exact gate on every commit:** Every change must pass all `2,582` Rust unit tests (`-D warnings`), all `3,893` Skia C++ unit tests, and `20,283 / 20,283` bit-exact MD5 hashes via [`tools/verify_dm/`](tools/verify_dm/).
+4. **Cleanup & paired A/B benchmarking:** Replaced `.cpp` files were deleted once verified, bridges were amalgamated into `-g1` unity TUs, and every phase was benchmarked against untouched `skia-baseline/` via [`tools/bench_ab/`](tools/bench_ab/).
+
+---
 
 ## Repository Layout
 
-- [`UPSTREAM.toml`](UPSTREAM.toml) — Pinned upstream Skia repository, branch, commit SHA (`67badb8884`), and date.
-- [`BASELINE.toml`](BASELINE.toml) — Exact GN build flags, `dm` flags, generation date, and machine specs for baseline verification.
+- [`UPSTREAM.toml`](UPSTREAM.toml) — Pinned upstream Skia repo, branch, commit SHA (`67badb8884`), and date.
+- [`BASELINE.toml`](BASELINE.toml) — Exact GN flags, `dm` flags, and host specs for baseline verification.
 - [`rust-toolchain.toml`](rust-toolchain.toml) — Pinned Rust toolchain (`1.100.0`).
-- [`PORTING.md`](PORTING.md) — Master porting plan, architecture ground rules, verification/cleanup workflow, and overall phase roadmap.
-- [`BENCHMARKS.md`](BENCHMARKS.md) — Unified per-phase baseline-vs-Rust performance A/B results (`[full]`, `[cpu]`, `[ganesh]`, runtime, peak RSS, clean & incremental builds, binary/archive sizes).
-- [`docs/`](docs/) — Detailed per-phase dependency graphs, module trackers, and design/maintenance notes:
-  - [`phase1-cpu.md`](docs/phase1-cpu.md), [`phase2-codecs.md`](docs/phase2-codecs.md), [`phase3-sksl.md`](docs/phase3-sksl.md), [`phase4-gpu.md`](docs/phase4-gpu.md), [`phase5-modules.md`](docs/phase5-modules.md), [`phase5.5-bridge-thinning.md`](docs/phase5.5-bridge-thinning.md), [`phase6-runtime.md`](docs/phase6-runtime.md)
-  - [`phase7-perf.md`](docs/phase7-perf.md) *(`7A` Upstream `.gni` embedder parity & Skia `viewer` GUI demo; `7B`/`7C` profiling & optimization; `7D` optional Chromium demo)*
-  - [`upstream-rolls.md`](docs/upstream-rolls.md) *(Hypothetical Proposition — periodic upstream Skia batch-roll workflow)*
-- [`baselines/`](baselines/) — Checked-in reference hash manifests generated from untouched `skia-baseline/` for Phases 2–5 (`phase2-dm/`, `phase3-sksl/`, `phase4-gpu/`, `phase5-modules/`).
-- [`tools/`](tools/) — Zero-dependency safe Rust verification, header generation, and benchmarking harnesses:
-  - [`tools/verify_dm/`](tools/verify_dm/) — Bit-exact verification harness comparing `skia-rewrite/out/Rust/dm` against baseline hashes (`--phase2`..`--phase6a`) and enforcing protected-path invariants.
-  - [`tools/verify_sksl/`](tools/verify_sksl/) — SkSL shader compiler hash verification tool across all `962` `resources/sksl/` shaders × 6 backends.
-  - [`tools/bench_ab/`](tools/bench_ab/) — Unified A/B benchmark harness (`--profile cpu|ganesh|full|full-dawn`) using isolated `/tmp` symlink trees / detached git worktrees so `skia-baseline/` stays strictly read-only.
-  - [`tools/gen_ffi_headers/`](tools/gen_ffi_headers/) — Generates and verifies (`--check`) all `108` C++20-clean FFI headers (`6,453` fns) in `skia-rewrite/src/rust_bridge/gen/` directly from `skia-rs-ffi/src/*.rs`.
-- [`.github/workflows/macos-verify.yml`](.github/workflows/macos-verify.yml) — Manual `workflow_dispatch` GitHub Actions job on standard free `macos-latest` (Apple Silicon) verifying Rust tests, macOS CoreText/CoreGraphics/Metal build, and live Metal GPU tests.
-- [`skia-baseline/`](skia-baseline/) — Untouched pinned upstream C++ Skia checkout (read-only forever). Reference build (`out/Original/`) and CPU hashes (`out/dm/dm.json`) live here and are git-ignored.
-- [`skia-rewrite/`](skia-rewrite/) — Working Skia tree containing the 107-crate Rust workspace (`rust/crates/`), thin C++/Obj-C++ bridges (`src/rust_bridge/`, including `unity/` amalgamated TUs and `gen/` auto-generated headers), and Rust builds (`out/Rust/`). Its `include/`, `gm/`, `tests/`, `dm/`, `bench/`, `resources/sksl/`, and `third_party/` remain identical to `skia-baseline/`.
+- [`PORTING.md`](PORTING.md) — Master porting plan, architecture rules, and roadmap across all phases.
+- [`BENCHMARKS.md`](BENCHMARKS.md) — Final-state benchmark & parity report (CPU, real hardware GPU, software GPU, build/size, verification commands).
+- [`docs/`](docs/) — Per-phase plans (`phase1-cpu.md` … `phase7-perf.md`), paired historical benchmarks (`phase1-benchmarks.md` … `phase7-benchmarks.md`), diagrams (`docs/images/`), and [`upstream-rolls.md`](docs/upstream-rolls.md).
+- [`baselines/`](baselines/) — Checked-in reference MD5 hash manifests generated from untouched `skia-baseline/` (Phases 2–5).
+- [`tools/`](tools/) — Zero-dependency safe Rust tooling:
+  - [`tools/verify_dm/`](tools/verify_dm/) — Bit-exact parity & unit-test harness (`--phase2` … `--phase6a`) plus protected-path guardrails.
+  - [`tools/verify_sksl/`](tools/verify_sksl/) — SkSL shader compiler hash verifier (`962` shaders × 6 backends).
+  - [`tools/bench_ab/`](tools/bench_ab/) — Paired Baseline vs. Rust A/B benchmark harness (`--profile cpu|ganesh|full|full-dawn`, `--exec`, `--phase5-exec`, `--hw-gpu`, `--clean-libskia`, `--sizes`).
+  - [`tools/gen_ffi_headers/`](tools/gen_ffi_headers/) — Generates and verifies (`--check`) all `108` C++20 FFI headers (`6,466` `extern "C"` fns).
+- [`.github/workflows/macos-verify.yml`](.github/workflows/macos-verify.yml) — Apple Silicon (`macos-latest`) CI verifying Rust tests, macOS CoreText/CG/Metal build, and `168` live Metal GPU GMs.
+- [`skia-baseline/`](skia-baseline/) — Untouched pinned upstream C++ Skia checkout (strictly read-only).
+- [`skia-rewrite/`](skia-rewrite/) — Active tree containing the 107-crate Rust workspace (`rust/crates/`), thin C++/Obj-C++ bridges (`src/rust_bridge/`), and unchanged upstream headers/tests.
 
-## Building and Running the Baseline
+---
 
-From `skia-baseline/`:
+## Building, Verifying & Benchmarking
 
+### Prerequisites (Linux Full CPU + GPU + Dawn)
+- **Rust:** Toolchain pinned automatically via [`rust-toolchain.toml`](rust-toolchain.toml) (`1.100.0`).
+- **OpenGL / EGL (Ganesh):** `sudo apt install libegl-dev libgles-dev`
+- **Vulkan (Lavapipe software Vulkan 1.3):** `libvulkan1` + `mesa-vulkan-drivers` (bundled Vulkan headers & VMA live in `third_party/externals/`).
+- **WebGPU / Dawn (optional, Graphite Dawn):** `sudo apt install cmake libx11-xcb-dev` (omit `skia_use_dawn=true` if you don't need Dawn).
+
+### 1. Build the Untouched Baseline (One-Time Setup)
 ```bash
 cd skia-baseline
 GIT_SYNC_DEPS_SKIP_EMSDK=1 python3 tools/git-sync-deps --deep
@@ -90,23 +119,34 @@ python3 bin/fetch-ninja
 ./bin/gn gen out/Original --args='is_debug=false skia_use_fontconfig=false skia_use_system_freetype2=false skia_use_gl=false'
 ./third_party/ninja/ninja -C out/Original dm
 ./out/Original/dm --src gm tests --nogpu --config 8888 --writePath out/dm
+cd ..
 ```
 
-## Building and Verifying the Rust Rewrite
-
-### Linux Host Prerequisites (Full CPU + GPU + Dawn)
-- **Vulkan (Lavapipe software Vulkan 1.3):** Uses bundled `third_party/externals/{vulkan-headers,vulkanmemoryallocator}` and system `libvulkan1` + `mesa-vulkan-drivers` (`lvp_icd.x86_64.json`).
-- **OpenGL / EGL (Ganesh):** `sudo apt install libegl-dev libgles-dev` (provides `<EGL/egl.h>`, `libEGL.so`, and `<GLES2/gl2.h>` for headless Mesa EGL `gl`/`gles`).
-- **WebGPU / Dawn (Graphite):** `sudo apt install cmake libx11-xcb-dev` (required for `third_party/dawn/build_dawn.py` and Dawn's Linux X11/XCB headers) plus Ninja ≥ 1.11 on `PATH` (prepend `third_party/ninja` — Skia's fetched `1.12.1` — to `PATH`).
-
-From `skia-rewrite/`:
-
+### 2. Build the Rust Rewrite (`skia-rewrite/`)
 ```bash
 cd skia-rewrite
 ./bin/gn gen out/Rust --args='is_debug=false skia_use_fontconfig=false skia_use_system_freetype2=false skia_enable_ganesh=true skia_enable_graphite=true skia_use_vulkan=true skia_use_dawn=true skia_use_gl=true skia_use_egl=true'
 PATH="$PWD/third_party/ninja:$PATH" ./third_party/ninja/ninja -C out/Rust dm
 cd ..
+```
+
+### 3. Verify Bit-Exact Parity & All Tests (`20,283 / 20,283`)
+```bash
+# Check auto-generated FFI headers (108 headers / 6,466 extern "C" fns)
 ./tools/gen_ffi_headers/target/release/gen-ffi-headers --check
+
+# Run all 2,582 Rust unit tests across all 107 crates with warnings denied
 RUSTFLAGS="-D warnings" cargo test --workspace --manifest-path skia-rewrite/rust/Cargo.toml
+
+# Run the full combined bit-exact parity + Skia C++ unit-test gate
 cargo run --release --manifest-path tools/verify_dm/Cargo.toml -- --phase6a
+```
+
+### 4. Reproduce A/B Benchmarks (CPU, Software GPU & Real Hardware GPU)
+```bash
+# CPU rendering, PDF, SVG, Lottie, Paragraph, sizes & clean build
+cargo run --release --manifest-path tools/bench_ab/Cargo.toml -- --profile cpu --sizes --exec --phase5-exec --clean-libskia
+
+# Software GPU (vk, gl, gles, mock, grvk, Graphite tests) + Real Hardware GPU (add --gpu-adapter NVIDIA on WSL2)
+cargo run --release --manifest-path tools/bench_ab/Cargo.toml -- --profile full --sizes --exec --hw-gpu
 ```
