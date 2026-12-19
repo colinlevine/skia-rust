@@ -59,6 +59,8 @@ const DEFAULT_SWEEP_TAGS: &[&str] = &[
     "phase5.5-complete",
     "phase6a-complete",
     "phase6-complete",
+    "phase7a-complete",
+    "phase7b-complete",
 ];
 
 const EXTERNAL_SYMLINK_PATHS: &[&str] = &[
@@ -172,6 +174,8 @@ struct Config {
     standalone_rust: bool,
     run_sizes: bool,
     run_exec: bool,
+    run_hw_gpu: bool,
+    gpu_adapter: Option<String>,
     run_phase5_exec: bool,
     run_clean_libskia: bool,
     run_clean_dm: bool,
@@ -197,6 +201,8 @@ fn parse_args() -> Result<Config, String> {
         standalone_rust: true,
         run_sizes: false,
         run_exec: false,
+        run_hw_gpu: false,
+        gpu_adapter: None,
         run_phase5_exec: false,
         run_clean_libskia: false,
         run_clean_dm: false,
@@ -257,6 +263,13 @@ fn parse_args() -> Result<Config, String> {
             "--exec" => {
                 cfg.run_exec = true;
                 any_section = true;
+            }
+            "--hw-gpu" => {
+                cfg.run_hw_gpu = true;
+                any_section = true;
+            }
+            "--gpu-adapter" => {
+                cfg.gpu_adapter = Some(it.next().ok_or("--gpu-adapter requires a value")?);
             }
             "--phase5-exec" => {
                 cfg.run_phase5_exec = true;
@@ -330,7 +343,8 @@ fn print_help() {
          \n\
          Sections (default if none specified: --sizes --exec --clean-libskia --incr):\n\
            --sizes                Compare unstripped/stripped dm, libskia.a, libskia_rs_ffi.a, and Phase 5 module archives\n\
-           --exec                 Run execution time & peak RSS benchmarks for active profile\n\
+           --exec                 Run execution time & peak RSS benchmarks for active profile (software GPU drivers)\n\
+           --hw-gpu               Run real hardware GPU benchmarks (WSL2 Mesa D3D12 or native Linux DRI)\n\
            --phase5-exec          Run Phase 5 execution workloads (lottie, svg-dom, pdf, svg-write, paragraph)\n\
            --clean-libskia        Clean parallel gn + ninja libskia.a build time & archive sizes\n\
            --clean-dm             Clean parallel gn + ninja dm build time\n\
@@ -340,6 +354,7 @@ fn print_help() {
            --all                  Run sizes, exec, clean-libskia, clean-dm, and incr\n\
          \n\
          Options:\n\
+           --gpu-adapter NAME     Select WSL2 Mesa D3D12 adapter (e.g. NVIDIA, Intel) for --hw-gpu\n\
            --runs N               Runs per median exec workload (default: 3)\n\
            --cooldown-secs N      Cooldown seconds between clean builds (default: 15)\n\
            --no-standalone-rust   Skip standalone clean `cargo build --release` timing\n\
@@ -984,11 +999,13 @@ fn bench_sizes(cfg: &Config, matched: &MatchedOutDirs) -> Result<(), String> {
     Ok(())
 }
 
-fn run_dm_sharded(
+fn run_dm_sharded_with_env(
     dm_bin: &Path,
     res_path: &Path,
     base_args: &[&str],
     shards: usize,
+    extra_env: &[(&str, &str)],
+    unset_env: &[&str],
 ) -> Result<(f64, u64, f64), String> {
     let t0 = Instant::now();
     let results: Result<Vec<(f64, u64)>, String> = thread::scope(|s| {
@@ -1001,7 +1018,10 @@ fn run_dm_sharded(
                     .arg(res_path)
                     .args(base_args)
                     .args(["--shard", &i.to_string(), "--shards", &shards.to_string()]);
-                for (k, v) in GPU_ENV {
+                for k in unset_env {
+                    cmd.env_remove(k);
+                }
+                for (k, v) in extra_env {
                     cmd.env(k, v);
                 }
                 let (dt, out) = run_capture(&mut cmd)?;
@@ -1019,6 +1039,251 @@ fn run_dm_sharded(
     let max_peak = shard_res.iter().map(|(_, p)| *p).max().unwrap_or(0);
     let sum_wall = shard_res.iter().map(|(d, _)| *d).sum::<f64>();
     Ok((wall, max_peak, sum_wall))
+}
+
+fn run_dm_sharded(
+    dm_bin: &Path,
+    res_path: &Path,
+    base_args: &[&str],
+    shards: usize,
+) -> Result<(f64, u64, f64), String> {
+    run_dm_sharded_with_env(dm_bin, res_path, base_args, shards, GPU_ENV, &[])
+}
+
+struct HwGpuEnv {
+    backend_desc: String,
+    vars: Vec<(String, String)>,
+    unset: Vec<&'static str>,
+    has_hw_vulkan: bool,
+    vulkan_note: Option<String>,
+}
+
+fn find_hw_vulkan_icd(icd_dir: &Path, is_wsl_d3d12: bool) -> Option<PathBuf> {
+    let entries = fs::read_dir(icd_dir).ok()?;
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if !name.ends_with(".json") || name.starts_with("lvp_icd") {
+            continue;
+        }
+        if is_wsl_d3d12 {
+            // On WSL2 (/dev/dxg), only Mesa Dozen (dzn_icd*.json) provides hardware Vulkan over D3D12.
+            if name.starts_with("dzn_icd") {
+                candidates.push(path);
+            }
+        } else {
+            candidates.push(path);
+        }
+    }
+    candidates.sort();
+    candidates.into_iter().next()
+}
+
+fn query_nvidia_gpu_desc() -> Option<String> {
+    let out = Command::new("nvidia-smi")
+        .args(["--query-gpu=name,driver_version", "--format=csv,noheader"])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let line = String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .next()?
+        .trim()
+        .to_string();
+    if line.is_empty() {
+        None
+    } else {
+        Some(line)
+    }
+}
+
+fn detect_hw_gpu_env(adapter: Option<&str>) -> Result<HwGpuEnv, String> {
+    let is_wsl_d3d12 = Path::new("/dev/dxg").exists()
+        && Path::new("/usr/lib/wsl/lib").exists()
+        && (Path::new("/usr/lib/x86_64-linux-gnu/dri/d3d12_dri.so").exists()
+            || Path::new("/usr/lib/dri/d3d12_dri.so").exists());
+
+    let mut vars: Vec<(String, String)> = vec![
+        ("EGL_PLATFORM".into(), "surfaceless".into()),
+        ("LIBGL_ALWAYS_SOFTWARE".into(), "0".into()),
+        // Disable on-disk GPU shader caches so Baseline and Rust compile shaders symmetrically.
+        ("MESA_SHADER_CACHE_DISABLE".into(), "true".into()),
+        ("__GL_SHADER_DISK_CACHE".into(), "0".into()),
+    ];
+    let unset: Vec<&'static str> = vec!["LP_NUM_THREADS", "VK_ICD_FILENAMES"];
+    let icd_dir = Path::new("/usr/share/vulkan/icd.d");
+
+    if is_wsl_d3d12 {
+        vars.push(("GALLIUM_DRIVER".into(), "d3d12".into()));
+        let ld_path = match env::var("LD_LIBRARY_PATH") {
+            Ok(existing) if !existing.is_empty() => format!("/usr/lib/wsl/lib:{existing}"),
+            _ => "/usr/lib/wsl/lib".to_string(),
+        };
+        vars.push(("LD_LIBRARY_PATH".into(), ld_path));
+        if let Some(name) = adapter {
+            vars.push(("MESA_D3D12_DEFAULT_ADAPTER_NAME".into(), name.to_string()));
+        }
+        let dzn_icd = find_hw_vulkan_icd(icd_dir, true);
+        let has_hw_vulkan = if let Some(ref icd) = dzn_icd {
+            vars.push(("VK_ICD_FILENAMES".into(), icd.display().to_string()));
+            true
+        } else {
+            false
+        };
+        let gpu_label = match (adapter, query_nvidia_gpu_desc()) {
+            (Some(a), Some(nv)) if a.eq_ignore_ascii_case("nvidia") => {
+                format!("WSL2 Mesa D3D12 ({nv})")
+            }
+            (Some(a), _) => format!("WSL2 Mesa D3D12 (adapter filter: {a})"),
+            (None, Some(nv)) => format!("WSL2 Mesa D3D12 (default adapter; host GPU: {nv})"),
+            (None, None) => "WSL2 Mesa D3D12 (default adapter)".to_string(),
+        };
+        let vulkan_note = if has_hw_vulkan {
+            None
+        } else {
+            Some(
+                "Hardware Vulkan (`vk`/`grvk`) skipped on WSL2: no Mesa Dozen (`dzn_icd*.json`) ICD found in `/usr/share/vulkan/icd.d/`; OpenGL (`gl`/`gles`) ran on real hardware via Mesa D3D12."
+                    .to_string(),
+            )
+        };
+        return Ok(HwGpuEnv {
+            backend_desc: gpu_label,
+            vars,
+            unset,
+            has_hw_vulkan,
+            vulkan_note,
+        });
+    }
+
+    if Path::new("/dev/dri/renderD128").exists() {
+        let hw_vk = find_hw_vulkan_icd(icd_dir, false);
+        let has_hw_vulkan = hw_vk.is_some();
+        let gpu_label = query_nvidia_gpu_desc()
+            .map(|nv| format!("Native Linux GPU ({nv})"))
+            .unwrap_or_else(|| "Native Linux DRI GPU (/dev/dri/renderD128)".to_string());
+        let vulkan_note = if has_hw_vulkan {
+            None
+        } else {
+            Some(
+                "Hardware Vulkan (`vk`/`grvk`) skipped: no hardware Vulkan ICD found in `/usr/share/vulkan/icd.d/`."
+                    .to_string(),
+            )
+        };
+        return Ok(HwGpuEnv {
+            backend_desc: gpu_label,
+            vars,
+            unset,
+            has_hw_vulkan,
+            vulkan_note,
+        });
+    }
+
+    Err(
+        "No hardware GPU detected (neither WSL2 /dev/dxg + d3d12_dri.so nor native /dev/dri/renderD128)."
+            .to_string(),
+    )
+}
+
+fn bench_hw_gpu(cfg: &Config, matched: &MatchedOutDirs) -> Result<(), String> {
+    if !matches!(cfg.profile, Profile::Ganesh | Profile::Full | Profile::FullDawn) {
+        return Err(
+            "--hw-gpu requires a GPU-enabled profile (--profile ganesh, --profile full, or --profile full-dawn)."
+                .to_string(),
+        );
+    }
+    let hw = detect_hw_gpu_env(cfg.gpu_adapter.as_deref())?;
+    let base_dm = matched.base_out.join("dm");
+    let rust_dm = matched.rust_out.join("dm");
+    let res_path = cfg.repo_root.join("skia-rewrite/resources");
+    let env_refs: Vec<(&str, &str)> = hw
+        .vars
+        .iter()
+        .map(|(k, v)| (k.as_str(), v.as_str()))
+        .collect();
+
+    println!(
+        "\n### Hardware GPU Execution Time & Peak Memory [profile: {}]\n\n- **Hardware Driver:** {}\n- **Shader Cache:** Disabled (`MESA_SHADER_CACHE_DISABLE=true`, `__GL_SHADER_DISK_CACHE=0`) for symmetric cold-cache A/B fairness.\n",
+        cfg.profile.label(),
+        hw.backend_desc
+    );
+    println!("| Workload | Baseline C++ | Rust Rewrite | Delta |");
+    println!("|---|---:|---:|---:|");
+
+    let mut gpu_cfgs: Vec<&str> = vec!["gl", "gles"];
+    if hw.has_hw_vulkan {
+        gpu_cfgs.insert(0, "vk");
+    }
+
+    for gpu_cfg in gpu_cfgs {
+        eprintln!(
+            "[bench_ab] Running hardware GPU `--config {gpu_cfg}` ({})...",
+            hw.backend_desc
+        );
+        let mut args = vec!["--src", "gm", "--config", gpu_cfg, "--nographite", "--match"];
+        args.extend_from_slice(EXCLUDES_GANESH);
+
+        let mut b_cmd = Command::new(&base_dm);
+        b_cmd
+            .current_dir("/tmp")
+            .arg("--resourcePath")
+            .arg(&res_path)
+            .args(&args);
+        let mut r_cmd = Command::new(&rust_dm);
+        r_cmd
+            .current_dir("/tmp")
+            .arg("--resourcePath")
+            .arg(&res_path)
+            .args(&args);
+        for k in &hw.unset {
+            b_cmd.env_remove(k);
+            r_cmd.env_remove(k);
+        }
+        for (k, v) in &env_refs {
+            b_cmd.env(k, v);
+            r_cmd.env(k, v);
+        }
+
+        let (bt, bo) = run_capture(&mut b_cmd)?;
+        let (rt, ro) = run_capture(&mut r_cmd)?;
+        let bp = parse_peak_mb(&bo);
+        let rp = parse_peak_mb(&ro);
+        println!(
+            "| `--src gm --config {gpu_cfg}` [HW GPU] (wall, 1 run) | `{bt:.2}s` | `{rt:.2}s` | `{}` |",
+            format_delta(bt, rt)
+        );
+        println!(
+            "| `--src gm --config {gpu_cfg}` [HW GPU] (peak RSS) | `{bp} MB` | `{rp} MB` | `{}` |",
+            format_delta(bp as f64, rp as f64)
+        );
+    }
+
+    if hw.has_hw_vulkan && matches!(cfg.profile, Profile::Full | Profile::FullDawn) {
+        let mut grvk_args = vec!["--src", "gm", "--config", "grvk", "--match"];
+        grvk_args.extend_from_slice(EXCLUDES_GRAPHITE);
+        let (bw, bp, bs) =
+            run_dm_sharded_with_env(&base_dm, &res_path, &grvk_args, 6, &env_refs, &hw.unset)?;
+        let (rw, rp, rs) =
+            run_dm_sharded_with_env(&rust_dm, &res_path, &grvk_args, 6, &env_refs, &hw.unset)?;
+        println!(
+            "| `--src gm --config grvk` [HW GPU] (6 shards, wall) | `{bw:.2}s` *(sum `{bs:.2}s`)* | `{rw:.2}s` *(sum `{rs:.2}s`)* | `{}` |",
+            format_delta(bw, rw)
+        );
+        println!(
+            "| `--src gm --config grvk` [HW GPU] (max shard peak RSS) | `{bp} MB` | `{rp} MB` | `{}` |",
+            format_delta(bp as f64, rp as f64)
+        );
+    }
+
+    if let Some(note) = hw.vulkan_note {
+        println!("\n> **Note:** {note}");
+    }
+
+    Ok(())
 }
 
 fn bench_exec(cfg: &Config, matched: &MatchedOutDirs) -> Result<(), String> {
@@ -1552,7 +1817,7 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     }
-    let matched_outs = if cfg.run_sizes || cfg.run_exec || cfg.run_phase5_exec {
+    let matched_outs = if cfg.run_sizes || cfg.run_exec || cfg.run_hw_gpu || cfg.run_phase5_exec {
         match ensure_matched_dm_outs(&cfg) {
             Ok(m) => Some(m),
             Err(e) => {
@@ -1574,6 +1839,13 @@ fn main() -> ExitCode {
     if cfg.run_exec {
         if let Err(e) = bench_exec(&cfg, matched_outs.as_ref().expect("matched outs")) {
             eprintln!("ERROR (exec): {e}");
+            let _ = fs::remove_dir_all(&cfg.tmp_root);
+            return ExitCode::FAILURE;
+        }
+    }
+    if cfg.run_hw_gpu {
+        if let Err(e) = bench_hw_gpu(&cfg, matched_outs.as_ref().expect("matched outs")) {
+            eprintln!("ERROR (hw-gpu): {e}");
             let _ = fs::remove_dir_all(&cfg.tmp_root);
             return ExitCode::FAILURE;
         }
@@ -1635,5 +1907,33 @@ mod tests {
         assert_eq!(parse_gn_args(args_gn_file), parse_gn_args(CPU_GN_ARGS));
         assert_ne!(parse_gn_args(args_gn_file), parse_gn_args(GPU_GN_ARGS));
         assert_ne!(parse_gn_args(GPU_GN_ARGS), parse_gn_args(GPU_DAWN_GN_ARGS));
+    }
+
+    #[test]
+    fn test_find_hw_vulkan_icd_filters_lavapipe() {
+        let dir = env::temp_dir().join("bench-ab-test-icds");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("lvp_icd.x86_64.json"), "{}").unwrap();
+        fs::write(dir.join("intel_icd.x86_64.json"), "{}").unwrap();
+        // On WSL2 D3D12, native PCI ICDs like intel_icd must be ignored (only dzn_icd works).
+        assert!(find_hw_vulkan_icd(&dir, true).is_none());
+        // On native Linux, non-lavapipe ICDs are accepted.
+        assert_eq!(
+            find_hw_vulkan_icd(&dir, false)
+                .unwrap()
+                .file_name()
+                .unwrap(),
+            "intel_icd.x86_64.json"
+        );
+        fs::write(dir.join("dzn_icd.x86_64.json"), "{}").unwrap();
+        assert_eq!(
+            find_hw_vulkan_icd(&dir, true)
+                .unwrap()
+                .file_name()
+                .unwrap(),
+            "dzn_icd.x86_64.json"
+        );
+        let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -7,7 +7,7 @@
 ## Sub-Phase 7B — Zero Regressions vs. Baseline C++ (`phase7b-complete`) `[profile: cpu & full]`
 
 - **Date:** `2026-12-18` | **Milestone Tag:** `phase7b-complete` (100% of Skia ported + 1:1 upstream `.gni` parity from `7A` + all `11/11` `7B` tasks + 4 surgical iteration fixes)
-- **Harness:** [`tools/bench_ab/`](../tools/bench_ab/src/main.rs) (`--profile cpu --sizes --exec --phase5-exec --clean-libskia` and `--profile full --clean-libskia --incr`)
+- **Harness:** [`tools/bench_ab/`](../tools/bench_ab/src/main.rs) (`--profile cpu --sizes --exec --phase5-exec --clean-libskia`, `--profile full --clean-libskia --incr`, and `--profile full --sizes --exec --hw-gpu --gpu-adapter NVIDIA`)
 - **Key `7B` Engineering Wins (All Low Upstream Drift, `#![forbid(unsafe_code)]`, Zero External Deps):**
   - **SkSL Slot Analysis & RP (`P7B.1`):** Cached struct-use multiplicity (`275M → ~323` visits), `16 KB` stack chunk `fEvents` (`134 MB → 16 KB`), zero structural `.clone()` in `skia-rs-sksl-rp`, gated `AstLowerer` predicates (`SkSL` tests **`3.9×` faster** than Baseline C++ and `-128 MB` RSS).
   - **PathOps Compact Arena & Scratch Reuse (`P7B.2`):** Compact `NonZeroU32` IDs (`OpSpan 128→60B`, `TSpanBounded 24→8B`), cached `coin_seg`/`opp_seg`, and `64 KB`-capped TLS scratch pools eliminating `~39 GB` heap churn (`PathOps` now beats Baseline C++).
@@ -39,6 +39,31 @@
 | **`--src tests --match Paragraph`** (253 SkParagraph tests, wall) | `0.21s` | `-0.0%` | **`0.20s`** | **`-6.5%` (faster!)** | **`-6.5 pts`** |
 | **`--src tests --match Paragraph`** (peak RSS) | `61 MB` | `+3.3%` | `62 MB` | `+1.6%` (`+1 MB`) | **`-1.7 pts`** |
 
+### 1B. GPU Execution Time & Peak Memory `[profile: full]` (Real Hardware RTX 4050 + Software Drivers)
+
+Measured via `tools/bench_ab --profile full --sizes --exec --hw-gpu --gpu-adapter NVIDIA` against matched `[full]` Baseline C++ `dm`:
+
+| Workload | Driver | Baseline C++ (`[full]` `dm`) | Sub-Phase 7B (`[full]` `dm`) | Wall / RSS Delta |
+|---|---|---:|---:|---:|
+| **`--src gm --config gl`** (1,068 OpenGL GMs, wall, 1 run) | **Real HW: NVIDIA RTX 4050** (WSL2 D3D12, cold cache) | `322.63s` | **`321.79s`** | **`-0.3%` (faster)** |
+| **`--src gm --config gl`** (peak RSS) | **Real HW: NVIDIA RTX 4050** | `597 MB` | `601 MB` | `+0.7%` (`+4 MB`) |
+| **`--src gm --config gles`** (1,067 OpenGL ES GMs, wall, 1 run) | **Real HW: NVIDIA RTX 4050** (WSL2 D3D12, cold cache) | `304.92s` | **`300.89s`** | **`-1.3%` (`-4.03s` faster)** |
+| **`--src gm --config gles`** (peak RSS) | **Real HW: NVIDIA RTX 4050** | `597 MB` | `601 MB` | `+0.7%` (`+4 MB`) |
+| **`--src gm --config mock`** (1,043 Mock GPU GMs, median of 3) | Pure CPU command recording | `6.71s` | **`5.19s`** | **`-22.6%` (`1.29×` faster!)** |
+| **`--src gm --config mock`** (peak RSS) | Pure CPU command recording | `157 MB` | `163 MB` | `+3.8%` (`+6 MB`) |
+| **`--src gm --config gl`** (1,068 OpenGL GMs, wall, 1 run) | SW: Mesa `swrast` | `59.67s` | **`55.50s`** | **`-7.0%` (faster)** |
+| **`--src gm --config gl`** (peak RSS) | SW: Mesa `swrast` | `553 MB` | `555 MB` | `+0.4%` (`+2 MB`) |
+| **`--src gm --config vk`** (1,067 Vulkan GMs, wall, 1 run) | SW: Mesa Lavapipe `llvmpipe` | `190.48s` | **`185.43s`** | **`-2.7%` (faster)** |
+| **`--src gm --config vk`** (peak RSS) | SW: Mesa Lavapipe `llvmpipe` | `866 MB` | `897 MB` | `+3.6%` (`+31 MB`) |
+| **`--src gm --config gles`** (1,067 OpenGL ES GMs, wall, 1 run) | SW: Mesa `swrast` | `65.81s` | **`64.44s`** | **`-2.1%` (faster)** |
+| **`--src gm --config gles`** (peak RSS) | SW: Mesa `swrast` | `559 MB` | **`556 MB`** | **`-0.5%` (`-3 MB`)** |
+| **`--src gm --config grvk`** (1,028 Graphite Vk GMs, 6 shards) | SW: Mesa Lavapipe `llvmpipe` | `394.86s` *(sum `2,306.68s`)* | `398.42s` *(sum `2,329.80s`)* | `+0.9%` |
+| **`--src gm --config grvk`** (max shard peak RSS) | SW: Mesa Lavapipe `llvmpipe` | `1,175 MB` | **`1,162 MB`** | **`-1.1%` (`-13 MB`)** |
+| **`--src tests --nocpu --nogpu`** (552 Graphite tests, 4 shards) | SW: Mesa Lavapipe `llvmpipe` | `66.93s` *(sum `222.92s`)* | `71.98s` *(sum `234.33s`)* | `+7.6%` *(targeted in `7C`)* |
+| **`--src tests --nocpu --nogpu`** (max shard peak RSS) | SW: Mesa Lavapipe `llvmpipe` | `767 MB` | **`764 MB`** | **`-0.4%` (`-3 MB`)** |
+| **`--src gm --nogpu --nographite --config 8888`** (`[full]` `dm`, wall / RSS) | Linux CPU (AVX2) | `6.84s` / `1,038 MB` | **`5.24s` / `995 MB`** | **`-23.4%` wall / `-4.1%` RSS** |
+| **`--src tests --nogpu --nographite --config 8888`** (`[full]` `dm`, wall / RSS) | Linux CPU (AVX2) | `13.23s` / `668 MB` | **`12.98s` / `606 MB`** | **`-1.9%` wall / `-9.3%` RSS** |
+
 ### 2. Compile Time (`tools/bench_ab` Paired Same-Session Runs)
 
 | Build Measurement | Baseline C++ | Phase 6 (`phase6-complete`) | Sub-Phase 7B (`phase7b-complete`) | Delta vs. Baseline |
@@ -54,11 +79,14 @@
 
 | Artifact | Baseline C++ | Phase 6 (`phase6-complete`) | Sub-Phase 7B (`phase7b-complete`) | Delta vs. Baseline | Phase 6 → 7B |
 |---|---:|---:|---:|---:|---:|
+| **`dm` (unstripped) `[full]`** | `1,004.25 MB` | — | **`666.62 MB`** | **`-33.6%` (`-337.63 MB`)** | — |
+| **`dm` (stripped) `[full]`** | `45.91 MB` | — | **`47.69 MB`** | **`+3.9%` (`+1.78 MB`)** | — |
 | **`dm` (unstripped) `[cpu]`** | `862.45 MB` | `601.61 MB` (`-30.2%`) | **`598.20 MB`** | **`-30.6%` (`-264.25 MB`)** | `-3.41 MB` |
 | **`dm` (stripped) `[cpu]`** | `41.45 MB` | `47.10 MB` (`+13.6%`) | **`43.15 MB`** | **`+4.1%` (`+1.70 MB`)** | **`-3.95 MB` (`-9.5 pts`!)** |
 | **`libskia.a` (+ `libskia_rs_ffi.a`) `[full]`** | `1,448.11 MB` | `555.58 MB` (`-61.6%`) | **`554.47 MB`** *(`521.77` + `32.70`)* | **`-61.7%` (`-893.64 MB`)** | `-1.11 MB` |
 | **`libskia.a` (+ `libskia_rs_ffi.a`) `[cpu]`** | `1,171.55 MB` | `529.66 MB` (`-54.8%`) | **`528.55 MB`** *(`495.85` + `32.70`)* | **`-54.9%` (`-643.00 MB`)** | `-1.11 MB` |
 | **Phase 5 module archives (11 `lib*.a`, `libskcms.a` = `0 MB`)** | `1,316.93 MB` | `621.12 MB` (`-52.8%`) | **`621.16 MB`** | **`-52.8%` (`-695.77 MB`)** | `+0.04 MB` |
+| **`libskia.a` + all 11 Phase 5 modules (+ `libskia_rs_ffi.a`) `[full]`** | `2,765.05 MB` | — | **`1,175.63 MB`** | **`-57.5%` (`-1,589.42 MB`)** | — |
 | **`libskia.a` + all 11 Phase 5 modules (+ `libskia_rs_ffi.a`) `[cpu]`** | `2,488.46 MB` | `1,150.79 MB` (`-53.8%`) | **`1,149.71 MB`** | **`-53.8%` (`-1,338.75 MB`)** | `-1.08 MB` |
 
 ### 4. Summary Assessment

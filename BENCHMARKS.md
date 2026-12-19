@@ -56,9 +56,39 @@ cargo run --release --manifest-path tools/bench_ab/Cargo.toml -- --profile cpu -
 | **CPU Unit Tests** | Runs all 2,644 Skia C++ unit tests (PathOps, SkSL, Codecs, MipMap, Region, Scan, ImageFilters, Triangulator) | `14.45s` | **`14.05s`** | **`-2.7%` (faster)** | `679 → 676 MB` (**`-0.4%`**) |
 | **SVG DOM Render** | Parses and rasterizes all 14 SVG DOM test scenes via `skia-rs-svg-dom` + `skia-rs-xml-json` | `0.18s` | **`0.18s`** | **`-1.7%` (faster)** | `88 → 89 MB` (`+1.1%`) |
 
-### B. GPU Workloads — Software Drivers (WSL2) & Real Hardware GPU
+### B. GPU Workloads — Real Hardware GPU & Software Drivers (`--profile full --sizes --exec --hw-gpu --gpu-adapter NVIDIA`)
 
-*(Pending live programmatic `tools/bench_ab` GPU measurement — populating next!)*
+Reproduce both tables in one paired run (builds matched `[full]` Baseline & Rust `dm` once in `/tmp` without touching `skia-baseline/`):
+```bash
+cargo run --release --manifest-path tools/bench_ab/Cargo.toml -- --profile full --sizes --exec --hw-gpu --gpu-adapter NVIDIA
+```
+*(On native Linux with a PCI GPU, omit `--gpu-adapter NVIDIA`; `bench_ab` auto-detects `/dev/dri/renderD128` and any non-Lavapipe hardware Vulkan ICD.)*
+
+#### Real Hardware GPU — NVIDIA GeForce RTX 4050 Laptop GPU (WSL2 Mesa D3D12)
+
+> **Methodology:** Executed on the physical **NVIDIA GeForce RTX 4050 Laptop GPU** via WSL2 `/dev/dxg` + Mesa `GALLIUM_DRIVER=d3d12` (`MESA_D3D12_DEFAULT_ADAPTER_NAME=NVIDIA`) with GPU disk shader caches disabled (`MESA_SHADER_CACHE_DISABLE=true`, `__GL_SHADER_DISK_CACHE=0`) so Baseline C++ and Rust compile every shader symmetrically from a cold cache.
+
+| Benchmark | What It Measures | Baseline C++ | Rust Rewrite (`7B`) | Wall Delta | Peak RSS (Base → Rust) |
+|---|---|---:|---:|---:|---:|
+| **Ganesh OpenGL (`gl`) [HW GPU]** | Renders all 1,068 Ganesh OpenGL GPU golden masters on the RTX 4050 (cold shader cache, 1 run) | `322.63s` | **`321.79s`** | **`-0.3%` (faster)** | `597 → 601 MB` (`+0.7%`) |
+| **Ganesh OpenGL ES (`gles`) [HW GPU]** | Renders all 1,067 Ganesh OpenGL ES GPU golden masters on the RTX 4050 (cold shader cache, 1 run) | `304.92s` | **`300.89s`** | **`-1.3%` (`-4.03s` faster)** | `597 → 601 MB` (`+0.7%`) |
+
+> **Hardware Vulkan & Metal notes:**
+> - **Vulkan on WSL2:** Ubuntu 22.04's Mesa packages do not ship the Dozen (`dzn_icd*.json`) Vulkan-over-D3D12 ICD, so hardware `vk`/`grvk` is skipped on WSL2 and runs automatically via `bench_ab --hw-gpu` on native Linux hosts with a hardware Vulkan ICD.
+> - **Apple Silicon Metal:** Live hardware Metal (`mtl` + `grmtl`, `168/168` GMs + `89` macOS tests) is verified on real **Apple M1** hardware via GitHub Actions ([`macos-verify.yml`](.github/workflows/macos-verify.yml)).
+
+#### Software GPU Drivers — WSL2 Mesa `llvmpipe` / `swrast` (CPU-Emulated GPU)
+
+> **Methodology:** Executed via `bench_ab --profile full --exec` under headless Mesa software drivers (`LP_NUM_THREADS=1`, Lavapipe `lvp_icd`, `LIBGL_ALWAYS_SOFTWARE=1`, `EGL_PLATFORM=surfaceless`). Ganesh `mock` isolates pure Skia CPU-side GPU command recording with zero driver/rasterizer overhead.
+
+| Benchmark | What It Measures | Baseline C++ | Rust Rewrite (`7B`) | Wall Delta | Peak RSS (Base → Rust) |
+|---|---|---:|---:|---:|---:|
+| **Ganesh Mock (`mock`)** | Pure CPU-side Ganesh command/op recording across 1,043 GMs (zero GPU driver work, median of 3) | `6.71s` | **`5.19s`** | **`-22.6%` (`1.29×` faster)** | `157 → 163 MB` (`+3.8%`) |
+| **Ganesh OpenGL (`gl`) [SW]** | Renders all 1,068 Ganesh OpenGL GMs via Mesa `swrast` (1 run) | `59.67s` | **`55.50s`** | **`-7.0%` (faster)** | `553 → 555 MB` (`+0.4%`) |
+| **Ganesh Vulkan (`vk`) [SW]** | Renders all 1,067 Ganesh Vulkan GMs via Mesa Lavapipe `llvmpipe` (1 run) | `190.48s` | **`185.43s`** | **`-2.7%` (faster)** | `866 → 897 MB` (`+3.6%`) |
+| **Ganesh OpenGL ES (`gles`) [SW]** | Renders all 1,067 Ganesh OpenGL ES GMs via Mesa `swrast` (1 run) | `65.81s` | **`64.44s`** | **`-2.1%` (faster)** | `559 → 556 MB` (**`-0.5%`**) |
+| **Graphite Vulkan (`grvk`) [SW]** | Renders all 1,028 Graphite Vulkan GMs across 6 shards via Lavapipe (`sum`: `2,306.68s → 2,329.80s`) | `394.86s` | `398.42s` | `+0.9%` | `1,175 → 1,162 MB` (**`-1.1%`**) |
+| **Graphite GPU Tests [SW]** | Runs all 552 Graphite GPU unit tests across 4 shards via Lavapipe (`sum`: `222.92s → 234.33s`) | `66.93s` | `71.98s` | `+7.6%` *(targeted in `7C`)* | `767 → 764 MB` (**`-0.4%`**) |
 
 ---
 
@@ -77,9 +107,9 @@ cargo run --release --manifest-path tools/bench_ab/Cargo.toml -- --profile full 
 | **Incremental `dm` (`.cpp` bridge)** | Touch 1 bridge `.cpp` + rebuild/link `dm` (`ld.gold --threads --icf=safe`) | — | **`16.22s`** | `3.68×` faster vs `6B` (`59.72s`) |
 | **Incremental `dm` (leaf / root `.rs`)** | Touch leaf or root Rust crate + ThinLTO + link `dm` | — | **`32.37s` / `39.59s`** | `-29.2%` / `-24.7%` vs `6B` |
 | **`libskia.a` (+ `libskia_rs_ffi.a`) `[full]`** | Combined static library archive size on disk (`521.77` + `32.70 MB`) | `1,448.11 MB` | **`554.47 MB`** | **`-61.7%` (`-893.64 MB`)** |
-| **`libskia.a` + 11 Modules `[cpu]`** | Core + all Phase 5 module archives (`libskottie`, `libsvg`, `libskparagraph`, etc.) | `2,488.46 MB` | **`1,149.71 MB`** | **`-53.8%` (`-1,338.75 MB`)** |
-| **`dm` (unstripped) `[cpu]`** | Full test binary with debug symbols | `862.45 MB` | **`598.20 MB`** | **`-30.6%` (`-264.25 MB`)** |
-| **`dm` (stripped) `[cpu]`** | Production-stripped test executable (`gn/skia_rs_ffi.ver` + `.eh_frame` strip + ICF) | `41.45 MB` | **`43.15 MB`** | **`+4.1%` (`+1.70 MB`)** *(GPU crates gated in `7C.9`)* |
+| **`libskia.a` + 11 Modules `[full]`** | Full core + all 11 Phase 5 module archives (`libskottie`, `libsvg`, `libskparagraph`, etc.) | `2,765.05 MB` | **`1,175.63 MB`** | **`-57.5%` (`-1,589.42 MB`)** |
+| **`dm` (unstripped) `[full]` / `[cpu]`** | Full test binary with debug symbols | `1,004.25` / `862.45 MB` | **`666.62` / `598.20 MB`** | **`-33.6%` / `-30.6%`** |
+| **`dm` (stripped) `[full]` / `[cpu]`** | Production-stripped test executable (`gn/skia_rs_ffi.ver` + `.eh_frame` strip + ICF) | `45.91` / `41.45 MB` | **`47.69` / `43.15 MB`** | **`+3.9%` / `+4.1%`** *(GPU crates gated in `7C.9`)* |
 
 ---
 
