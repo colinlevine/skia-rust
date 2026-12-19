@@ -74,14 +74,14 @@ Detailed per-phase dependency graphs, module trackers, and architectural notes l
 
 Each phase's detailed dependency graph, module-by-module tracker, deferred-file inventory, and architectural notes live in its own document under [`docs/`](docs/):
 
-- **Phase 1 — CPU Raster Backend:** [`docs/phase1-cpu.md`](docs/phase1-cpu.md) (`19/19` modules, `314` files — Complete, `phase1-complete`)
-- **Phase 2 — Image Codecs & Encoders:** [`docs/phase2-codecs.md`](docs/phase2-codecs.md) (`9/9` modules, `60/62` files — Complete, `phase2-complete`)
-- **Phase 3 — SkSL Compiler & `SkRuntimeEffect`:** [`docs/phase3-sksl.md`](docs/phase3-sksl.md) (`13/13` modules, `122/128` files — Complete, `phase3-complete`)
-- **Phase 4 — GPU Backends (Ganesh `4A` & Graphite `4B`):** [`docs/phase4-gpu.md`](docs/phase4-gpu.md) (`29/29` modules, `463/560` files — Complete, `phase4a-complete` / `phase4-complete`)
-- **Phase 5 — PDF, SVG, XML, `skcms`, Text, SkSG & Skottie:** [`docs/phase5-modules.md`](docs/phase5-modules.md) (`18/18` modules, `222/247` files — Complete, `phase5-complete`)
-- **Phase 5.5 — C++ Bridge Thinning, Rust-Owned State & Build Optimization:** [`docs/phase5.5-bridge-thinning.md`](docs/phase5.5-bridge-thinning.md) (`15/15` checkpoints, `293.9K → 179.3K` C++ bridge LOC `-39.0%`, `18` unity TUs, `-55.1%` clean `[full]` build, `-59.0%` `[full]` archive — Complete, `phase5.5-complete`)
-- **Phase 6 — Core Runtime, SIMD Opts & Cross-Platform Ports:** [`docs/phase6-runtime.md`](docs/phase6-runtime.md) (**Complete (`23/23` crates, `244/244` files = `100.0%` of Skia)**: `6A` `11/11` Linux crates + `6A-Perf` [`phase6a-complete`] & `6B` `12/12` Cross-Platform/Optional crates + live Apple Silicon Metal CI [`phase6-complete`])
-- **Phase 7 — Embedder Parity, Visual Demo & Full-Codebase Perf (`7A` `.gni` Parity & `viewer` Demo, `7B` Zero Regressions, `7C` Ambitious Wins, `7D` Optional Chromium Demo):** [`docs/phase7-perf.md`](docs/phase7-perf.md) *(`7A` Complete [`phase7a-complete`]; `7B` Complete [`phase7b-complete`, 0 execution regressions!]; `7C` Planned [`11` tasks, `9 -> 2` DAG]; `7D` Optional)*
+- **Phase 1 — CPU Raster Backend:** [`docs/phase1-cpu.md`](docs/phase1-cpu.md) | [`benchmarks`](docs/phase1-benchmarks.md) (`19/19` modules, `314` files — Complete, `phase1-complete`)
+- **Phase 2 — Image Codecs & Encoders:** [`docs/phase2-codecs.md`](docs/phase2-codecs.md) | [`benchmarks`](docs/phase2-benchmarks.md) (`9/9` modules, `60/62` files — Complete, `phase2-complete`)
+- **Phase 3 — SkSL Compiler & `SkRuntimeEffect`:** [`docs/phase3-sksl.md`](docs/phase3-sksl.md) | [`benchmarks`](docs/phase3-benchmarks.md) (`13/13` modules, `122/128` files — Complete, `phase3-complete`)
+- **Phase 4 — GPU Backends (Ganesh `4A` & Graphite `4B`):** [`docs/phase4-gpu.md`](docs/phase4-gpu.md) | [`benchmarks`](docs/phase4-benchmarks.md) (`29/29` modules, `463/560` files — Complete, `phase4a-complete` / `phase4-complete`)
+- **Phase 5 — PDF, SVG, XML, `skcms`, Text, SkSG & Skottie:** [`docs/phase5-modules.md`](docs/phase5-modules.md) | [`benchmarks`](docs/phase5-benchmarks.md) (`18/18` modules, `222/247` files — Complete, `phase5-complete`)
+- **Phase 5.5 — C++ Bridge Thinning, Rust-Owned State & Build Optimization:** [`docs/phase5.5-bridge-thinning.md`](docs/phase5.5-bridge-thinning.md) | [`benchmarks`](docs/phase5.5-benchmarks.md) (`15/15` checkpoints, `293.9K → 179.3K` C++ bridge LOC `-39.0%`, `18` unity TUs, `-55.1%` clean `[full]` build, `-59.0%` `[full]` archive — Complete, `phase5.5-complete`)
+- **Phase 6 — Core Runtime, SIMD Opts & Cross-Platform Ports:** [`docs/phase6-runtime.md`](docs/phase6-runtime.md) | [`benchmarks`](docs/phase6-benchmarks.md) (**Complete (`23/23` crates, `244/244` files = `100.0%` of Skia)**: `6A` `11/11` Linux crates + `6A-Perf` [`phase6a-complete`] & `6B` `12/12` Cross-Platform/Optional crates + live Apple Silicon Metal CI [`phase6-complete`])
+- **Phase 7 — Embedder Parity, Visual Demo & Full-Codebase Perf (`7A` `.gni` Parity & `viewer` Demo, `7B` Zero Regressions, `7C` Ambitious Wins, `7D` Optional Chromium Demo):** [`docs/phase7-perf.md`](docs/phase7-perf.md) | [`benchmarks`](docs/phase7-benchmarks.md) *(`7A` Complete [`phase7a-complete`]; `7B` Complete [`phase7b-complete`, 0 execution regressions!]; `7C` Planned [`11` tasks, `9 -> 2` DAG]; `7D` Optional)*
 - **Future Maintenance (Proposition) — Upstream Skia Roll Workflow:** [`docs/upstream-rolls.md`](docs/upstream-rolls.md) *(Hypothetical / Draft — high-level batch-roll workflow)*
 
 ---
