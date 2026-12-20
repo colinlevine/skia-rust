@@ -11,7 +11,6 @@
 #include "include/gpu/ganesh/gl/GrGLAssembleInterface.h"
 #include "include/gpu/ganesh/gl/GrGLInterface.h"
 #include "include/gpu/ganesh/gl/GrGLMakeWebGLInterface.h"
-#include "include/private/base/SkAssert.h"
 #include "src/rust_bridge/gen/skia_rs_wasm_canvaskit.h"
 
 #include <GLES3/gl32.h>
