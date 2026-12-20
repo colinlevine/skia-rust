@@ -64,6 +64,19 @@ def main() -> int:
     # unwind tables (~0.82 MB) unless the caller already set force-unwind-tables.
     # Optionally apply --relocation-model=pie on static Linux executables to
     # avoid unnecessary GOT indirections and relative relocations (~139 KB).
+    # Opt-in PGO hooks (default off; zero overhead on normal builds):
+    #   SKIA_RUST_PGO_GENERATE=<dir>    -> -C profile-generate=<dir>
+    #   SKIA_RUST_PGO_USE=<profdata>    -> -C profile-use=<profdata>
+    pgo_generate = env.get("SKIA_RUST_PGO_GENERATE", "").strip()
+    pgo_use = env.get("SKIA_RUST_PGO_USE", "").strip()
+    if pgo_generate and pgo_use:
+        print(
+            "build_rust_skia.py: SKIA_RUST_PGO_GENERATE and SKIA_RUST_PGO_USE "
+            "cannot be set at the same time",
+            file=sys.stderr,
+        )
+        return 1
+
     extra_c_flags: list[str] = []
     existing_flags = (
         env["CARGO_ENCODED_RUSTFLAGS"]
@@ -75,6 +88,23 @@ def main() -> int:
     if args.relocation_model and "relocation-model" not in existing_flags:
         extra_c_flags.append(f"relocation-model={args.relocation_model}")
 
+    pgo_use_path = ""
+    if pgo_generate:
+        pgo_gen_dir = os.path.abspath(pgo_generate)
+        os.makedirs(pgo_gen_dir, exist_ok=True)
+        if "profile-generate" not in existing_flags:
+            extra_c_flags.append(f"profile-generate={pgo_gen_dir}")
+    elif pgo_use:
+        pgo_use_path = os.path.abspath(pgo_use)
+        if not os.path.isfile(pgo_use_path):
+            print(
+                f"build_rust_skia.py: SKIA_RUST_PGO_USE file not found: {pgo_use_path}",
+                file=sys.stderr,
+            )
+            return 1
+        if "profile-use" not in existing_flags:
+            extra_c_flags.append(f"profile-use={pgo_use_path}")
+
     if extra_c_flags:
         if "CARGO_ENCODED_RUSTFLAGS" in env:
             encoded = env["CARGO_ENCODED_RUSTFLAGS"]
@@ -82,6 +112,11 @@ def main() -> int:
                 sep = "\x1f" if encoded else ""
                 encoded = f"{encoded}{sep}-C\x1f{flag}"
             env["CARGO_ENCODED_RUSTFLAGS"] = encoded
+        elif any(any(ch.isspace() for ch in flag) for flag in extra_c_flags):
+            tokens = shlex.split(env.pop("RUSTFLAGS", ""))
+            for flag in extra_c_flags:
+                tokens.extend(["-C", flag])
+            env["CARGO_ENCODED_RUSTFLAGS"] = "\x1f".join(tokens)
         else:
             rustflags = env.get("RUSTFLAGS", "").strip()
             for flag in extra_c_flags:
@@ -145,7 +180,9 @@ def main() -> int:
                 if (
                     len(parts) >= 2
                     and parts[1] == "W"
-                    and not parts[0].startswith(("skia_rs_", "skcms_", "powf_"))
+                    and not parts[0].startswith(
+                        ("skia_rs_", "skcms_", "powf_", "__llvm_profile_")
+                    )
                 ):
                     weak_syms.add(parts[0])
             if weak_syms:
@@ -164,6 +201,8 @@ def main() -> int:
     # Convert Cargo's depfile to reference Ninja's output path.
     cargo_dep = os.path.join(target_dir, "release", "libskia_rs_ffi.d")
     deps: set[str] = {manifest}
+    if pgo_use_path:
+        deps.add(pgo_use_path)
     if os.path.exists(cargo_dep):
         with open(cargo_dep, "r", encoding="utf-8") as f:
             content = f.read()
