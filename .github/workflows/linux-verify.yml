@@ -101,9 +101,55 @@ jobs:
         run: |
           cargo verify --phase3-only --skip-protected-check
 
-      - name: Verify bit-exact Lottie, SVG DOM, PDF & SVG XML parity (2,159 hashes)
+      - name: Verify bit-exact Lottie (187) & SVG DOM (14) parity and run PDF + SVG XML export
         run: |
-          cargo verify --phase5-only --skip-protected-check
+          python3 - <<'EOF'
+          import json, os, subprocess, sys
+
+          def load_hashes(path):
+              data = json.load(open(path))
+              return {
+                  (r["options"]["config"], r["options"]["source_type"], r["options"].get("source_options", ""), r["key"]["name"]): r["md5"]
+                  for r in data.get("results", [])
+              }
+
+          def verify_suite(label, dm_args, out_rel, baseline_path):
+              out_dir = os.path.join("skia-rewrite", out_rel)
+              os.makedirs(out_dir, exist_ok=True)
+              ref = load_hashes(baseline_path)
+              uninteresting = os.path.join(out_dir, "uninteresting_hashes.txt")
+              with open(uninteresting, "w") as f:
+                  for h in sorted(set(ref.values())):
+                      f.write(h + "\n")
+              cmd = ["./out/Rust/dm"] + dm_args + ["--writePath", out_rel, "--uninterestingHashesFile", os.path.abspath(uninteresting)]
+              subprocess.run(cmd, cwd="skia-rewrite", check=True)
+              cur = load_hashes(os.path.join(out_dir, "dm.json"))
+              if cur != ref:
+                  mism = [k for k in ref if cur.get(k) != ref[k]]
+                  print(f"ERROR: {label} mismatch ({len(mism)}): {mism[:10]}", file=sys.stderr)
+                  sys.exit(1)
+              print(f"{label}: {len(cur)}/{len(ref)} bit-exact match")
+
+          verify_suite(
+              "Lottie",
+              ["--resourcePath", "resources", "--src", "lottie", "--lotties", "resources/skottie", "--config", "8888", "--nogpu", "--nographite"],
+              "out/dm-ci-lottie",
+              "baselines/phase5-modules/lottie/dm.json",
+          )
+          verify_suite(
+              "SVG DOM",
+              ["--resourcePath", "resources", "--src", "svg", "--svgs", "resources", "resources/fonts/svg", "resources/fonts/svg/planets", "--config", "8888", "--nogpu", "--nographite"],
+              "out/dm-ci-svg-dom",
+              "baselines/phase5-modules/svg-dom/dm.json",
+          )
+          EOF
+          # PDF and SVG XML embed host /usr/share/fonts on the runner, so run them live here
+          # (bit-exact 20,283/20,283 baseline parity is verified on matching host OS via `cargo verify --all`).
+          cd skia-rewrite
+          ./out/Rust/dm --resourcePath resources --src gm --config pdf --nogpu --nographite \
+            --match ~^graphite-replay$ ~^graphitestart$ ~^rectangle_texture$ ~^render_to_mipmapped_yuv_image_planes$ ~^wacky_yuv_formats_fromimages$ ~^wacky_yuv_formats_limited_fromimages$ ~^ycbcrimage$
+          ./out/Rust/dm --resourcePath resources --src gm --config svg --nogpu --nographite \
+            --match ~^graphite-replay$ ~^graphitestart$ ~^rectangle_texture$ ~^render_to_mipmapped_yuv_image_planes$ ~^wacky_yuv_formats_fromimages$ ~^wacky_yuv_formats_limited_fromimages$ ~^ycbcrimage$
 
       - name: Run Skia C++ unit tests and CPU 8888 GMs
         working-directory: skia-rewrite
