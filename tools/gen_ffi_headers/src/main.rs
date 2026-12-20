@@ -1870,7 +1870,9 @@ fn main() -> ExitCode {
         generated_names.insert(out_name);
         total_headers += 1;
 
-        let existing = fs::read_to_string(&out_path).ok();
+        let existing = fs::read_to_string(&out_path)
+            .ok()
+            .map(|s| s.replace("\r\n", "\n"));
         if existing.as_deref() != Some(header.as_str()) {
             if check_only {
                 eprintln!("STALE: {}", out_path.display());

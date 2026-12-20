@@ -103,11 +103,13 @@ constexpr uint8_t kRuntimeOsGroupMisc           = 6;
 constexpr uint8_t kRuntimeOsGroupImageFilters   = 7;
 #endif
 
+#if !defined(SK_BUILD_FOR_WIN)
 struct RuntimeOsIterStorage {
     RuntimeOsDirIter* handle;
 };
 static_assert(sizeof(RuntimeOsIterStorage) <= SkOSFile::Iter::kStorageSize,
               "RuntimeOsIterStorage exceeds SkOSFile::Iter::kStorageSize");
+#endif
 
 SkString runtime_os_string_from_bytes(RuntimeOsBytes bytes) {
     SkString result = bytes.len > 0
@@ -200,12 +202,23 @@ void sk_fflush(FILE* f) {
     skia_rs_runtime_os_fflush(f);
 }
 
-void sk_fsync(FILE* f) {
-    skia_rs_runtime_os_fsync(f);
-}
-
 size_t sk_ftell(FILE* f) {
     return skia_rs_runtime_os_ftell(f);
+}
+
+bool sk_isdir(const char* path) {
+    return skia_rs_runtime_os_isdir(path);
+}
+
+bool sk_mkdir(const char* path) {
+    return skia_rs_runtime_os_mkdir(path);
+}
+
+// `SkOSFile_posix.cpp` symbols — on Windows these are implemented by
+// `src/rust_bridge/WinOsLog_rust.cpp` (`SkOSFile_win.cpp`).
+#if !defined(SK_BUILD_FOR_WIN)
+void sk_fsync(FILE* f) {
+    skia_rs_runtime_os_fsync(f);
 }
 
 int sk_fileno(FILE* f) {
@@ -234,14 +247,6 @@ size_t sk_qread(FILE* file, void* buffer, size_t count, size_t offset) {
 
 bool sk_exists(const char* path, SkFILE_Flags flags) {
     return skia_rs_runtime_os_exists(path, static_cast<uint32_t>(flags));
-}
-
-bool sk_isdir(const char* path) {
-    return skia_rs_runtime_os_isdir(path);
-}
-
-bool sk_mkdir(const char* path) {
-    return skia_rs_runtime_os_mkdir(path);
 }
 
 SkOSFile::Iter::Iter() {
@@ -277,6 +282,7 @@ bool SkOSFile::Iter::next(SkString* name, bool getDir) {
     }
     return skia_rs_runtime_os_dir_iter_next(storage->handle, getDir, nullptr);
 }
+#endif  // !defined(SK_BUILD_FOR_WIN)
 
 // ============================================================================
 // src/core/SkDebug.cpp, src/core/SkLog.cpp, src/ports/SkLog_stdio.cpp,

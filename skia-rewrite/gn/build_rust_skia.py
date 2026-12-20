@@ -53,6 +53,7 @@ def main() -> int:
     parser.add_argument("--depfile", required=True)
     parser.add_argument("--features", default="")
     parser.add_argument("--relocation-model", default="")
+    parser.add_argument("--crt-static", action="store_true")
     args = parser.parse_args()
 
     env = os.environ.copy()
@@ -87,6 +88,8 @@ def main() -> int:
         extra_c_flags.append("force-unwind-tables=no")
     if args.relocation_model and "relocation-model" not in existing_flags:
         extra_c_flags.append(f"relocation-model={args.relocation_model}")
+    if args.crt_static and "crt-static" not in existing_flags:
+        extra_c_flags.append("target-feature=+crt-static")
 
     pgo_use_path = ""
     if pgo_generate:
@@ -113,7 +116,7 @@ def main() -> int:
                 encoded = f"{encoded}{sep}-C\x1f{flag}"
             env["CARGO_ENCODED_RUSTFLAGS"] = encoded
         elif any(any(ch.isspace() for ch in flag) for flag in extra_c_flags):
-            tokens = shlex.split(env.pop("RUSTFLAGS", ""))
+            tokens = shlex.split(env.pop("RUSTFLAGS", ""), posix=(os.name != "nt"))
             for flag in extra_c_flags:
                 tokens.extend(["-C", flag])
             env["CARGO_ENCODED_RUSTFLAGS"] = "\x1f".join(tokens)
@@ -199,7 +202,8 @@ def main() -> int:
                 os.remove(sym_file)
 
     # Convert Cargo's depfile to reference Ninja's output path.
-    cargo_dep = os.path.join(target_dir, "release", "libskia_rs_ffi.d")
+    dep_name = "skia_rs_ffi.d" if sys.platform == "win32" else "libskia_rs_ffi.d"
+    cargo_dep = os.path.join(target_dir, "release", dep_name)
     deps: set[str] = {manifest}
     if pgo_use_path:
         deps.add(pgo_use_path)
@@ -207,23 +211,29 @@ def main() -> int:
         with open(cargo_dep, "r", encoding="utf-8") as f:
             content = f.read()
         for line in content.splitlines():
-            if ":" in line:
-                _, rhs = line.split(":", 1)
+            if ": " in line:
+                _, rhs = line.split(": ", 1)
                 for tok in rhs.strip().split():
                     if os.path.exists(tok):
                         deps.add(tok)
 
-    # Also include all Cargo.toml files in the workspace.
+    # Also include all Cargo.toml files in the workspace (skipping target/).
     ws_root = os.path.dirname(manifest)
-    for root, _, files in os.walk(ws_root):
+    for root, dirs, files in os.walk(ws_root):
+        dirs[:] = [d for d in dirs if d != "target"]
         for fn in files:
             if fn in ("Cargo.toml", "Cargo.lock") or fn.endswith(".rs"):
                 deps.add(os.path.join(root, fn))
 
+    def _escape_dep(p: str) -> str:
+        if sys.platform == "win32":
+            p = p.replace("\\", "/")
+        return p.replace(" ", "\\ ")
+
     os.makedirs(os.path.dirname(depfile), exist_ok=True)
     with open(depfile, "w", encoding="utf-8") as f:
-        dep_list = " ".join(sorted(deps))
-        f.write(f"{args.output}: {dep_list}\n")
+        dep_list = " ".join(_escape_dep(d) for d in sorted(deps))
+        f.write(f"{_escape_dep(args.output)}: {dep_list}\n")
 
     return 0
 

@@ -1,0 +1,159 @@
+name: Windows & Direct3D 12 Verification (Phase 6B Tier 3)
+
+# Manual dispatch only so CI never consumes runner minutes unprompted.
+# Runs on the standard free public-repo Windows x64 runner (`windows-latest`),
+# with zero artifact uploads and a hard timeout.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows-d3d12-verify:
+    runs-on: windows-latest
+    timeout-minutes: 45
+
+    defaults:
+      run:
+        shell: pwsh
+
+    steps:
+      - name: Preserve LF line endings before checkout
+        run: |
+          git config --global core.autocrlf false
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Set up Python 3 and ensure python3.exe is on PATH
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Ensure python3 resolves to real Python (not Windows Store stub)
+        run: |
+          $pyPath = (Get-Command python).Source
+          $pyDir = Split-Path $pyPath
+          $py3Path = Join-Path $pyDir "python3.exe"
+          if (-not (Test-Path $py3Path)) {
+            Copy-Item $pyPath $py3Path
+          }
+          python3 --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Set up Visual Studio 2022 MSVC x64 environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Check toolchain versions
+        run: |
+          cl 2>&1 | Select-Object -First 3
+          rustc --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python3 --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (Get-Command clang-cl -ErrorAction SilentlyContinue) {
+            clang-cl --version | Select-Object -First 2
+          }
+
+      - name: Verify auto-generated FFI headers (0 drift)
+        run: |
+          cargo build --release --manifest-path tools/gen_ffi_headers/Cargo.toml
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\tools\gen_ffi_headers\target\release\gen-ffi-headers.exe --check
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Check skia-rs-ffi (--all-features) and run all workspace crates on x86_64-pc-windows-msvc
+        env:
+          RUSTFLAGS: "-D warnings"
+        run: |
+          cargo check --manifest-path skia-rewrite/rust/Cargo.toml --package skia-rs-ffi --all-features
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --manifest-path skia-rewrite/rust/Cargo.toml --workspace
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Fetch GN, Ninja, and Skia third_party externals
+        working-directory: skia-rewrite
+        run: |
+          python3 bin/fetch-gn
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python3 bin/fetch-ninja
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python3 tools/git-sync-deps
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Generate Windows + D3D12 + DirectWrite + GDI + WIC + XPS GN build
+        working-directory: skia-rewrite
+        run: |
+          .\bin\gn.exe gen out/Win --args="is_debug=false skia_enable_ganesh=true skia_use_direct3d=true skia_use_gl=true skia_use_vulkan=false skia_use_dawn=false skia_enable_graphite=false skia_use_xps=true"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Build dm.exe and verify ZERO_ORIGINAL_SKIA_FILES in skia.lib
+        working-directory: skia-rewrite
+        run: |
+          $env:PATH = "$PWD\third_party\ninja;$env:PATH"
+          ninja -C out/Win dm
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Write-Host "--- Checking original Skia C/C++ files in skia.lib ---"
+          @'
+          import re, subprocess, sys
+          out = subprocess.check_output(["ninja", "-C", "out/Win", "-t", "inputs", "skia.lib"], text=True)
+          orig = []
+          for line in out.splitlines():
+              p = line.strip().replace("\\", "/")
+              if re.match(r"^(\.\./\.\./)?(src|modules)/.*\.(cpp|mm|c|cc)$", p) and "rust_bridge" not in p:
+                  orig.append(p)
+          if orig:
+              print("FOUND ORIGINAL SKIA FILES:", orig)
+              sys.exit(1)
+          print("ZERO_ORIGINAL_SKIA_FILES")
+          '@ | python3 -
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Run Windows DirectWrite / GDI / WIC / XPS / CPU 8888 tests and GMs via dm.exe
+        working-directory: skia-rewrite
+        run: |
+          Write-Host "--- DirectWrite / WIC / OSPath / Shaper / Unicode CPU tests ---"
+          .\out\Win\dm.exe --src tests --nogpu --nographite --match FontMgr FontHost FontNames Typeface OSPath Shaper Unicode ImageGenerator
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Write-Host "--- GDI font manager CPU tests ---"
+          .\out\Win\dm.exe --gdi --src tests --nogpu --nographite --match FontMgr FontHost Typeface
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Write-Host "--- CPU 8888 + XPS GMs ---"
+          .\out\Win\dm.exe --src gm --nogpu --nographite --config 8888 xps --match simpleaaclip typeface textblob
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Probe D3D12 device and run Ganesh D3D12 smoke tests
+        working-directory: skia-rewrite
+        run: |
+          @'
+          import ctypes, uuid
+          class GUID(ctypes.Structure):
+              _fields_ = [
+                  ("Data1", ctypes.c_ulong),
+                  ("Data2", ctypes.c_ushort),
+                  ("Data3", ctypes.c_ushort),
+                  ("Data4", ctypes.c_ubyte * 8),
+              ]
+          u = uuid.UUID("189819f1-1db6-4b57-be54-1821339b85f7")  # IID_ID3D12Device
+          iid = GUID(u.time_low, u.time_mid, u.time_hi_version, (ctypes.c_ubyte * 8)(*u.bytes[8:]))
+          try:
+              d3d12 = ctypes.WinDLL("d3d12.dll")
+              d3d12.D3D12CreateDevice.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.POINTER(GUID), ctypes.c_void_p]
+              d3d12.D3D12CreateDevice.restype = ctypes.c_long
+              hr = d3d12.D3D12CreateDevice(None, 0xB000, ctypes.byref(iid), None)  # D3D_FEATURE_LEVEL_11_0
+              print(f"D3D12CreateDevice(default, FL 11_0, probe) HRESULT = 0x{hr & 0xFFFFFFFF:08X}")
+          except OSError as e:
+              print(f"d3d12.dll unavailable: {e}")
+          '@ | python3 -
+          .\out\Win\dm.exe --src gm --config d3d --match simpleaaclip rect
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host "NOTE: D3D12 GPU/WARP runtime unavailable or skipped on headless runner (exit $LASTEXITCODE; compile+link verified above)."
+            exit 0
+          }

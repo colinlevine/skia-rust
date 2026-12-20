@@ -2151,6 +2151,12 @@ action("skia_rs_ffi_build") {
       "pie",
     ]
   }
+  if (is_win) {
+    # Skia defaults to MSVC's static CRT (/MT) on Windows; match Rust's CRT so
+    # link.exe has no RuntimeLibrary mismatch (LNK2038/LNK4098). Callers using
+    # /MD via extra_cflags can override via RUSTFLAGS="-C target-feature=-crt-static".
+    args += [ "--crt-static" ]
+  }
 }
 
 config("skia_rs_ffi_link") {
@@ -2164,6 +2170,19 @@ config("skia_rs_ffi_link") {
   libs += [ _skia_rs_ffi_lib ]
   if (is_linux) {
     libs += [ "dl" ]
+  }
+  if (is_win) {
+    # Native Windows SDK import libraries required by Rust `std` when linking
+    # `skia_rs_ffi.lib` into an MSVC C++ binary on `x86_64-pc-windows-msvc`.
+    libs += [
+      "advapi32.lib",
+      "bcrypt.lib",
+      "kernel32.lib",
+      "ntdll.lib",
+      "synchronization.lib",
+      "userenv.lib",
+      "ws2_32.lib",
+    ]
   }
   if (is_linux && !is_component_build) {
     # Keep Rust FFI and internal Rust symbols out of .dynsym under -rdynamic
