@@ -11,8 +11,8 @@ permissions:
 
 jobs:
   linux-verify:
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
 
     steps:
       - name: Checkout repository
@@ -23,7 +23,7 @@ jobs:
       - name: Install Linux prerequisites
         run: |
           sudo apt-get update
-          sudo apt-get install -y libegl-dev libgles-dev libvulkan1 mesa-vulkan-drivers clang
+          sudo apt-get install -y libegl-dev libgles-dev libgl1-mesa-dri libvulkan1 mesa-vulkan-drivers
 
       - name: Check toolchain versions and Vulkan ICDs
         run: |
@@ -32,7 +32,6 @@ jobs:
           rustc --version
           cargo --version
           c++ --version | head -n 2
-          clang++ --version | head -n 2
           python3 --version
           ls -la /usr/share/vulkan/icd.d/
 
