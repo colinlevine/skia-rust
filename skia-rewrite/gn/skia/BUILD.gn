@@ -35,6 +35,7 @@ if (skia_use_gold_linker && is_linux && !is_wasm && !is_android &&
                                  ] + extra_ldflags,
                                  "value")
 }
+not_needed([ "_use_gold_linker" ])
 
 if (is_ios && xcode_sysroot == "") {
   if (is_tvos) {
