@@ -106,6 +106,11 @@ mod posix_sys {
     #[cfg(unix)]
     pub const MAP_FAILED: *mut c_void = (!0usize) as *mut c_void;
 
+    #[cfg(all(unix, target_os = "emscripten"))]
+    pub type OffT = i64;
+    #[cfg(all(unix, not(target_os = "emscripten")))]
+    pub type OffT = c_long;
+
     extern "C" {
         pub fn fopen(path: *const c_char, mode: *const c_char) -> *mut c_void;
         pub fn fclose(stream: *mut c_void) -> c_int;
@@ -130,7 +135,7 @@ mod posix_sys {
             prot: c_int,
             flags: c_int,
             fd: c_int,
-            offset: c_long,
+            offset: OffT,
         ) -> *mut c_void;
         #[cfg(unix)]
         pub fn munmap(addr: *mut c_void, length: usize) -> c_int;
