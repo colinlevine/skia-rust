@@ -138,7 +138,7 @@ struct UsageEvent {
     bool has_init_value;
     uint8_t pad;
 };
-static_assert(sizeof(UsageEvent) == 16);
+static_assert(sizeof(UsageEvent) == sizeof(uintptr_t) + 8);
 
 struct VarUsageDelta {
     uintptr_t var_id;
