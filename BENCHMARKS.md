@@ -27,7 +27,7 @@ Before measuring speed, every milestone is gated on **100% bit-exact output pari
 | **Full Linux Combined Gate** | All CPU + Codecs + SkSL + Ganesh + Graphite + PDF/SVG/Lottie + protected-path guard | Linux `x86_64` | **`20,283 / 20,283`** bit-exact | `cargo run --release --manifest-path tools/verify_dm/Cargo.toml -- --all` |
 | **Apple Silicon + Live Metal CI** | Real hardware `Apple M1` (`macos-latest`, run `50633899744`): `2,619` `aarch64` Rust tests, safe NEON `SkRasterPipeline`/`skcms`, CoreText/CG/Unicode + Ganesh `mtl` (`84`) & Graphite `grmtl` (`84`) | **Real Apple M1 GPU** | **`168 / 168`** live Metal GMs + **`89`** macOS tests | GitHub Actions [`macos-verify.yml`](.github/workflows/macos-verify.yml) |
 
-*\*Why Linux parity tests use software GPU drivers (`llvmpipe`/`swrast`):* Real hardware GPUs have vendor-specific rasterization and floating-point rounding differences that make cross-driver MD5 hashing nondeterministic. Software Vulkan/OpenGL makes bit-for-bit parity verification 100% deterministic, while real hardware GPU performance is benchmarked separately below.
+> **Why software GPU (`llvmpipe`/`swrast`) is used:** Real GPUs have nondeterministic, vendor-specific rounding and rasterization, so software Vulkan/OpenGL makes bit-for-bit MD5 parity 100% deterministic while real GPU speed is benchmarked separately below.
 
 ---
 
@@ -134,3 +134,84 @@ Each historical milestone's full per-phase tables live alongside its phase plan 
 | **`phase7-complete`** *(SIMD + Feature-Gating)*\* | **`1,425`** | **`138.18s`** | **`-57.6%`** | **`538.19 MB`** | **`-62.8%`** | [Plan](docs/phase7-perf.md) · [Benchmarks](docs/phase7-benchmarks.md) |
 
 *\*Rows marked with `*` were measured with paired back-to-back same-session `Baseline C++` runs via `tools/bench_ab`; deltas are strictly apples-to-apples regardless of host thermal state.*
+
+---
+
+## 5. Benchmark & Verification CLI Reference
+
+Both harnesses are zero-dependency safe Rust binaries under [`tools/`](tools/) and never modify `skia-baseline/` (isolated matched builds are written under `/tmp/skia-rs-bench-ab` by default). Repo-root Cargo aliases (`cargo bench-ab`, `cargo bench-cpu`, `cargo bench-gpu`, `cargo verify`) are defined in [`.cargo/config.toml`](.cargo/config.toml).
+
+### `tools/bench_ab` — Paired Baseline vs. Rust A/B Benchmarks
+
+```bash
+# Repo-root Cargo aliases (defined in .cargo/config.toml)
+cargo bench-ab [OPTIONS]
+cargo bench-cpu          # shorthand for --profile cpu --sizes --exec --modules-exec --clean-libskia
+cargo bench-gpu          # shorthand for --profile full --sizes --exec --hw-gpu
+
+# Full Cargo invocation (works from any directory)
+cargo run --release --manifest-path tools/bench_ab/Cargo.toml -- [OPTIONS]
+```
+
+#### Build Profiles
+| Flag | Description |
+|---|---|
+| `--profile cpu` *(default)* | CPU-only subset (`skia_use_gl=false`, no Ganesh/Graphite/Dawn). |
+| `--profile ganesh` | CPU + Ganesh GPU (`skia_enable_ganesh=true`, Vulkan/OpenGL/EGL, no Graphite/Dawn). |
+| `--profile full` | Combined CPU + Ganesh + Graphite (`skia_enable_graphite=true`, Vulkan/OpenGL/EGL, no Dawn). |
+| `--profile full-dawn` | Combined CPU + Ganesh + Graphite + third-party Dawn CMake (`skia_use_dawn=true`). |
+| `--gn-args STRING` | Override GN build args directly (marks profile as `custom`). |
+
+#### Benchmark Sections
+*(Passing no section flags defaults to `--sizes --exec --clean-libskia --incr`.)*
+
+| Flag | Description |
+|---|---|
+| `--sizes` | Compares unstripped/stripped `dm`, `libskia.a`, `libskia_rs_ffi.a`, and all 11 module archive sizes. |
+| `--exec` | Runs core execution time & peak RSS benchmarks for the active profile: CPU `8888` GMs + CPU unit tests; under `ganesh`/`full`/`full-dawn` also runs software GPU `mock`, `gl`, `gles`, `vk`, `grvk`, and Graphite unit tests. |
+| `--modules-exec` | Runs the 5 module/export benchmarks: Lottie `8888` (187 anims), SVG DOM (14 scenes), PDF export (979 PDFs), SVG XML Writer (979 single-threaded GMs), and Paragraph layout (253 tests). *(Alias: `--phase5-exec`.)* |
+| `--hw-gpu` | Runs real hardware GPU benchmarks (`gl`, `gles`, and hardware `vk`/`grvk` if a non-Lavapipe Vulkan ICD is available) with GPU shader disk caches disabled for cold-cache fairness. Requires `ganesh`, `full`, or `full-dawn`. |
+| `--clean-libskia` | Measures clean parallel `gn + ninja libskia.a` build time, standalone clean `cargo build --release` time, and archive sizes. |
+| `--clean-dm` | Measures clean parallel `gn + ninja dm` build time. |
+| `--incr` | Measures single-file incremental `dm` rebuild times (`.cpp` bridge vs. leaf and root `.rs` crates). |
+| `--all` | Shorthand for `--sizes --exec --clean-libskia --clean-dm --incr` (excludes `--modules-exec` and `--hw-gpu` so historical profile runs stay consistent). |
+| `--sweep-tags T1,T2,..` | Sweeps clean `libskia.a` build time & archive sizes across baseline and comma-separated git tags in `/tmp` worktrees. |
+| `--sweep-all` | Shorthand for sweeping historical milestone tags (`phase1-complete` … `phase4-complete`). |
+
+#### Options
+| Flag | Description |
+|---|---|
+| `--gpu-adapter NAME` | Selects the WSL2 Mesa D3D12 adapter (e.g. `NVIDIA`, `Intel`) for `--hw-gpu`. |
+| `--runs N` | Number of runs per median execution workload (default: `3`). |
+| `--cooldown-secs N` | Cooldown pause in seconds between clean builds (default: `15`). |
+| `--no-standalone-rust` | Skips standalone clean `cargo build --release` timing during `--clean-libskia`. |
+| `--json PATH` | Writes a machine-readable JSON summary to `PATH`. |
+| `--repo-root PATH` | Overrides repository root path. |
+| `--tmp-root PATH` | Overrides temporary build directory (default: `/tmp/skia-rs-bench-ab`). |
+
+---
+
+### `tools/verify_dm` — Bit-Exact Parity & Unit Test Gate
+
+```bash
+# Repo-root Cargo alias (defined in .cargo/config.toml)
+cargo verify [OPTIONS]
+
+# Full Cargo invocation (works from any directory)
+cargo run --release --manifest-path tools/verify_dm/Cargo.toml -- [OPTIONS]
+```
+
+| Flag | Description |
+|---|---|
+| *(no flags)* | Verifies CPU `8888` GMs (`1,000` MD5s) + CPU C++ unit tests (`2,656`) + protected-path guard (`skia-baseline/` untouched). |
+| `--all` | Runs the complete bit-exact gate (`20,283 / 20,283` MD5s + all `3,893` Skia C++ unit tests): CPU, Codecs, SkSL, Ganesh GPU, Graphite GPU, and PDF/SVG/Lottie modules. *(Alias: `--phase6a`.)* |
+| `--phase2` / `--phase2-only` | Adds or isolates Image Codecs (`7,032` hashes). |
+| `--phase3` / `--phase3-only` | Adds or isolates 6-backend SkSL shader compiler verification (`3,792` hashes). |
+| `--phase4a` / `--phase4a-only` | Adds or isolates Ganesh GPU `mock`/`gl`/`gles`/`vk` (`4,245` hashes + `685` tests). |
+| `--phase4b` / `--phase4b-only` | Isolates Graphite GPU `grvk`/`grdawn_vk` (`2,055` hashes + `552` tests). |
+| `--phase4` | Runs CPU + Codecs + SkSL + Ganesh + Graphite. |
+| `--phase5` / `--phase5-only` | Adds or isolates Lottie, SVG DOM, PDF, and SVG XML Writer (`2,159` hashes). |
+| `--match PATTERN` | Filters GMs/tests passed to `dm`. |
+| `--dm-bin REL` / `--write-path REL` | Overrides relative `dm` binary path (default: `out/Rust/dm`) or output directory. |
+| `--baseline-json` / `--phase2-baseline-json` / `--phase3-baseline-tsv` | Overrides reference manifest paths. |
+| `--skip-protected-check` | Skips the git guard verifying untouched upstream directories (`skia-baseline/`, `include/`, `tests/`, `gm/`). |

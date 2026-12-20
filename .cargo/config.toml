@@ -1,0 +1,11 @@
+# Repo-root convenience aliases (run from the repository root).
+# Keep this file [alias]-only so Cargo invocations inside skia-rewrite/ are unaffected.
+[alias]
+setup     = "run --release --manifest-path tools/build/Cargo.toml --"
+verify    = "run --release --manifest-path tools/verify_dm/Cargo.toml --"
+bench-ab  = "run --release --manifest-path tools/bench_ab/Cargo.toml --"
+bench-cpu = "run --release --manifest-path tools/bench_ab/Cargo.toml -- --profile cpu --sizes --exec --modules-exec --clean-libskia"
+bench-gpu = "run --release --manifest-path tools/bench_ab/Cargo.toml -- --profile full --sizes --exec --hw-gpu"
+ffi-check = "run --release --manifest-path tools/gen_ffi_headers/Cargo.toml -- --check"
+ffi-gen   = "run --release --manifest-path tools/gen_ffi_headers/Cargo.toml --"
+test-rust = "test --workspace --manifest-path skia-rewrite/rust/Cargo.toml"

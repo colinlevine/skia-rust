@@ -1,4 +1,7 @@
 tools/verify_dm/target/
 tools/bench_ab/target/
+tools/bench_ab/Cargo.lock
 tools/gen_ffi_headers/target/
 tools/gen_ffi_headers/Cargo.lock
+tools/build/target/
+tools/build/Cargo.lock

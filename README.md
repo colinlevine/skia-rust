@@ -87,11 +87,13 @@ For the full porting methodology, architecture rules, and phase-by-phase roadmap
 - [`UPSTREAM.toml`](UPSTREAM.toml) — Pinned upstream Skia repo, branch, commit SHA (`67badb8884`), and date.
 - [`BASELINE.toml`](BASELINE.toml) — Exact GN flags, `dm` flags, and host specs for baseline verification.
 - [`rust-toolchain.toml`](rust-toolchain.toml) — Pinned Rust toolchain (`1.100.0`).
+- [`.cargo/config.toml`](.cargo/config.toml) — Repo-root Cargo command aliases (`cargo setup`, `cargo verify`, `cargo bench-cpu`, `cargo bench-gpu`, `cargo bench-ab`, `cargo ffi-check`, `cargo test-rust`).
 - [`PORTING.md`](PORTING.md) — Master porting plan, architecture rules, and roadmap across all phases.
 - [`BENCHMARKS.md`](BENCHMARKS.md) — Final-state benchmark & parity report (CPU, real hardware GPU, software GPU, build/size, verification commands).
 - [`docs/`](docs/) — Per-phase plans (`phase1-cpu.md` … `phase7-perf.md`), paired historical benchmarks (`phase1-benchmarks.md` … `phase7-benchmarks.md`), diagrams (`docs/images/`), and [`upstream-rolls.md`](docs/upstream-rolls.md).
 - [`baselines/`](baselines/) — Checked-in reference MD5 hash manifests generated from untouched `skia-baseline/` (codecs, SkSL, Ganesh/Graphite GPU, PDF/SVG/Lottie).
 - [`tools/`](tools/) — Zero-dependency safe Rust tooling:
+  - [`tools/build/`](tools/build/) — Idempotent fresh-clone bootstrap & build driver (`--with-baseline`, `--profile cpu|ganesh|full|full-dawn|macos`, `--dry-run`).
   - [`tools/verify_dm/`](tools/verify_dm/) — Bit-exact parity & unit-test harness (`--all`) plus protected-path guardrails.
   - [`tools/verify_sksl/`](tools/verify_sksl/) — SkSL shader compiler hash verifier (`962` shaders × 6 backends).
   - [`tools/bench_ab/`](tools/bench_ab/) — Paired Baseline vs. Rust A/B benchmark harness (`--profile cpu|ganesh|full|full-dawn`, `--exec`, `--modules-exec`, `--hw-gpu`, `--clean-libskia`, `--sizes`).
@@ -110,7 +112,26 @@ For the full porting methodology, architecture rules, and phase-by-phase roadmap
 - **Vulkan (Lavapipe software Vulkan 1.3):** `sudo apt install libvulkan1 mesa-vulkan-drivers` (bundled Vulkan headers & VMA live in `third_party/externals/`).
 - **WebGPU / Dawn (optional, Graphite Dawn):** `sudo apt install cmake libx11-xcb-dev` (omit `skia_use_dawn=true` if you don't need Dawn).
 
-### 1. Build the Untouched Baseline (One-Time Setup)
+### 1. Build
+*(All `cargo setup` / `verify` / `bench-*` / `ffi-*` / `test-rust` aliases are defined in [`.cargo/config.toml`](.cargo/config.toml) and run from the repository root.)*
+
+```bash
+# One-command fresh-clone setup: bootstraps & builds both skia-baseline/ (CPU + dm.json)
+# and skia-rewrite/ (full-dawn on Linux; Metal + Graphite on macOS)
+cargo setup --with-baseline
+
+# Build only the Rust rewrite (CPU + Ganesh + Graphite, zero CMake/Dawn required)
+cargo setup --profile full
+
+# Fast CPU-only Rust rewrite build
+cargo setup --profile cpu
+```
+*(Pass `--dry-run` to preview every command without executing, `--target viewer` to build other targets, or `--help` for all options.)*
+
+<details>
+<summary>Manual GN / Ninja commands</summary>
+
+**Untouched Baseline (one-time setup):**
 ```bash
 cd skia-baseline
 GIT_SYNC_DEPS_SKIP_EMSDK=1 python3 tools/git-sync-deps --deep
@@ -122,7 +143,7 @@ python3 bin/fetch-ninja
 cd ..
 ```
 
-### 2. Build the Rust Rewrite (`skia-rewrite/`)
+**Rust Rewrite (`skia-rewrite/`):**
 ```bash
 cd skia-rewrite
 GIT_SYNC_DEPS_SKIP_EMSDK=1 python3 tools/git-sync-deps --deep
@@ -133,24 +154,29 @@ PATH="$PWD/third_party/ninja:$PATH" ./third_party/ninja/ninja -C out/Rust dm
 cd ..
 ```
 
-### 3. Verify Bit-Exact Parity & All Tests (`20,283 / 20,283`)
+</details>
+
+### 2. Verify Bit-Exact Parity & All Tests (`20,283 / 20,283`)
 ```bash
 # Check auto-generated FFI headers (108 headers / 6,489 extern "C" fns)
-cargo run --release --manifest-path tools/gen_ffi_headers/Cargo.toml -- --check
+cargo ffi-check
 
 # Run all 2,644 Rust unit tests across all 107 crates with warnings denied
-RUSTFLAGS="-D warnings" cargo test --workspace --manifest-path skia-rewrite/rust/Cargo.toml
+RUSTFLAGS="-D warnings" cargo test-rust
 
 # Run the full bit-exact parity + Skia C++ unit-test gate (20,283 GMs + 3,893 tests)
-cargo run --release --manifest-path tools/verify_dm/Cargo.toml -- --all
+cargo verify --all
 ```
 *(Checked-in software GPU manifests in [`baselines/`](baselines/) were generated on Ubuntu 22.04 / Mesa 23.2; on other Mesa versions, regenerate them from `skia-baseline/` using the commands in [`BASELINE.toml`](BASELINE.toml).)*
 
-### 4. Reproduce A/B Benchmarks (CPU, Software GPU & Real Hardware GPU)
+### 3. Reproduce A/B Benchmarks (CPU, Software GPU & Real Hardware GPU)
 ```bash
 # CPU rendering, PDF, SVG, Lottie, Paragraph, sizes & clean build
-cargo run --release --manifest-path tools/bench_ab/Cargo.toml -- --profile cpu --sizes --exec --modules-exec --clean-libskia
+cargo bench-cpu
 
 # Software GPU (vk, gl, gles, mock, grvk, Graphite tests) + Real Hardware GPU (add --gpu-adapter NVIDIA on WSL2)
-cargo run --release --manifest-path tools/bench_ab/Cargo.toml -- --profile full --sizes --exec --hw-gpu
+cargo bench-gpu
 ```
+*For the full list of profiles, flags, and options in `tools/bench_ab` and `tools/verify_dm`, see [`BENCHMARKS.md` §5 — CLI Reference](BENCHMARKS.md#5-benchmark--verification-cli-reference).*
+
+> **Why software GPU (`llvmpipe`/`swrast`) is used:** Real GPUs have nondeterministic, vendor-specific rounding and rasterization, so software drivers make bit-for-bit MD5 parity checks 100% deterministic while real GPU speed is benchmarked separately on an RTX 4050 and Apple M1.
