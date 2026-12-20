@@ -180,10 +180,10 @@ pub const SK_COLOR_TYPE_RGBA_8888: i32 = 4;
 pub const SK_COLOR_TYPE_BGRA_8888: i32 = 6;
 pub const SK_COLOR_TYPE_RGBA_1010102: i32 = 7;
 pub const SK_COLOR_TYPE_RGB_101010X: i32 = 9;
-pub const SK_COLOR_TYPE_GRAY_8: i32 = 13;
-pub const SK_COLOR_TYPE_RGBA_F16: i32 = 15;
-pub const SK_COLOR_TYPE_RGB_F16F16F16X: i32 = 16;
-pub const SK_COLOR_TYPE_RGBA_F32: i32 = 17;
+pub const SK_COLOR_TYPE_GRAY_8: i32 = 14;
+pub const SK_COLOR_TYPE_RGBA_F16: i32 = 16;
+pub const SK_COLOR_TYPE_RGB_F16F16F16X: i32 = 17;
+pub const SK_COLOR_TYPE_RGBA_F32: i32 = 18;
 
 /// GL internal format constants matching `GrGLDefines.h`.
 pub const GR_GL_RGBA8: u32 = 0x8058;

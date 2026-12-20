@@ -934,6 +934,12 @@ Uint8Array encodeImage(GrDirectContext* dContext,
     return toBytes(data);
 }
 
+static_assert(static_cast<int>(kRGBA_8888_SkColorType) == 4);
+static_assert(static_cast<int>(kGray_8_SkColorType) == 14);
+static_assert(static_cast<int>(kRGBA_F16_SkColorType) == 16);
+static_assert(static_cast<int>(kRGB_F16F16F16x_SkColorType) == 17);
+static_assert(static_cast<int>(kRGBA_F32_SkColorType) == 18);
+
 bool supported_for_gradients(SkColorType ct) {
     return skia_rs_wasm_canvaskit_supported_for_gradients(static_cast<int32_t>(ct));
 }
