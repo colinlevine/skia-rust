@@ -1,4 +1,4 @@
-name: macOS & Metal Verification (Phase 6B Tier 3)
+name: macOS & Metal Verification
 
 # Manual dispatch only so CI never consumes runner minutes unprompted.
 # Runs on the standard free public-repo Apple Silicon runner (`macos-latest`),

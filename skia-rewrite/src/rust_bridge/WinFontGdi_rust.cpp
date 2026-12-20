@@ -1024,6 +1024,9 @@ static HANDLE activate_font(const SkData* fontData) {
     return fontHandle;
 }
 
+sk_sp<SkTypeface> SkCreateFontMemResourceTypefaceFromLOGFONT(const LOGFONT& origLF,
+                                                             HANDLE fontMemResource);
+
 static sk_sp<SkTypeface> create_from_stream(std::unique_ptr<SkStreamAsset> stream) {
     char familyName[25];
     if (FAILED(create_unique_font_name(familyName, sizeof(familyName)))) {

@@ -1,4 +1,4 @@
-name: Windows & Direct3D 12 Verification (Phase 6B Tier 3)
+name: Windows & Direct3D 12 Verification
 
 # Manual dispatch only so CI never consumes runner minutes unprompted.
 # Runs on the standard free public-repo Windows x64 runner (`windows-latest`),
@@ -98,7 +98,7 @@ jobs:
         working-directory: skia-rewrite
         run: |
           $env:PATH = "$PWD\third_party\ninja;$env:PATH"
-          ninja -C out/Win dm
+          ninja -C out/Win -k 20 dm
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Write-Host "--- Checking original Skia C/C++ files in skia.lib ---"
           @'
