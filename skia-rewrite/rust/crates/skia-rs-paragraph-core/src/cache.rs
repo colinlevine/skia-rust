@@ -288,9 +288,9 @@ pub fn good_hash_bytes(bytes: &[u8]) -> u32 {
 #[inline]
 pub fn good_hash_range(start: usize, end: usize) -> u32 {
     let mut h = good_hash_u32(start as u32);
-    h = mix_hash(h, good_hash_u32((start >> 32) as u32));
+    h = mix_hash(h, good_hash_u32(((start as u64) >> 32) as u32));
     h = mix_hash(h, good_hash_u32(end as u32));
-    mix_hash(h, good_hash_u32((end >> 32) as u32))
+    mix_hash(h, good_hash_u32(((end as u64) >> 32) as u32))
 }
 
 #[inline]

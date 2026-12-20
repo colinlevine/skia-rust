@@ -73,7 +73,7 @@ struct MeshAttrDesc {
 };
 
 static_assert(sizeof(SkRect) == sizeof(Rect));
-static_assert(sizeof(MeshAttrDesc) == 16);
+static_assert(sizeof(MeshAttrDesc) == 2 * sizeof(size_t));
 static_assert(sizeof(DocumentTrimResult) == 20);
 
 // ============================================================================

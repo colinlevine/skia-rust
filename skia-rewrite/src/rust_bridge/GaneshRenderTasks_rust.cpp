@@ -201,33 +201,78 @@ void GrRenderTask::addDependency(GrDrawingManager* drawingMgr, GrSurfaceProxy* d
     if (plan.add_task_dependency) { this->addDependency(dependedOnTask); }
 }
 
-static_assert(sizeof(GrRenderTask*) == sizeof(uint64_t));
+static bool replace_task_ptr(GrRenderTask** data,
+                             int count,
+                             const GrRenderTask* toReplace,
+                             GrRenderTask* replaceWith) {
+    if constexpr (sizeof(GrRenderTask*) == sizeof(uint64_t)) {
+        return skia_rs_ganesh_tasks_replace_first_id(
+                reinterpret_cast<uint64_t*>(data),
+                static_cast<size_t>(count),
+                reinterpret_cast<uintptr_t>(toReplace),
+                reinterpret_cast<uintptr_t>(replaceWith));
+    } else {
+        skia_private::STArray<16, uint64_t> ids(count);
+        for (int i = 0; i < count; ++i) {
+            ids.push_back(static_cast<uint64_t>(reinterpret_cast<uintptr_t>(data[i])));
+        }
+        bool replaced = skia_rs_ganesh_tasks_replace_first_id(
+                ids.data(),
+                static_cast<size_t>(ids.size()),
+                static_cast<uint64_t>(reinterpret_cast<uintptr_t>(toReplace)),
+                static_cast<uint64_t>(reinterpret_cast<uintptr_t>(replaceWith)));
+        if (replaced) {
+            for (int i = 0; i < count; ++i) {
+                data[i] = reinterpret_cast<GrRenderTask*>(static_cast<uintptr_t>(ids[i]));
+            }
+        }
+        return replaced;
+    }
+}
+
+static bool contains_task_ptr(GrRenderTask* const* data,
+                              int count,
+                              const GrRenderTask* target) {
+    if (count == 0) {
+        return false;
+    }
+    if constexpr (sizeof(GrRenderTask*) == sizeof(uint64_t)) {
+        return skia_rs_ganesh_tasks_slice_contains_id(
+                reinterpret_cast<const uint64_t*>(data),
+                static_cast<size_t>(count),
+                reinterpret_cast<uintptr_t>(target));
+    } else {
+        skia_private::STArray<16, uint64_t> ids(count);
+        for (int i = 0; i < count; ++i) {
+            ids.push_back(static_cast<uint64_t>(reinterpret_cast<uintptr_t>(data[i])));
+        }
+        return skia_rs_ganesh_tasks_slice_contains_id(
+                ids.data(),
+                static_cast<size_t>(ids.size()),
+                static_cast<uint64_t>(reinterpret_cast<uintptr_t>(target)));
+    }
+}
+
 void GrRenderTask::replaceDependency(const GrRenderTask* toReplace, GrRenderTask* replaceWith) {
-    if (skia_rs_ganesh_tasks_replace_first_id(reinterpret_cast<uint64_t*>(fDependencies.data()), fDependencies.size(),
-                reinterpret_cast<uintptr_t>(toReplace), reinterpret_cast<uintptr_t>(replaceWith))) {
+    if (replace_task_ptr(fDependencies.data(), fDependencies.size(), toReplace, replaceWith)) {
         replaceWith->fDependents.push_back(this);
     }
 }
 
 void GrRenderTask::replaceDependent(const GrRenderTask* toReplace, GrRenderTask* replaceWith) {
-    if (skia_rs_ganesh_tasks_replace_first_id(reinterpret_cast<uint64_t*>(fDependents.data()), fDependents.size(),
-                reinterpret_cast<uintptr_t>(toReplace), reinterpret_cast<uintptr_t>(replaceWith))) {
+    if (replace_task_ptr(fDependents.data(), fDependents.size(), toReplace, replaceWith)) {
         replaceWith->fDependencies.push_back(this);
     }
 }
 
 bool GrRenderTask::dependsOn(const GrRenderTask* dependedOn) const {
-    return !fDependencies.empty() && skia_rs_ganesh_tasks_slice_contains_id(
-            reinterpret_cast<const uint64_t*>(fDependencies.data()), fDependencies.size(),
-            reinterpret_cast<uintptr_t>(dependedOn));
+    return contains_task_ptr(fDependencies.data(), fDependencies.size(), dependedOn);
 }
 
 void GrRenderTask::addDependent(GrRenderTask* dependent) { fDependents.push_back(dependent); }
 #ifdef SK_DEBUG
 bool GrRenderTask::isDependent(const GrRenderTask* dependent) const {
-    return !fDependents.empty() && skia_rs_ganesh_tasks_slice_contains_id(
-            reinterpret_cast<const uint64_t*>(fDependents.data()), fDependents.size(),
-            reinterpret_cast<uintptr_t>(dependent));
+    return contains_task_ptr(fDependents.data(), fDependents.size(), dependent);
 }
 
 void GrRenderTask::validate() const {
