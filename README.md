@@ -2,10 +2,6 @@
 
 A safe Rust (`#![forbid(unsafe_code)]`, zero external `crates.io` dependencies) rewrite of Google's [Skia](https://skia.org/) 2D graphics library — **100% of Skia's `1,425` implementation files (`515.5K` LOC)** rewritten behind Skia's unchanged C++ public headers, validated **bit-for-bit (`20,283 / 20,283` MD5 hashes)** against an untouched upstream C++ Skia baseline and its own test suite.
 
-> **Current State (`phase7-complete`):** Full Skia rewrite + Phase 7 performance pass complete (`106` `#![forbid(unsafe_code)]` crates + `1` FFI crate = `107` crates, `666.7K` LOC, `2,644 / 2,644` Rust unit tests `-D warnings`), 1:1 upstream `.gni` embedder parity, live `viewer` GUI verified, **faster than untouched upstream C++** across CPU, export, layout, software GPU, and Graphite workloads, and **smaller stripped executables (`[cpu]` & `[full]`) than C++**. Optional next demo: Sub-Phase `7D` Chromium browser integration ([`docs/phase7-perf.md`](docs/phase7-perf.md)).
->
-> **[Benchmarks & Parity Report](BENCHMARKS.md)** · **[Porting Plan](PORTING.md)**
-
 ---
 
 ## Codebase Makeup: Before vs. After
@@ -88,14 +84,14 @@ For the full porting methodology, architecture rules, and phase-by-phase roadmap
 - [`BASELINE.toml`](BASELINE.toml) — Exact GN flags, `dm` flags, and host specs for baseline verification.
 - [`rust-toolchain.toml`](rust-toolchain.toml) — Pinned Rust toolchain (`1.100.0`).
 - [`.cargo/config.toml`](.cargo/config.toml) — Repo-root Cargo command aliases (`cargo setup`, `cargo verify`, `cargo bench-cpu`, `cargo bench-gpu`, `cargo bench-ab`, `cargo ffi-check`, `cargo test-rust`).
-- [`PORTING.md`](PORTING.md) — Master porting plan, architecture rules, and roadmap across all phases.
+- [`PORTING.md`](PORTING.md) — Porting plan, architecture rules, and roadmap across all phases.
 - [`BENCHMARKS.md`](BENCHMARKS.md) — Final-state benchmark & parity report (CPU, real hardware GPU, software GPU, build/size, verification commands).
 - [`docs/`](docs/) — Per-phase plans (`phase1-cpu.md` … `phase7-perf.md`), paired historical benchmarks (`phase1-benchmarks.md` … `phase7-benchmarks.md`), diagrams (`docs/images/`), and [`upstream-rolls.md`](docs/upstream-rolls.md).
 - [`baselines/`](baselines/) — Checked-in reference MD5 hash manifests generated from untouched `skia-baseline/` (codecs, SkSL, Ganesh/Graphite GPU, PDF/SVG/Lottie).
-- [`tools/`](tools/) — Zero-dependency safe Rust tooling:
+- [`tools/`](tools/) — Zero-dependency safe Rust tooling (+ C++ SkSL differential driver):
   - [`tools/build/`](tools/build/) — Idempotent fresh-clone bootstrap & build driver (`--with-baseline`, `--profile cpu|ganesh|full|full-dawn|macos`, `--dry-run`).
   - [`tools/verify_dm/`](tools/verify_dm/) — Bit-exact parity & unit-test harness (`--all`) plus protected-path guardrails.
-  - [`tools/verify_sksl/`](tools/verify_sksl/) — SkSL shader compiler hash verifier (`962` shaders × 6 backends).
+  - [`tools/verify_sksl/`](tools/verify_sksl/) — C++ differential SkSL shader compiler driver (`sksl_dump.cpp`, invoked by `verify_dm` across `962` shaders × 6 backends).
   - [`tools/bench_ab/`](tools/bench_ab/) — Paired Baseline vs. Rust A/B benchmark harness (`--profile cpu|ganesh|full|full-dawn`, `--exec`, `--modules-exec`, `--hw-gpu`, `--clean-libskia`, `--sizes`).
   - [`tools/gen_ffi_headers/`](tools/gen_ffi_headers/) — Generates and verifies (`--check`) all `108` C++20 FFI headers (`6,489` `extern "C"` fns).
 - [`.github/workflows/macos-verify.yml`](.github/workflows/macos-verify.yml) — Apple Silicon (`macos-latest`) CI verifying Rust tests, macOS CoreText/CG/Metal build, and `168` live Metal GPU GMs.
