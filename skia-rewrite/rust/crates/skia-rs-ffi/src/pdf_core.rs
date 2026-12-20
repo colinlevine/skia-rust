@@ -262,7 +262,7 @@ pub(crate) fn zlib_deflate_chunked(
     total_out
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "zlib")))]
 pub(crate) fn zlib_deflate_bytes(data: &[u8], level: i32, gzip: bool) -> Vec<u8> {
     let mut out = Vec::new();
     zlib_deflate_slice(data, level, gzip, |o| out.extend_from_slice(o));
@@ -1157,7 +1157,7 @@ pub unsafe extern "C" fn skia_rs_pdf_expand_bw_mask_to_gray8(
     ptr::copy_nonoverlapping(gray.as_ptr(), dst, gray.len());
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "zlib")))]
 mod tests {
     use super::*;
 

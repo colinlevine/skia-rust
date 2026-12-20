@@ -52,6 +52,7 @@ def main() -> int:
     parser.add_argument("--output", required=True)
     parser.add_argument("--depfile", required=True)
     parser.add_argument("--features", default="")
+    parser.add_argument("--relocation-model", default="")
     args = parser.parse_args()
 
     env = os.environ.copy()
@@ -61,17 +62,31 @@ def main() -> int:
 
     # Release builds use panic = "abort"; omit unused .eh_frame/.eh_frame_hdr
     # unwind tables (~0.82 MB) unless the caller already set force-unwind-tables.
-    if "CARGO_ENCODED_RUSTFLAGS" in env:
-        encoded = env["CARGO_ENCODED_RUSTFLAGS"]
-        if "force-unwind-tables" not in encoded:
-            sep = "\x1f" if encoded else ""
-            env["CARGO_ENCODED_RUSTFLAGS"] = (
-                f"{encoded}{sep}-C\x1fforce-unwind-tables=no"
-            )
-    else:
-        rustflags = env.get("RUSTFLAGS", "").strip()
-        if "force-unwind-tables" not in rustflags:
-            env["RUSTFLAGS"] = f"{rustflags} -C force-unwind-tables=no".strip()
+    # Optionally apply --relocation-model=pie on static Linux executables to
+    # avoid unnecessary GOT indirections and relative relocations (~139 KB).
+    extra_c_flags: list[str] = []
+    existing_flags = (
+        env["CARGO_ENCODED_RUSTFLAGS"]
+        if "CARGO_ENCODED_RUSTFLAGS" in env
+        else env.get("RUSTFLAGS", "")
+    )
+    if "force-unwind-tables" not in existing_flags:
+        extra_c_flags.append("force-unwind-tables=no")
+    if args.relocation_model and "relocation-model" not in existing_flags:
+        extra_c_flags.append(f"relocation-model={args.relocation_model}")
+
+    if extra_c_flags:
+        if "CARGO_ENCODED_RUSTFLAGS" in env:
+            encoded = env["CARGO_ENCODED_RUSTFLAGS"]
+            for flag in extra_c_flags:
+                sep = "\x1f" if encoded else ""
+                encoded = f"{encoded}{sep}-C\x1f{flag}"
+            env["CARGO_ENCODED_RUSTFLAGS"] = encoded
+        else:
+            rustflags = env.get("RUSTFLAGS", "").strip()
+            for flag in extra_c_flags:
+                rustflags = f"{rustflags} -C {flag}".strip()
+            env["RUSTFLAGS"] = rustflags
 
     manifest = os.path.abspath(args.manifest)
     target_dir = os.path.abspath(args.target_dir)
@@ -88,6 +103,7 @@ def main() -> int:
         target_dir,
         "--package",
         "skia-rs-ffi",
+        "--no-default-features",
     ]
     if args.features:
         cmd.extend(["--features", args.features])

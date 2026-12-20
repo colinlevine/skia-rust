@@ -938,6 +938,7 @@ pub(crate) unsafe fn cg_str<'a>(ptr: *const u8, len: usize) -> &'a str {
 }
 
 #[inline]
+#[cfg_attr(not(feature = "sksl_codegen"), allow(dead_code))]
 pub(crate) unsafe fn cg_opt_string(ptr: *const u8, len: usize) -> Option<String> {
     if ptr.is_null() {
         None
@@ -1231,6 +1232,7 @@ pub struct CgBuiltinIds {
     pub clockwise_decl: u32,
 }
 
+#[cfg_attr(not(feature = "sksl_codegen"), allow(dead_code))]
 pub(crate) struct CodegenField {
     pub name: String,
     pub pos: CgPosition,
@@ -1239,6 +1241,7 @@ pub(crate) struct CodegenField {
     pub type_id: u32,
 }
 
+#[cfg_attr(not(feature = "sksl_codegen"), allow(dead_code))]
 pub(crate) struct CodegenType {
     pub name: String,
     pub display_name: String,
@@ -1268,6 +1271,7 @@ pub(crate) struct CodegenType {
     pub fields: Vec<CodegenField>,
 }
 
+#[cfg_attr(not(feature = "sksl_codegen"), allow(dead_code))]
 pub(crate) struct CodegenVar {
     pub name: String,
     pub mangled_name: String,
@@ -1283,6 +1287,7 @@ pub(crate) struct CodegenVar {
     pub initial_value: Option<u32>,
 }
 
+#[cfg_attr(not(feature = "sksl_codegen"), allow(dead_code))]
 pub(crate) struct CodegenFuncDecl {
     pub name: String,
     pub mangled_name: String,
@@ -1300,6 +1305,7 @@ pub(crate) struct CodegenFuncDecl {
     pub has_definition: bool,
 }
 
+#[cfg_attr(not(feature = "sksl_codegen"), allow(dead_code))]
 pub(crate) struct CodegenExpr {
     pub text: String,
     pub double_val: f64,
@@ -1323,6 +1329,7 @@ pub(crate) struct CodegenExpr {
     pub swizzle: Vec<i8>,
 }
 
+#[cfg_attr(not(feature = "sksl_codegen"), allow(dead_code))]
 pub(crate) struct CodegenStmt {
     pub opaque_decl_ptr: usize,
     pub pos: CgPosition,
@@ -1340,6 +1347,7 @@ pub(crate) struct CodegenStmt {
     pub cases: Vec<CgSwitchCaseDesc>,
 }
 
+#[cfg_attr(not(feature = "sksl_codegen"), allow(dead_code))]
 pub(crate) struct CodegenElement {
     pub name: String,
     pub instance_name: String,
@@ -1353,6 +1361,7 @@ pub(crate) struct CodegenElement {
     pub is_shared: bool,
 }
 
+#[cfg_attr(not(feature = "sksl_codegen"), allow(dead_code))]
 pub(crate) struct CodegenSpecMapping {
     pub param_var: u32,
     pub target_var: u32,

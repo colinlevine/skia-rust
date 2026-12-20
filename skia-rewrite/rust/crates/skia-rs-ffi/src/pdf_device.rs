@@ -1017,7 +1017,7 @@ pub unsafe extern "C" fn skia_rs_pdf_dev_format_begin_obj_buf(
     }))
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "zlib")))]
 mod tests {
     use super::*;
     use crate::pdf_core::zlib_deflate_bytes;

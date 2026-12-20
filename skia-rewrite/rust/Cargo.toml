@@ -121,31 +121,249 @@ lto = "thin"
 codegen-units = 16
 panic = "abort"
 
-# Cold / non-CPU-hot crates optimized for binary size (zero impact on CPU
-# raster, codecs png/jpeg/webp, Lottie, PDF, SVG-writer, or Paragraph).
-[profile.release.package.skia-rs-sksl-wgsl]
+# Medium-temperature crates: size-optimized without disabling vectorization.
+[profile.release.package.skia-rs-imagefilters]
 opt-level = "s"
 
-[profile.release.package.skia-rs-sksl-metal]
+[profile.release.package.skia-rs-paragraph-core]
 opt-level = "s"
 
-[profile.release.package.skia-rs-sksl-spirv]
+[profile.release.package.skia-rs-pdf-core]
 opt-level = "s"
 
-[profile.release.package.skia-rs-sksl-glsl]
+[profile.release.package.skia-rs-shaper]
 opt-level = "s"
 
-[profile.release.package.skia-rs-svg-filters]
+[profile.release.package.skia-rs-skottie-effects]
 opt-level = "s"
 
-[profile.release.package.skia-rs-editor]
+[profile.release.package.skia-rs-skottie-layers]
 opt-level = "s"
 
-[profile.release.package.skia-rs-codec-raw]
+[profile.release.package.skia-rs-sksl-analysis]
 opt-level = "s"
+
+[profile.release.package.skia-rs-sksl-ir-expr]
+opt-level = "s"
+
+[profile.release.package.skia-rs-sksl-ir-types]
+opt-level = "s"
+
+# Cold / setup / GPU bookkeeping / codec-wrapper / platform crates optimized
+# aggressively for binary size (zero impact on CPU raster, SIMD blurs/mipmap/
+# swizzler/skcms, PathOps, Scan, Lottie, PDF, SVG-writer, or Paragraph).
+[profile.release.package.skia-rs-android-ndk]
+opt-level = "z"
+
+[profile.release.package.skia-rs-apple-ports]
+opt-level = "z"
+
+[profile.release.package.skia-rs-bentleyottmann]
+opt-level = "z"
+
+[profile.release.package.skia-rs-canvas]
+opt-level = "z"
+
+[profile.release.package.skia-rs-capture-android]
+opt-level = "z"
 
 [profile.release.package.skia-rs-codec-bmp]
-opt-level = "s"
+opt-level = "z"
 
 [profile.release.package.skia-rs-codec-gif]
-opt-level = "s"
+opt-level = "z"
+
+[profile.release.package.skia-rs-codec-jpeg]
+opt-level = "z"
+
+[profile.release.package.skia-rs-codec-meta]
+opt-level = "z"
+
+[profile.release.package.skia-rs-codec-png]
+opt-level = "z"
+
+[profile.release.package.skia-rs-codec-raw]
+opt-level = "z"
+
+[profile.release.package.skia-rs-codec-webp]
+opt-level = "z"
+
+[profile.release.package.skia-rs-colorfilters]
+opt-level = "z"
+
+[profile.release.package.skia-rs-core-types]
+opt-level = "z"
+
+[profile.release.package.skia-rs-editor]
+opt-level = "z"
+
+[profile.release.package.skia-rs-fontconfig-linux-opt]
+opt-level = "z"
+
+[profile.release.package.skia-rs-fontmgr-linux]
+opt-level = "z"
+
+[profile.release.package.skia-rs-freetype]
+opt-level = "z"
+
+[profile.release.package.skia-rs-ganesh-atlas-text]
+opt-level = "z"
+
+[profile.release.package.skia-rs-ganesh-core]
+opt-level = "z"
+
+[profile.release.package.skia-rs-ganesh-d3d-core]
+opt-level = "z"
+
+[profile.release.package.skia-rs-ganesh-d3d-gpu]
+opt-level = "z"
+
+[profile.release.package.skia-rs-ganesh-effects]
+opt-level = "z"
+
+[profile.release.package.skia-rs-ganesh-gl-core]
+opt-level = "z"
+
+[profile.release.package.skia-rs-ganesh-gl-gpu]
+opt-level = "z"
+
+[profile.release.package.skia-rs-ganesh-glsl]
+opt-level = "z"
+
+[profile.release.package.skia-rs-ganesh-mtl-gpu]
+opt-level = "z"
+
+[profile.release.package.skia-rs-ganesh-ops-draw]
+opt-level = "z"
+
+[profile.release.package.skia-rs-ganesh-ops-path]
+opt-level = "z"
+
+[profile.release.package.skia-rs-ganesh-resources]
+opt-level = "z"
+
+[profile.release.package.skia-rs-ganesh-surface]
+opt-level = "z"
+
+[profile.release.package.skia-rs-ganesh-tasks]
+opt-level = "z"
+
+[profile.release.package.skia-rs-ganesh-vk-core]
+opt-level = "z"
+
+[profile.release.package.skia-rs-ganesh-vk-gpu]
+opt-level = "z"
+
+[profile.release.package.skia-rs-gpu-shared]
+opt-level = "z"
+
+[profile.release.package.skia-rs-gpu-text]
+opt-level = "z"
+
+[profile.release.package.skia-rs-gpu-vk-shared]
+opt-level = "z"
+
+[profile.release.package.skia-rs-graphite-core]
+opt-level = "z"
+
+[profile.release.package.skia-rs-graphite-dawn]
+opt-level = "z"
+
+[profile.release.package.skia-rs-graphite-device]
+opt-level = "z"
+
+[profile.release.package.skia-rs-graphite-geom]
+opt-level = "z"
+
+[profile.release.package.skia-rs-graphite-mtl]
+opt-level = "z"
+
+[profile.release.package.skia-rs-graphite-precompile]
+opt-level = "z"
+
+[profile.release.package.skia-rs-graphite-render]
+opt-level = "z"
+
+[profile.release.package.skia-rs-graphite-shaders]
+opt-level = "z"
+
+[profile.release.package.skia-rs-graphite-tasks]
+opt-level = "z"
+
+[profile.release.package.skia-rs-graphite-vk-core]
+opt-level = "z"
+
+[profile.release.package.skia-rs-graphite-vk-exec]
+opt-level = "z"
+
+[profile.release.package.skia-rs-image]
+opt-level = "z"
+
+[profile.release.package.skia-rs-mtl-shared]
+opt-level = "z"
+
+[profile.release.package.skia-rs-opt-backends]
+opt-level = "z"
+
+[profile.release.package.skia-rs-picture]
+opt-level = "z"
+
+[profile.release.package.skia-rs-resources]
+opt-level = "z"
+
+[profile.release.package.skia-rs-runtime-alloc]
+opt-level = "z"
+
+[profile.release.package.skia-rs-runtime-cache]
+opt-level = "z"
+
+[profile.release.package.skia-rs-runtime-effect]
+opt-level = "z"
+
+[profile.release.package.skia-rs-runtime-os]
+opt-level = "z"
+
+[profile.release.package.skia-rs-runtime-sync]
+opt-level = "z"
+
+[profile.release.package.skia-rs-sfnt]
+opt-level = "z"
+
+[profile.release.package.skia-rs-shaders]
+opt-level = "z"
+
+[profile.release.package.skia-rs-sksl-glsl]
+opt-level = "z"
+
+[profile.release.package.skia-rs-sksl-metal]
+opt-level = "z"
+
+[profile.release.package.skia-rs-sksl-spirv]
+opt-level = "z"
+
+[profile.release.package.skia-rs-sksl-transform]
+opt-level = "z"
+
+[profile.release.package.skia-rs-sksl-wgsl]
+opt-level = "z"
+
+[profile.release.package.skia-rs-svg-dom]
+opt-level = "z"
+
+[profile.release.package.skia-rs-svg-filters]
+opt-level = "z"
+
+[profile.release.package.skia-rs-text]
+opt-level = "z"
+
+[profile.release.package.skia-rs-utils]
+opt-level = "z"
+
+[profile.release.package.skia-rs-wasm-canvaskit]
+opt-level = "z"
+
+[profile.release.package.skia-rs-win-ports]
+opt-level = "z"
+
+[profile.release.package.skia-rs-win-xps]
+opt-level = "z"

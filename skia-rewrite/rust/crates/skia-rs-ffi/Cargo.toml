@@ -8,27 +8,144 @@ license.workspace = true
 crate-type = ["staticlib"]
 
 [features]
-default = []
+# Default enables all standard cross-platform crates so plain
+# `cargo test --workspace` compiles and tests every module without needing
+# external C libraries. GN builds pass `--no-default-features --features ...`.
+default = [
+    "gpu_shared",
+    "gpu_vk_shared",
+    "sksl_codegen",
+    "ganesh",
+    "ganesh_vk",
+    "ganesh_gl",
+    "graphite",
+    "graphite_vk",
+    "graphite_dawn",
+    "pdf",
+    "svg_writer",
+    "svg_dom",
+    "skottie",
+    "unicode",
+    "skparagraph",
+    "editor",
+    "mod_freetype",
+    "fontmgr_linux",
+    "codec_png",
+    "codec_jpeg",
+    "codec_webp",
+    "codec_gif",
+    "codec_raw",
+]
+
+# External C-library FFI bindings (enabled by GN when linking C third_party libs)
 zlib = []
 expat = []
 harfbuzz = []
-libwebp = []
-libpng = []
-libjpeg = []
-wuffs = []
+libwebp = ["codec_webp"]
+libpng = ["codec_png"]
+libjpeg = ["codec_jpeg"]
+wuffs = ["codec_gif"]
 icu = []
-freetype = []
-dawn = []
+freetype = ["mod_freetype"]
+dawn = ["graphite_dawn"]
 vulkan = []
 gl = []
+
+# GPU shared & SkSL GPU backend codegen
+gpu_shared = ["dep:skia-rs-gpu-shared", "dep:skia-rs-gpu-text"]
+gpu_vk_shared = ["dep:skia-rs-gpu-vk-shared"]
+sksl_codegen = [
+    "dep:skia-rs-sksl-glsl",
+    "dep:skia-rs-sksl-metal",
+    "dep:skia-rs-sksl-spirv",
+    "dep:skia-rs-sksl-wgsl",
+]
+
+# Ganesh GPU backend
+ganesh = [
+    "gpu_shared",
+    "dep:skia-rs-ganesh-geom",
+    "dep:skia-rs-ganesh-core",
+    "dep:skia-rs-ganesh-resources",
+    "dep:skia-rs-ganesh-glsl",
+    "dep:skia-rs-ganesh-effects",
+    "dep:skia-rs-ganesh-atlas-text",
+    "dep:skia-rs-ganesh-ops-draw",
+    "dep:skia-rs-ganesh-ops-path",
+    "dep:skia-rs-ganesh-tasks",
+    "dep:skia-rs-ganesh-surface",
+]
+ganesh_vk = [
+    "ganesh",
+    "gpu_vk_shared",
+    "dep:skia-rs-ganesh-vk-core",
+    "dep:skia-rs-ganesh-vk-gpu",
+]
+ganesh_gl = [
+    "ganesh",
+    "dep:skia-rs-ganesh-gl-core",
+    "dep:skia-rs-ganesh-gl-gpu",
+]
+ganesh_d3d = ["dep:skia-rs-ganesh-d3d-core", "dep:skia-rs-ganesh-d3d-gpu"]
+d3d = ["ganesh_d3d"]
+
+# Graphite GPU backend
+graphite = [
+    "gpu_shared",
+    "dep:skia-rs-graphite-geom",
+    "dep:skia-rs-graphite-core",
+    "dep:skia-rs-graphite-shaders",
+    "dep:skia-rs-graphite-render",
+    "dep:skia-rs-graphite-precompile",
+    "dep:skia-rs-graphite-tasks",
+    "dep:skia-rs-graphite-device",
+]
+graphite_vk = [
+    "graphite",
+    "gpu_vk_shared",
+    "dep:skia-rs-graphite-vk-core",
+    "dep:skia-rs-graphite-vk-exec",
+]
+graphite_dawn = ["graphite", "dep:skia-rs-graphite-dawn"]
+
+# Metal (Apple)
+mtl_shared = ["dep:skia-rs-mtl-shared"]
+ganesh_mtl = ["mtl_shared", "dep:skia-rs-ganesh-mtl-gpu"]
+graphite_mtl = ["mtl_shared", "dep:skia-rs-graphite-mtl"]
+mtl = ["ganesh_mtl", "graphite_mtl"]
+
+# Optional codecs
+codec_png = ["dep:skia-rs-codec-png"]
+codec_jpeg = ["dep:skia-rs-codec-jpeg"]
+codec_webp = ["dep:skia-rs-codec-webp"]
+codec_gif = ["dep:skia-rs-codec-gif"]
+codec_raw = ["dep:skia-rs-codec-raw"]
+
+# Optional modules & platform ports
+pdf = ["dep:skia-rs-pdf-core", "dep:skia-rs-pdf-device"]
+svg_writer = ["dep:skia-rs-svg-writer"]
+svg_dom = ["dep:skia-rs-svg-dom", "dep:skia-rs-svg-filters"]
+svg = ["svg_writer", "svg_dom"]
+skottie = [
+    "dep:skia-rs-skottie-core",
+    "dep:skia-rs-skottie-layers",
+    "dep:skia-rs-skottie-effects",
+]
+unicode = ["dep:skia-rs-unicode"]
+skparagraph = [
+    "unicode",
+    "dep:skia-rs-paragraph-core",
+    "dep:skia-rs-paragraph-layout",
+]
+editor = ["dep:skia-rs-editor"]
+mod_freetype = ["dep:skia-rs-freetype"]
+fontmgr_linux = ["dep:skia-rs-fontmgr-linux"]
 fontconfig = ["dep:skia-rs-fontconfig-linux-opt"]
 opt_backends = ["dep:skia-rs-opt-backends"]
 win_ports = ["dep:skia-rs-win-ports", "dep:skia-rs-win-xps"]
-d3d = ["dep:skia-rs-ganesh-d3d-core", "dep:skia-rs-ganesh-d3d-gpu"]
 android_ndk = ["dep:skia-rs-android-ndk"]
 canvaskit = ["dep:skia-rs-wasm-canvaskit"]
 apple_ports = ["dep:skia-rs-apple-ports"]
-mtl = ["dep:skia-rs-mtl-shared", "dep:skia-rs-ganesh-mtl-gpu", "dep:skia-rs-graphite-mtl"]
 
 [dependencies]
 skia-rs-math = { path = "../skia-rs-math" }
@@ -52,11 +169,11 @@ skia-rs-canvas = { path = "../skia-rs-canvas" }
 skia-rs-codec-core = { path = "../skia-rs-codec-core" }
 skia-rs-codec-meta = { path = "../skia-rs-codec-meta" }
 skia-rs-codec-bmp = { path = "../skia-rs-codec-bmp" }
-skia-rs-codec-png = { path = "../skia-rs-codec-png" }
-skia-rs-codec-jpeg = { path = "../skia-rs-codec-jpeg" }
-skia-rs-codec-webp = { path = "../skia-rs-codec-webp" }
-skia-rs-codec-gif = { path = "../skia-rs-codec-gif" }
-skia-rs-codec-raw = { path = "../skia-rs-codec-raw" }
+skia-rs-codec-png = { path = "../skia-rs-codec-png", optional = true }
+skia-rs-codec-jpeg = { path = "../skia-rs-codec-jpeg", optional = true }
+skia-rs-codec-webp = { path = "../skia-rs-codec-webp", optional = true }
+skia-rs-codec-gif = { path = "../skia-rs-codec-gif", optional = true }
+skia-rs-codec-raw = { path = "../skia-rs-codec-raw", optional = true }
 skia-rs-sksl-core = { path = "../skia-rs-sksl-core" }
 skia-rs-sksl-ir-types = { path = "../skia-rs-sksl-ir-types" }
 skia-rs-sksl-ir-expr = { path = "../skia-rs-sksl-ir-expr" }
@@ -64,56 +181,56 @@ skia-rs-sksl-parser = { path = "../skia-rs-sksl-parser" }
 skia-rs-sksl-analysis = { path = "../skia-rs-sksl-analysis" }
 skia-rs-sksl-transform = { path = "../skia-rs-sksl-transform" }
 skia-rs-sksl-rp = { path = "../skia-rs-sksl-rp" }
-skia-rs-sksl-glsl = { path = "../skia-rs-sksl-glsl" }
-skia-rs-sksl-metal = { path = "../skia-rs-sksl-metal" }
-skia-rs-sksl-spirv = { path = "../skia-rs-sksl-spirv" }
-skia-rs-sksl-wgsl = { path = "../skia-rs-sksl-wgsl" }
+skia-rs-sksl-glsl = { path = "../skia-rs-sksl-glsl", optional = true }
+skia-rs-sksl-metal = { path = "../skia-rs-sksl-metal", optional = true }
+skia-rs-sksl-spirv = { path = "../skia-rs-sksl-spirv", optional = true }
+skia-rs-sksl-wgsl = { path = "../skia-rs-sksl-wgsl", optional = true }
 skia-rs-runtime-effect = { path = "../skia-rs-runtime-effect" }
-skia-rs-gpu-shared = { path = "../skia-rs-gpu-shared" }
-skia-rs-gpu-text = { path = "../skia-rs-gpu-text" }
-skia-rs-gpu-vk-shared = { path = "../skia-rs-gpu-vk-shared" }
-skia-rs-ganesh-geom = { path = "../skia-rs-ganesh-geom" }
-skia-rs-ganesh-core = { path = "../skia-rs-ganesh-core" }
-skia-rs-ganesh-resources = { path = "../skia-rs-ganesh-resources" }
-skia-rs-ganesh-glsl = { path = "../skia-rs-ganesh-glsl" }
-skia-rs-ganesh-effects = { path = "../skia-rs-ganesh-effects" }
-skia-rs-ganesh-atlas-text = { path = "../skia-rs-ganesh-atlas-text" }
-skia-rs-ganesh-ops-draw = { path = "../skia-rs-ganesh-ops-draw" }
-skia-rs-ganesh-ops-path = { path = "../skia-rs-ganesh-ops-path" }
-skia-rs-ganesh-tasks = { path = "../skia-rs-ganesh-tasks" }
-skia-rs-ganesh-surface = { path = "../skia-rs-ganesh-surface" }
-skia-rs-ganesh-vk-core = { path = "../skia-rs-ganesh-vk-core" }
-skia-rs-ganesh-gl-core = { path = "../skia-rs-ganesh-gl-core" }
-skia-rs-ganesh-vk-gpu = { path = "../skia-rs-ganesh-vk-gpu" }
-skia-rs-ganesh-gl-gpu = { path = "../skia-rs-ganesh-gl-gpu" }
-skia-rs-graphite-geom = { path = "../skia-rs-graphite-geom" }
-skia-rs-graphite-core = { path = "../skia-rs-graphite-core" }
-skia-rs-graphite-shaders = { path = "../skia-rs-graphite-shaders" }
-skia-rs-graphite-render = { path = "../skia-rs-graphite-render" }
-skia-rs-graphite-precompile = { path = "../skia-rs-graphite-precompile" }
-skia-rs-graphite-tasks = { path = "../skia-rs-graphite-tasks" }
-skia-rs-graphite-device = { path = "../skia-rs-graphite-device" }
-skia-rs-graphite-vk-core = { path = "../skia-rs-graphite-vk-core" }
-skia-rs-graphite-vk-exec = { path = "../skia-rs-graphite-vk-exec" }
-skia-rs-graphite-dawn = { path = "../skia-rs-graphite-dawn" }
+skia-rs-gpu-shared = { path = "../skia-rs-gpu-shared", optional = true }
+skia-rs-gpu-text = { path = "../skia-rs-gpu-text", optional = true }
+skia-rs-gpu-vk-shared = { path = "../skia-rs-gpu-vk-shared", optional = true }
+skia-rs-ganesh-geom = { path = "../skia-rs-ganesh-geom", optional = true }
+skia-rs-ganesh-core = { path = "../skia-rs-ganesh-core", optional = true }
+skia-rs-ganesh-resources = { path = "../skia-rs-ganesh-resources", optional = true }
+skia-rs-ganesh-glsl = { path = "../skia-rs-ganesh-glsl", optional = true }
+skia-rs-ganesh-effects = { path = "../skia-rs-ganesh-effects", optional = true }
+skia-rs-ganesh-atlas-text = { path = "../skia-rs-ganesh-atlas-text", optional = true }
+skia-rs-ganesh-ops-draw = { path = "../skia-rs-ganesh-ops-draw", optional = true }
+skia-rs-ganesh-ops-path = { path = "../skia-rs-ganesh-ops-path", optional = true }
+skia-rs-ganesh-tasks = { path = "../skia-rs-ganesh-tasks", optional = true }
+skia-rs-ganesh-surface = { path = "../skia-rs-ganesh-surface", optional = true }
+skia-rs-ganesh-vk-core = { path = "../skia-rs-ganesh-vk-core", optional = true }
+skia-rs-ganesh-gl-core = { path = "../skia-rs-ganesh-gl-core", optional = true }
+skia-rs-ganesh-vk-gpu = { path = "../skia-rs-ganesh-vk-gpu", optional = true }
+skia-rs-ganesh-gl-gpu = { path = "../skia-rs-ganesh-gl-gpu", optional = true }
+skia-rs-graphite-geom = { path = "../skia-rs-graphite-geom", optional = true }
+skia-rs-graphite-core = { path = "../skia-rs-graphite-core", optional = true }
+skia-rs-graphite-shaders = { path = "../skia-rs-graphite-shaders", optional = true }
+skia-rs-graphite-render = { path = "../skia-rs-graphite-render", optional = true }
+skia-rs-graphite-precompile = { path = "../skia-rs-graphite-precompile", optional = true }
+skia-rs-graphite-tasks = { path = "../skia-rs-graphite-tasks", optional = true }
+skia-rs-graphite-device = { path = "../skia-rs-graphite-device", optional = true }
+skia-rs-graphite-vk-core = { path = "../skia-rs-graphite-vk-core", optional = true }
+skia-rs-graphite-vk-exec = { path = "../skia-rs-graphite-vk-exec", optional = true }
+skia-rs-graphite-dawn = { path = "../skia-rs-graphite-dawn", optional = true }
 skia-rs-bentleyottmann = { path = "../skia-rs-bentleyottmann" }
 skia-rs-skcms = { path = "../skia-rs-skcms" }
 skia-rs-xml-json = { path = "../skia-rs-xml-json" }
 skia-rs-resources = { path = "../skia-rs-resources" }
-skia-rs-unicode = { path = "../skia-rs-unicode" }
-skia-rs-svg-writer = { path = "../skia-rs-svg-writer" }
+skia-rs-unicode = { path = "../skia-rs-unicode", optional = true }
+skia-rs-svg-writer = { path = "../skia-rs-svg-writer", optional = true }
 skia-rs-sksg = { path = "../skia-rs-sksg" }
 skia-rs-shaper = { path = "../skia-rs-shaper" }
-skia-rs-pdf-core = { path = "../skia-rs-pdf-core" }
-skia-rs-skottie-core = { path = "../skia-rs-skottie-core" }
-skia-rs-paragraph-core = { path = "../skia-rs-paragraph-core" }
-skia-rs-pdf-device = { path = "../skia-rs-pdf-device" }
-skia-rs-svg-dom = { path = "../skia-rs-svg-dom" }
-skia-rs-skottie-layers = { path = "../skia-rs-skottie-layers" }
-skia-rs-paragraph-layout = { path = "../skia-rs-paragraph-layout" }
-skia-rs-svg-filters = { path = "../skia-rs-svg-filters" }
-skia-rs-skottie-effects = { path = "../skia-rs-skottie-effects" }
-skia-rs-editor = { path = "../skia-rs-editor" }
+skia-rs-pdf-core = { path = "../skia-rs-pdf-core", optional = true }
+skia-rs-skottie-core = { path = "../skia-rs-skottie-core", optional = true }
+skia-rs-paragraph-core = { path = "../skia-rs-paragraph-core", optional = true }
+skia-rs-pdf-device = { path = "../skia-rs-pdf-device", optional = true }
+skia-rs-svg-dom = { path = "../skia-rs-svg-dom", optional = true }
+skia-rs-skottie-layers = { path = "../skia-rs-skottie-layers", optional = true }
+skia-rs-paragraph-layout = { path = "../skia-rs-paragraph-layout", optional = true }
+skia-rs-svg-filters = { path = "../skia-rs-svg-filters", optional = true }
+skia-rs-skottie-effects = { path = "../skia-rs-skottie-effects", optional = true }
+skia-rs-editor = { path = "../skia-rs-editor", optional = true }
 skia-rs-runtime-os = { path = "../skia-rs-runtime-os" }
 skia-rs-runtime-alloc = { path = "../skia-rs-runtime-alloc" }
 skia-rs-runtime-sync = { path = "../skia-rs-runtime-sync" }
@@ -122,8 +239,8 @@ skia-rs-utils = { path = "../skia-rs-utils" }
 skia-rs-runtime-cache = { path = "../skia-rs-runtime-cache" }
 skia-rs-capture-android = { path = "../skia-rs-capture-android" }
 skia-rs-raster-opts-lowp = { path = "../skia-rs-raster-opts-lowp" }
-skia-rs-freetype = { path = "../skia-rs-freetype" }
-skia-rs-fontmgr-linux = { path = "../skia-rs-fontmgr-linux" }
+skia-rs-freetype = { path = "../skia-rs-freetype", optional = true }
+skia-rs-fontmgr-linux = { path = "../skia-rs-fontmgr-linux", optional = true }
 skia-rs-raster-opts-highp = { path = "../skia-rs-raster-opts-highp" }
 skia-rs-fontconfig-linux-opt = { path = "../skia-rs-fontconfig-linux-opt", optional = true }
 skia-rs-opt-backends = { path = "../skia-rs-opt-backends", optional = true }

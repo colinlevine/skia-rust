@@ -2011,6 +2011,8 @@ action("skia_rs_ffi_build") {
   }
   if (skia_use_libpng_decode || skia_use_libpng_encode) {
     _rust_features += [ "libpng" ]
+  } else if (skia_use_rust_png_decode || skia_use_rust_png_encode) {
+    _rust_features += [ "codec_png" ]
   }
   if (skia_use_libjpeg_turbo_decode || skia_use_libjpeg_turbo_encode) {
     _rust_features += [ "libjpeg" ]
@@ -2018,11 +2020,18 @@ action("skia_rs_ffi_build") {
   if (skia_use_wuffs) {
     _rust_features += [ "wuffs" ]
   }
+  if (skia_use_dng_sdk && skia_use_libjpeg_turbo_decode && skia_use_piex) {
+    _rust_features += [ "codec_raw" ]
+  }
   if (skia_use_icu) {
     _rust_features += [ "icu" ]
   }
   if (skia_use_freetype) {
     _rust_features += [ "freetype" ]
+  }
+  if (skia_enable_fontmgr_android || skia_enable_fontmgr_custom_directory ||
+      skia_enable_fontmgr_custom_embedded || skia_enable_fontmgr_custom_empty) {
+    _rust_features += [ "fontmgr_linux" ]
   }
   if (skia_use_dawn) {
     _rust_features += [ "dawn" ]
@@ -2032,6 +2041,64 @@ action("skia_rs_ffi_build") {
   }
   if (skia_use_gl) {
     _rust_features += [ "gl" ]
+  }
+  if (skia_enable_ganesh || skia_enable_graphite) {
+    _rust_features += [ "gpu_shared" ]
+  }
+  if (skia_enable_ganesh || skia_enable_graphite || skia_compile_modules ||
+      skia_compile_sksl_tests) {
+    _rust_features += [ "sksl_codegen" ]
+  }
+  if ((skia_enable_ganesh || skia_enable_graphite) && skia_use_vulkan) {
+    _rust_features += [ "gpu_vk_shared" ]
+  }
+  if (skia_enable_ganesh) {
+    _rust_features += [ "ganesh" ]
+    if (skia_use_vulkan) {
+      _rust_features += [ "ganesh_vk" ]
+    }
+    if (skia_use_gl) {
+      _rust_features += [ "ganesh_gl" ]
+    }
+    if (skia_use_direct3d) {
+      _rust_features += [ "d3d" ]
+    }
+    if (skia_use_metal) {
+      _rust_features += [ "ganesh_mtl" ]
+    }
+  }
+  if (skia_enable_graphite) {
+    _rust_features += [ "graphite" ]
+    if (skia_use_vulkan) {
+      _rust_features += [ "graphite_vk" ]
+    }
+    if (skia_use_dawn) {
+      _rust_features += [ "graphite_dawn" ]
+    }
+    if (skia_use_metal) {
+      _rust_features += [ "graphite_mtl" ]
+    }
+  }
+  if (skia_use_zlib && skia_enable_pdf) {
+    _rust_features += [ "pdf" ]
+  }
+  if (skia_use_expat || skia_use_jpeg_gainmaps) {
+    _rust_features += [ "svg_writer" ]
+  }
+  if (skia_enable_svg && skia_use_expat) {
+    _rust_features += [ "svg_dom" ]
+  }
+  if (skia_enable_skottie) {
+    _rust_features += [ "skottie" ]
+  }
+  if (skia_enable_skunicode) {
+    _rust_features += [ "unicode" ]
+    if (skia_use_harfbuzz) {
+      _rust_features += [ "skparagraph" ]
+    }
+  }
+  if (skia_use_icu || skia_use_libgrapheme || skia_use_icu4x) {
+    _rust_features += [ "editor" ]
   }
   if (skia_use_fontconfig || skia_enable_fontmgr_fontconfig ||
       skia_enable_fontmgr_FontConfigInterface || is_fuchsia ||
@@ -2053,9 +2120,6 @@ action("skia_rs_ffi_build") {
   if (is_win) {
     _rust_features += [ "win_ports" ]
   }
-  if (skia_use_direct3d) {
-    _rust_features += [ "d3d" ]
-  }
   if (is_android) {
     _rust_features += [ "android_ndk" ]
   }
@@ -2064,9 +2128,6 @@ action("skia_rs_ffi_build") {
   }
   if (is_mac || is_ios) {
     _rust_features += [ "apple_ports" ]
-  }
-  if (skia_use_metal) {
-    _rust_features += [ "mtl" ]
   }
   args = [
     "--manifest",
@@ -2082,6 +2143,12 @@ action("skia_rs_ffi_build") {
     args += [
       "--features",
       string_join(",", _rust_features),
+    ]
+  }
+  if (is_linux && !is_component_build && !is_android && !is_wasm) {
+    args += [
+      "--relocation-model",
+      "pie",
     ]
   }
 }
@@ -2102,8 +2169,11 @@ config("skia_rs_ffi_link") {
     # Keep Rust FFI and internal Rust symbols out of .dynsym under -rdynamic
     # so --gc-sections can discard unreferenced Rust functions and shrink
     # .dynsym/.dynstr while preserving static resolution inside executables.
-    ldflags = [ "-Wl,--version-script=" +
-                rebase_path("gn/skia_rs_ffi.ver", root_build_dir) ]
+    ldflags = [
+      "-Wl,-O2",
+      "-Wl,--version-script=" +
+          rebase_path("gn/skia_rs_ffi.ver", root_build_dir),
+    ]
   }
 }
 
@@ -2115,9 +2185,15 @@ group("skia_rs_ffi") {
   all_dependent_configs = [ ":skia_rs_ffi_link" ]
 }
 
+config("rust_bridge_hot_o3") {
+  if (!is_debug && !is_official_build && !is_win) {
+    cflags = [ "-O3" ]
+  }
+}
+
 skia_source_set("core") {
   public_configs = [ ":skia_public" ]
-  configs = skia_library_configs
+  configs = skia_library_configs + [ ":rust_bridge_hot_o3" ]
   public = skia_core_public
   sources = skia_core_sources
 

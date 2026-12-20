@@ -279,10 +279,10 @@ template("skia_target") {
                                "public_deps",
                                "testonly",
                              ])
+      configs += [ "//gn/skia:rust_bridge_debug_symbols" ]
       if (defined(invoker.configs)) {
         configs += invoker.configs
       }
-      configs += [ "//gn/skia:rust_bridge_debug_symbols" ]
       sources = _bridge_sources
       if (!defined(deps)) {
         deps = []
@@ -315,11 +315,11 @@ template("skia_target") {
     } else {
       forward_variables_from(invoker, "*", [ "configs" ])
     }
-    if (defined(invoker.configs)) {
-      configs += invoker.configs
-    }
     if (!_split_bridge && _bridge_sources != []) {
       configs += [ "//gn/skia:rust_bridge_debug_symbols" ]
+    }
+    if (defined(invoker.configs)) {
+      configs += invoker.configs
     }
 
     # Inject partition_alloc's raw_ptr dependency to all Skia targets.

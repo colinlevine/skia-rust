@@ -754,13 +754,23 @@ config("debug_symbols") {
 }
 
 config("rust_bridge_debug_symbols") {
-  # Keep line tables for stack traces on thin Rust FFI bridge TUs in release
-  # builds without paying full DWARF-4 type/variable emission cost.
+  # Thin C++ <-> Rust FFI bridge TUs in release builds: keep line tables for
+  # stack traces without full DWARF-4 type/variable cost, optimize cold bridge
+  # glue for size (-Os; hot :core overrides back to -O3), and omit unused
+  # .eh_frame unwind tables (Skia uses -fno-exceptions and Rust uses panic=abort).
   if (!is_debug && !is_official_build) {
     if (is_clang) {
-      cflags = [ "-gline-tables-only" ]
+      cflags = [
+        "-gline-tables-only",
+        "-Os",
+        "-fno-asynchronous-unwind-tables",
+      ]
     } else if (!is_win) {
-      cflags = [ "-g1" ]
+      cflags = [
+        "-g1",
+        "-Os",
+        "-fno-asynchronous-unwind-tables",
+      ]
     }
   }
 }
