@@ -272,7 +272,7 @@ fn parse_args() -> Result<Config, String> {
             "--gpu-adapter" => {
                 cfg.gpu_adapter = Some(it.next().ok_or("--gpu-adapter requires a value")?);
             }
-            "--phase5-exec" => {
+            "--modules-exec" | "--phase5-exec" => {
                 cfg.run_phase5_exec = true;
                 any_section = true;
             }
@@ -346,7 +346,7 @@ fn print_help() {
            --sizes                Compare unstripped/stripped dm, libskia.a, libskia_rs_ffi.a, and Phase 5 module archives\n\
            --exec                 Run execution time & peak RSS benchmarks for active profile (software GPU drivers)\n\
            --hw-gpu               Run real hardware GPU benchmarks (WSL2 Mesa D3D12 or native Linux DRI)\n\
-           --phase5-exec          Run Phase 5 execution workloads (lottie, svg-dom, pdf, svg-write, paragraph)\n\
+           --modules-exec         Run module/export execution workloads (lottie, svg-dom, pdf, svg-write, paragraph; alias: --phase5-exec)\n\
            --clean-libskia        Clean parallel gn + ninja libskia.a build time & archive sizes\n\
            --clean-dm             Clean parallel gn + ninja dm build time\n\
            --incr                 Incremental single-file dm rebuild times (.cpp vs root/leaf .rs)\n\

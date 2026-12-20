@@ -1,0 +1,230 @@
+{
+   "key": {},
+   "max_rss_MB": 173,
+   "results": [
+      {
+         "key": {
+            "name": "mars.svg",
+            "config": "8888",
+            "source_type": "svg"
+         },
+         "options": {
+            "ext": "png",
+            "gamut": "untagged",
+            "transfer_fn": "untagged",
+            "color_type": "BGRA_8888",
+            "alpha_type": "Premul",
+            "color_depth": "8888"
+         },
+         "md5": "61f0513b3e644adda0ba733ad6d68dcd"
+      },
+      {
+         "key": {
+            "name": "pluto.svg",
+            "config": "8888",
+            "source_type": "svg"
+         },
+         "options": {
+            "ext": "png",
+            "gamut": "untagged",
+            "transfer_fn": "untagged",
+            "color_type": "BGRA_8888",
+            "alpha_type": "Premul",
+            "color_depth": "8888"
+         },
+         "md5": "dfcd4e09175f7846d46d9ffc4e19a3ed"
+      },
+      {
+         "key": {
+            "name": "mercury.svg",
+            "config": "8888",
+            "source_type": "svg"
+         },
+         "options": {
+            "ext": "png",
+            "gamut": "untagged",
+            "transfer_fn": "untagged",
+            "color_type": "BGRA_8888",
+            "alpha_type": "Premul",
+            "color_depth": "8888"
+         },
+         "md5": "7f14e9402288929a5622305e71b1170d"
+      },
+      {
+         "key": {
+            "name": "venus.svg",
+            "config": "8888",
+            "source_type": "svg"
+         },
+         "options": {
+            "ext": "png",
+            "gamut": "untagged",
+            "transfer_fn": "untagged",
+            "color_type": "BGRA_8888",
+            "alpha_type": "Premul",
+            "color_depth": "8888"
+         },
+         "md5": "06a8857ca4d9cfe37b81d0cfab8f5465"
+      },
+      {
+         "key": {
+            "name": "earth.svg",
+            "config": "8888",
+            "source_type": "svg"
+         },
+         "options": {
+            "ext": "png",
+            "gamut": "untagged",
+            "transfer_fn": "untagged",
+            "color_type": "BGRA_8888",
+            "alpha_type": "Premul",
+            "color_depth": "8888"
+         },
+         "md5": "9e7892df782a657ac2e4ae40299e29a2"
+      },
+      {
+         "key": {
+            "name": "notdef.svg",
+            "config": "8888",
+            "source_type": "svg"
+         },
+         "options": {
+            "ext": "png",
+            "gamut": "untagged",
+            "transfer_fn": "untagged",
+            "color_type": "BGRA_8888",
+            "alpha_type": "Premul",
+            "color_depth": "8888"
+         },
+         "md5": "0df0af052c65c270e9ebca71baefcd7f"
+      },
+      {
+         "key": {
+            "name": "uranus.svg",
+            "config": "8888",
+            "source_type": "svg"
+         },
+         "options": {
+            "ext": "png",
+            "gamut": "untagged",
+            "transfer_fn": "untagged",
+            "color_type": "BGRA_8888",
+            "alpha_type": "Premul",
+            "color_depth": "8888"
+         },
+         "md5": "6abdf50f41c0bd7b54a7e8c9410ab5e1"
+      },
+      {
+         "key": {
+            "name": "diamond.svg",
+            "config": "8888",
+            "source_type": "svg"
+         },
+         "options": {
+            "ext": "png",
+            "gamut": "untagged",
+            "transfer_fn": "untagged",
+            "color_type": "BGRA_8888",
+            "alpha_type": "Premul",
+            "color_depth": "8888"
+         },
+         "md5": "5c7d7ef386f7cc6e19991bb77e5e0f3a"
+      },
+      {
+         "key": {
+            "name": "neptune.svg",
+            "config": "8888",
+            "source_type": "svg"
+         },
+         "options": {
+            "ext": "png",
+            "gamut": "untagged",
+            "transfer_fn": "untagged",
+            "color_type": "BGRA_8888",
+            "alpha_type": "Premul",
+            "color_depth": "8888"
+         },
+         "md5": "04ed76dca522de3a7c2cd6f3c3bc4e9b"
+      },
+      {
+         "key": {
+            "name": "smile.svg",
+            "config": "8888",
+            "source_type": "svg"
+         },
+         "options": {
+            "ext": "png",
+            "gamut": "untagged",
+            "transfer_fn": "untagged",
+            "color_type": "BGRA_8888",
+            "alpha_type": "Premul",
+            "color_depth": "8888"
+         },
+         "md5": "ec128779b36566aef364a2ca5a4a564d"
+      },
+      {
+         "key": {
+            "name": "empty.svg",
+            "config": "8888",
+            "source_type": "svg"
+         },
+         "options": {
+            "ext": "png",
+            "gamut": "untagged",
+            "transfer_fn": "untagged",
+            "color_type": "BGRA_8888",
+            "alpha_type": "Premul",
+            "color_depth": "8888"
+         },
+         "md5": "2f4a9e44d85b427d09b26edf289d6069"
+      },
+      {
+         "key": {
+            "name": "Cowboy.svg",
+            "config": "8888",
+            "source_type": "svg"
+         },
+         "options": {
+            "ext": "png",
+            "gamut": "untagged",
+            "transfer_fn": "untagged",
+            "color_type": "BGRA_8888",
+            "alpha_type": "Premul",
+            "color_depth": "8888"
+         },
+         "md5": "83c502f266035352f9dd1e6bd952daf3"
+      },
+      {
+         "key": {
+            "name": "jupiter.svg",
+            "config": "8888",
+            "source_type": "svg"
+         },
+         "options": {
+            "ext": "png",
+            "gamut": "untagged",
+            "transfer_fn": "untagged",
+            "color_type": "BGRA_8888",
+            "alpha_type": "Premul",
+            "color_depth": "8888"
+         },
+         "md5": "38a1cb38be3e297660b515fc2248804c"
+      },
+      {
+         "key": {
+            "name": "saturn.svg",
+            "config": "8888",
+            "source_type": "svg"
+         },
+         "options": {
+            "ext": "png",
+            "gamut": "untagged",
+            "transfer_fn": "untagged",
+            "color_type": "BGRA_8888",
+            "alpha_type": "Premul",
+            "color_depth": "8888"
+         },
+         "md5": "477def3aa4317688b1251cb6d1b0fc9a"
+      }
+   ]
+}

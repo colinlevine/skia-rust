@@ -139,7 +139,7 @@ fn parse_args() -> Result<Args, String> {
                 args.phase5 = true;
                 args.phase5_only = true;
             }
-            "--phase6a" => {
+            "--all" | "--phase6a" => {
                 args.phase2 = true;
                 args.phase3 = true;
                 args.phase4a = true;
@@ -155,7 +155,7 @@ fn parse_args() -> Result<Args, String> {
             }
             "--help" | "-h" => {
                 println!(
-                    "Usage: verify-dm [--repo-root PATH] [--dm-bin REL] [--write-path REL] \
+                    "Usage: verify-dm [--all] [--repo-root PATH] [--dm-bin REL] [--write-path REL] \
                      [--baseline-json PATH] [--phase2] [--phase2-only] \
                      [--phase2-baseline-json PATH] [--phase3] [--phase3-only] \
                      [--phase3-baseline-tsv PATH] [--phase4a] [--phase4a-only] \

@@ -90,11 +90,11 @@ For the full porting methodology, architecture rules, and phase-by-phase roadmap
 - [`PORTING.md`](PORTING.md) — Master porting plan, architecture rules, and roadmap across all phases.
 - [`BENCHMARKS.md`](BENCHMARKS.md) — Final-state benchmark & parity report (CPU, real hardware GPU, software GPU, build/size, verification commands).
 - [`docs/`](docs/) — Per-phase plans (`phase1-cpu.md` … `phase7-perf.md`), paired historical benchmarks (`phase1-benchmarks.md` … `phase7-benchmarks.md`), diagrams (`docs/images/`), and [`upstream-rolls.md`](docs/upstream-rolls.md).
-- [`baselines/`](baselines/) — Checked-in reference MD5 hash manifests generated from untouched `skia-baseline/` (Phases 2–5).
+- [`baselines/`](baselines/) — Checked-in reference MD5 hash manifests generated from untouched `skia-baseline/` (codecs, SkSL, Ganesh/Graphite GPU, PDF/SVG/Lottie).
 - [`tools/`](tools/) — Zero-dependency safe Rust tooling:
-  - [`tools/verify_dm/`](tools/verify_dm/) — Bit-exact parity & unit-test harness (`--phase2` … `--phase6a`) plus protected-path guardrails.
+  - [`tools/verify_dm/`](tools/verify_dm/) — Bit-exact parity & unit-test harness (`--all`) plus protected-path guardrails.
   - [`tools/verify_sksl/`](tools/verify_sksl/) — SkSL shader compiler hash verifier (`962` shaders × 6 backends).
-  - [`tools/bench_ab/`](tools/bench_ab/) — Paired Baseline vs. Rust A/B benchmark harness (`--profile cpu|ganesh|full|full-dawn`, `--exec`, `--phase5-exec`, `--hw-gpu`, `--clean-libskia`, `--sizes`).
+  - [`tools/bench_ab/`](tools/bench_ab/) — Paired Baseline vs. Rust A/B benchmark harness (`--profile cpu|ganesh|full|full-dawn`, `--exec`, `--modules-exec`, `--hw-gpu`, `--clean-libskia`, `--sizes`).
   - [`tools/gen_ffi_headers/`](tools/gen_ffi_headers/) — Generates and verifies (`--check`) all `108` C++20 FFI headers (`6,489` `extern "C"` fns).
 - [`.github/workflows/macos-verify.yml`](.github/workflows/macos-verify.yml) — Apple Silicon (`macos-latest`) CI verifying Rust tests, macOS CoreText/CG/Metal build, and `168` live Metal GPU GMs.
 - [`skia-baseline/`](skia-baseline/) — Untouched pinned upstream C++ Skia checkout (strictly read-only).
@@ -105,15 +105,16 @@ For the full porting methodology, architecture rules, and phase-by-phase roadmap
 ## Building, Verifying & Benchmarking
 
 ### Prerequisites (Linux Full CPU + GPU + Dawn)
-- **Rust:** Toolchain pinned automatically via [`rust-toolchain.toml`](rust-toolchain.toml) (`1.100.0`).
+- **Toolchain:** Rust (pinned automatically via [`rust-toolchain.toml`](rust-toolchain.toml), `1.100.0`), `clang`, `python3`, `git`.
 - **OpenGL / EGL (Ganesh):** `sudo apt install libegl-dev libgles-dev`
-- **Vulkan (Lavapipe software Vulkan 1.3):** `libvulkan1` + `mesa-vulkan-drivers` (bundled Vulkan headers & VMA live in `third_party/externals/`).
+- **Vulkan (Lavapipe software Vulkan 1.3):** `sudo apt install libvulkan1 mesa-vulkan-drivers` (bundled Vulkan headers & VMA live in `third_party/externals/`).
 - **WebGPU / Dawn (optional, Graphite Dawn):** `sudo apt install cmake libx11-xcb-dev` (omit `skia_use_dawn=true` if you don't need Dawn).
 
 ### 1. Build the Untouched Baseline (One-Time Setup)
 ```bash
 cd skia-baseline
 GIT_SYNC_DEPS_SKIP_EMSDK=1 python3 tools/git-sync-deps --deep
+python3 bin/fetch-gn
 python3 bin/fetch-ninja
 ./bin/gn gen out/Original --args='is_debug=false skia_use_fontconfig=false skia_use_system_freetype2=false skia_use_gl=false'
 ./third_party/ninja/ninja -C out/Original dm
@@ -124,6 +125,9 @@ cd ..
 ### 2. Build the Rust Rewrite (`skia-rewrite/`)
 ```bash
 cd skia-rewrite
+GIT_SYNC_DEPS_SKIP_EMSDK=1 python3 tools/git-sync-deps --deep
+python3 bin/fetch-gn
+python3 bin/fetch-ninja
 ./bin/gn gen out/Rust --args='is_debug=false skia_use_fontconfig=false skia_use_system_freetype2=false skia_enable_ganesh=true skia_enable_graphite=true skia_use_vulkan=true skia_use_dawn=true skia_use_gl=true skia_use_egl=true'
 PATH="$PWD/third_party/ninja:$PATH" ./third_party/ninja/ninja -C out/Rust dm
 cd ..
@@ -132,19 +136,20 @@ cd ..
 ### 3. Verify Bit-Exact Parity & All Tests (`20,283 / 20,283`)
 ```bash
 # Check auto-generated FFI headers (108 headers / 6,489 extern "C" fns)
-./tools/gen_ffi_headers/target/release/gen-ffi-headers --check
+cargo run --release --manifest-path tools/gen_ffi_headers/Cargo.toml -- --check
 
 # Run all 2,644 Rust unit tests across all 107 crates with warnings denied
 RUSTFLAGS="-D warnings" cargo test --workspace --manifest-path skia-rewrite/rust/Cargo.toml
 
-# Run the full combined bit-exact parity + Skia C++ unit-test gate
-cargo run --release --manifest-path tools/verify_dm/Cargo.toml -- --phase6a
+# Run the full bit-exact parity + Skia C++ unit-test gate (20,283 GMs + 3,893 tests)
+cargo run --release --manifest-path tools/verify_dm/Cargo.toml -- --all
 ```
+*(Checked-in software GPU manifests in [`baselines/`](baselines/) were generated on Ubuntu 22.04 / Mesa 23.2; on other Mesa versions, regenerate them from `skia-baseline/` using the commands in [`BASELINE.toml`](BASELINE.toml).)*
 
 ### 4. Reproduce A/B Benchmarks (CPU, Software GPU & Real Hardware GPU)
 ```bash
 # CPU rendering, PDF, SVG, Lottie, Paragraph, sizes & clean build
-cargo run --release --manifest-path tools/bench_ab/Cargo.toml -- --profile cpu --sizes --exec --phase5-exec --clean-libskia
+cargo run --release --manifest-path tools/bench_ab/Cargo.toml -- --profile cpu --sizes --exec --modules-exec --clean-libskia
 
 # Software GPU (vk, gl, gles, mock, grvk, Graphite tests) + Real Hardware GPU (add --gpu-adapter NVIDIA on WSL2)
 cargo run --release --manifest-path tools/bench_ab/Cargo.toml -- --profile full --sizes --exec --hw-gpu

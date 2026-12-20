@@ -17,14 +17,14 @@ Before measuring speed, every milestone is gated on **100% bit-exact output pari
 | Verification Suite | What It Validates | Driver / Platform | Exact Result | Reproduce Command |
 |---|---|---|---:|---|
 | **Rust Workspace Unit Tests** | All `107` crates (`106` `#![forbid(unsafe_code)]`, `0` external deps) with `-D warnings` | Linux `x86_64` & macOS `aarch64` | **`2,644 / 2,644` PASS** | `RUSTFLAGS="-D warnings" cargo test --manifest-path skia-rewrite/rust/Cargo.toml --workspace` |
-| **FFI Header Integrity** | All `108` auto-generated C++20 FFI headers (`6,489` `extern "C"` fns, `0` hand-written) | Cross-platform | **`108 / 108` exact** | `./tools/gen_ffi_headers/target/release/gen-ffi-headers --check` |
+| **FFI Header Integrity** | All `108` auto-generated C++20 FFI headers (`6,489` `extern "C"` fns, `0` hand-written) | Cross-platform | **`108 / 108` exact** | `cargo run --release --manifest-path tools/gen_ffi_headers/Cargo.toml -- --check` |
 | **Phase 1 — CPU Raster `8888`** | 1,000 golden-master scenes (MD5 pixel hashes) + all 2,656 Skia CPU C++ unit tests | Linux CPU (AVX2) | **`1,000 / 1,000`** bit-exact + **`2,656`** tests | `cargo run --release --manifest-path tools/verify_dm/Cargo.toml` |
 | **Phase 2 — Image Codecs** | PNG, JPEG, WebP, GIF, BMP, WBMP, ICO, RAW (`image` + `colorImage`, 9,820 tasks) | Linux CPU | **`7,032 / 7,032`** bit-exact | `cargo run --release --manifest-path tools/verify_dm/Cargo.toml -- --phase2-only` |
 | **Phase 3 — SkSL Compiler** | All `962` `resources/sksl/` shaders compiled across 6 backends (GLSL, Metal, SPIR-V, WGSL, SkRP, HLSL) | Linux CPU | **`3,792 / 3,792`** bit-exact | `cargo run --release --manifest-path tools/verify_dm/Cargo.toml -- --phase3-only` |
 | **Phase 4A — Ganesh GPU** | `mock` (`1,043`), `gl` (`1,068`), `gles` (`1,067`), `vk` (`1,067`) GMs + 685 GPU unit tests | Linux Mesa software (`llvmpipe`/`swrast`)* | **`4,245 / 4,245`** bit-exact + **`685`** tests | `cargo run --release --manifest-path tools/verify_dm/Cargo.toml -- --phase4a-only` |
 | **Phase 4B — Graphite GPU** | `grvk` (`1,028`) + `grdawn_vk` (`1,027`) GMs + 552 Graphite GPU unit tests | Linux Mesa `llvmpipe` + Dawn* | **`2,055 / 2,055`** bit-exact + **`552`** tests | `cargo run --release --manifest-path tools/verify_dm/Cargo.toml -- --phase4b` |
 | **Phase 5 — PDF, SVG & Lottie** | `187` Lottie anims, `14` SVG DOM renders, `979` PDF byte-streams, `979` SVG XML streams | Linux CPU | **`2,159 / 2,159`** bit-exact | `cargo run --release --manifest-path tools/verify_dm/Cargo.toml -- --phase5-only` |
-| **Full Linux Combined Gate** | All Phases 1–5 + Ganesh + Graphite + protected-path guard (`skia-baseline/` untouched) | Linux `x86_64` | **`20,283 / 20,283`** bit-exact | `cargo run --release --manifest-path tools/verify_dm/Cargo.toml -- --phase6a` |
+| **Full Linux Combined Gate** | All CPU + Codecs + SkSL + Ganesh + Graphite + PDF/SVG/Lottie + protected-path guard | Linux `x86_64` | **`20,283 / 20,283`** bit-exact | `cargo run --release --manifest-path tools/verify_dm/Cargo.toml -- --all` |
 | **Apple Silicon + Live Metal CI** | Real hardware `Apple M1` (`macos-latest`, run `50633899744`): `2,619` `aarch64` Rust tests, safe NEON `SkRasterPipeline`/`skcms`, CoreText/CG/Unicode + Ganesh `mtl` (`84`) & Graphite `grmtl` (`84`) | **Real Apple M1 GPU** | **`168 / 168`** live Metal GMs + **`89`** macOS tests | GitHub Actions [`macos-verify.yml`](.github/workflows/macos-verify.yml) |
 
 *\*Why Linux parity tests use software GPU drivers (`llvmpipe`/`swrast`):* Real hardware GPUs have vendor-specific rasterization and floating-point rounding differences that make cross-driver MD5 hashing nondeterministic. Software Vulkan/OpenGL makes bit-for-bit parity verification 100% deterministic, while real hardware GPU performance is benchmarked separately below.
@@ -39,11 +39,11 @@ Before measuring speed, every milestone is gated on **100% bit-exact output pari
 - **Host:** `x86_64` Linux (WSL2), AVX2+FMA+F16C, 20 CPU cores, 15 GiB RAM, **NVIDIA GeForce RTX 4050 Laptop GPU** (driver `591.55`)
 - **Harness:** Every row is measured via [`tools/bench_ab/`](tools/bench_ab/) (median of 3 runs for CPU/mock/Phase 5, paired same-session against untouched `skia-baseline/`).
 
-### A. CPU Rendering, Export, Layout & Unit-Test Workloads (`--profile cpu --sizes --exec --phase5-exec --clean-libskia`)
+### A. CPU Rendering, Export, Layout & Unit-Test Workloads (`--profile cpu --sizes --exec --modules-exec --clean-libskia`)
 
 Reproduce:
 ```bash
-cargo run --release --manifest-path tools/bench_ab/Cargo.toml -- --profile cpu --sizes --exec --phase5-exec --clean-libskia
+cargo run --release --manifest-path tools/bench_ab/Cargo.toml -- --profile cpu --sizes --exec --modules-exec --clean-libskia
 ```
 
 | Benchmark | What It Measures | Baseline C++ | Rust Rewrite (`7C`) | Wall Delta | Peak RSS (Base → Rust) |
