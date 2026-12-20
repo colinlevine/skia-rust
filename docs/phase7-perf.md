@@ -18,7 +18,7 @@ Phase 7 breaks cleanly into four stages:
 1. **Sub-Phase `7A` *(Complete — `phase7a-complete`)* — Upstream `.gni` Embedder Parity & Live Skia `viewer` Visual Demo.**
 2. **Sub-Phase `7B` *(Planned — `11` tasks, `9 -> 2` parallel DAG)* — Eliminate Every Remaining Regression:** Zero workloads behind untouched Baseline C++ (CPU `tests` wall `+9.3%`, `tests` RSS `+38.7%`, `lottie` RSS `+12.2%`, `pdf` RSS `+3.7%`, stripped `dm` size `+13.6%`, incremental link time, and Ganesh/Graphite GPU FFI/fence/allocator bottlenecks).
 3. **Sub-Phase `7C` *(Planned — `11` tasks, `9 -> 2` parallel DAG)* — Ambitious "Anything Is Possible" Rust-Native Wins:** Pre-compiled `SkRasterPipeline` handles, 64px L1 strip-mining, superinstructions, safe AVX2/FMA/NEON/AVX-512 across the entire workspace, zero-copy SkSL/SVG/PDF/Unicode/Skottie pipelines, Cargo feature-gating for CPU-only builds, and PGO/ThinLTO evaluation.
-4. **Sub-Phase `7D` *(Optional)* — Live Chromium Browser Integration Demo:** Programmatically map our pinned Skia SHA (`67badb8884`) to the exact Chromium revision, apply a minimal `//skia/BUILD.gn` patch, and run `content_shell` / `chrome` on a host/drive with ≥120 GB free disk.
+4. **Sub-Phase `7D` *(Optional)* — Live Chromium Browser Integration Demo:** Programmatically map our pinned Skia SHA (`67badb8884`) to the exact Chromium revision, apply a minimal `//skia/BUILD.gn` patch, and run `content_shell` / `chrome`.
 
 **Non-Negotiable Guardrails:**
 1. **100% bit-exact parity (`20,283/20,283+` MD5 hashes & all upstream Skia tests):** Never use fast-math/algebraic shortcuts that alter rounding, NaN handling, or pixel/PDF/SVG/SkSL output.
@@ -225,8 +225,6 @@ flowchart TD
 ---
 
 ## Sub-Phase 7D *(Optional)* — Live Chromium Browser Integration Demo
-
-*Deferred to the end because a shallow `--no-history` Chromium checkout + `content_shell` build needs ~55–75 GB disk (~120+ GB free recommended; current WSL2 physical `C:\` has `79 GB` free). Ideal for a secondary drive or SSH build host:*
 
 1. **Programmatic Skia → Chromium Revision Mapper (`tools/chromium_demo/`):** Reads pinned Skia SHA (`67badb8884`) + date (`2026-11-25`) from [`UPSTREAM.toml`](../UPSTREAM.toml), queries Chromium Gitiles `DEPS` history for `skia_revision`, resolves the exact matching Chromium commit, and fetches a shallow `--no-history` checkout outside `skia-rs`.
 2. **Minimal `//skia/BUILD.gn` Patch (~40–60 lines):** Points `third_party/skia` → `skia-rewrite/` (which already has full `.gni` embedder parity from `7A`), adds `action("skia_rs_ffi_build")` invoking `build_rust_skia.py` + links `libskia_rs_ffi.a`, and resolves any `SkUserConfig.h` / `SK_BUILD_FOR_CHROME` / `SKIA_DLL` quirks.
