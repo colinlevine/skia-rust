@@ -84,7 +84,7 @@ def main() -> int:
         if "CARGO_ENCODED_RUSTFLAGS" in env
         else env.get("RUSTFLAGS", "")
     )
-    if "force-unwind-tables" not in existing_flags:
+    if sys.platform != "win32" and "force-unwind-tables" not in existing_flags:
         extra_c_flags.append("force-unwind-tables=no")
     if args.relocation_model and "relocation-model" not in existing_flags:
         extra_c_flags.append(f"relocation-model={args.relocation_model}")
