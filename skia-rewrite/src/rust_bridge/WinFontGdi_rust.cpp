@@ -54,6 +54,9 @@ void SkTypeface_SetEnsureLOGFONTAccessibleProc(void (*proc)(const LOGFONT&)) {
     gEnsureLOGFONTAccessibleProc = proc;
 }
 
+sk_sp<SkTypeface> SkCreateFontMemResourceTypefaceFromLOGFONT(const LOGFONT& origLF,
+                                                             HANDLE fontMemResource);
+
 namespace {
 
 static void call_ensure_accessible(const LOGFONT& lf) {
@@ -1023,9 +1026,6 @@ static HANDLE activate_font(const SkData* fontData) {
     }
     return fontHandle;
 }
-
-sk_sp<SkTypeface> SkCreateFontMemResourceTypefaceFromLOGFONT(const LOGFONT& origLF,
-                                                             HANDLE fontMemResource);
 
 static sk_sp<SkTypeface> create_from_stream(std::unique_ptr<SkStreamAsset> stream) {
     char familyName[25];
