@@ -566,6 +566,7 @@ pub fn blit_row_s32_blend_avx512(dst: &mut [u32], src: &[u32], alpha: u32) {
 }
 
 #[cfg(target_arch = "aarch64")]
+#[target_feature(enable = "neon")]
 #[inline]
 pub(crate) fn load_u32x4_neon(s: &[u32; 4]) -> core::arch::aarch64::uint32x4_t {
     use core::arch::aarch64::{vdupq_n_u32, vsetq_lane_u32};
@@ -576,6 +577,7 @@ pub(crate) fn load_u32x4_neon(s: &[u32; 4]) -> core::arch::aarch64::uint32x4_t {
 }
 
 #[cfg(target_arch = "aarch64")]
+#[target_feature(enable = "neon")]
 #[inline]
 pub(crate) fn store_u32x4_neon(v: core::arch::aarch64::uint32x4_t, d: &mut [u32; 4]) {
     use core::arch::aarch64::vgetq_lane_u32;
@@ -587,6 +589,7 @@ pub(crate) fn store_u32x4_neon(v: core::arch::aarch64::uint32x4_t, d: &mut [u32;
 
 /// Safe AArch64 NEON `SkOpts::blit_row_s32a_opaque` (4-wide NEON + scalar tail).
 #[cfg(target_arch = "aarch64")]
+#[target_feature(enable = "neon")]
 pub fn blit_row_s32a_opaque_neon(dst: &mut [u32], src: &[u32]) {
     use core::arch::aarch64::{
         vandq_u32, vbicq_u32, vdupq_n_u16, vdupq_n_u32, vmulq_u16, vorrq_u32, vqaddq_u8,
@@ -632,6 +635,7 @@ pub fn blit_row_s32a_opaque_neon(dst: &mut [u32], src: &[u32]) {
 
 /// Safe AArch64 NEON `SkOpts::blit_row_color32` (4-wide NEON + scalar tail).
 #[cfg(target_arch = "aarch64")]
+#[target_feature(enable = "neon")]
 pub fn blit_row_color32_neon(dst: &mut [u32], color: u32) {
     use core::arch::aarch64::{
         vaddq_u8, vandq_u32, vbicq_u32, vdupq_n_u16, vdupq_n_u32, vmulq_u16, vorrq_u32,
@@ -673,6 +677,7 @@ pub fn blit_row_color32_neon(dst: &mut [u32], color: u32) {
 
 /// Safe AArch64 NEON `blit_row_s32_blend` (4-wide NEON + scalar tail).
 #[cfg(target_arch = "aarch64")]
+#[target_feature(enable = "neon")]
 pub fn blit_row_s32_blend_neon(dst: &mut [u32], src: &[u32], alpha: u32) {
     use core::arch::aarch64::{
         vaddq_u16, vandq_u32, vbicq_u32, vdupq_n_u16, vdupq_n_u32, vmulq_u16, vorrq_u32,

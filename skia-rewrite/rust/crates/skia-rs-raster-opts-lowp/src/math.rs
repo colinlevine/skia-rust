@@ -167,12 +167,14 @@ pub fn scaled_mult_32_avx512(
 /// 16-lane Q15 rounded multiply using safe AArch64 NEON `vqrdmulhq_s16`,
 /// matching upstream `SkRasterPipeline_opts.h` NEON `scaled_mult`.
 #[cfg(target_arch = "aarch64")]
+#[target_feature(enable = "neon")]
 #[inline]
 pub fn scaled_mult_16_neon(a: &[i16; LOWP_N], b: &[i16; LOWP_N]) -> [i16; LOWP_N] {
     use core::arch::aarch64::{
         int16x8_t, vdupq_n_s16, vgetq_lane_s16, vqrdmulhq_s16, vsetq_lane_s16,
     };
-    #[inline(always)]
+    #[target_feature(enable = "neon")]
+    #[inline]
     fn load_s16x8(s: &[i16]) -> int16x8_t {
         let v = vdupq_n_s16(s[0]);
         let v = vsetq_lane_s16::<1>(s[1], v);
@@ -208,12 +210,14 @@ pub fn scaled_mult_16_neon(a: &[i16; LOWP_N], b: &[i16; LOWP_N]) -> [i16; LOWP_N
 /// 16-lane exact `div255` using safe AArch64 NEON `vrshrq_n_u16(vrsraq_n_u16(v, v, 8), 8)`,
 /// bit-exact with upstream NEON `lowp::div255` and `div255_accurate`.
 #[cfg(target_arch = "aarch64")]
+#[target_feature(enable = "neon")]
 #[inline]
 pub fn div255_16_neon(v: &[u16; LOWP_N]) -> [u16; LOWP_N] {
     use core::arch::aarch64::{
         uint16x8_t, vdupq_n_u16, vgetq_lane_u16, vrshrq_n_u16, vrsraq_n_u16, vsetq_lane_u16,
     };
-    #[inline(always)]
+    #[target_feature(enable = "neon")]
+    #[inline]
     fn load_u16x8(s: &[u16]) -> uint16x8_t {
         let v = vdupq_n_u16(s[0]);
         let v = vsetq_lane_u16::<1>(s[1], v);
@@ -251,6 +255,7 @@ pub fn div255_16_neon(v: &[u16; LOWP_N]) -> [u16; LOWP_N] {
 /// 16-lane precise reciprocal using safe AArch64 NEON `vrecpeq_f32` + 2 Newton-Raphson
 /// `vrecpsq_f32` steps, matching upstream NEON `rcp_precise` bit-for-bit.
 #[cfg(target_arch = "aarch64")]
+#[target_feature(enable = "neon")]
 #[inline]
 pub fn rcp_precise_16_neon(z: &[f32; LOWP_N]) -> [f32; LOWP_N] {
     use core::arch::aarch64::{

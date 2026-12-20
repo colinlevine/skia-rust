@@ -759,8 +759,11 @@ pub unsafe extern "C" fn skia_rs_skottie_core_preshaped_font_name(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(target_arch = "x86_64")]
     use skia_rs_skottie_core::keyframe::lerp_vector_scalar;
-    use skia_rs_skottie_core::shape_interp::{decode_shape, lerp_shape_vertices_scalar};
+    use skia_rs_skottie_core::shape_interp::decode_shape;
+    #[cfg(target_arch = "x86_64")]
+    use skia_rs_skottie_core::shape_interp::lerp_shape_vertices_scalar;
 
     #[cfg(target_arch = "x86_64")]
     #[test]

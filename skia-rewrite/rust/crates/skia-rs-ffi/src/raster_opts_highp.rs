@@ -8,6 +8,7 @@
 
 use std::cell::Cell;
 use std::ffi::c_void;
+#[cfg(target_arch = "x86_64")]
 use std::mem::MaybeUninit;
 use std::ptr;
 
@@ -1786,7 +1787,7 @@ impl<'a, const USE_AVX2: bool> HighpMemory for FfiHighpMemory<'a, USE_AVX2> {
             _mm_cvtss_f32(_mm_rcp_ss(_mm_set_ss(v)))
         }
         #[cfg(target_arch = "aarch64")]
-        {
+        unsafe {
             skia_rs_raster_opts_highp::memory::rcp_fast_8_neon([v; HIGHP_N])[0]
         }
         #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
@@ -1803,7 +1804,7 @@ impl<'a, const USE_AVX2: bool> HighpMemory for FfiHighpMemory<'a, USE_AVX2> {
             (-v).mul_add(e, 2.0) * e
         }
         #[cfg(target_arch = "aarch64")]
-        {
+        unsafe {
             skia_rs_raster_opts_highp::memory::rcp_precise_8_neon([v; HIGHP_N])[0]
         }
         #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
@@ -1820,7 +1821,7 @@ impl<'a, const USE_AVX2: bool> HighpMemory for FfiHighpMemory<'a, USE_AVX2> {
             _mm_cvtss_f32(_mm_rsqrt_ss(_mm_set_ss(v)))
         }
         #[cfg(target_arch = "aarch64")]
-        {
+        unsafe {
             skia_rs_raster_opts_highp::memory::rsqrt_8_neon([v; HIGHP_N])[0]
         }
         #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
@@ -1849,7 +1850,7 @@ impl<'a, const USE_AVX2: bool> HighpMemory for FfiHighpMemory<'a, USE_AVX2> {
         #[cfg(target_arch = "aarch64")]
         {
             let _ = USE_AVX2;
-            skia_rs_raster_opts_highp::memory::rcp_fast_8_neon(v)
+            unsafe { skia_rs_raster_opts_highp::memory::rcp_fast_8_neon(v) }
         }
         #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
         {
@@ -1879,7 +1880,7 @@ impl<'a, const USE_AVX2: bool> HighpMemory for FfiHighpMemory<'a, USE_AVX2> {
         #[cfg(target_arch = "aarch64")]
         {
             let _ = USE_AVX2;
-            skia_rs_raster_opts_highp::memory::rcp_precise_8_neon(v)
+            unsafe { skia_rs_raster_opts_highp::memory::rcp_precise_8_neon(v) }
         }
         #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
         {
@@ -1912,7 +1913,7 @@ impl<'a, const USE_AVX2: bool> HighpMemory for FfiHighpMemory<'a, USE_AVX2> {
         #[cfg(target_arch = "aarch64")]
         {
             let _ = USE_AVX2;
-            skia_rs_raster_opts_highp::memory::rsqrt_8_neon(v)
+            unsafe { skia_rs_raster_opts_highp::memory::rsqrt_8_neon(v) }
         }
         #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
         {

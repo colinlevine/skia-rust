@@ -1772,6 +1772,7 @@ pub unsafe extern "C" fn skia_rs_sksl_cg_set_builtins(
 
 #[cfg(test)]
 mod tests {
+    #[cfg(target_arch = "x86_64")]
     use skia_rs_sksl_core::lexer::{Lexer, TokenKind};
 
     #[cfg(target_arch = "x86_64")]

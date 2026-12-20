@@ -51,8 +51,8 @@ Every benchmark below is measured programmatically via [`tools/bench_ab/`](tools
 
 | Category / Workload | Baseline C++ | Rust Rewrite (`7C`) | Delta vs. Baseline |
 |---|---:|---:|---:|
-| **Bit-Exact Parity (Linux Full Gate)** | Reference MD5s | **`20,283 / 20,283`** exact + **`3,893`** C++ tests | **`100.0%` bit-exact** |
-| **Apple Silicon Live Metal CI (`macos-latest`)** | Reference | **`168 / 168`** live Metal GMs (`mtl`+`grmtl`) + **`89`** tests | **Verified on Apple M1** |
+| **Upstream Skia GMs & Tests (Linux Full Gate)** | `20,283 / 20,283` GMs + `3,893` tests | **`20,283 / 20,283`** exact + **`3,893`** tests | **`100.0%` bit-exact** |
+| **Upstream Metal GMs & macOS Tests (Apple M1 CI)** | `168` upstream GMs + `89` tests | **`168 / 168`** live Metal GMs + **`89 / 89`** tests | **`100.0%` pass (Apple M1)** |
 | **Lottie `8888`** (187 animations, CPU) | `25.73s` | **`17.98s`** | **`-30.1%` (`1.43×` faster)** |
 | **CPU `8888` GMs** (1,000 golden masters) | `6.85s` | **`5.16s`** (`-4.8%` RSS) | **`-24.7%` (`1.33×` faster)** |
 | **Ganesh Mock (`mock`)** (1,043 GMs, pure CPU GPU-recording) | `7.18s` | **`5.82s`** | **`-18.9%` (`1.23×` faster)** |

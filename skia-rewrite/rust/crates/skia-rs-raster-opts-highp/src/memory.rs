@@ -180,6 +180,7 @@ fn apply_hot_i32_binop(d: &mut [u32; HIGHP_N], s: &[u32; HIGHP_N], op: HotIntBin
 /// Safe AArch64 NEON 8-wide approximate reciprocal matching upstream `SkRasterPipeline_opts.h`:
 /// `e = vrecpeq_f32(v); vrecpsq_f32(v, e) * e`.
 #[cfg(target_arch = "aarch64")]
+#[target_feature(enable = "neon")]
 #[inline]
 pub fn rcp_fast_8_neon(v: [f32; HIGHP_N]) -> [f32; HIGHP_N] {
     use core::arch::aarch64::{
@@ -204,6 +205,7 @@ pub fn rcp_fast_8_neon(v: [f32; HIGHP_N]) -> [f32; HIGHP_N] {
 /// Safe AArch64 NEON 8-wide precise reciprocal matching upstream `SkRasterPipeline_opts.h`:
 /// two `vrecpsq_f32` Newton-Raphson refinement steps.
 #[cfg(target_arch = "aarch64")]
+#[target_feature(enable = "neon")]
 #[inline]
 pub fn rcp_precise_8_neon(v: [f32; HIGHP_N]) -> [f32; HIGHP_N] {
     use core::arch::aarch64::{
@@ -229,6 +231,7 @@ pub fn rcp_precise_8_neon(v: [f32; HIGHP_N]) -> [f32; HIGHP_N] {
 /// Safe AArch64 NEON 8-wide approximate inverse square root matching upstream `SkRasterPipeline_opts.h`:
 /// `e = vrsqrteq_f32(v); vrsqrtsq_f32(v, e * e) * e`.
 #[cfg(target_arch = "aarch64")]
+#[target_feature(enable = "neon")]
 #[inline]
 pub fn rsqrt_8_neon(v: [f32; HIGHP_N]) -> [f32; HIGHP_N] {
     use core::arch::aarch64::{
@@ -252,90 +255,48 @@ pub fn rsqrt_8_neon(v: [f32; HIGHP_N]) -> [f32; HIGHP_N] {
 
 /// Complete memory, context, hardware-reciprocal, callback, and trace interface for `highp`.
 pub trait HighpMemory {
-    // ---- Hardware reciprocal / rsqrt hooks (overridden in FFI on x86_64 for ml3 parity) ----
+    // ---- Hardware reciprocal / rsqrt hooks (overridden in FFI on x86_64 and aarch64) ----
 
     #[inline(always)]
     fn rcp_fast(&self, v: f32) -> f32 {
-        #[cfg(target_arch = "aarch64")]
-        {
-            rcp_fast_8_neon([v; HIGHP_N])[0]
-        }
-        #[cfg(not(target_arch = "aarch64"))]
-        {
-            1.0 / v
-        }
+        1.0 / v
     }
 
     #[inline(always)]
     fn rcp_precise(&self, v: f32) -> f32 {
-        #[cfg(target_arch = "aarch64")]
-        {
-            rcp_precise_8_neon([v; HIGHP_N])[0]
-        }
-        #[cfg(not(target_arch = "aarch64"))]
-        {
-            1.0 / v
-        }
+        1.0 / v
     }
 
     #[inline(always)]
     fn rsqrt(&self, v: f32) -> f32 {
-        #[cfg(target_arch = "aarch64")]
-        {
-            rsqrt_8_neon([v; HIGHP_N])[0]
-        }
-        #[cfg(not(target_arch = "aarch64"))]
-        {
-            1.0 / v.sqrt()
-        }
+        1.0 / v.sqrt()
     }
 
     #[inline(always)]
     fn rcp_fast_8(&self, v: [f32; HIGHP_N]) -> [f32; HIGHP_N] {
-        #[cfg(target_arch = "aarch64")]
-        {
-            rcp_fast_8_neon(v)
+        let mut out = [0.0f32; HIGHP_N];
+        for i in 0..HIGHP_N {
+            out[i] = self.rcp_fast(v[i]);
         }
-        #[cfg(not(target_arch = "aarch64"))]
-        {
-            let mut out = [0.0f32; HIGHP_N];
-            for i in 0..HIGHP_N {
-                out[i] = self.rcp_fast(v[i]);
-            }
-            out
-        }
+        out
     }
 
     #[inline(always)]
     fn rcp_precise_8(&self, v: [f32; HIGHP_N]) -> [f32; HIGHP_N] {
-        #[cfg(target_arch = "aarch64")]
-        {
-            rcp_precise_8_neon(v)
+        let mut out = [0.0f32; HIGHP_N];
+        for i in 0..HIGHP_N {
+            out[i] = self.rcp_precise(v[i]);
         }
-        #[cfg(not(target_arch = "aarch64"))]
-        {
-            let mut out = [0.0f32; HIGHP_N];
-            for i in 0..HIGHP_N {
-                out[i] = self.rcp_precise(v[i]);
-            }
-            out
-        }
+        out
     }
 
     #[inline(always)]
     fn rsqrt_8(&self, v: [f32; HIGHP_N]) -> [f32; HIGHP_N] {
-        #[cfg(target_arch = "aarch64")]
-        {
-            rsqrt_8_neon(v)
+        let mut out = [0.0f32; HIGHP_N];
+        for i in 0..HIGHP_N {
+            out[i] = self.rsqrt(v[i]);
         }
-        #[cfg(not(target_arch = "aarch64"))]
-        {
-            let mut out = [0.0f32; HIGHP_N];
-            for i in 0..HIGHP_N {
-                out[i] = self.rsqrt(v[i]);
-            }
-            out
-        }
+        out
     }
 
     // ---- Contiguous pixel buffer loads & stores (`count` in `1..=HIGHP_N`) ----

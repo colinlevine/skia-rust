@@ -967,6 +967,7 @@ pub unsafe extern "C" fn skia_rs_svg_writer_emit_text_run(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(target_arch = "x86_64")]
     use skia_rs_svg_writer::xml_ops;
 
     #[test]

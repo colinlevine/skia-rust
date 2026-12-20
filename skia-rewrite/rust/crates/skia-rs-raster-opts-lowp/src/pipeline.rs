@@ -37,8 +37,10 @@ pub struct LowpRegs {
 /// Dynamic-dispatch adapter used by `#[cold]` scalar fallback and debug paths so they
 /// compile once without monomorphizing or inlining `FfiLowpMemory`'s load/store helpers
 /// across every stage arm.
+#[cfg(target_arch = "x86_64")]
 struct DynLowpMem<'a>(&'a mut dyn LowpMemory);
 
+#[cfg(target_arch = "x86_64")]
 impl LowpMemory for DynLowpMem<'_> {
     fn load_u8(&self, mem_id: usize, dx: usize, dy: usize, count: usize, out: &mut [u16; LOWP_N]) {
         self.0.load_u8(mem_id, dx, dy, count, out);
@@ -155,6 +157,7 @@ impl LowpMemory for DynLowpMem<'_> {
     }
 }
 
+#[cfg(target_arch = "x86_64")]
 #[cold]
 #[inline(never)]
 fn run_pipeline_scalar_dyn(
@@ -186,6 +189,7 @@ fn run_pipeline_scalar_dyn(
     }
 }
 
+#[cfg(target_arch = "x86_64")]
 #[cold]
 #[inline(never)]
 fn exec_stage_scalar_dyn(
@@ -638,22 +642,65 @@ fn run_plan_non_x86<M: LowpMemory>(
         }
         LowpPlanKind::FusedBilerp(fp) => {
             exec_fused_bilerp(fp, x0, y0, xlimit, ylimit, stages, mem, |m, gid, x, y, c, r, uy| {
-                #[cfg(target_arch = "aarch64")]
-                {
-                    if uy {
-                        bilerp_clamp_8888_neon::<true, _>(m, gid, x, y, c, r);
-                    } else {
-                        bilerp_clamp_8888_neon::<false, _>(m, gid, x, y, c, r);
-                    }
-                }
-                #[cfg(not(target_arch = "aarch64"))]
-                {
+                let corners = if uy {
+                    bilerp_gather_corners::<true, _>(m, gid, x, y, c)
+                } else {
+                    bilerp_gather_corners::<false, _>(m, gid, x, y, c)
+                };
+                bilerp_finish_scalar(&corners, r);
+            });
+        }
+        LowpPlanKind::FusedGradient(gp) => {
+            exec_fused_gradient(gp, x0, y0, xlimit, ylimit, stages, mem);
+        }
+        LowpPlanKind::General { can_strip_mine } => {
+            run_general_loop(
+                can_strip_mine,
+                x0,
+                y0,
+                xlimit,
+                ylimit,
+                stages,
+                mem,
+                |m, gid, x, y, c, r, uy| {
                     let corners = if uy {
                         bilerp_gather_corners::<true, _>(m, gid, x, y, c)
                     } else {
                         bilerp_gather_corners::<false, _>(m, gid, x, y, c)
                     };
                     bilerp_finish_scalar(&corners, r);
+                },
+            );
+        }
+    }
+}
+
+/// Execute a pre-analyzed [`LowpPlan`] on AArch64 NEON.
+#[cfg(target_arch = "aarch64")]
+#[target_feature(enable = "neon")]
+pub fn run_plan_neon<M: LowpMemory>(
+    plan: LowpPlan,
+    x0: usize,
+    y0: usize,
+    xlimit: usize,
+    ylimit: usize,
+    stages: &[LowpStage],
+    mem: &mut M,
+) {
+    if x0 >= xlimit || y0 >= ylimit {
+        return;
+    }
+    match plan.kind {
+        LowpPlanKind::Empty => {}
+        LowpPlanKind::FastSimple => {
+            try_run_fast_lowp(x0, y0, xlimit, ylimit, stages, mem);
+        }
+        LowpPlanKind::FusedBilerp(fp) => {
+            exec_fused_bilerp(fp, x0, y0, xlimit, ylimit, stages, mem, |m, gid, x, y, c, r, uy| {
+                if uy {
+                    bilerp_clamp_8888_neon::<true, _>(m, gid, x, y, c, r);
+                } else {
+                    bilerp_clamp_8888_neon::<false, _>(m, gid, x, y, c, r);
                 }
             });
         }
@@ -670,27 +717,33 @@ fn run_plan_non_x86<M: LowpMemory>(
                 stages,
                 mem,
                 |m, gid, x, y, c, r, uy| {
-                    #[cfg(target_arch = "aarch64")]
-                    {
-                        if uy {
-                            bilerp_clamp_8888_neon::<true, _>(m, gid, x, y, c, r);
-                        } else {
-                            bilerp_clamp_8888_neon::<false, _>(m, gid, x, y, c, r);
-                        }
-                    }
-                    #[cfg(not(target_arch = "aarch64"))]
-                    {
-                        let corners = if uy {
-                            bilerp_gather_corners::<true, _>(m, gid, x, y, c)
-                        } else {
-                            bilerp_gather_corners::<false, _>(m, gid, x, y, c)
-                        };
-                        bilerp_finish_scalar(&corners, r);
+                    if uy {
+                        bilerp_clamp_8888_neon::<true, _>(m, gid, x, y, c, r);
+                    } else {
+                        bilerp_clamp_8888_neon::<false, _>(m, gid, x, y, c, r);
                     }
                 },
             );
         }
     }
+}
+
+/// AArch64 NEON fast path matching upstream `SkRasterPipeline_opts.h` NEON kernels.
+#[cfg(target_arch = "aarch64")]
+#[target_feature(enable = "neon")]
+pub fn run_pipeline_neon<M: LowpMemory>(
+    x0: usize,
+    y0: usize,
+    xlimit: usize,
+    ylimit: usize,
+    stages: &[LowpStage],
+    mem: &mut M,
+) {
+    if x0 >= xlimit || y0 >= ylimit || stages.is_empty() {
+        return;
+    }
+    let plan = analyze_lowp_plan(stages);
+    run_plan_neon(plan, x0, y0, xlimit, ylimit, stages, mem);
 }
 
 /// Execute a compiled `lowp` pipeline over the 2D rectangle `[x0, xlimit) x [y0, ylimit)`.
@@ -3349,6 +3402,7 @@ fn bilerp_clamp_8888_avx2<const UNIFORM_Y: bool, M: LowpMemory>(
 // ============================================================================
 
 #[cfg(target_arch = "aarch64")]
+#[target_feature(enable = "neon")]
 #[inline]
 fn bilerp_clamp_8888_neon<const UNIFORM_Y: bool, M: LowpMemory>(
     mem: &M,
@@ -3364,7 +3418,8 @@ fn bilerp_clamp_8888_neon<const UNIFORM_Y: bool, M: LowpMemory>(
         vsetq_lane_u16, vshlq_n_s16, vshlq_n_u16, vshrq_n_u16, vsubq_s16,
     };
 
-    #[inline(always)]
+    #[target_feature(enable = "neon")]
+    #[inline]
     fn load_s16x8(s: &[i16]) -> int16x8_t {
         let v = vdupq_n_s16(s[0]);
         let v = vsetq_lane_s16::<1>(s[1], v);
@@ -3376,7 +3431,8 @@ fn bilerp_clamp_8888_neon<const UNIFORM_Y: bool, M: LowpMemory>(
         vsetq_lane_s16::<7>(s[7], v)
     }
 
-    #[inline(always)]
+    #[target_feature(enable = "neon")]
+    #[inline]
     fn load_u16x8(s: &[u16]) -> uint16x8_t {
         let v = vdupq_n_u16(s[0]);
         let v = vsetq_lane_u16::<1>(s[1], v);
@@ -3388,7 +3444,8 @@ fn bilerp_clamp_8888_neon<const UNIFORM_Y: bool, M: LowpMemory>(
         vsetq_lane_u16::<7>(s[7], v)
     }
 
-    #[inline(always)]
+    #[target_feature(enable = "neon")]
+    #[inline]
     fn store_u16x8(v: uint16x8_t, dst: &mut [u16]) {
         dst[0] = vgetq_lane_u16::<0>(v);
         dst[1] = vgetq_lane_u16::<1>(v);
@@ -3400,7 +3457,8 @@ fn bilerp_clamp_8888_neon<const UNIFORM_Y: bool, M: LowpMemory>(
         dst[7] = vgetq_lane_u16::<7>(v);
     }
 
-    #[inline(always)]
+    #[target_feature(enable = "neon")]
+    #[inline]
     fn lerp_x(left: uint16x8_t, right: uint16x8_t, tx: int16x8_t) -> uint16x8_t {
         let width = vshlq_n_s16::<7>(vsubq_s16(
             vreinterpretq_s16_u16(right),
@@ -3412,7 +3470,8 @@ fn bilerp_clamp_8888_neon<const UNIFORM_Y: bool, M: LowpMemory>(
         vshrq_n_u16::<1>(v2)
     }
 
-    #[inline(always)]
+    #[target_feature(enable = "neon")]
+    #[inline]
     fn lerp_y(top: uint16x8_t, bottom: uint16x8_t, ty: int16x8_t) -> uint16x8_t {
         let width = vsubq_s16(vreinterpretq_s16_u16(bottom), vreinterpretq_s16_u16(top));
         let middle = vaddq_u16(bottom, top);

@@ -569,6 +569,7 @@ impl HighpMemory for DynHighpMem<'_> {
     }
 }
 
+#[cfg(target_arch = "x86_64")]
 #[cold]
 #[inline(never)]
 fn run_pipeline_scalar_dyn(
@@ -599,6 +600,7 @@ fn run_pipeline_scalar_dyn(
     }
 }
 
+#[cfg(target_arch = "x86_64")]
 #[cold]
 #[inline(never)]
 fn run_chunk_scalar_dyn(
@@ -2976,6 +2978,7 @@ fn exec_generic_vm_stage_avx2<M: HighpMemory>(
     1
 }
 
+#[cfg(target_arch = "x86_64")]
 #[cold]
 #[inline(never)]
 fn exec_hot_raster_stage_scalar_dyn(
@@ -2989,6 +2992,7 @@ fn exec_hot_raster_stage_scalar_dyn(
     exec_hot_raster_stage::<true, _>(stage, dx, dy, count, mem, regs)
 }
 
+#[cfg(target_arch = "x86_64")]
 #[cold]
 #[inline(never)]
 fn exec_vm_or_raster_scalar_dyn(

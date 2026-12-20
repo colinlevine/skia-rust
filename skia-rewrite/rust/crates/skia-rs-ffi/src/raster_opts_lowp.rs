@@ -13,6 +13,8 @@ use std::ptr;
 use skia_rs_raster_opts_lowp::{
     run_pipeline_avx2, run_pipeline_avx512, run_plan_avx2, run_plan_avx512,
 };
+#[cfg(target_arch = "aarch64")]
+use skia_rs_raster_opts_lowp::{run_pipeline_neon, run_plan_neon};
 use skia_rs_raster_opts_lowp::{
     analyze_lowp_plan, has_lowp_op, run_pipeline, run_plan, GatherDesc, LowpMemory, LowpOp,
     LowpPlan, LowpStage, JUST_RETURN_TAG, LOWP_N, NUM_LOWP_OPS,
@@ -595,6 +597,13 @@ impl LowpMemory for FfiLowpMemory {
         }
         out
     }
+
+    #[cfg(target_arch = "aarch64")]
+    #[inline(always)]
+    fn rcp_precise(&self, z: &[f32; LOWP_N]) -> [f32; LOWP_N] {
+        // SAFETY: NEON is mandatory on all AArch64 targets.
+        unsafe { skia_rs_raster_opts_lowp::math::rcp_precise_16_neon(z) }
+    }
 }
 
 // ============================================================================
@@ -676,6 +685,8 @@ enum LowpDispatch {
     Avx2,
     #[cfg(target_arch = "x86_64")]
     Avx512,
+    #[cfg(target_arch = "aarch64")]
+    Neon,
 }
 
 #[inline]
@@ -694,6 +705,11 @@ fn detect_lowp_dispatch() -> LowpDispatch {
             return LowpDispatch::Avx2;
         }
     }
+    #[cfg(target_arch = "aarch64")]
+    {
+        return LowpDispatch::Neon;
+    }
+    #[allow(unreachable_code)]
     LowpDispatch::Scalar
 }
 
@@ -1299,6 +1315,10 @@ pub unsafe extern "C" fn skia_rs_raster_opts_lowp_run_compiled(
         LowpDispatch::Avx2 => {
             run_plan_avx2(c.plan, x0, y0, xlimit, ylimit, c.stages.as_slice(), &mut c.mem);
         }
+        #[cfg(target_arch = "aarch64")]
+        LowpDispatch::Neon => {
+            run_plan_neon(c.plan, x0, y0, xlimit, ylimit, c.stages.as_slice(), &mut c.mem);
+        }
         LowpDispatch::Scalar => {
             run_plan(c.plan, x0, y0, xlimit, ylimit, c.stages.as_slice(), &mut c.mem);
         }
@@ -1340,6 +1360,10 @@ pub unsafe extern "C" fn skia_rs_raster_opts_lowp_run(
         LowpDispatch::Avx2 => {
             run_pipeline_avx2(x0, y0, xlimit, ylimit, stages.as_slice(), &mut mem);
         }
+        #[cfg(target_arch = "aarch64")]
+        LowpDispatch::Neon => {
+            run_pipeline_neon(x0, y0, xlimit, ylimit, stages.as_slice(), &mut mem);
+        }
         LowpDispatch::Scalar => {
             run_pipeline(x0, y0, xlimit, ylimit, stages.as_slice(), &mut mem);
         }
@@ -1349,7 +1373,9 @@ pub unsafe extern "C" fn skia_rs_raster_opts_lowp_run(
 #[cfg(test)]
 mod compiled_lowp_tests {
     use super::*;
+    #[cfg(target_arch = "x86_64")]
     use skia_rs_raster_opts_lowp::memory::SafeGradient;
+    #[cfg(target_arch = "x86_64")]
     use skia_rs_raster_opts_lowp::{analyze_lowp_plan, run_chunk, LowpRegs, SliceMemory};
 
     #[test]

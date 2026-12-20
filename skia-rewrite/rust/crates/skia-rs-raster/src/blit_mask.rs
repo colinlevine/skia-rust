@@ -489,6 +489,7 @@ pub fn blit_mask_d32_a8_row_general_avx512(dst: &mut [u32], mask: &[u8], pmc: u3
 
 /// Safe AArch64 NEON `blit_mask_d32_a8_row_black` (4-wide NEON + scalar tail).
 #[cfg(target_arch = "aarch64")]
+#[target_feature(enable = "neon")]
 pub fn blit_mask_d32_a8_row_black_neon(dst: &mut [u32], mask: &[u8]) {
     use core::arch::aarch64::{
         vaddq_u32, vandq_u32, vbicq_u32, vdupq_n_u16, vdupq_n_u32, vmulq_u16, vorrq_u32,
@@ -533,6 +534,7 @@ pub fn blit_mask_d32_a8_row_black_neon(dst: &mut [u32], mask: &[u8]) {
 
 /// Safe AArch64 NEON `blit_mask_d32_a8_row_opaque` (4-wide NEON + scalar tail).
 #[cfg(target_arch = "aarch64")]
+#[target_feature(enable = "neon")]
 pub fn blit_mask_d32_a8_row_opaque_neon(dst: &mut [u32], mask: &[u8], pmc: u32) {
     use core::arch::aarch64::{
         vaddq_u16, vaddq_u32, vandq_u32, vbicq_u32, vdupq_n_u16, vdupq_n_u32, vmulq_u16,
@@ -587,6 +589,7 @@ pub fn blit_mask_d32_a8_row_opaque_neon(dst: &mut [u32], mask: &[u8], pmc: u32) 
 
 /// Safe AArch64 NEON `blit_mask_d32_a8_row_general` (4-wide NEON + scalar tail).
 #[cfg(target_arch = "aarch64")]
+#[target_feature(enable = "neon")]
 pub fn blit_mask_d32_a8_row_general_neon(dst: &mut [u32], mask: &[u8], pmc: u32) {
     use core::arch::aarch64::{
         vaddq_u16, vaddq_u32, vandq_u32, vbicq_u32, vdupq_n_u16, vdupq_n_u32, vmulq_u16,
