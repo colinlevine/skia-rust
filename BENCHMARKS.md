@@ -25,7 +25,7 @@ Before measuring speed, every milestone is gated on **100% bit-exact output pari
 | **Phase 4B — Graphite GPU** | `grvk` (`1,028`) + `grdawn_vk` (`1,027`) GMs + 552 Graphite GPU unit tests | Linux Mesa `llvmpipe` + Dawn* | **`2,055 / 2,055`** bit-exact + **`552`** tests | `cargo run --release --manifest-path tools/verify_dm/Cargo.toml -- --phase4b` |
 | **Phase 5 — PDF, SVG & Lottie** | `187` Lottie anims, `14` SVG DOM renders, `979` PDF byte-streams, `979` SVG XML streams | Linux CPU | **`2,159 / 2,159`** bit-exact | `cargo run --release --manifest-path tools/verify_dm/Cargo.toml -- --phase5-only` |
 | **Full Linux Combined Gate** | All Phases 1–5 + Ganesh + Graphite + protected-path guard (`skia-baseline/` untouched) | Linux `x86_64` | **`20,283 / 20,283`** bit-exact | `cargo run --release --manifest-path tools/verify_dm/Cargo.toml -- --phase6a` |
-| **Apple Silicon + Live Metal CI** | Real hardware `Apple M1` (`macos-latest`, run `50245892493`): CoreText/CG/Unicode + Ganesh `mtl` (`84`) & Graphite `grmtl` (`84`) | **Real Apple M1 GPU** | **`168 / 168`** live Metal GMs + **`89`** macOS tests | GitHub Actions [`macos-verify.yml`](.github/workflows/macos-verify.yml) |
+| **Apple Silicon + Live Metal CI** | Real hardware `Apple M1` (`macos-latest`, run `50633899744`): `2,619` `aarch64` Rust tests, safe NEON `SkRasterPipeline`/`skcms`, CoreText/CG/Unicode + Ganesh `mtl` (`84`) & Graphite `grmtl` (`84`) | **Real Apple M1 GPU** | **`168 / 168`** live Metal GMs + **`89`** macOS tests | GitHub Actions [`macos-verify.yml`](.github/workflows/macos-verify.yml) |
 
 *\*Why Linux parity tests use software GPU drivers (`llvmpipe`/`swrast`):* Real hardware GPUs have vendor-specific rasterization and floating-point rounding differences that make cross-driver MD5 hashing nondeterministic. Software Vulkan/OpenGL makes bit-for-bit parity verification 100% deterministic, while real hardware GPU performance is benchmarked separately below.
 
@@ -75,7 +75,7 @@ cargo run --release --manifest-path tools/bench_ab/Cargo.toml -- --profile full 
 
 > **Hardware Vulkan & Metal notes:**
 > - **Vulkan on WSL2:** Ubuntu 22.04's Mesa packages do not ship the Dozen (`dzn_icd*.json`) Vulkan-over-D3D12 ICD, so hardware `vk`/`grvk` is skipped on WSL2 and runs automatically via `bench_ab --hw-gpu` on native Linux hosts with a hardware Vulkan ICD.
-> - **Apple Silicon Metal:** Live hardware Metal (`mtl` + `grmtl`, `168/168` GMs + `89` macOS tests) is verified on real **Apple M1** hardware via GitHub Actions ([`macos-verify.yml`](.github/workflows/macos-verify.yml)). Sub-Phase `7C` also adds safe `#![forbid(unsafe_code)]` ARM64 **NEON** SIMD kernels for `SkRasterPipeline` and all 42 `skcms` pixel formats.
+> - **Apple Silicon Metal & NEON:** Live hardware Metal (`mtl` + `grmtl`, `168/168` GMs + `89` macOS tests + `22` CPU NEON GMs + `2,619` `aarch64` Rust tests) is verified on real **Apple M1** hardware via GitHub Actions ([`macos-verify.yml`](.github/workflows/macos-verify.yml), run `50633899744`), exercising Sub-Phase `7C`'s safe `#![forbid(unsafe_code)]` ARM64 **NEON** SIMD kernels (`SkRasterPipeline` + all 42 `skcms` pixel formats) and `P7C.9` GN-driven Cargo feature-gating.
 
 #### Software GPU Drivers — WSL2 Mesa `llvmpipe` / `swrast` (CPU-Emulated GPU)
 

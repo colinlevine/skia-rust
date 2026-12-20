@@ -52,7 +52,9 @@ Every benchmark below is measured programmatically via [`tools/bench_ab/`](tools
 | Category / Workload | Baseline C++ | Rust Rewrite (`7C`) | Delta vs. Baseline |
 |---|---:|---:|---:|
 | **Upstream Skia GMs & Tests (Linux Full Gate)** | `20,283 / 20,283` GMs + `3,893` tests | **`20,283 / 20,283`** exact + **`3,893`** tests | **`100.0%` bit-exact** |
-| **Upstream Metal GMs & macOS Tests (Apple M1 CI)** | `168` upstream GMs + `89` tests | **`168 / 168`** live Metal GMs + **`89 / 89`** tests | **`100.0%` pass (Apple M1)** |
+| **Clean `libskia.a` Build `[full]` / `[cpu]`** | `326.04s` / `282.67s` | **`138.18s` / `134.00s`** | **`-57.6%` / `-52.6%` (`2.36×` / `2.11×`)** |
+| **Static Archive Size `[full]`** (`libskia.a` + `libskia_rs_ffi.a`) | `1,448.11 MB` | **`538.19 MB`** (`503.23` + `34.96 MB`) | **`-62.8%` (`-909.92 MB`)** |
+| **Stripped `dm` Executable `[full]` / `[cpu]`** | `45.91` / `41.45 MB` | **`45.00` / `41.31 MB`** | **`-2.0%` / `-0.3%` (smaller than C++!)** |
 | **Lottie `8888`** (187 animations, CPU) | `25.73s` | **`17.98s`** | **`-30.1%` (`1.43×` faster)** |
 | **CPU `8888` GMs** (1,000 golden masters) | `6.85s` | **`5.16s`** (`-4.8%` RSS) | **`-24.7%` (`1.33×` faster)** |
 | **Ganesh Mock (`mock`)** (1,043 GMs, pure CPU GPU-recording) | `7.18s` | **`5.82s`** | **`-18.9%` (`1.23×` faster)** |
@@ -64,11 +66,8 @@ Every benchmark below is measured programmatically via [`tools/bench_ab/`](tools
 | **Ganesh GLES / Vk / GL [SW]** (1,067–1,068 GMs) | `67.97s` / `220.89s` / `61.45s` | **`65.84s` / `216.03s` / `60.20s`** | **`-3.1%` / `-2.2%` / `-2.0%`** |
 | **Graphite Vulkan (`grvk`) [SW Lavapipe]** (1,028 GMs) | `1,094.76s` | **`1,086.65s`** | **`-0.7%` (faster)** |
 | **Ganesh OpenGL (`gl`) [Real HW: RTX 4050]** (1,068 GMs) | `299.72s` | **`299.78s`** *(cold shader cache)* | **`+0.0%` (exact parity)** |
-| **Clean `libskia.a` Build `[full]` / `[cpu]`** | `326.04s` / `282.67s` | **`138.18s` / `134.00s`** | **`-57.6%` / `-52.6%` (`2.36×` / `2.11×`)** |
-| **Static Archive Size `[full]`** (`libskia.a` + `libskia_rs_ffi.a`) | `1,448.11 MB` | **`538.19 MB`** (`503.23` + `34.96 MB`) | **`-62.8%` (`-909.92 MB`)** |
-| **Stripped `dm` Executable `[full]` / `[cpu]`** | `45.91` / `41.45 MB` | **`45.00` / `41.31 MB`** | **`-2.0%` / `-0.3%` (smaller than C++!)** |
 
-> **Honest Cross-Platform Scope:** Linux (`x86_64`) and macOS/Apple Silicon (`aarch64`, live Metal CI run `50245892493`) are built and runtime-verified end-to-end. Windows, Android NDK, and WASM/CanvasKit Rust logic crates are 100% unit-tested in safe Rust (`cargo test --workspace`), while their platform-SDK C++ bridges remain compile/runtime-unverified without those SDKs (see [Verification Tiers](docs/phase6-runtime.md#verification-tiers--actual-final-results-strict-honesty-policy)).
+> **Honest Cross-Platform Scope:** Linux (`x86_64`) and macOS/Apple Silicon (`aarch64`, live Metal + safe NEON CI run `50633899744`) are built and runtime-verified end-to-end. Windows, Android NDK, and WASM/CanvasKit Rust logic crates are 100% unit-tested in safe Rust (`cargo test --workspace`), while their platform-SDK C++ bridges remain compile/runtime-unverified without those SDKs (see [Verification Tiers](docs/phase6-runtime.md#verification-tiers--actual-final-results-strict-honesty-policy)).
 
 ---
 
