@@ -25,6 +25,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 
 static_assert(sizeof(SkPoint) == sizeof(SkiaRsPoint));
 static_assert(sizeof(SkIRect) == sizeof(IRect));
@@ -131,27 +132,65 @@ void SkEdge::chopLineWithClip(const SkIRect& clip) {
 }
 
 bool SkQuadraticEdge::setQuadratic(const SkPoint pts[3]) {
-    static_assert(offsetof(SkQuadraticEdge, fQx) - offsetof(SkEdge, fX) == 20);
-    static_assert(offsetof(SkQuadraticEdge, fQLastY) - offsetof(SkEdge, fX) == 48);
-    return skia_rs_quad_edge_set_quadratic(reinterpret_cast<QuadEdgeState*>(&fX), rs(pts));
+    static_assert(offsetof(SkQuadraticEdge, fQLastY) - offsetof(SkQuadraticEdge, fQx) == 28);
+    if constexpr (offsetof(SkQuadraticEdge, fQx) - offsetof(SkEdge, fX) == 20) {
+        return skia_rs_quad_edge_set_quadratic(reinterpret_cast<QuadEdgeState*>(&fX), rs(pts));
+    } else {
+        alignas(4) uint8_t buf[52];
+        std::memcpy(buf, &fX, 20);
+        std::memcpy(buf + 20, &fQx, 32);
+        bool ok = skia_rs_quad_edge_set_quadratic(reinterpret_cast<QuadEdgeState*>(buf), rs(pts));
+        std::memcpy(&fX, buf, 20);
+        std::memcpy(&fQx, buf + 20, 32);
+        return ok;
+    }
 }
 
 bool SkQuadraticEdge::nextSegment() {
-    return skia_rs_quad_edge_next_segment(reinterpret_cast<QuadEdgeState*>(&fX));
+    if constexpr (offsetof(SkQuadraticEdge, fQx) - offsetof(SkEdge, fX) == 20) {
+        return skia_rs_quad_edge_next_segment(reinterpret_cast<QuadEdgeState*>(&fX));
+    } else {
+        alignas(4) uint8_t buf[52];
+        std::memcpy(buf, &fX, 20);
+        std::memcpy(buf + 20, &fQx, 32);
+        bool ok = skia_rs_quad_edge_next_segment(reinterpret_cast<QuadEdgeState*>(buf));
+        std::memcpy(&fX, buf, 20);
+        std::memcpy(&fQx, buf + 20, 32);
+        return ok;
+    }
 }
 
 bool SkCubicEdge::setCubic(const SkPoint pts[4]) {
-    static_assert(offsetof(SkCubicEdge, fCx) - offsetof(SkEdge, fX) == 20);
-    static_assert(offsetof(SkCubicEdge, fToFixedShift) - offsetof(SkEdge, fX) == 60);
-    return skia_rs_cubic_edge_set_cubic(reinterpret_cast<CubicEdgeState*>(&fX), rs(pts));
+    static_assert(offsetof(SkCubicEdge, fToFixedShift) - offsetof(SkCubicEdge, fCx) == 40);
+    if constexpr (offsetof(SkCubicEdge, fCx) - offsetof(SkEdge, fX) == 20) {
+        return skia_rs_cubic_edge_set_cubic(reinterpret_cast<CubicEdgeState*>(&fX), rs(pts));
+    } else {
+        alignas(4) uint8_t buf[64] = {};
+        std::memcpy(buf, &fX, 20);
+        std::memcpy(buf + 20, &fCx, 41);
+        bool ok = skia_rs_cubic_edge_set_cubic(reinterpret_cast<CubicEdgeState*>(buf), rs(pts));
+        std::memcpy(&fX, buf, 20);
+        std::memcpy(&fCx, buf + 20, 41);
+        return ok;
+    }
+}
+
+bool SkCubicEdge::nextSegment() {
+    if constexpr (offsetof(SkCubicEdge, fCx) - offsetof(SkEdge, fX) == 20) {
+        return skia_rs_cubic_edge_next_segment(reinterpret_cast<CubicEdgeState*>(&fX));
+    } else {
+        alignas(4) uint8_t buf[64] = {};
+        std::memcpy(buf, &fX, 20);
+        std::memcpy(buf + 20, &fCx, 41);
+        bool ok = skia_rs_cubic_edge_next_segment(reinterpret_cast<CubicEdgeState*>(buf));
+        std::memcpy(&fX, buf, 20);
+        std::memcpy(&fCx, buf + 20, 41);
+        return ok;
+    }
 }
 #if defined(__GNUC__) || defined(__clang__)
 #pragma GCC diagnostic pop
 #endif
-
-bool SkCubicEdge::nextSegment() {
-    return skia_rs_cubic_edge_next_segment(reinterpret_cast<CubicEdgeState*>(&fX));
-}
 
 // ============================================================================
 // SkAnalyticEdge (replaces src/core/SkAnalyticEdge.cpp)

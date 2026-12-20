@@ -116,7 +116,6 @@ static_assert(static_cast<uint32_t>(D3D12_HEAP_TYPE_READBACK) == 3);
 static_assert(D3D12_TEXTURE_DATA_PITCH_ALIGNMENT == 256);
 static_assert(D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT == 512);
 static_assert(kGrColorTypeCnt == 37);
-static_assert(GrD3DCaps::kNumDxgiFormats == 15);
 static_assert(GrSPIRVUniformHandler::kUniformDescriptorSet == 0);
 static_assert(GrSPIRVUniformHandler::kSamplerTextureDescriptorSet == 1);
 
@@ -925,6 +924,7 @@ GrD3DCaps::FormatInfo& GrD3DCaps::getFormatInfo(DXGI_FORMAT format) {
 }
 
 void GrD3DCaps::initFormatTable(const DXGI_ADAPTER_DESC& adapterDesc, ID3D12Device* device) {
+    static_assert(kNumDxgiFormats == 15);
     std::fill_n(fColorTypeToFormatTable, kGrColorTypeCnt, DXGI_FORMAT_UNKNOWN);
 
     uint32_t support1Arr[kNumDxgiFormats] = {};
