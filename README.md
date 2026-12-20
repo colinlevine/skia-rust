@@ -65,7 +65,7 @@ Every benchmark below is measured programmatically via [`tools/bench_ab/`](tools
 | **Paragraph Layout** (253 rich-text tests) | `0.16s` | **`0.16s`** | **`-4.1%` (faster)** |
 | **Ganesh GLES / Vk / GL [SW]** (1,067–1,068 GMs) | `67.97s` / `220.89s` / `61.45s` | **`65.84s` / `216.03s` / `60.20s`** | **`-3.1%` / `-2.2%` / `-2.0%`** |
 | **Graphite Vulkan (`grvk`) [SW Lavapipe]** (1,028 GMs) | `1,094.76s` | **`1,086.65s`** | **`-0.7%` (faster)** |
-| **Ganesh OpenGL (`gl`) [Real HW: RTX 4050]** (1,068 GMs) | `299.72s` | **`299.78s`** *(cold shader cache)* | **`+0.0%` (exact parity)** |
+| **Ganesh GLES / GL [Real HW: RTX 4050]** (1,067–1,068 GMs) | `278.48s` / `296.20s` | **`277.75s`** / `297.82s` *(cold shader cache)* | **`-0.3%` / `+0.5%` (parity)** |
 
 > **Honest Cross-Platform Scope:** Linux (`x86_64`) and macOS/Apple Silicon (`aarch64`, live Metal + safe NEON CI run `50633899744`) are built and runtime-verified end-to-end. Windows, Android NDK, and WASM/CanvasKit Rust logic crates are 100% unit-tested in safe Rust (`cargo test --workspace`), while their platform-SDK C++ bridges remain compile/runtime-unverified without those SDKs (see [Verification Tiers](docs/phase6-runtime.md#verification-tiers--actual-final-results-strict-honesty-policy)).
 
@@ -180,3 +180,9 @@ cargo bench-gpu
 *For the full list of profiles, flags, and options in `tools/bench_ab` and `tools/verify_dm`, see [`BENCHMARKS.md` §5 — CLI Reference](BENCHMARKS.md#5-benchmark--verification-cli-reference).*
 
 > **Why software GPU (`llvmpipe`/`swrast`) is used:** Real GPUs have nondeterministic, vendor-specific rounding and rasterization, so software drivers make bit-for-bit MD5 parity checks 100% deterministic while real GPU speed is benchmarked separately on an RTX 4050 and Apple M1.
+
+---
+
+## License
+
+This repository is licensed under the **BSD-3-Clause** license — see [`LICENSE`](LICENSE). Untouched upstream Google Skia sources (`skia-baseline/`, and headers, tests, GMs, benchmarks, and resources in `skia-rewrite/`) remain under Google's BSD-3-Clause license ([`skia-baseline/LICENSE`](skia-baseline/LICENSE), [`skia-rewrite/LICENSE`](skia-rewrite/LICENSE), and `modules/skcms/LICENSE`), and third-party dependencies under `third_party/` are governed by their own respective licenses (see `skia-baseline/third_party/README`).

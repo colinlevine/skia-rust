@@ -70,8 +70,8 @@ cargo run --release --manifest-path tools/bench_ab/Cargo.toml -- --profile full 
 
 | Benchmark | What It Measures | Baseline C++ | Rust Rewrite (`7C`) | Wall Delta | Peak RSS (Base → Rust) |
 |---|---|---:|---:|---:|---:|
-| **Ganesh OpenGL (`gl`) [HW GPU]** | Renders all 1,068 Ganesh OpenGL GPU golden masters on the RTX 4050 (cold shader cache, 1 run) | `299.72s` | **`299.78s`** | **`+0.0%` (exact parity)** | `597 → 598 MB` (`+0.2%`) |
-| **Ganesh OpenGL ES (`gles`) [HW GPU]** | Renders all 1,067 Ganesh OpenGL ES GPU golden masters on the RTX 4050 (cold shader cache, 1 run) | `282.61s` | `289.47s` | `+2.4%` | `596 → 598 MB` (`+0.3%`) |
+| **Ganesh OpenGL ES (`gles`) [HW GPU]** | Renders all 1,067 Ganesh OpenGL ES GPU golden masters on the RTX 4050 (cold shader cache, 1 run) | `278.48s` | **`277.75s`** | **`-0.3%` (faster)** | `595 → 597 MB` (`+0.3%`) |
+| **Ganesh OpenGL (`gl`) [HW GPU]** | Renders all 1,068 Ganesh OpenGL GPU golden masters on the RTX 4050 (cold shader cache, 1 run) | `296.20s` | `297.82s` | `+0.5%` (parity) | `594 → 599 MB` (`+0.8%`) |
 
 > **Hardware Vulkan & Metal notes:**
 > - **Vulkan on WSL2:** Ubuntu 22.04's Mesa packages do not ship the Dozen (`dzn_icd*.json`) Vulkan-over-D3D12 ICD, so hardware `vk`/`grvk` is skipped on WSL2 and runs automatically via `bench_ab --hw-gpu` on native Linux hosts with a hardware Vulkan ICD.
