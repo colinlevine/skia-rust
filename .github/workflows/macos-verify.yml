@@ -29,43 +29,23 @@ jobs:
           cargo --version
 
       - name: Verify auto-generated FFI headers (0 drift)
-        run: |
-          cargo build --release --manifest-path tools/gen_ffi_headers/Cargo.toml
-          ./tools/gen_ffi_headers/target/release/gen-ffi-headers --check
+        run: cargo ffi-check
 
       - name: Check skia-rs-ffi (--all-features) and run all 107 workspace crates on aarch64-apple-darwin
         env:
           RUSTFLAGS: "-D warnings"
         run: |
           cargo check --manifest-path skia-rewrite/rust/Cargo.toml --package skia-rs-ffi --all-features
-          cargo test --manifest-path skia-rewrite/rust/Cargo.toml --workspace
+          cargo test-rust
 
-      - name: Fetch GN, Ninja, and Skia third_party externals
-        working-directory: skia-rewrite
+      - name: Bootstrap and build dm, audioplayer, skunicode_apple via cargo setup
         run: |
-          python3 bin/fetch-gn
-          python3 bin/fetch-ninja
-          python3 tools/git-sync-deps
+          cargo setup --out-dir out/Mac --target dm --target modules/audioplayer:audioplayer --target modules/skunicode:skunicode_apple
 
-      - name: Generate macOS + Metal + CoreText + Graphite GN build
-        working-directory: skia-rewrite
-        run: |
-          ./bin/gn gen out/Mac --args='
-            is_debug = false
-            skia_use_metal = true
-            skia_enable_ganesh = true
-            skia_enable_graphite = true
-            skia_use_gl = true
-            skia_use_apple_unicode = true
-            skia_use_dawn = false
-            skia_use_vulkan = false
-          '
-
-      - name: Build dm, audioplayer, skunicode_apple, and compile-check AppleExecPath_rust.cpp
+      - name: Compile-check AppleExecPath_rust.cpp and verify ZERO_ORIGINAL_SKIA_FILES in libskia.a
         working-directory: skia-rewrite
         run: |
           export PATH="$PWD/third_party/ninja:$PATH"
-          ninja -C out/Mac dm modules/audioplayer:audioplayer modules/skunicode:skunicode_apple
           clang++ -std=c++20 -fno-exceptions -fno-rtti -Wall -Wextra -I. -DSK_BUILD_FOR_MAC -c src/rust_bridge/AppleExecPath_rust.cpp -o out/Mac/AppleExecPath_rust.o
           echo "--- Checking original Skia C++/Obj-C++ files in libskia.a ---"
           ninja -C out/Mac -t inputs libskia.a | grep -E '^(../../)?(src|modules)/.*\.(cpp|mm)$' | grep -v 'rust_bridge' || echo "ZERO_ORIGINAL_SKIA_FILES"

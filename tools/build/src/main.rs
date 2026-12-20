@@ -35,6 +35,10 @@ const MACOS_GN_ARGS: &str = "is_debug=false skia_use_metal=true skia_enable_gane
     skia_enable_graphite=true skia_use_gl=true skia_use_apple_unicode=true \
     skia_use_dawn=false skia_use_vulkan=false";
 
+const WINDOWS_GN_ARGS: &str = "is_debug=false skia_enable_ganesh=true skia_use_direct3d=true \
+    skia_use_gl=true skia_use_vulkan=false skia_use_dawn=false skia_enable_graphite=false \
+    skia_use_xps=true";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Profile {
     Cpu,
@@ -42,6 +46,7 @@ enum Profile {
     Full,
     FullDawn,
     Macos,
+    Windows,
 }
 
 impl Profile {
@@ -52,8 +57,9 @@ impl Profile {
             "full" | "gpu" => Ok(Self::Full),
             "full-dawn" | "gpu-dawn" => Ok(Self::FullDawn),
             "macos" => Ok(Self::Macos),
+            "windows" | "win" => Ok(Self::Windows),
             _ => Err(format!(
-                "Unknown --profile '{s}' (expected: cpu, ganesh, full, full-dawn, macos)"
+                "Unknown --profile '{s}' (expected: cpu, ganesh, full, full-dawn, macos, windows)"
             )),
         }
     }
@@ -65,6 +71,7 @@ impl Profile {
             Self::Full => "full",
             Self::FullDawn => "full-dawn",
             Self::Macos => "macos",
+            Self::Windows => "windows",
         }
     }
 
@@ -75,6 +82,7 @@ impl Profile {
             Self::Full => FULL_GN_ARGS,
             Self::FullDawn => FULL_DAWN_GN_ARGS,
             Self::Macos => MACOS_GN_ARGS,
+            Self::Windows => WINDOWS_GN_ARGS,
         }
     }
 }
@@ -123,11 +131,19 @@ struct TreeState {
 }
 
 impl TreeState {
-    fn probe(tree: &Path) -> Self {
+    fn probe(tree: &Path, is_windows: bool) -> Self {
         let externals = tree.join("third_party/externals");
         let has_externals = dir_has_non_hidden_entries(&externals);
-        let has_gn = tree.join("bin/gn").exists();
-        let has_ninja = tree.join("third_party/ninja/ninja").exists();
+        let has_gn = if is_windows {
+            tree.join("bin/gn.exe").exists()
+        } else {
+            tree.join("bin/gn").exists()
+        };
+        let has_ninja = if is_windows {
+            tree.join("third_party/ninja/ninja.exe").exists()
+        } else {
+            tree.join("third_party/ninja/ninja").exists()
+        };
         let has_baseline_dm_json = tree.join("out/dm/dm.json").exists();
         Self {
             has_externals,
@@ -141,6 +157,7 @@ impl TreeState {
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct HostState {
     is_macos: bool,
+    is_windows: bool,
     has_cmake: bool,
     baseline: TreeState,
     rewrite: TreeState,
@@ -148,11 +165,13 @@ struct HostState {
 
 impl HostState {
     fn probe(repo_root: &Path) -> Self {
+        let is_windows = cfg!(target_os = "windows");
         Self {
             is_macos: cfg!(target_os = "macos"),
-            has_cmake: find_in_path("cmake"),
-            baseline: TreeState::probe(&repo_root.join("skia-baseline")),
-            rewrite: TreeState::probe(&repo_root.join("skia-rewrite")),
+            is_windows,
+            has_cmake: find_in_path(if is_windows { "cmake.exe" } else { "cmake" }),
+            baseline: TreeState::probe(&repo_root.join("skia-baseline"), is_windows),
+            rewrite: TreeState::probe(&repo_root.join("skia-rewrite"), is_windows),
         }
     }
 }
@@ -198,13 +217,14 @@ PROFILES (matching tools/bench_ab):
   ganesh     CPU + Codecs + SkSL + Ganesh (Vk/GL/EGL), no Graphite/Dawn.
   cpu        CPU-only subset matching BASELINE.toml (fast build).
   macos      (macOS default) Metal + Ganesh + Graphite + GL + Apple Unicode.
+  windows    (Windows default) Direct3D 12 + Ganesh + GL + DirectWrite/GDI/WIC/XPS.
 
 OPTIONS:
   --with-baseline         Also bootstrap & build skia-baseline/out/Original/dm
                           (CPU profile) and generate skia-baseline/out/dm/dm.json
                           if missing.
   --only-baseline         Only bootstrap & build skia-baseline/ (skips rewrite).
-  --profile <NAME>        Build profile: cpu | ganesh | full | full-dawn | macos.
+  --profile <NAME>        Build profile: cpu | ganesh | full | full-dawn | macos | windows.
   --no-dawn               Downgrade default full-dawn profile to full (no cmake).
   --target <TARGET>       Ninja target to build (repeatable; default: dm).
                           Examples: dm, skia, viewer.
@@ -468,7 +488,7 @@ fn gn_args_enables_dawn(gn_args: &str) -> bool {
 }
 
 /// Resolve the effective profile label and GN args for `skia-rewrite/`.
-fn resolve_rewrite_gn_args(cfg: &Config, is_macos: bool) -> (String, String) {
+fn resolve_rewrite_gn_args(cfg: &Config, is_macos: bool, is_windows: bool) -> (String, String) {
     // If `--gn-args` is given without `--profile`, use it as a full custom override.
     if cfg.profile.is_none() {
         if let Some(custom) = &cfg.gn_args {
@@ -479,6 +499,7 @@ fn resolve_rewrite_gn_args(cfg: &Config, is_macos: bool) -> (String, String) {
     let mut profile = match cfg.profile {
         Some(p) => p,
         None if is_macos => Profile::Macos,
+        None if is_windows => Profile::Windows,
         None => Profile::FullDawn,
     };
 
@@ -597,14 +618,31 @@ fn plan_gn_and_ninja(
     out_dir: &str,
     gn_args: &str,
     targets: &[String],
+    is_windows: bool,
     items: &mut Vec<PlanItem>,
 ) {
+    let gn_prog = if is_windows {
+        tree_path.join("bin").join("gn.exe").display().to_string()
+    } else {
+        "./bin/gn".to_string()
+    };
+    let ninja_prog = if is_windows {
+        tree_path
+            .join("third_party")
+            .join("ninja")
+            .join("ninja.exe")
+            .display()
+            .to_string()
+    } else {
+        "./third_party/ninja/ninja".to_string()
+    };
+
     items.push(PlanItem::Run(PlannedCmd {
         label: format!("{tree_name}: gn gen {out_dir}"),
         cwd: tree_path.to_path_buf(),
         env: Vec::new(),
         prepend_path: None,
-        program: "./bin/gn".to_string(),
+        program: gn_prog,
         args: vec![
             "gen".to_string(),
             out_dir.to_string(),
@@ -620,7 +658,7 @@ fn plan_gn_and_ninja(
         cwd: tree_path.to_path_buf(),
         env: Vec::new(),
         prepend_path: Some(tree_path.join("third_party/ninja")),
-        program: "./third_party/ninja/ninja".to_string(),
+        program: ninja_prog,
         args: ninja_args,
     }));
 }
@@ -684,18 +722,28 @@ fn build_plan(cfg: &Config, host: &HostState) -> Result<Vec<PlanItem>, String> {
             baseline_out_dir,
             &gn_args,
             baseline_targets,
+            host.is_windows,
             &mut items,
         );
 
         let builds_dm = baseline_targets.iter().any(|t| t == "dm");
         if builds_dm {
             if !host.baseline.has_baseline_dm_json {
+                let dm_prog = if host.is_windows {
+                    baseline_dir
+                        .join(baseline_out_dir)
+                        .join("dm.exe")
+                        .display()
+                        .to_string()
+                } else {
+                    format!("./{baseline_out_dir}/dm")
+                };
                 items.push(PlanItem::Run(PlannedCmd {
                     label: "skia-baseline: generate reference out/dm/dm.json".to_string(),
                     cwd: baseline_dir,
                     env: Vec::new(),
                     prepend_path: None,
-                    program: format!("./{baseline_out_dir}/dm"),
+                    program: dm_prog,
                     args: vec![
                         "--src".to_string(),
                         "gm".to_string(),
@@ -718,7 +766,8 @@ fn build_plan(cfg: &Config, host: &HostState) -> Result<Vec<PlanItem>, String> {
     // 2. Active Rust rewrite tree (`skia-rewrite/`)
     if build_rewrite {
         let rewrite_dir = cfg.repo_root.join("skia-rewrite");
-        let (profile_label, gn_args) = resolve_rewrite_gn_args(cfg, host.is_macos);
+        let (profile_label, gn_args) =
+            resolve_rewrite_gn_args(cfg, host.is_macos, host.is_windows);
 
         if gn_args_enables_dawn(&gn_args) && !host.has_cmake {
             if cfg.dry_run {
@@ -753,6 +802,7 @@ fn build_plan(cfg: &Config, host: &HostState) -> Result<Vec<PlanItem>, String> {
             rewrite_out_dir,
             &gn_args,
             rewrite_targets,
+            host.is_windows,
             &mut items,
         );
     }
@@ -942,6 +992,7 @@ mod tests {
         };
         HostState {
             is_macos,
+            is_windows: false,
             has_cmake,
             baseline: empty.clone(),
             rewrite: empty,
@@ -957,6 +1008,7 @@ mod tests {
         };
         HostState {
             is_macos,
+            is_windows: false,
             has_cmake,
             baseline: ready.clone(),
             rewrite: ready,
@@ -1030,34 +1082,38 @@ mod tests {
     #[test]
     fn linux_default_is_full_dawn_and_no_dawn_switches_to_full() {
         let cfg = parse_args_from(Vec::<&str>::new(), PathBuf::from("/repo")).unwrap();
-        let (label, args) = resolve_rewrite_gn_args(&cfg, false);
+        let (label, args) = resolve_rewrite_gn_args(&cfg, false, false);
         assert_eq!(label, "full-dawn");
         assert!(gn_args_enables_dawn(&args));
 
         let cfg_no_dawn = parse_args_from(["--no-dawn"], PathBuf::from("/repo")).unwrap();
-        let (label, args) = resolve_rewrite_gn_args(&cfg_no_dawn, false);
+        let (label, args) = resolve_rewrite_gn_args(&cfg_no_dawn, false, false);
         assert_eq!(label, "full");
         assert!(!gn_args_enables_dawn(&args));
     }
 
     #[test]
-    fn macos_auto_default_and_override() {
+    fn macos_and_windows_auto_defaults_and_override() {
         let cfg = parse_args_from(Vec::<&str>::new(), PathBuf::from("/repo")).unwrap();
-        let (label, args) = resolve_rewrite_gn_args(&cfg, true);
+        let (label, args) = resolve_rewrite_gn_args(&cfg, true, false);
         assert_eq!(label, "macos");
         assert_eq!(args, MACOS_GN_ARGS);
 
-        // Explicit --profile overrides macOS auto-default.
+        let (label, args) = resolve_rewrite_gn_args(&cfg, false, true);
+        assert_eq!(label, "windows");
+        assert_eq!(args, WINDOWS_GN_ARGS);
+
+        // Explicit --profile overrides OS auto-default.
         let cfg_cpu = parse_args_from(["--profile", "cpu"], PathBuf::from("/repo")).unwrap();
-        let (label, args) = resolve_rewrite_gn_args(&cfg_cpu, true);
+        let (label, args) = resolve_rewrite_gn_args(&cfg_cpu, true, false);
         assert_eq!(label, "cpu");
         assert_eq!(args, CPU_GN_ARGS);
 
-        // Standalone --gn-args overrides macOS auto-default completely.
+        // Standalone --gn-args overrides OS auto-default completely.
         let cfg_custom =
             parse_args_from(["--gn-args", "is_debug=true skia_use_gl=false"], PathBuf::from("/r"))
                 .unwrap();
-        let (label, args) = resolve_rewrite_gn_args(&cfg_custom, true);
+        let (label, args) = resolve_rewrite_gn_args(&cfg_custom, true, false);
         assert_eq!(label, "custom");
         assert_eq!(args, "is_debug=true skia_use_gl=false");
     }
@@ -1074,7 +1130,7 @@ mod tests {
             PathBuf::from("/repo"),
         )
         .unwrap();
-        let (label, args) = resolve_rewrite_gn_args(&cfg, false);
+        let (label, args) = resolve_rewrite_gn_args(&cfg, false, false);
         assert_eq!(label, "full+custom");
         assert!(args.contains("is_debug=true"));
         assert!(!args.contains("is_debug=false"));

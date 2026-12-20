@@ -64,9 +64,7 @@ jobs:
 
       - name: Verify auto-generated FFI headers (0 drift)
         run: |
-          cargo build --release --manifest-path tools/gen_ffi_headers/Cargo.toml
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          .\tools\gen_ffi_headers\target\release\gen-ffi-headers.exe --check
+          cargo ffi-check
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Check skia-rs-ffi (--all-features) and run all workspace crates on x86_64-pc-windows-msvc
@@ -75,31 +73,18 @@ jobs:
         run: |
           cargo check --manifest-path skia-rewrite/rust/Cargo.toml --package skia-rs-ffi --all-features
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cargo test --manifest-path skia-rewrite/rust/Cargo.toml --workspace
+          cargo test-rust
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Fetch GN, Ninja, and Skia third_party externals
-        working-directory: skia-rewrite
+      - name: Bootstrap and build dm.exe via cargo setup (Windows + D3D12 + DirectWrite + GDI + WIC + XPS)
         run: |
-          python3 bin/fetch-gn
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python3 bin/fetch-ninja
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python3 tools/git-sync-deps
+          cargo setup --out-dir out/Win
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Generate Windows + D3D12 + DirectWrite + GDI + WIC + XPS GN build
-        working-directory: skia-rewrite
-        run: |
-          .\bin\gn.exe gen out/Win --args="is_debug=false skia_enable_ganesh=true skia_use_direct3d=true skia_use_gl=true skia_use_vulkan=false skia_use_dawn=false skia_enable_graphite=false skia_use_xps=true"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-      - name: Build dm.exe and verify ZERO_ORIGINAL_SKIA_FILES in skia.lib
+      - name: Verify ZERO_ORIGINAL_SKIA_FILES in skia.lib
         working-directory: skia-rewrite
         run: |
           $env:PATH = "$PWD\third_party\ninja;$env:PATH"
-          ninja -C out/Win dm
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Write-Host "--- Checking original Skia C/C++ files in skia.lib ---"
           @'
           import re, subprocess, sys
