@@ -23,6 +23,20 @@ use skia_rs_effects::{
 };
 use skia_rs_geometry::{IPoint, IRect, ISize, Matrix, Point, Point3, Rect, Size, SkiaRsPoint, Vector, V2, V4};
 
+#[cfg(target_arch = "x86_64")]
+#[inline]
+fn effects_has_avx2() -> bool {
+    use std::sync::atomic::{AtomicU8, Ordering};
+    static CACHED: AtomicU8 = AtomicU8::new(0);
+    let v = CACHED.load(Ordering::Relaxed);
+    if v != 0 {
+        return v == 2;
+    }
+    let has = std::arch::is_x86_feature_detected!("avx2");
+    CACHED.store(if has { 2 } else { 1 }, Ordering::Relaxed);
+    has
+}
+
 #[repr(C)]
 pub struct FfiSpotFactoryParams {
     pub local_center: SkiaRsPoint,
@@ -604,7 +618,14 @@ pub unsafe extern "C" fn skia_rs_mask_blur_pixels(
     };
     let src_slice = std::slice::from_raw_parts(src, src_len);
     let dst_slice = std::slice::from_raw_parts_mut(dst, dst_len);
-    MaskBlurFilter::new(sigma_w, sigma_h).blur_pixels(
+    let filter = MaskBlurFilter::new(sigma_w, sigma_h);
+    #[cfg(target_arch = "x86_64")]
+    if effects_has_avx2() {
+        return filter.blur_pixels_avx2(
+            fmt, src_slice, src_rb, src_w, src_h, dst_slice, dst_rb, dst_w, dst_h,
+        );
+    }
+    filter.blur_pixels(
         fmt, src_slice, src_rb, src_w, src_h, dst_slice, dst_rb, dst_w, dst_h,
     )
 }
@@ -720,6 +741,20 @@ pub unsafe extern "C" fn skia_rs_blur_engine_eval_a8(
         std::slice::from_raw_parts(src, src_len)
     };
     let dst_slice = std::slice::from_raw_parts_mut(dst, dst_len);
+    #[cfg(target_arch = "x86_64")]
+    if effects_has_avx2() {
+        blur_engine::eval_blur_passes_a8_avx2(
+            sigma,
+            src_slice,
+            src_row_pixels,
+            orig_src_bounds,
+            dst_slice,
+            dst_row_pixels,
+            alloc_dst_bounds,
+            orig_dst_bounds,
+        );
+        return;
+    }
     blur_engine::eval_blur_passes_a8(
         sigma,
         src_slice,
@@ -754,6 +789,20 @@ pub unsafe extern "C" fn skia_rs_blur_engine_eval_8888(
         std::slice::from_raw_parts(src, src_len)
     };
     let dst_slice = std::slice::from_raw_parts_mut(dst, dst_len);
+    #[cfg(target_arch = "x86_64")]
+    if effects_has_avx2() {
+        blur_engine::eval_blur_passes_8888_avx2(
+            sigma,
+            src_slice,
+            src_row_pixels,
+            orig_src_bounds,
+            dst_slice,
+            dst_row_pixels,
+            alloc_dst_bounds,
+            orig_dst_bounds,
+        );
+        return;
+    }
     blur_engine::eval_blur_passes_8888(
         sigma,
         src_slice,
@@ -1228,5 +1277,286 @@ pub unsafe extern "C" fn skia_rs_shadow_compute_spot_factory_params(
         local_center: r.local_center.into(),
         offset: r.offset.into(),
         occluder_type: r.occluder_type,
+    }
+}
+
+#[cfg(all(test, target_arch = "x86_64"))]
+mod avx2_parity_tests {
+    use super::*;
+
+    fn fill_pseudo_random(buf: &mut [u8], mut seed: u64) {
+        for b in buf.iter_mut() {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            *b = (seed >> 56) as u8;
+        }
+    }
+
+    #[test]
+    fn test_blur_engine_a8_avx2_bit_exact() {
+        if !effects_has_avx2() {
+            return;
+        }
+        let sigmas: &[(f32, f32)] = &[
+            // GaussianPassA8: X-only, Y-only, 2D, various fractional sigmas
+            (0.4, 0.0),
+            (0.0, 0.4),
+            (0.5, 0.5),
+            (1.0, 1.35),
+            (1.99, 1.99),
+            // A8BoxPass: odd and even windows, X-only, Y-only, 2D, mixed Gaussian+Box
+            (2.0, 0.0),
+            (0.0, 2.0),
+            (2.0, 2.5),
+            (3.0, 4.0),
+            (0.8, 5.0),
+            (5.0, 0.8),
+            (12.5, 17.0),
+            (60.0, 60.0),
+        ];
+        let dims: &[(usize, usize)] = &[
+            (1, 1),
+            (3, 5),
+            (7, 8),
+            (8, 7),
+            (9, 9),
+            (15, 17),
+            (16, 16),
+            (17, 33),
+            (31, 24),
+            (64, 48),
+            (73, 59),
+        ];
+        let offsets: &[(i32, i32, i32, i32)] = &[
+            (0, 0, 0, 0),
+            (-5, -3, 4, 2),
+            (5, 3, -2, -1),
+            (-12, 6, 3, -7),
+        ];
+
+        for &(sx, sy) in sigmas {
+            let sigma = Size { width: sx, height: sy };
+            let win_x = blur_engine::raster_a8_window(sx);
+            let ry = blur_engine::sigma_to_radius(sy);
+            for &(w, h) in dims {
+                let src_rp = w + 3; // non-tight row stride
+                let mut src = vec![0u8; src_rp * h];
+                fill_pseudo_random(&mut src, (w as u64) * 97 + (h as u64) * 31 + sx.to_bits() as u64);
+
+                for &(dx, dy, dw_adj, dh_adj) in offsets {
+                    let dst_w = (w as i32 + dw_adj).max(1);
+                    let dst_h = (h as i32 + dh_adj).max(1);
+                    let src_b = IRect::make_ltrb(0, 0, w as i32, h as i32);
+                    let orig_dst_b = IRect::make_ltrb(dx, dy, dx + dst_w, dy + dst_h);
+                    let alloc_dst_b = if win_x > 1 {
+                        IRect::make_ltrb(
+                            orig_dst_b.left,
+                            orig_dst_b.top - ry,
+                            orig_dst_b.right,
+                            orig_dst_b.bottom + ry,
+                        )
+                    } else {
+                        orig_dst_b
+                    };
+                    let dst_rp = alloc_dst_b.width() as usize + 5;
+                    let dst_len = dst_rp * (alloc_dst_b.height() as usize);
+
+                    let mut dst_scalar = vec![0u8; dst_len];
+                    let mut dst_avx2 = vec![0u8; dst_len];
+
+                    blur_engine::eval_blur_passes_a8(
+                        sigma, &src, src_rp, src_b,
+                        &mut dst_scalar, dst_rp, alloc_dst_b, orig_dst_b,
+                    );
+                    unsafe {
+                        blur_engine::eval_blur_passes_a8_avx2(
+                            sigma, &src, src_rp, src_b,
+                            &mut dst_avx2, dst_rp, alloc_dst_b, orig_dst_b,
+                        );
+                    }
+                    assert_eq!(
+                        dst_avx2, dst_scalar,
+                        "A8 mismatch sigma=({sx},{sy}) dims=({w},{h}) off=({dx},{dy},{dw_adj},{dh_adj})"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn test_blur_engine_8888_avx2_bit_exact() {
+        if !effects_has_avx2() {
+            return;
+        }
+        let sigmas: &[(f32, f32)] = &[
+            // GaussianPass8888
+            (0.4, 0.0),
+            (0.0, 0.4),
+            (0.5, 0.5),
+            (1.1, 1.75),
+            (1.99, 1.99),
+            // ThreeBoxPass8888 (odd & even windows)
+            (2.0, 0.0),
+            (0.0, 2.0),
+            (2.0, 2.7),
+            (3.0, 4.0),
+            (0.9, 5.5),
+            (5.5, 0.9),
+            (15.0, 22.0),
+            (134.0, 0.0),
+            // TentPass8888 (w >= 255 -> sigma >= 136)
+            (136.0, 0.0),
+            (0.0, 140.0),
+            (150.0, 150.0),
+            (140.0, 1.2),
+            (1.2, 140.0),
+        ];
+        let dims: &[(usize, usize)] = &[
+            (1, 1),
+            (2, 3),
+            (3, 2),
+            (4, 5),
+            (5, 4),
+            (7, 9),
+            (8, 8),
+            (13, 19),
+            (32, 33),
+            (41, 29),
+        ];
+        let offsets: &[(i32, i32, i32, i32)] = &[
+            (0, 0, 0, 0),
+            (-4, -3, 5, 2),
+            (6, 2, -2, -1),
+        ];
+
+        for &(sx, sy) in sigmas {
+            let sigma = Size { width: sx, height: sy };
+            let win_x = blur_engine::raster_8888_window(sx);
+            let ry = blur_engine::sigma_to_radius(sy);
+            for &(w, h) in dims {
+                // Keep Tent tests fast on large ry
+                if (sx >= 136.0 || sy >= 136.0) && (w > 13 || h > 19) {
+                    continue;
+                }
+                let src_rp = w + 2;
+                let mut src = vec![0u8; src_rp * h * 4];
+                fill_pseudo_random(&mut src, (w as u64) * 131 + (h as u64) * 53 + sx.to_bits() as u64);
+
+                for &(dx, dy, dw_adj, dh_adj) in offsets {
+                    let dst_w = (w as i32 + dw_adj).max(1);
+                    let dst_h = (h as i32 + dh_adj).max(1);
+                    let src_b = IRect::make_ltrb(0, 0, w as i32, h as i32);
+                    let orig_dst_b = IRect::make_ltrb(dx, dy, dx + dst_w, dy + dst_h);
+                    let alloc_dst_b = if win_x > 1 {
+                        IRect::make_ltrb(
+                            orig_dst_b.left,
+                            orig_dst_b.top - ry,
+                            orig_dst_b.right,
+                            orig_dst_b.bottom + ry,
+                        )
+                    } else {
+                        orig_dst_b
+                    };
+                    let dst_rp = alloc_dst_b.width() as usize + 3;
+                    let dst_len = dst_rp * (alloc_dst_b.height() as usize) * 4;
+
+                    let mut dst_scalar = vec![0u8; dst_len];
+                    let mut dst_avx2 = vec![0u8; dst_len];
+
+                    blur_engine::eval_blur_passes_8888(
+                        sigma, &src, src_rp, src_b,
+                        &mut dst_scalar, dst_rp, alloc_dst_b, orig_dst_b,
+                    );
+                    unsafe {
+                        blur_engine::eval_blur_passes_8888_avx2(
+                            sigma, &src, src_rp, src_b,
+                            &mut dst_avx2, dst_rp, alloc_dst_b, orig_dst_b,
+                        );
+                    }
+                    assert_eq!(
+                        dst_avx2, dst_scalar,
+                        "8888 mismatch sigma=({sx},{sy}) dims=({w},{h}) off=({dx},{dy},{dw_adj},{dh_adj})"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn test_mask_blur_filter_avx2_bit_exact() {
+        if !effects_has_avx2() {
+            return;
+        }
+        let sigmas: &[(f64, f64)] = &[
+            // Small-sigma (< 2.0): radii 0, 1, 2, 3, 4
+            (0.0, 0.0),
+            (0.5, 0.5),
+            (0.8, 1.2),
+            (1.0, 1.0),
+            (1.5, 1.5),
+            (1.95, 1.95),
+            (0.0, 1.3),
+            (1.3, 0.0),
+            // Large-sigma (>= 2.0): PlanGauss odd & even windows + asymmetric
+            (2.0, 2.0),
+            (2.5, 3.0),
+            (4.0, 4.0),
+            (0.0, 3.5),
+            (3.5, 0.0),
+            (12.0, 9.0),
+        ];
+        let formats = [MaskFormat::A8, MaskFormat::BW, MaskFormat::ARGB32, MaskFormat::LCD16];
+        let dims: &[(usize, usize)] = &[
+            (1, 1),
+            (3, 5),
+            (7, 8),
+            (8, 9),
+            (15, 16),
+            (16, 17),
+            (17, 15),
+            (33, 25),
+            (51, 37),
+        ];
+
+        for &(sw, sh) in sigmas {
+            let filter = MaskBlurFilter::new(sw, sh);
+            let border = filter.compute_border();
+            for &fmt in &formats {
+                for &(w, h) in dims {
+                    let row_min = match fmt {
+                        MaskFormat::BW => (w + 7) / 8,
+                        MaskFormat::A8 => w,
+                        MaskFormat::LCD16 => w * 2,
+                        MaskFormat::ARGB32 => w * 4,
+                        _ => w,
+                    };
+                    let src_rb = row_min + 3;
+                    let mut src = vec![0u8; src_rb * h];
+                    fill_pseudo_random(
+                        &mut src,
+                        (w as u64) * 73 + (h as u64) * 29 + (fmt as u64) * 11 + sw.to_bits(),
+                    );
+
+                    let dst_w = w + 2 * (border.x as usize);
+                    let dst_h = h + 2 * (border.y as usize);
+                    let dst_rb = dst_w + 5;
+                    let mut dst_scalar = vec![0u8; dst_rb * dst_h];
+                    let mut dst_avx2 = vec![0u8; dst_rb * dst_h];
+
+                    let b_s = filter.blur_pixels(
+                        fmt, &src, src_rb, w, h, &mut dst_scalar, dst_rb, dst_w, dst_h,
+                    );
+                    let b_a = unsafe {
+                        filter.blur_pixels_avx2(
+                            fmt, &src, src_rb, w, h, &mut dst_avx2, dst_rb, dst_w, dst_h,
+                        )
+                    };
+                    assert_eq!(b_a, b_s);
+                    assert_eq!(
+                        dst_avx2, dst_scalar,
+                        "MaskBlur mismatch sigma=({sw},{sh}) fmt={fmt:?} dims=({w},{h})"
+                    );
+                }
+            }
+        }
     }
 }

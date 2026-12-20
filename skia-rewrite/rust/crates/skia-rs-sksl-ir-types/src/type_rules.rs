@@ -2,7 +2,7 @@
 //! (`SkSLType.cpp`, `SkSLTypeReference.cpp`, `SkSLStructDefinition.cpp`).
 
 use std::cmp::Ordering;
-use std::collections::HashSet;
+use crate::{FxBuildHasher, FxHashSet};
 
 use crate::layout::{Layout, LayoutFlag};
 use crate::modifier_flags::{ModifierFlag, ModifierFlags};
@@ -647,7 +647,8 @@ pub fn validate_struct_type(
     }
 
     let mut slots: usize = 0;
-    let mut field_names: HashSet<&str> = HashSet::with_capacity(fields.len());
+    let mut field_names: FxHashSet<&str> =
+        FxHashSet::with_capacity_and_hasher(fields.len(), FxBuildHasher::default());
 
     for (idx, field) in fields.iter().enumerate() {
         if !field_names.insert(field.name) {

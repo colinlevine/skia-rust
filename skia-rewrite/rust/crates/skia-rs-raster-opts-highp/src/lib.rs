@@ -27,4 +27,4 @@ pub use ops::{
 };
 #[cfg(target_arch = "x86_64")]
 pub use pipeline::run_pipeline_avx2;
-pub use pipeline::{run_chunk, run_pipeline, HighpRegs};
+pub use pipeline::{compile_program, run_chunk, run_pipeline, CompiledHighpProgram, HighpRegs};

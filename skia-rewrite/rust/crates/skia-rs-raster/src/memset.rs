@@ -60,6 +60,81 @@ pub fn memset64_avx2(dst: &mut [u64], value: u64) {
     }
 }
 
+/// AVX-512F-accelerated fill of a slice of `u16` values (`32`-wide / 512-bit stores).
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx512f,avx2")]
+pub fn memset16_avx512(dst: &mut [u16], value: u16) {
+    let vec = [value; 32];
+    let (chunks, rem) = dst.as_chunks_mut::<32>();
+    for chunk in chunks {
+        *chunk = vec;
+    }
+    memset16_avx2(rem, value);
+}
+
+/// AVX-512F-accelerated fill of a slice of `u32` values (`16`-wide / 512-bit stores).
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx512f,avx2")]
+pub fn memset32_avx512(dst: &mut [u32], value: u32) {
+    let vec = [value; 16];
+    let (chunks, rem) = dst.as_chunks_mut::<16>();
+    for chunk in chunks {
+        *chunk = vec;
+    }
+    memset32_avx2(rem, value);
+}
+
+/// AVX-512F-accelerated fill of a slice of `u64` values (`8`-wide / 512-bit stores).
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx512f,avx2")]
+pub fn memset64_avx512(dst: &mut [u64], value: u64) {
+    let vec = [value; 8];
+    let (chunks, rem) = dst.as_chunks_mut::<8>();
+    for chunk in chunks {
+        *chunk = vec;
+    }
+    memset64_avx2(rem, value);
+}
+
+/// Safe AArch64 NEON fill of a slice of `u16` values (`8`-wide / 128-bit stores).
+#[cfg(target_arch = "aarch64")]
+pub fn memset16_neon(dst: &mut [u16], value: u16) {
+    let vec = [value; 8];
+    let (chunks, rem) = dst.as_chunks_mut::<8>();
+    for chunk in chunks {
+        *chunk = vec;
+    }
+    for slot in rem {
+        *slot = value;
+    }
+}
+
+/// Safe AArch64 NEON fill of a slice of `u32` values (`4`-wide / 128-bit stores).
+#[cfg(target_arch = "aarch64")]
+pub fn memset32_neon(dst: &mut [u32], value: u32) {
+    let vec = [value; 4];
+    let (chunks, rem) = dst.as_chunks_mut::<4>();
+    for chunk in chunks {
+        *chunk = vec;
+    }
+    for slot in rem {
+        *slot = value;
+    }
+}
+
+/// Safe AArch64 NEON fill of a slice of `u64` values (`2`-wide / 128-bit stores).
+#[cfg(target_arch = "aarch64")]
+pub fn memset64_neon(dst: &mut [u64], value: u64) {
+    let vec = [value; 2];
+    let (chunks, rem) = dst.as_chunks_mut::<2>();
+    for chunk in chunks {
+        *chunk = vec;
+    }
+    for slot in rem {
+        *slot = value;
+    }
+}
+
 /// Fill a 2D rectangle of `u16` values in a byte buffer (`SkOpts::rect_memset16`).
 pub fn rect_memset16_bytes(
     dst: &mut [u8],

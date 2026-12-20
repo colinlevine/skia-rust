@@ -1,6 +1,9 @@
 //! Safe Rust port of `src/pdf/SkPDFGraphicStackState.cpp`.
 
-use skia_rs_pdf_core::utils;
+use skia_rs_pdf_core::{
+    types::{ByteSink, SliceSink},
+    utils,
+};
 
 /// Matches `SkClipStack::kWideOpenGenID`.
 pub const WIDE_OPEN_GEN_ID: u32 = 2;
@@ -112,34 +115,53 @@ pub fn is_simple_rect_clip(elements: &[ClipRectElement], bounds: Rect) -> Option
     Some(current_clip)
 }
 
+/// Exact port of `emit_pdf_color` in `SkPDFGraphicStackState.cpp` into any `ByteSink`.
+#[inline]
+pub fn emit_pdf_color_into<S: ByteSink + ?Sized>(r: f32, g: f32, b: f32, out: &mut S) {
+    let (buf, len) = utils::color_to_decimal_f(r);
+    out.push_slice(&buf[..len]);
+    out.push_byte(b' ');
+    let (buf, len) = utils::color_to_decimal_f(g);
+    out.push_slice(&buf[..len]);
+    out.push_byte(b' ');
+    let (buf, len) = utils::color_to_decimal_f(b);
+    out.push_slice(&buf[..len]);
+    out.push_byte(b' ');
+}
+
 /// Exact port of `emit_pdf_color` in `SkPDFGraphicStackState.cpp`.
 pub fn emit_pdf_color(r: f32, g: f32, b: f32, out: &mut Vec<u8>) {
-    let (buf, len) = utils::color_to_decimal_f(r);
-    out.extend_from_slice(&buf[..len]);
-    out.push(b' ');
-    let (buf, len) = utils::color_to_decimal_f(g);
-    out.extend_from_slice(&buf[..len]);
-    out.push(b' ');
-    let (buf, len) = utils::color_to_decimal_f(b);
-    out.extend_from_slice(&buf[..len]);
-    out.push(b' ');
+    emit_pdf_color_into(r, g, b, out);
+}
+
+/// Appends the clip operator suffix (`"W* n\n"` for EvenOdd, `"W n\n"` otherwise) into any `ByteSink`.
+/// `fill_type`: `1` = `SkPathFillType::kEvenOdd`, `0` = `kWinding`.
+#[inline]
+pub fn append_clip_op_for_fill_type_into<S: ByteSink + ?Sized>(fill_type: u32, out: &mut S) {
+    if fill_type == 1 {
+        out.push_slice(b"W* n\n");
+    } else {
+        out.push_slice(b"W n\n");
+    }
 }
 
 /// Appends the clip operator suffix (`"W* n\n"` for EvenOdd, `"W n\n"` otherwise).
 /// `fill_type`: `1` = `SkPathFillType::kEvenOdd`, `0` = `kWinding`.
 #[inline]
 pub fn append_clip_op_for_fill_type(fill_type: u32, out: &mut Vec<u8>) {
-    if fill_type == 1 {
-        out.extend_from_slice(b"W* n\n");
-    } else {
-        out.extend_from_slice(b"W n\n");
-    }
+    append_clip_op_for_fill_type_into(fill_type, out);
+}
+
+/// Appends a simple rectangle clip (`<l> <t> <w> <h> re\nW* n\n`) into any `ByteSink`.
+#[inline]
+pub fn append_rect_clip_into<S: ByteSink + ?Sized>(rect: Rect, out: &mut S) {
+    utils::append_rectangle_into(rect.left, rect.top, rect.right, rect.bottom, out);
+    out.push_slice(b"W* n\n");
 }
 
 /// Appends a simple rectangle clip (`<l> <t> <w> <h> re\nW* n\n`).
 pub fn append_rect_clip(rect: Rect, out: &mut Vec<u8>) {
-    utils::append_rectangle(rect.left, rect.top, rect.right, rect.bottom, out);
-    out.extend_from_slice(b"W* n\n");
+    append_rect_clip_into(rect, out);
 }
 
 /// Exact representation of `SkPDFGraphicStackState::Entry`.
@@ -242,52 +264,82 @@ impl GraphicStackState {
         &mut self.entries[self.stack_depth]
     }
 
-    /// Exact port of `SkPDFGraphicStackState::push`.
-    pub fn push(&mut self, out: &mut Vec<u8>) {
+    /// Exact port of `SkPDFGraphicStackState::push` into any `ByteSink`.
+    #[inline]
+    pub fn push_into<S: ByteSink + ?Sized>(&mut self, out: &mut S) {
         debug_assert!(self.stack_depth < MAX_STACK_DEPTH);
-        out.extend_from_slice(b"q\n");
+        out.push_slice(b"q\n");
         self.stack_depth += 1;
         self.entries[self.stack_depth] = self.entries[self.stack_depth - 1];
     }
 
-    /// Exact port of `SkPDFGraphicStackState::pop`.
-    pub fn pop(&mut self, out: &mut Vec<u8>) {
+    /// Exact port of `SkPDFGraphicStackState::push`.
+    pub fn push(&mut self, out: &mut Vec<u8>) {
+        self.push_into(out);
+    }
+
+    /// Exact port of `SkPDFGraphicStackState::pop` into any `ByteSink`.
+    #[inline]
+    pub fn pop_into<S: ByteSink + ?Sized>(&mut self, out: &mut S) {
         debug_assert!(self.stack_depth > 0);
-        out.extend_from_slice(b"Q\n");
+        out.push_slice(b"Q\n");
         self.entries[self.stack_depth] = StackEntry::default();
         self.stack_depth -= 1;
     }
 
+    /// Exact port of `SkPDFGraphicStackState::pop`.
+    pub fn pop(&mut self, out: &mut Vec<u8>) {
+        self.pop_into(out);
+    }
+
+    /// Exact port of `SkPDFGraphicStackState::drainStack` into any `ByteSink`.
+    #[inline]
+    pub fn drain_stack_into<S: ByteSink + ?Sized>(&mut self, out: &mut S) {
+        while self.stack_depth > 0 {
+            self.pop_into(out);
+        }
+    }
+
     /// Exact port of `SkPDFGraphicStackState::drainStack`.
     pub fn drain_stack(&mut self, out: &mut Vec<u8>) {
-        while self.stack_depth > 0 {
-            self.pop(out);
-        }
+        self.drain_stack_into(out);
     }
 
     /// Performs the stack popping/pushing portion of `SkPDFGraphicStackState::updateClip`.
     /// Returns `true` if the caller must now emit the new clip commands into `out`.
-    pub fn update_clip_begin(&mut self, clip_stack_gen_id: u32, out: &mut Vec<u8>) -> bool {
+    #[inline]
+    pub fn update_clip_begin_into<S: ByteSink + ?Sized>(
+        &mut self,
+        clip_stack_gen_id: u32,
+        out: &mut S,
+    ) -> bool {
         if clip_stack_gen_id == self.current_entry().clip_stack_gen_id {
             return false;
         }
         while self.stack_depth > 0 {
-            self.pop(out);
+            self.pop_into(out);
             if clip_stack_gen_id == self.current_entry().clip_stack_gen_id {
                 return false;
             }
         }
         debug_assert_eq!(self.current_entry().clip_stack_gen_id, WIDE_OPEN_GEN_ID);
         if clip_stack_gen_id != WIDE_OPEN_GEN_ID {
-            self.push(out);
+            self.push_into(out);
             self.current_entry_mut().clip_stack_gen_id = clip_stack_gen_id;
             return true;
         }
         false
     }
 
-    /// Exact port of `SkPDFGraphicStackState::updateMatrix`.
-    pub fn update_matrix(&mut self, matrix: &[f32; 9], out: &mut Vec<u8>) {
+    /// Performs the stack popping/pushing portion of `SkPDFGraphicStackState::updateClip`.
+    /// Returns `true` if the caller must now emit the new clip commands into `out`.
+    pub fn update_clip_begin(&mut self, clip_stack_gen_id: u32, out: &mut Vec<u8>) -> bool {
+        self.update_clip_begin_into(clip_stack_gen_id, out)
+    }
+
+    /// Exact port of `SkPDFGraphicStackState::updateMatrix` into any `ByteSink`.
+    #[inline]
+    pub fn update_matrix_into<S: ByteSink + ?Sized>(&mut self, matrix: &[f32; 9], out: &mut S) {
         if matrix_eq(matrix, &self.current_entry().matrix) {
             return;
         }
@@ -297,52 +349,83 @@ impl GraphicStackState {
                 self.entries[self.stack_depth].clip_stack_gen_id,
                 self.entries[self.stack_depth - 1].clip_stack_gen_id
             );
-            self.pop(out);
+            self.pop_into(out);
             debug_assert!(self.current_entry().matrix_is_identity());
         }
         if matrix_is_identity(matrix) {
             return;
         }
-        self.push(out);
-        utils::append_transform(matrix_to_affine(matrix), out);
+        self.push_into(out);
+        utils::append_transform_into(matrix_to_affine(matrix), out);
         self.current_entry_mut().matrix = *matrix;
     }
 
-    /// Exact port of `SkPDFGraphicStackState::updateDrawingState`.
-    pub fn update_drawing_state(&mut self, state: &StackEntry, out: &mut Vec<u8>) {
+    /// Exact port of `SkPDFGraphicStackState::updateMatrix`.
+    pub fn update_matrix(&mut self, matrix: &[f32; 9], out: &mut Vec<u8>) {
+        self.update_matrix_into(matrix, out);
+    }
+
+    /// Exact port of `SkPDFGraphicStackState::updateDrawingState` into any `ByteSink`.
+    #[inline]
+    pub fn update_drawing_state_into<S: ByteSink + ?Sized>(
+        &mut self,
+        state: &StackEntry,
+        out: &mut S,
+    ) {
         // PDF treats a shader as a color, so we only set one or the other.
         if state.shader_index >= 0 {
             if state.shader_index != self.current_entry().shader_index {
-                utils::apply_pattern(state.shader_index, out);
+                utils::apply_pattern_into(state.shader_index, out);
                 self.current_entry_mut().shader_index = state.shader_index;
             }
         } else if state.color != self.current_entry().color
             || self.current_entry().shader_index >= 0
         {
-            emit_pdf_color(state.color[0], state.color[1], state.color[2], out);
-            out.extend_from_slice(b"RG ");
-            emit_pdf_color(state.color[0], state.color[1], state.color[2], out);
-            out.extend_from_slice(b"rg\n");
+            // Format `(r, g, b)` once into a small stack buffer and emit for both `RG` and `rg`.
+            let mut rgb_buf = [0u8; 24];
+            let mut rgb_sink = SliceSink::new(&mut rgb_buf);
+            emit_pdf_color_into(state.color[0], state.color[1], state.color[2], &mut rgb_sink);
+            let rgb = rgb_sink.as_slice();
+            out.push_slice(rgb);
+            out.push_slice(b"RG ");
+            out.push_slice(rgb);
+            out.push_slice(b"rg\n");
             self.current_entry_mut().color = state.color;
             self.current_entry_mut().shader_index = -1;
         }
 
         if state.graphic_state_index != self.current_entry().graphic_state_index {
-            utils::apply_graphic_state(state.graphic_state_index, out);
+            utils::apply_graphic_state_into(state.graphic_state_index, out);
             self.current_entry_mut().graphic_state_index = state.graphic_state_index;
         }
 
         if state.text_scale_x != 0.0 && state.text_scale_x != self.current_entry().text_scale_x {
             let pdf_scale = state.text_scale_x * 100.0;
-            utils::append_scalar(pdf_scale, out);
-            out.extend_from_slice(b" Tz\n");
+            utils::append_scalar_into(pdf_scale, out);
+            out.push_slice(b" Tz\n");
             self.current_entry_mut().text_scale_x = state.text_scale_x;
         }
+    }
+
+    /// Exact port of `SkPDFGraphicStackState::updateDrawingState`.
+    pub fn update_drawing_state(&mut self, state: &StackEntry, out: &mut Vec<u8>) {
+        self.update_drawing_state_into(state, out);
     }
 
     pub fn reset(&mut self) {
         self.entries = [StackEntry::default(); MAX_STACK_DEPTH + 1];
         self.stack_depth = 0;
+    }
+
+    #[inline]
+    pub fn update_matrix_and_drawing_state_into<S: ByteSink + ?Sized>(
+        &mut self,
+        matrix: &[f32; 9],
+        state: &StackEntry,
+        out: &mut S,
+    ) {
+        self.update_matrix_into(matrix, out);
+        self.update_drawing_state_into(state, out);
     }
 
     pub fn update_matrix_and_drawing_state(
@@ -351,8 +434,28 @@ impl GraphicStackState {
         state: &StackEntry,
         out: &mut Vec<u8>,
     ) {
-        self.update_matrix(matrix, out);
-        self.update_drawing_state(state, out);
+        self.update_matrix_and_drawing_state_into(matrix, state, out);
+    }
+
+    /// Fused `update_clip_begin` + (when no new clip emission is needed)
+    /// `update_matrix_and_drawing_state` into a single `ByteSink`.
+    ///
+    /// Returns `true` if the caller must emit the new clip commands into the stream
+    /// and then call `update_matrix_and_drawing_state_into`; returns `false` if the
+    /// entire state update is already complete in `out`.
+    #[inline]
+    pub fn update_fused_into<S: ByteSink + ?Sized>(
+        &mut self,
+        clip_stack_gen_id: u32,
+        matrix: &[f32; 9],
+        state: &StackEntry,
+        out: &mut S,
+    ) -> bool {
+        if self.update_clip_begin_into(clip_stack_gen_id, out) {
+            return true;
+        }
+        self.update_matrix_and_drawing_state_into(matrix, state, out);
+        false
     }
 }
 
@@ -484,5 +587,83 @@ mod tests {
                 bottom: 60.0,
             })
         );
+    }
+
+    #[test]
+    fn test_update_fused_into_slice_sink_bit_exact_parity() {
+        let mut s_ref = GraphicStackState::new();
+        let mut s_fused = GraphicStackState::new();
+        let mut out_ref = Vec::new();
+        let mut out_fused = Vec::new();
+
+        let id = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
+        let m1 = [1.0, 0.0, 12.5, 0.0, 1.0, -7.25, 0.0, 0.0, 1.0];
+        let m2 = [2.0, 0.5, 10.0, -0.5, 3.0, 20.0, 0.0, 0.0, 1.0];
+
+        let steps: &[(u32, [f32; 9], [f32; 4], f32, i32, i32)] = &[
+            // Initial draw with wide-open clip, identity matrix, red color, gs 1
+            (WIDE_OPEN_GEN_ID, id, [1.0, 0.0, 0.0, 1.0], 1.0, -1, 1),
+            // Exact repeat -> must emit 0 bytes
+            (WIDE_OPEN_GEN_ID, id, [1.0, 0.0, 0.0, 1.0], 1.0, -1, 1),
+            // Push clip gen 10 + non-identity matrix + semi-color + text scale
+            (10, m1, [0.25, 0.5, 0.75, 1.0], 1.25, -1, 2),
+            // Same clip gen 10, matrix change m1 -> m2, switch to shader 5
+            (10, m2, [0.25, 0.5, 0.75, 1.0], 0.0, 5, 2),
+            // Same clip gen 10, matrix back to identity, switch back from shader to color
+            (10, id, [0.25, 0.5, 0.75, 1.0], 1.0, -1, 3),
+            // Change clip gen 10 -> 20 with matrix m2
+            (20, m2, [0.0, 1.0, 0.1234, 1.0], 0.8, -1, 3),
+            // Return to wide-open clip with identity matrix
+            (WIDE_OPEN_GEN_ID, id, [0.0, 0.0, 0.0, 1.0], 1.0, 9, 4),
+        ];
+
+        for &(gen_id, mat, color, tsx, shader, gs) in steps {
+            let entry = StackEntry {
+                matrix: mat,
+                clip_stack_gen_id: gen_id,
+                color,
+                text_scale_x: tsx,
+                shader_index: shader,
+                graphic_state_index: gs,
+            };
+            let clip_rect = Rect {
+                left: 1.0,
+                top: 2.0,
+                right: 100.0,
+                bottom: 50.0,
+            };
+
+            // Reference path (separate Vec-allocating calls)
+            if s_ref.update_clip_begin(gen_id, &mut out_ref) {
+                append_rect_clip(clip_rect, &mut out_ref);
+            }
+            s_ref.update_matrix_and_drawing_state(&mat, &entry, &mut out_ref);
+
+            // Fused zero-alloc SliceSink path
+            let mut stack_buf = [0u8; 512];
+            let mut sink = SliceSink::new(&mut stack_buf);
+            let needs_clip = s_fused.update_fused_into(gen_id, &mat, &entry, &mut sink);
+            out_fused.extend_from_slice(sink.as_slice());
+            if needs_clip {
+                let mut clip_buf = [0u8; 256];
+                let mut clip_sink = SliceSink::new(&mut clip_buf);
+                append_rect_clip_into(clip_rect, &mut clip_sink);
+                out_fused.extend_from_slice(clip_sink.as_slice());
+
+                let mut state_buf = [0u8; 512];
+                let mut state_sink = SliceSink::new(&mut state_buf);
+                s_fused.update_matrix_and_drawing_state_into(&mat, &entry, &mut state_sink);
+                out_fused.extend_from_slice(state_sink.as_slice());
+            }
+            assert_eq!(out_fused, out_ref);
+        }
+
+        // Drain parity
+        s_ref.drain_stack(&mut out_ref);
+        let mut drain_buf = [0u8; 8];
+        let mut drain_sink = SliceSink::new(&mut drain_buf);
+        s_fused.drain_stack_into(&mut drain_sink);
+        out_fused.extend_from_slice(drain_sink.as_slice());
+        assert_eq!(out_fused, out_ref);
     }
 }

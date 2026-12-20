@@ -2,6 +2,43 @@
 //! `computeCodeUnitFlags` logic matching `modules/skunicode/src/SkUnicode_icu.cpp`.
 
 use std::collections::HashMap;
+use std::hash::{BuildHasherDefault, Hasher};
+
+/// Fast non-cryptographic FxHasher (zero external crates.io dependencies).
+#[derive(Default)]
+struct FxHasher {
+    hash: u64,
+}
+
+impl Hasher for FxHasher {
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) {
+        const K: u64 = 0x517c_c1b7_2722_0a95;
+        let mut h = self.hash;
+        let (chunks, rem) = bytes.as_chunks::<8>();
+        for c in chunks {
+            let v = u64::from_ne_bytes(*c);
+            h = (h.rotate_left(5) ^ v).wrapping_mul(K);
+        }
+        for &b in rem {
+            h = (h.rotate_left(5) ^ (b as u64)).wrapping_mul(K);
+        }
+        self.hash = h;
+    }
+
+    #[inline]
+    fn write_u64(&mut self, i: u64) {
+        const K: u64 = 0x517c_c1b7_2722_0a95;
+        self.hash = (self.hash.rotate_left(5) ^ i).wrapping_mul(K);
+    }
+
+    #[inline]
+    fn finish(&self) -> u64 {
+        self.hash
+    }
+}
+
+type FxHashMap<K, V> = HashMap<K, V, BuildHasherDefault<FxHasher>>;
 
 use crate::utf::{next_utf16_with_replacement, next_utf8_with_replacement};
 use crate::{
@@ -103,6 +140,100 @@ where
         }
     }
     breaks
+}
+
+/// Fused single-pass UTF-8 code-unit property & hard-break pass.
+///
+/// Assumes `out_flags[..utf8.len() + 1]` has already been initialized with soft line breaks
+/// and grapheme start flags (zeroed beforehand). Uses a cached 128-bit ASCII hard-break mask
+/// and 128-entry ASCII flag table so ASCII bytes require zero ICU calls and only a single pass.
+pub fn compute_code_unit_flags_utf8_fused<FH, FC>(
+    utf8: &mut [u8],
+    replace_tabs: bool,
+    ascii_flags: &[u32; 128],
+    ascii_hard_break_mask: u128,
+    mut is_hard_break: FH,
+    mut query_codepoint_flags: FC,
+    out_flags: &mut [u32],
+) where
+    FH: FnMut(i32) -> bool,
+    FC: FnMut(i32) -> u32,
+{
+    let expected_len = utf8.len() + 1;
+    if out_flags.len() < expected_len {
+        return;
+    }
+
+    let mut pos = 0usize;
+    let len = utf8.len();
+    while pos < len {
+        let b = utf8[pos];
+        if b < 0x80 {
+            if ((ascii_hard_break_mask >> b) & 1) != 0 {
+                out_flags[pos + 1] |= CODE_UNIT_FLAG_HARD_LINE_BREAK_BEFORE;
+            }
+            if replace_tabs && b == b'\t' {
+                out_flags[pos] |= CODE_UNIT_FLAG_TABULATION | ascii_flags[b' ' as usize];
+                utf8[pos] = b' ';
+            } else {
+                out_flags[pos] |= ascii_flags[b as usize];
+            }
+            pos += 1;
+        } else {
+            let before = pos;
+            let (unichar, consumed) = next_utf8_with_replacement(&utf8[pos..]);
+            let after = before + consumed;
+            pos = after;
+
+            if is_hard_break(unichar) && after < expected_len {
+                out_flags[after] |= CODE_UNIT_FLAG_HARD_LINE_BREAK_BEFORE;
+            }
+            let flags = query_codepoint_flags(unichar);
+            for slot in &mut out_flags[before..after] {
+                *slot |= flags;
+            }
+        }
+    }
+}
+
+/// Applies per-code-point property flags and optional tab replacement for UTF-16
+/// using a precomputed 128-entry ASCII lookup table (`include_ideographic == false`).
+pub fn compute_code_unit_flags_utf16_props<FC>(
+    utf16: &mut [u16],
+    replace_tabs: bool,
+    ascii_flags: &[u32; 128],
+    mut query_codepoint_flags: FC,
+    out_flags: &mut [u32],
+) where
+    FC: FnMut(i32) -> u32,
+{
+    let expected_len = utf16.len() + 1;
+    if out_flags.len() < expected_len {
+        return;
+    }
+    let mut pos = 0usize;
+    let len = utf16.len();
+    while pos < len {
+        let u = utf16[pos];
+        if u < 0x80 {
+            if replace_tabs && u == (b'\t' as u16) {
+                out_flags[pos] |= CODE_UNIT_FLAG_TABULATION | ascii_flags[b' ' as usize];
+                utf16[pos] = b' ' as u16;
+            } else {
+                out_flags[pos] |= ascii_flags[u as usize];
+            }
+            pos += 1;
+        } else {
+            let start = pos;
+            let (unichar, consumed) = next_utf16_with_replacement(&utf16[pos..]);
+            let end = start + consumed;
+            pos = end;
+            let flags = query_codepoint_flags(unichar);
+            for slot in &mut out_flags[start..end] {
+                *slot |= flags;
+            }
+        }
+    }
 }
 
 /// Computes `SkUnicode::CodeUnitFlags` for a UTF-8 buffer, matching
@@ -294,13 +425,6 @@ impl BreakIteratorState {
     }
 }
 
-/// Key for the break iterator cache.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-struct CacheRequest {
-    break_type: BreakType,
-    icu_locale: String,
-}
-
 /// Entry stored in `BreakIteratorCache`. `handle` is an opaque non-zero token
 /// representing a C++ `UBreakIterator*` pointer (stored as `usize`, zero unsafe in this crate).
 #[derive(Clone, Debug)]
@@ -330,10 +454,13 @@ pub struct CacheInsertResult {
 
 /// Safe Rust implementation of `SkIcuBreakIteratorCache` (deduplication, actual-locale aliasing,
 /// and request/instance eviction thresholds).
+///
+/// Indexed by `BreakType as usize` (4 buckets) so `lookup()` borrows `&str` directly with
+/// zero heap allocation and uses `FxHasher` instead of SipHash.
 #[derive(Debug, Default)]
 pub struct BreakIteratorCache {
-    requests: HashMap<CacheRequest, u64>,
-    entries: HashMap<u64, CacheEntry>,
+    requests: [FxHashMap<String, u64>; 4],
+    entries: FxHashMap<u64, CacheEntry>,
     next_entry_id: u64,
 }
 
@@ -342,13 +469,14 @@ impl BreakIteratorCache {
         Self::default()
     }
 
-    /// Looks up `(break_type, icu_locale)` in the cache.
+    #[inline]
+    fn bucket_index(bt: BreakType) -> usize {
+        bt as usize
+    }
+
+    /// Looks up `(break_type, icu_locale)` in the cache without heap allocation.
     pub fn lookup(&self, break_type: BreakType, icu_locale: &str) -> CacheLookup {
-        let key = CacheRequest {
-            break_type,
-            icu_locale: icu_locale.to_owned(),
-        };
-        if let Some(&entry_id) = self.requests.get(&key) {
+        if let Some(&entry_id) = self.requests[Self::bucket_index(break_type)].get(icu_locale) {
             if let Some(entry) = self.entries.get(&entry_id) {
                 return match entry.handle {
                     Some(handle) => CacheLookup::Hit(handle),
@@ -378,18 +506,11 @@ impl BreakIteratorCache {
         new_handle: usize,
     ) -> CacheInsertResult {
         let mut handles_to_close = Vec::new();
-        let req_key = CacheRequest {
-            break_type,
-            icu_locale: requested_locale.to_owned(),
-        };
+        let bidx = Self::bucket_index(break_type);
 
         if let Some(actual) = actual_locale {
             if actual != requested_locale {
-                let actual_key = CacheRequest {
-                    break_type,
-                    icu_locale: actual.to_owned(),
-                };
-                if let Some(&actual_entry_id) = self.requests.get(&actual_key) {
+                if let Some(&actual_entry_id) = self.requests[bidx].get(actual) {
                     if let Some(entry) = self.entries.get_mut(&actual_entry_id) {
                         let chosen_handle = if let Some(existing) = entry.handle {
                             // Duplicate iterator: keep existing, close newly created one.
@@ -399,7 +520,7 @@ impl BreakIteratorCache {
                             entry.handle = Some(new_handle);
                             new_handle
                         };
-                        self.requests.insert(req_key, actual_entry_id);
+                        self.requests[bidx].insert(requested_locale.to_owned(), actual_entry_id);
                         return CacheInsertResult {
                             handle_to_clone: chosen_handle,
                             handles_to_close,
@@ -408,8 +529,8 @@ impl BreakIteratorCache {
                 } else {
                     self.purge_if_needed(&mut handles_to_close);
                     let entry_id = self.alloc_entry(new_handle);
-                    self.requests.insert(actual_key, entry_id);
-                    self.requests.insert(req_key, entry_id);
+                    self.requests[bidx].insert(actual.to_owned(), entry_id);
+                    self.requests[bidx].insert(requested_locale.to_owned(), entry_id);
                     return CacheInsertResult {
                         handle_to_clone: new_handle,
                         handles_to_close,
@@ -420,7 +541,7 @@ impl BreakIteratorCache {
 
         self.purge_if_needed(&mut handles_to_close);
         let entry_id = self.alloc_entry(new_handle);
-        self.requests.insert(req_key, entry_id);
+        self.requests[bidx].insert(requested_locale.to_owned(), entry_id);
         CacheInsertResult {
             handle_to_clone: new_handle,
             handles_to_close,
@@ -430,7 +551,9 @@ impl BreakIteratorCache {
     /// Drains all cached handles (e.g., on shutdown/destruction) so the caller can close them.
     pub fn clear(&mut self) -> Vec<usize> {
         let mut to_close = Vec::new();
-        self.requests.clear();
+        for bucket in &mut self.requests {
+            bucket.clear();
+        }
         for (_, entry) in self.entries.drain() {
             if let Some(h) = entry.handle {
                 to_close.push(h);
@@ -441,7 +564,7 @@ impl BreakIteratorCache {
 
     /// Number of cached request keys.
     pub fn request_count(&self) -> usize {
-        self.requests.len()
+        self.requests.iter().map(|m| m.len()).sum()
     }
 
     /// Number of logical entries currently tracked.
@@ -462,8 +585,10 @@ impl BreakIteratorCache {
     }
 
     fn purge_if_needed(&mut self, handles_to_close: &mut Vec<usize>) {
-        if self.requests.len() > MAX_CACHED_REQUESTS {
-            self.requests.clear();
+        if self.request_count() > MAX_CACHED_REQUESTS {
+            for bucket in &mut self.requests {
+                bucket.clear();
+            }
             for (_, entry) in self.entries.drain() {
                 if let Some(h) = entry.handle {
                     handles_to_close.push(h);
@@ -793,5 +918,66 @@ mod tests {
             classify_line_break_status(UBRK_LINE_SOFT_STATUS),
             LineBreakType::SoftLineBreak
         );
+    }
+
+    #[test]
+    fn compute_utf8_flags_fused_matches_reference_bit_for_bit() {
+        let ascii = mock_ascii_table();
+        let mut hard_mask = 0u128;
+        for c in 0..128 {
+            if hardcoded::is_hard_break(c as i32) {
+                hard_mask |= 1u128 << c;
+            }
+        }
+        let cases: &[(&[u8], bool)] = &[
+            (b"", false),
+            (b"Hello\tworld\nLine2\x0BLine3\x0CLine4", true),
+            (b"Hello\tworld\nLine2", false),
+            ("1\n\t中\u{2028}😀\u{2029}x".as_bytes(), true),
+            (b"\t\x80abc\n\xFF", true),
+            (b"\t\x80abc\n\xFF", false),
+        ];
+        for &(input, replace_tabs) in cases {
+            let mut text_ref = input.to_vec();
+            let mut text_fused = input.to_vec();
+            let line_breaks = [0, input.len()];
+            let graphemes = [0, input.len()];
+            let mut flags_ref = vec![0u32; input.len() + 1];
+            let mut flags_fused = vec![0u32; input.len() + 1];
+
+            compute_code_unit_flags_utf8(
+                &mut text_ref,
+                replace_tabs,
+                &line_breaks,
+                &graphemes,
+                &ascii,
+                hardcoded::is_hard_break,
+                |c| code_point_flags(mock_props(c), true),
+                &mut flags_ref,
+            );
+
+            for &p in &line_breaks {
+                if p < flags_fused.len() {
+                    flags_fused[p] |= CODE_UNIT_FLAG_SOFT_LINE_BREAK_BEFORE;
+                }
+            }
+            for &p in &graphemes {
+                if p < flags_fused.len() {
+                    flags_fused[p] |= CODE_UNIT_FLAG_GRAPHEME_START;
+                }
+            }
+            compute_code_unit_flags_utf8_fused(
+                &mut text_fused,
+                replace_tabs,
+                &ascii,
+                hard_mask,
+                hardcoded::is_hard_break,
+                |c| code_point_flags(mock_props(c), true),
+                &mut flags_fused,
+            );
+
+            assert_eq!(text_fused, text_ref);
+            assert_eq!(flags_fused, flags_ref);
+        }
     }
 }

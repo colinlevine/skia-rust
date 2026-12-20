@@ -584,9 +584,9 @@ sk_sp<sksg::GeometryNode> ShapeBuilder::AttachEllipseGeometry(const skjson::Obje
             a.bind(*abuilder, jellipse["p"], s.pos);
         },
         [](const auto& n, const S& s) {
-            float b[4];
-            skia_rs_skottie_layers_centered_rect_bounds(s.pos.x, s.pos.y, s.size.x, s.size.y, b);
-            n->setRRect(SkRRect::MakeOval(SkRect::MakeLTRB(b[0], b[1], b[2], b[3])));
+            const float left = s.pos.x - s.size.x / 2.0f;
+            const float top  = s.pos.y - s.size.y / 2.0f;
+            n->setRRect(SkRRect::MakeOval(SkRect::MakeLTRB(left, top, left + s.size.x, top + s.size.y)));
         });
 }
 
@@ -603,9 +603,9 @@ sk_sp<sksg::GeometryNode> ShapeBuilder::AttachRRectGeometry(const skjson::Object
             a.bind(*abuilder, jrect["r"], s.roundness);
         },
         [](const auto& n, const S& s) {
-            float b[4];
-            skia_rs_skottie_layers_centered_rect_bounds(s.pos.x, s.pos.y, s.size.x, s.size.y, b);
-            n->setRRect(SkRRect::MakeRectXY(SkRect::MakeLTRB(b[0], b[1], b[2], b[3]),
+            const float left = s.pos.x - s.size.x / 2.0f;
+            const float top  = s.pos.y - s.size.y / 2.0f;
+            n->setRRect(SkRRect::MakeRectXY(SkRect::MakeLTRB(left, top, left + s.size.x, top + s.size.y),
                                             s.roundness, s.roundness));
         });
 }
@@ -638,7 +638,7 @@ sk_sp<sksg::PaintNode> attach_fill_or_stroke(const skjson::ObjectValue& jpaint,
             if (s.is_color) { a.bind(*abuilder, jpaint["c"], s.color); }
         },
         [](const auto& n, const S& s) {
-            n->setOpacity(skia_rs_skottie_layers_opacity_to_unit(s.opacity));
+            n->setOpacity(s.opacity * 0.01f);
             n->setStrokeWidth(s.stroke_width);
             if (s.is_color) { static_cast<sksg::Color*>(n.get())->setColor(s.color); }
         });
@@ -710,9 +710,9 @@ public:
 private:
     SkPath onRevalidateEffect(const sk_sp<GeometryNode>& geo, const SkMatrix&) override {
         const auto input = geo->asPath();
-        if (skia_rs_skottie_layers_pucker_bloat_is_noop(fAmount)) { return input; }
+        if (SkScalarNearlyZero(fAmount)) { return input; }
         const auto b = input.computeTightBounds();
-        std::vector<FfiPuckerPathVerb> verbs;
+        skia_private::STArray<64, FfiPuckerPathVerb, true> verbs;
         SkPath::Iter iter(input, true);
         while (auto rec = iter.next()) {
             FfiPuckerPathVerb v{};
@@ -928,7 +928,7 @@ std::vector<sk_sp<sksg::GeometryNode>> ShapeBuilder::AttachPuckerBloatGeometryEf
     for (auto& g : geos) {
         g = attach_fn_adapter(*abuilder, sk_make_sp<PuckerBloatEffect>(std::move(g)), S{},
             [&](auto& a, const auto&, S& s) { a.bind(*abuilder, jp["a"], s.amount); },
-            [](const auto& n, const S& s) { n->setAmount(skia_rs_skottie_layers_pucker_bloat_amount(s.amount)); });
+            [](const auto& n, const S& s) { n->setAmount(s.amount / 100.0f); });
     }
     return std::move(geos);
 }
@@ -1643,6 +1643,7 @@ void TextAdapter::reshape() {
     }
     fTextShapingScale = res.fScale;
     fRoot->clear(); fFragments.clear();
+    fFragments.reserve(res.fFragments.size());
     sksg::Group* container = fRoot.get();
     sk_sp<GlyphDecoratorNode> dec;
     if (fText->fDecorator) {
@@ -1737,16 +1738,18 @@ void TextAdapter::pushPropsToFragment(const TextAnimator::ResolvedProps& props, 
             props.scale.x, props.scale.y, props.scale.z, ap.x, ap.y, ocm);
     rec.fMatrixNode->setMatrix(m44_from_col_major(ocm));
     if (rec.fFillColorNode) {
-        rec.fFillColorNode->setColor(skia_rs_skottie_layers_scale_color_alpha(props.fill_color, props.opacity));
+        const uint32_t a = static_cast<uint32_t>(
+                SkScalarRoundToInt(props.opacity * static_cast<float>(SkColorGetA(props.fill_color))));
+        rec.fFillColorNode->setColor(SkColorSetA(props.fill_color, a));
     }
     if (rec.fStrokeColorNode) {
-        rec.fStrokeColorNode->setColor(skia_rs_skottie_layers_scale_color_alpha(props.stroke_color, props.opacity));
+        const uint32_t a = static_cast<uint32_t>(
+                SkScalarRoundToInt(props.opacity * static_cast<float>(SkColorGetA(props.stroke_color))));
+        rec.fStrokeColorNode->setColor(SkColorSetA(props.stroke_color, a));
         rec.fStrokeColorNode->setStrokeWidth(props.stroke_width * fTextShapingScale);
     }
     if (rec.fBlur) {
-        float sig[2];
-        skia_rs_skottie_layers_text_blur_to_sigma(props.blur.x, props.blur.y, sig);
-        rec.fBlur->setSigma({sig[0], sig[1]});
+        rec.fBlur->setSigma({props.blur.x * kBlurSizeToSigma, props.blur.y * kBlurSizeToSigma});
     }
 }
 

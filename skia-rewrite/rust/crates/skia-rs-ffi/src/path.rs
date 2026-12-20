@@ -4,6 +4,8 @@
 //!   SkStroke, SkStrokeRec, SkStrokerPriv, SkPathUtils, SkDashPath, SkParsePath.
 
 use skia_rs_geometry::{Matrix, Point, RRect, Rect, SkiaRsPoint};
+#[cfg(target_arch = "x86_64")]
+use skia_rs_path::simd_avx2;
 use skia_rs_path::{
     analysis,
     builder::{self, PathBuilder},
@@ -19,6 +21,12 @@ use skia_rs_path::{
         Join, PathDataBuf, PathIsAType, PathRaw, Verb,
     },
 };
+
+#[cfg(target_arch = "x86_64")]
+#[inline]
+fn has_avx2() -> bool {
+    std::is_x86_feature_detected!("avx2")
+}
 
 #[inline]
 unsafe fn slice_from_raw<'a, T>(ptr: *const T, len: usize) -> &'a [T] {
@@ -38,7 +46,15 @@ unsafe fn pts_from_raw<'a>(ptr: *const SkiaRsPoint, len: usize) -> &'a [Point] {
 #[inline]
 unsafe fn verbs_from_raw<'a>(ptr: *const u8, len: usize) -> Option<&'a [Verb]> {
     let raw = slice_from_raw(ptr, len);
-    if raw.iter().all(|&b| b <= 5) {
+    #[cfg(target_arch = "x86_64")]
+    let all_ok = if len >= 32 && has_avx2() {
+        simd_avx2::all_verbs_valid_avx2(raw)
+    } else {
+        raw.iter().all(|&b| b <= 5)
+    };
+    #[cfg(not(target_arch = "x86_64"))]
+    let all_ok = raw.iter().all(|&b| b <= 5);
+    if all_ok {
         Some(if raw.is_empty() { &[] } else { core::slice::from_raw_parts(ptr as *const Verb, len) })
     } else {
         None
@@ -228,7 +244,12 @@ pub unsafe extern "C" fn skia_rs_path_valid_data(
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_path_compute_segment_mask(vbs: *const u8, vb_count: usize) -> u8 {
-    verbs_from_raw(vbs, vb_count).map_or(0, types::compute_segment_mask)
+    let Some(verbs) = verbs_from_raw(vbs, vb_count) else { return 0; };
+    #[cfg(target_arch = "x86_64")]
+    if vb_count >= 32 && has_avx2() {
+        return simd_avx2::compute_segment_mask_avx2(verbs);
+    }
+    types::compute_segment_mask(verbs)
 }
 
 #[no_mangle]
@@ -237,11 +258,59 @@ pub unsafe extern "C" fn skia_rs_path_trimmed_bounds(
     vbs: *const u8, vb_count: usize,
     out_rect: *mut Rect,
 ) -> bool {
-    let Some(verbs) = verbs_from_raw(vbs, vb_count) else { return false; };
-    match types::trimmed_bounds(pts_from_raw(pts, pt_count), verbs) {
+    let last_verb = if vb_count > 0 && !vbs.is_null() {
+        let Some(v) = Verb::from_u8(*vbs.add(vb_count - 1)) else { return false; };
+        Some(v)
+    } else {
+        None
+    };
+    let pts_slice = pts_from_raw(pts, pt_count);
+    #[cfg(target_arch = "x86_64")]
+    let bounds = if pt_count >= 4 && has_avx2() {
+        simd_avx2::trimmed_bounds_last_verb_avx2(pts_slice, vb_count, last_verb)
+    } else {
+        let slice = if vb_count > 1 && last_verb == Some(Verb::Close) {
+            pts_slice
+        } else if vb_count > 1 && last_verb == Some(Verb::Move) {
+            if pts_slice.is_empty() || !pts_slice.last().unwrap().is_finite() {
+                return false;
+            }
+            &pts_slice[..pts_slice.len() - 1]
+        } else {
+            pts_slice
+        };
+        Rect::bounds(slice)
+    };
+    #[cfg(not(target_arch = "x86_64"))]
+    let bounds = {
+        let slice = if vb_count > 1 && last_verb == Some(Verb::Close) {
+            pts_slice
+        } else if vb_count > 1 && last_verb == Some(Verb::Move) {
+            if pts_slice.is_empty() || !pts_slice.last().unwrap().is_finite() {
+                return false;
+            }
+            &pts_slice[..pts_slice.len() - 1]
+        } else {
+            pts_slice
+        };
+        Rect::bounds(slice)
+    };
+    match bounds {
         Some(r) => { *out_rect = r; true }
         None => false,
     }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn skia_rs_path_points_is_finite(
+    pts: *const SkiaRsPoint, pt_count: usize,
+) -> bool {
+    let slice = pts_from_raw(pts, pt_count);
+    #[cfg(target_arch = "x86_64")]
+    if pt_count >= 4 && has_avx2() {
+        return simd_avx2::points_is_finite_avx2(slice);
+    }
+    slice.iter().all(|p| p.is_finite())
 }
 
 #[no_mangle]
@@ -253,7 +322,12 @@ pub unsafe extern "C" fn skia_rs_path_find_last_move_to_index(
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_path_is_axis_aligned(pts: *const SkiaRsPoint, pt_count: usize) -> bool {
-    types::is_axis_aligned(pts_from_raw(pts, pt_count))
+    let slice = pts_from_raw(pts, pt_count);
+    #[cfg(target_arch = "x86_64")]
+    if pt_count > 4 && has_avx2() {
+        return simd_avx2::is_axis_aligned_avx2(slice);
+    }
+    types::is_axis_aligned(slice)
 }
 
 #[no_mangle]
@@ -279,7 +353,16 @@ pub unsafe extern "C" fn skia_rs_path_is_cubic_degenerate(
 pub unsafe extern "C" fn skia_rs_path_is_zero_length_since_point(
     pts: *const SkiaRsPoint, pt_count: usize, start_pt_index: usize,
 ) -> bool {
-    types::is_zero_length_since_point(pts_from_raw(pts, pt_count), start_pt_index)
+    let slice = pts_from_raw(pts, pt_count);
+    if start_pt_index >= slice.len() {
+        return true;
+    }
+    let tail = &slice[start_pt_index..];
+    #[cfg(target_arch = "x86_64")]
+    if tail.len() > 4 && has_avx2() {
+        return simd_avx2::all_points_eq_avx2(tail);
+    }
+    types::all_points_eq(tail)
 }
 
 // ============================================================================
@@ -506,7 +589,13 @@ pub unsafe extern "C" fn skia_rs_path_compute_convexity(
     conics: *const f32, conic_count: usize,
 ) -> u8 {
     let Some(verbs) = verbs_from_raw(vbs, vb_count) else { return Convexity::Concave as u8; };
-    analysis::compute_convexity(pts_from_raw(pts, pt_count), verbs, slice_from_raw(conics, conic_count)) as u8
+    let pts_s = pts_from_raw(pts, pt_count);
+    let conics_s = slice_from_raw(conics, conic_count);
+    #[cfg(target_arch = "x86_64")]
+    if pt_count >= 8 && has_avx2() {
+        return simd_avx2::compute_convexity_avx2(pts_s, verbs, conics_s) as u8;
+    }
+    analysis::compute_convexity(pts_s, verbs, conics_s) as u8
 }
 
 #[no_mangle]
@@ -518,7 +607,12 @@ pub unsafe extern "C" fn skia_rs_path_transform_convexity(
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_path_compute_first_direction(raw_in: *const FfiPathRaw) -> u8 {
-    raw_from_ffi(&*raw_in).map_or(FirstDirection::Unknown as u8, |r| analysis::compute_first_direction(&r) as u8)
+    let Some(raw) = raw_from_ffi(&*raw_in) else { return FirstDirection::Unknown as u8; };
+    #[cfg(target_arch = "x86_64")]
+    if raw.points.len() >= 8 && has_avx2() {
+        return simd_avx2::compute_first_direction_avx2(&raw) as u8;
+    }
+    analysis::compute_first_direction(&raw) as u8
 }
 
 #[no_mangle]
@@ -528,7 +622,13 @@ pub unsafe extern "C" fn skia_rs_path_compute_tight_bounds(
     conics: *const f32, conic_count: usize,
 ) -> Rect {
     let Some(verbs) = verbs_from_raw(vbs, vb_count) else { return Rect::EMPTY; };
-    analysis::compute_tight_bounds(pts_from_raw(pts, pt_count), verbs, slice_from_raw(conics, conic_count))
+    let pts_s = pts_from_raw(pts, pt_count);
+    let conics_s = slice_from_raw(conics, conic_count);
+    #[cfg(target_arch = "x86_64")]
+    if pt_count >= 4 && has_avx2() {
+        return simd_avx2::compute_tight_bounds_avx2(pts_s, verbs, conics_s);
+    }
+    analysis::compute_tight_bounds(pts_s, verbs, conics_s)
 }
 
 #[no_mangle]
@@ -594,8 +694,50 @@ pub unsafe extern "C" fn skia_rs_path_can_interpolate(
 pub unsafe extern "C" fn skia_rs_path_interpolate_points(
     from_pts: *const SkiaRsPoint, to_pts: *const SkiaRsPoint, count: usize, t: f32, out_pts: *mut SkiaRsPoint,
 ) {
-    let res = builder::interpolate_points(pts_from_raw(from_pts, count), pts_from_raw(to_pts, count), t);
-    slice_from_raw_mut(out_pts as *mut Point, count).copy_from_slice(&res);
+    let from_s = pts_from_raw(from_pts, count);
+    let to_s = pts_from_raw(to_pts, count);
+    let out_s = slice_from_raw_mut(out_pts as *mut Point, count);
+    #[cfg(target_arch = "x86_64")]
+    if count >= 4 && has_avx2() {
+        simd_avx2::interpolate_points_into_avx2(from_s, to_s, t, out_s);
+        return;
+    }
+    builder::interpolate_points_into(from_s, to_s, t, out_s);
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn skia_rs_path_transform_non_persp(
+    matrix: *const Matrix,
+    pts: *mut SkiaRsPoint,
+    pt_count: usize,
+    is_a_type: *mut u8,
+    is_a_dir: *mut u8,
+    is_a_start_index: *mut u8,
+    convexity: *mut u8,
+) {
+    let pts_s = slice_from_raw_mut(pts as *mut Point, pt_count);
+    let mut ty = PathIsAType::from_u8(*is_a_type).unwrap_or(PathIsAType::General);
+    let mut dir = Direction::from_u8(*is_a_dir).unwrap_or(Direction::Cw);
+    let mut start = *is_a_start_index;
+    let mut conv = Convexity::from_u8(*convexity).unwrap_or(Convexity::Unknown);
+    #[cfg(target_arch = "x86_64")]
+    if pt_count >= 4 && has_avx2() {
+        simd_avx2::transform_non_persp_in_place_avx2(
+            &*matrix, pts_s, &mut ty, &mut dir, &mut start, &mut conv,
+        );
+    } else {
+        builder::transform_non_persp_in_place(
+            &*matrix, pts_s, &mut ty, &mut dir, &mut start, &mut conv,
+        );
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    builder::transform_non_persp_in_place(
+        &*matrix, pts_s, &mut ty, &mut dir, &mut start, &mut conv,
+    );
+    *is_a_type = ty as u8;
+    *is_a_dir = dir as u8;
+    *is_a_start_index = start;
+    *convexity = conv as u8;
 }
 
 #[no_mangle]

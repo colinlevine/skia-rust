@@ -6,6 +6,75 @@ use crate::utils;
 pub const HEX_UPPER: &[u8; 16] = b"0123456789ABCDEF";
 pub const HEX_LOWER: &[u8; 16] = b"0123456789abcdef";
 
+/// Zero-allocation byte sink implemented by both `Vec<u8>` and stack-backed `SliceSink`.
+pub trait ByteSink {
+    fn push_byte(&mut self, b: u8);
+    fn push_slice(&mut self, s: &[u8]);
+}
+
+impl ByteSink for Vec<u8> {
+    #[inline(always)]
+    fn push_byte(&mut self, b: u8) {
+        self.push(b);
+    }
+
+    #[inline(always)]
+    fn push_slice(&mut self, s: &[u8]) {
+        self.extend_from_slice(s);
+    }
+}
+
+/// Stack-backed `ByteSink` writing directly into a caller-provided `&mut [u8]`.
+pub struct SliceSink<'a> {
+    buf: &'a mut [u8],
+    len: usize,
+}
+
+impl<'a> SliceSink<'a> {
+    #[inline]
+    pub fn new(buf: &'a mut [u8]) -> Self {
+        Self { buf, len: 0 }
+    }
+
+    #[inline]
+    pub fn len(&self) -> usize {
+        self.len
+    }
+
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    #[inline]
+    pub fn as_slice(&self) -> &[u8] {
+        &self.buf[..self.len]
+    }
+
+    #[inline]
+    pub fn clear(&mut self) {
+        self.len = 0;
+    }
+}
+
+impl ByteSink for SliceSink<'_> {
+    #[inline(always)]
+    fn push_byte(&mut self, b: u8) {
+        if self.len < self.buf.len() {
+            self.buf[self.len] = b;
+            self.len += 1;
+        }
+    }
+
+    #[inline(always)]
+    fn push_slice(&mut self, s: &[u8]) {
+        let avail = self.buf.len() - self.len;
+        let n = s.len().min(avail);
+        self.buf[self.len..self.len + n].copy_from_slice(&s[..n]);
+        self.len += n;
+    }
+}
+
 /// Minimum stream savings required to bother applying `/Filter /FlateDecode`.
 /// Matches `strlen("/Filter_/FlateDecode_")` = 21.
 pub const MINIMUM_FLATE_SAVINGS: usize = 21;
@@ -69,18 +138,36 @@ pub fn next_utf8(bytes: &[u8], pos: &mut usize) -> i32 {
 
 /// Exact port of `SkPDFUtils::WriteUInt16BE`.
 #[inline]
+pub fn write_uint16_be_hex_into<S: ByteSink + ?Sized>(out: &mut S, value: u16) {
+    let bytes = [
+        HEX_UPPER[((value >> 12) & 0xF) as usize],
+        HEX_UPPER[((value >> 8) & 0xF) as usize],
+        HEX_UPPER[((value >> 4) & 0xF) as usize],
+        HEX_UPPER[(value & 0xF) as usize],
+    ];
+    out.push_slice(&bytes);
+}
+
+/// Exact port of `SkPDFUtils::WriteUInt16BE`.
+#[inline]
 pub fn write_uint16_be_hex(out: &mut Vec<u8>, value: u16) {
-    out.push(HEX_UPPER[((value >> 12) & 0xF) as usize]);
-    out.push(HEX_UPPER[((value >> 8) & 0xF) as usize]);
-    out.push(HEX_UPPER[((value >> 4) & 0xF) as usize]);
-    out.push(HEX_UPPER[(value & 0xF) as usize]);
+    write_uint16_be_hex_into(out, value);
+}
+
+/// Exact port of `SkPDFUtils::WriteUInt8`.
+#[inline]
+pub fn write_uint8_hex_into<S: ByteSink + ?Sized>(out: &mut S, value: u8) {
+    let bytes = [
+        HEX_UPPER[(value >> 4) as usize],
+        HEX_UPPER[(value & 0xF) as usize],
+    ];
+    out.push_slice(&bytes);
 }
 
 /// Exact port of `SkPDFUtils::WriteUInt8`.
 #[inline]
 pub fn write_uint8_hex(out: &mut Vec<u8>, value: u8) {
-    out.push(HEX_UPPER[(value >> 4) as usize]);
-    out.push(HEX_UPPER[(value & 0xF) as usize]);
+    write_uint8_hex_into(out, value);
 }
 
 /// Exact port of `SkPDFUtils::WriteUTF16beHex` + `SkUTF::ToUTF16`.
@@ -102,14 +189,18 @@ pub fn write_utf16be_hex(out: &mut Vec<u8>, unichar: i32) {
     }
 }
 
+#[inline]
+const fn is_name_control_char(b: u8) -> bool {
+    matches!(b, b'/' | b'%' | b'(' | b')' | b'<' | b'>' | b'[' | b']' | b'{' | b'}')
+}
+
 /// Checks if `name` is a valid unescaped PDF Name (matches `is_valid_name` in `SkPDFTypes.cpp`).
 pub fn is_valid_name(name: &[u8]) -> bool {
-    const CONTROL_CHARS: &[u8] = b"/%()<>[]{}";
     for &b in name {
         if b == 0 {
             break;
         }
-        if b < b'!' || b > b'~' || CONTROL_CHARS.contains(&b) {
+        if b < b'!' || b > b'~' || is_name_control_char(b) {
             return false;
         }
     }
@@ -119,12 +210,11 @@ pub fn is_valid_name(name: &[u8]) -> bool {
 /// Writes an arbitrary string as a valid PDF Name (without leading `/`), stopping at
 /// the first NUL byte (`0x00`) to match Skia's `c_str()` iteration (crbug.com/494913).
 pub fn write_name_escaped(out: &mut Vec<u8>, name: &[u8]) {
-    const TO_ESCAPE: &[u8] = b"#/%()<>[]{}";
     for &v in name {
         if v == 0 {
             break;
         }
-        if v < b'!' || v > b'~' || TO_ESCAPE.contains(&v) {
+        if v < b'!' || v > b'~' || v == b'#' || is_name_control_char(v) {
             out.push(b'#');
             out.push(HEX_UPPER[(v >> 4) as usize]);
             out.push(HEX_UPPER[(v & 0xF) as usize]);
@@ -233,20 +323,66 @@ pub fn write_text_string(out: &mut Vec<u8>, bytes: &[u8]) -> bool {
     true
 }
 
+/// Formats a PDF indirect object reference (`"<num> 0 R"`) into any `ByteSink` (zero heap alloc).
+#[inline]
+pub fn write_indirect_ref_into<S: ByteSink + ?Sized>(out: &mut S, obj_num: i32) {
+    write_int_into(out, obj_num);
+    out.push_slice(b" 0 R");
+}
+
 /// Formats a PDF indirect object reference (`"<num> 0 R"`).
+#[inline]
 pub fn write_indirect_ref(out: &mut Vec<u8>, obj_num: i32) {
-    use std::fmt::Write as _;
-    let mut tmp = String::with_capacity(16);
-    let _ = write!(&mut tmp, "{} 0 R", obj_num);
-    out.extend_from_slice(tmp.as_bytes());
+    write_indirect_ref_into(out, obj_num);
+}
+
+/// Formats a PDF signed 32-bit integer as ASCII decimal into any `ByteSink` (zero heap alloc).
+#[inline]
+pub fn write_int_into<S: ByteSink + ?Sized>(out: &mut S, value: i32) {
+    let mut buf = [0u8; 12];
+    let mut n = value.unsigned_abs();
+    let mut pos = buf.len();
+    loop {
+        pos -= 1;
+        buf[pos] = b'0' + (n % 10) as u8;
+        n /= 10;
+        if n == 0 {
+            break;
+        }
+    }
+    if value < 0 {
+        pos -= 1;
+        buf[pos] = b'-';
+    }
+    out.push_slice(&buf[pos..]);
 }
 
 /// Formats a PDF integer as ASCII decimal.
+#[inline]
 pub fn write_int(out: &mut Vec<u8>, value: i32) {
-    use std::fmt::Write as _;
-    let mut tmp = String::with_capacity(12);
-    let _ = write!(&mut tmp, "{}", value);
-    out.extend_from_slice(tmp.as_bytes());
+    write_int_into(out, value);
+}
+
+/// Formats an unsigned `usize` as ASCII decimal into any `ByteSink` (zero heap alloc).
+#[inline]
+pub fn write_usize_into<S: ByteSink + ?Sized>(out: &mut S, mut value: usize) {
+    let mut buf = [0u8; 20];
+    let mut pos = buf.len();
+    loop {
+        pos -= 1;
+        buf[pos] = b'0' + (value % 10) as u8;
+        value /= 10;
+        if value == 0 {
+            break;
+        }
+    }
+    out.push_slice(&buf[pos..]);
+}
+
+/// Formats an unsigned `usize` as ASCII decimal.
+#[inline]
+pub fn write_usize(out: &mut Vec<u8>, value: usize) {
+    write_usize_into(out, value);
 }
 
 /// Formats a PDF boolean (`"true"` or `"false"`).
@@ -350,5 +486,24 @@ mod tests {
         assert!(should_compress_stream(-1, true, 22));
         assert!(!should_use_compressed(100, 79));
         assert!(should_use_compressed(100, 78));
+    }
+
+    #[test]
+    fn test_zero_alloc_int_and_ref_formatting() {
+        for v in [i32::MIN, i32::MIN + 1, -100_000, -1, 0, 1, 42, 999_999, i32::MAX] {
+            let mut vec_out = Vec::new();
+            write_int(&mut vec_out, v);
+            assert_eq!(vec_out, format!("{v}").as_bytes());
+
+            let mut stack = [0u8; 24];
+            let mut sink = SliceSink::new(&mut stack);
+            write_indirect_ref_into(&mut sink, v);
+            assert_eq!(sink.as_slice(), format!("{v} 0 R").as_bytes());
+        }
+        for u in [0usize, 1, 9, 10, 99, 100, 123_456_789, usize::MAX] {
+            let mut vec_out = Vec::new();
+            write_usize(&mut vec_out, u);
+            assert_eq!(vec_out, format!("{u}").as_bytes());
+        }
     }
 }

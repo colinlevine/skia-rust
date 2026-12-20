@@ -152,6 +152,10 @@ typedef struct RasterOptsHighpCUniformColorCtx RasterOptsHighpCUniformColorCtx;
 #define SKIA_RS_FWD_RasterOptsHighpCUniformCtx_DEFINED
 typedef struct RasterOptsHighpCUniformCtx RasterOptsHighpCUniformCtx;
 #endif
+#ifndef SKIA_RS_FWD_RasterOptsHighpCompiled_DEFINED
+#define SKIA_RS_FWD_RasterOptsHighpCompiled_DEFINED
+typedef struct RasterOptsHighpCompiled RasterOptsHighpCompiled;
+#endif
 #ifndef SKIA_RS_FWD_RasterOptsHighpStage_DEFINED
 #define SKIA_RS_FWD_RasterOptsHighpStage_DEFINED
 typedef struct RasterOptsHighpStage RasterOptsHighpStage;
@@ -543,6 +547,9 @@ size_t skia_rs_raster_opts_highp_stride(void);
 size_t skia_rs_raster_opts_highp_num_ops(void);
 size_t skia_rs_raster_opts_highp_just_return_tag(void);
 bool skia_rs_raster_opts_highp_has_op(uint32_t op_idx);
+RasterOptsHighpCompiled* skia_rs_raster_opts_highp_compile(const RasterOptsHighpStage* program, uint8_t* tail_ptr, const RasterOptsHighpTraceFns* trace_fns);
+void skia_rs_raster_opts_highp_run_compiled(RasterOptsHighpCompiled* compiled, size_t x0, size_t y0, size_t xlimit, size_t ylimit);
+void skia_rs_raster_opts_highp_destroy(RasterOptsHighpCompiled* compiled);
 void skia_rs_raster_opts_highp_run(size_t x0, size_t y0, size_t xlimit, size_t ylimit, const RasterOptsHighpStage* program, uint8_t* tail_ptr, const RasterOptsHighpTraceFns* trace_fns);
 
 #ifdef __cplusplus

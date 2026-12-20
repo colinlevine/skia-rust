@@ -122,7 +122,7 @@ struct SlotBuffer {
     }
 };
 
-SkiaRsFoldOperand build_operand(const SkSL::Expression& expr) {
+SkiaRsFoldOperand build_operand(const SkSL::Expression& expr, bool isCompileTimeConstant) {
     const SkSL::Type& ty = expr.type();
     const SkSL::Type& comp = ty.componentType();
     SkiaRsFoldOperand op{};
@@ -147,8 +147,8 @@ SkiaRsFoldOperand build_operand(const SkSL::Expression& expr) {
     if (op.is_float_literal) {
         op.float_val = expr.as<SkSL::Literal>().floatValue();
     }
-    op.is_compile_time_constant = SkSL::Analysis::IsCompileTimeConstant(expr);
-    op.has_side_effects = SkSL::Analysis::HasSideEffects(expr);
+    op.is_compile_time_constant = isCompileTimeConstant;
+    op.has_side_effects = isCompileTimeConstant ? false : SkSL::Analysis::HasSideEffects(expr);
     return op;
 }
 
@@ -262,12 +262,14 @@ std::unique_ptr<Expression> ConstantFolder::Simplify(const Context& context,
                                                      Operator op,
                                                      const Expression& rightExpr,
                                                      const Type& resultType) {
-    const Expression* left = GetConstantValueForVariable(leftExpr);
-    const Expression* right = GetConstantValueForVariable(rightExpr);
+    const Expression* leftConst = GetConstantValueOrNull(leftExpr);
+    const Expression* rightConst = GetConstantValueOrNull(rightExpr);
+    const Expression* left = leftConst ? leftConst : &leftExpr;
+    const Expression* right = rightConst ? rightConst : &rightExpr;
 
     SkiaRsConstantFoldInput input{};
-    input.left = build_operand(*left);
-    input.right = build_operand(*right);
+    input.left = build_operand(*left, leftConst != nullptr);
+    input.right = build_operand(*right, rightConst != nullptr);
     if (resultType.isNumber()) {
         input.result_min = resultType.minimumValue();
         input.result_max = resultType.maximumValue();

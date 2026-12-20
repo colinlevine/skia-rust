@@ -2,6 +2,7 @@
 
 use skia_rs_geometry::{
     m44::{M44, V3, V4},
+    matrix::Matrix,
     matrix22::compute_givens_rotation_sin_cos,
     matrix_invert::{invert_2x2_matrix, invert_3x3_matrix, invert_4x4_matrix},
     point::{Point, SkiaRsPoint},
@@ -10,6 +11,12 @@ use skia_rs_geometry::{
     rsxform::RSXform,
     vert_state,
 };
+
+#[cfg(target_arch = "x86_64")]
+#[inline]
+fn has_avx2() -> bool {
+    std::is_x86_feature_detected!("avx2")
+}
 
 // --- SkPoint ---
 
@@ -114,7 +121,15 @@ pub unsafe extern "C" fn skia_rs_rect_bounds(
     } else {
         std::slice::from_raw_parts(pts as *const Point, count)
     };
-    match Rect::bounds(slice) {
+    #[cfg(target_arch = "x86_64")]
+    let res = if count >= 4 && has_avx2() {
+        Rect::bounds_avx2(slice)
+    } else {
+        Rect::bounds(slice)
+    };
+    #[cfg(not(target_arch = "x86_64"))]
+    let res = Rect::bounds(slice);
+    match res {
         Some(r) => {
             *out = r;
             true
@@ -371,6 +386,159 @@ pub unsafe extern "C" fn skia_rs_compute_givens_rotation(
     let (s, c) = compute_givens_rotation_sin_cos(h.into());
     *sin_out = s;
     *cos_out = c;
+}
+
+// --- SkMatrix Bulk SIMD Transforms ---
+
+#[no_mangle]
+pub unsafe extern "C" fn skia_rs_geometry_map_pts_proc(
+    proc_kind: i32,
+    m: *const Matrix,
+    dst: *mut SkiaRsPoint,
+    src: *const SkiaRsPoint,
+    count: i32,
+) {
+    if count <= 0 {
+        return;
+    }
+    let dst = dst as *mut Point;
+    let src = src as *const Point;
+    let n = count as usize;
+    let m_ref = &*m;
+    if dst as *const Point == src {
+        let slice = std::slice::from_raw_parts_mut(dst, n);
+        #[cfg(target_arch = "x86_64")]
+        if n >= 4 && has_avx2() {
+            match proc_kind {
+                0 => {}
+                1 => m_ref.trans_pts_in_place_avx2(slice),
+                2 => m_ref.scale_pts_in_place_avx2(slice),
+                3 => m_ref.affine_vpts_in_place_avx2(slice),
+                _ => m_ref.persp_pts_in_place_avx2(slice),
+            }
+            return;
+        }
+        match proc_kind {
+            0 => {}
+            1 => m_ref.trans_pts_in_place(slice),
+            2 => m_ref.scale_pts_in_place(slice),
+            3 => m_ref.affine_vpts_in_place(slice),
+            _ => m_ref.persp_pts_in_place(slice),
+        }
+    } else {
+        let dst_s = std::slice::from_raw_parts_mut(dst, n);
+        let src_s = std::slice::from_raw_parts(src, n);
+        #[cfg(target_arch = "x86_64")]
+        if n >= 4 && has_avx2() {
+            match proc_kind {
+                0 => Matrix::identity_pts(dst_s, src_s),
+                1 => m_ref.trans_pts_avx2(dst_s, src_s),
+                2 => m_ref.scale_pts_avx2(dst_s, src_s),
+                3 => m_ref.affine_vpts_avx2(dst_s, src_s),
+                _ => m_ref.persp_pts_avx2(dst_s, src_s),
+            }
+            return;
+        }
+        match proc_kind {
+            0 => Matrix::identity_pts(dst_s, src_s),
+            1 => m_ref.trans_pts(dst_s, src_s),
+            2 => m_ref.scale_pts(dst_s, src_s),
+            3 => m_ref.affine_vpts(dst_s, src_s),
+            _ => m_ref.persp_pts(dst_s, src_s),
+        }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn skia_rs_geometry_map_vectors(
+    m: *const Matrix,
+    dst: *mut SkiaRsPoint,
+    src: *const SkiaRsPoint,
+    count: usize,
+) {
+    if count == 0 {
+        return;
+    }
+    let dst = dst as *mut Point;
+    let src = src as *const Point;
+    let m_ref = &*m;
+    if dst as *const Point == src {
+        let slice = std::slice::from_raw_parts_mut(dst, count);
+        #[cfg(target_arch = "x86_64")]
+        if count >= 4 && has_avx2() {
+            m_ref.map_vectors_in_place_avx2(slice);
+            return;
+        }
+        m_ref.map_vectors_in_place(slice);
+    } else {
+        let dst_s = std::slice::from_raw_parts_mut(dst, count);
+        let src_s = std::slice::from_raw_parts(src, count);
+        #[cfg(target_arch = "x86_64")]
+        if count >= 4 && has_avx2() {
+            m_ref.map_vectors_avx2(dst_s, src_s);
+            return;
+        }
+        m_ref.map_vectors(dst_s, src_s);
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn skia_rs_geometry_map_points_to_homogeneous(
+    m: *const Matrix,
+    dst: *mut Point3,
+    src: *const SkiaRsPoint,
+    count: usize,
+) {
+    if count == 0 {
+        return;
+    }
+    let dst_s = std::slice::from_raw_parts_mut(dst, count);
+    let src_s = std::slice::from_raw_parts(src as *const Point, count);
+    #[cfg(target_arch = "x86_64")]
+    if count >= 4 && has_avx2() {
+        (*m).map_points_to_homogeneous_avx2(dst_s, src_s);
+        return;
+    }
+    (*m).map_points_to_homogeneous(dst_s, src_s);
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn skia_rs_geometry_map_rect_scale_translate(
+    m: *const Matrix,
+    dst: *mut Rect,
+    src: *const Rect,
+) {
+    #[cfg(target_arch = "x86_64")]
+    if has_avx2() {
+        *dst = (*m).map_rect_scale_translate_avx2(*src);
+        return;
+    }
+    *dst = (*m).map_rect_scale_translate(*src);
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn skia_rs_geometry_map_rect_non_perspective(
+    m: *const Matrix,
+    dst: *mut Rect,
+    src: *const Rect,
+    rect_stays_rect_out: *mut bool,
+) -> bool {
+    #[cfg(target_arch = "x86_64")]
+    let res = if has_avx2() {
+        (*m).map_rect_non_perspective_avx2(*src)
+    } else {
+        (*m).map_rect_non_perspective(*src)
+    };
+    #[cfg(not(target_arch = "x86_64"))]
+    let res = (*m).map_rect_non_perspective(*src);
+    match res {
+        Some((r, stays)) => {
+            *dst = r;
+            *rect_stays_rect_out = stays;
+            true
+        }
+        None => false,
+    }
 }
 
 // --- SkVertState ---

@@ -20,17 +20,38 @@ use skia_rs_skottie_core::{
         layer_build_info, mask_feather_to_sigma, mask_requires_isolation, resolve_mask_mode,
         resolve_track_matte_mode, validate_animation_params, MaskModeResolution,
     },
-    shape_interp::{decode_shape, shape_encoding_len},
+    shape_interp::{decode_shape_into, decode_shape_with, shape_encoding_len, ShapeCommand},
     transform::{
         compute_3d_rotation, compute_transform_2d, compute_transform_3d, m44_is_identity,
         Transform2DParams, Transform3DParams,
     },
     utils::{
-        accept_property_key, closest_glyph_index, compute_cursor_layout, compute_tool_render_plan,
-        cursor_blink_visible, cursor_glyph_index, next_utf8_index, normalize_selection,
-        pop_node_path, preshape_clamp_font_size, preshape_glyph_scale, preshaped_font_name,
-        prev_utf8_index, push_node_path, quad_to_lottie_tangents, CursorLayout,
+        accept_property_key, closest_glyph_index_flat, compute_cursor_layout,
+        compute_tool_render_plan, cursor_blink_visible, cursor_glyph_index, next_utf8_index,
+        normalize_selection, pop_node_path, preshape_clamp_font_size, preshape_glyph_scale,
+        preshaped_font_name, prev_utf8_index, push_node_path, quad_to_lottie_tangents,
+        CursorLayout,
     },
+};
+
+#[cfg(target_arch = "x86_64")]
+#[inline]
+fn has_avx2() -> bool {
+    std::is_x86_feature_detected!("avx2")
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct SkiaRsShapeCommand {
+    pub kind: u8,
+    pub c0: [f32; 2],
+    pub c1: [f32; 2],
+    pub p1: [f32; 2],
+}
+
+const _: () = {
+    assert!(std::mem::size_of::<SkiaRsShapeCommand>() == std::mem::size_of::<ShapeCommand>());
+    assert!(std::mem::align_of::<SkiaRsShapeCommand>() == std::mem::align_of::<ShapeCommand>());
 };
 
 #[repr(C)]
@@ -184,7 +205,17 @@ pub unsafe extern "C" fn skia_rs_skottie_core_kf_track_seek_vec(
     if track.is_null() || dst.is_null() || len == 0 {
         return false;
     }
-    (*track).inner.seek_vector(t, slice::from_raw_parts_mut(dst, len))
+    let out = slice::from_raw_parts_mut(dst, len);
+    #[cfg(target_arch = "x86_64")]
+    {
+        if len >= 8 && has_avx2() {
+            return (*track).inner.seek_vector_avx2(t, out);
+        }
+        if len >= 4 {
+            return (*track).inner.seek_vector_sse2(t, out);
+        }
+    }
+    (*track).inner.seek_vector(t, out)
 }
 
 #[no_mangle]
@@ -304,9 +335,23 @@ pub unsafe extern "C" fn skia_rs_skottie_core_decode_shape(
 ) {
     let Some(emit) = cb else { return; };
     if encoded.is_null() || encoded_len == 0 { return; }
-    for cmd in decode_shape(slice::from_raw_parts(encoded, encoded_len)) {
+    decode_shape_with(slice::from_raw_parts(encoded, encoded_len), |cmd| {
         emit(ctx, cmd.kind, cmd.c0[0], cmd.c0[1], cmd.c1[0], cmd.c1[1], cmd.p1[0], cmd.p1[1]);
+    });
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn skia_rs_skottie_core_decode_shape_into(
+    encoded: *const f32,
+    encoded_len: usize,
+    out: *mut SkiaRsShapeCommand,
+    out_cap: usize,
+) -> usize {
+    if encoded.is_null() || encoded_len == 0 || out.is_null() || out_cap == 0 {
+        return 0;
     }
+    let dst = slice::from_raw_parts_mut(out as *mut ShapeCommand, out_cap);
+    decode_shape_into(slice::from_raw_parts(encoded, encoded_len), dst)
 }
 
 #[no_mangle]
@@ -581,8 +626,7 @@ pub unsafe extern "C" fn skia_rs_skottie_core_closest_glyph_index(
 ) -> usize {
     if centers_xy.is_null() || count == 0 { return 0; }
     let flat = slice::from_raw_parts(centers_xy, count * 2);
-    let pairs: Vec<[f32; 2]> = flat.chunks_exact(2).map(|c| [c[0], c[1]]).collect();
-    closest_glyph_index(&pairs, [px, py])
+    closest_glyph_index_flat(flat, [px, py])
 }
 
 #[no_mangle]
@@ -710,4 +754,158 @@ pub unsafe extern "C" fn skia_rs_skottie_core_preshaped_font_name(
 ) {
     let out = preshaped_font_name(bytes_to_str(name, name_len));
     if let Some(emit) = cb { emit(ctx, out.as_ptr(), out.len()); }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use skia_rs_skottie_core::keyframe::lerp_vector_scalar;
+    use skia_rs_skottie_core::shape_interp::{decode_shape, lerp_shape_vertices_scalar};
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn test_avx2_lerp_vector_and_shape_bit_exact_0_to_67() {
+        use skia_rs_skottie_core::keyframe::{lerp_vector_avx2, lerp_vector_sse2};
+        use skia_rs_skottie_core::shape_interp::lerp_shape_vertices_avx2;
+
+        let run_avx2 = has_avx2();
+
+        let weights = [-0.37_f32, 0.0, 0.1234567, 0.33333334, 0.5, 0.9999999, 1.0, 1.42];
+        for len in 0..=67 {
+            let v0: Vec<f32> = (0..len)
+                .map(|i| match i % 11 {
+                    0 => -0.0_f32,
+                    1 => 0.0_f32,
+                    2 => f32::from_bits(0x0000_0001),
+                    3 => -1.0e-38_f32,
+                    4 => 1.0e20_f32,
+                    5 => -3.1415927_f32,
+                    _ => (i as f32) * 1.37 - 17.25,
+                })
+                .collect();
+            let v1: Vec<f32> = (0..len)
+                .map(|i| match i % 13 {
+                    0 => 0.0_f32,
+                    1 => -0.0_f32,
+                    2 => 1.0e-38_f32,
+                    3 => -1.0e20_f32,
+                    _ => (i as f32) * -2.71 + 42.125,
+                })
+                .collect();
+
+            for &w in &weights {
+                for &is_const in &[false, true] {
+                    let mut dst_s: Vec<f32> = (0..len).map(|i| (i as f32) * 0.5 + 99.0).collect();
+                    let mut dst_e = dst_s.clone();
+                    let mut dst_a = dst_s.clone();
+
+                    let ch_s = lerp_vector_scalar(&v0, &v1, w, is_const, &mut dst_s);
+                    let ch_e = unsafe { lerp_vector_sse2(&v0, &v1, w, is_const, &mut dst_e) };
+                    assert_eq!(ch_s, ch_e, "sse2 changed mismatch len={len} w={w} const={is_const}");
+                    for i in 0..len {
+                        assert_eq!(dst_s[i].to_bits(), dst_e[i].to_bits());
+                    }
+
+                    if run_avx2 {
+                        let ch_a = unsafe { lerp_vector_avx2(&v0, &v1, w, is_const, &mut dst_a) };
+                        assert_eq!(ch_s, ch_a, "avx2 changed mismatch len={len} w={w} const={is_const}");
+                        for i in 0..len {
+                            assert_eq!(
+                                dst_s[i].to_bits(),
+                                dst_a[i].to_bits(),
+                                "bit mismatch at i={i} len={len} w={w} const={is_const}"
+                            );
+                        }
+
+                        // Repeat (no change)
+                        let ch_s2 = lerp_vector_scalar(&v0, &v1, w, is_const, &mut dst_s);
+                        let ch_a2 = unsafe { lerp_vector_avx2(&v0, &v1, w, is_const, &mut dst_a) };
+                        assert_eq!(ch_s2, ch_a2);
+
+                        // Shape vertex alias check
+                        let mut ds_sh = vec![1.0_f32; len];
+                        let mut da_sh = vec![1.0_f32; len];
+                        let cs = lerp_shape_vertices_scalar(&v0, &v1, w, is_const, &mut ds_sh);
+                        let ca = unsafe { lerp_shape_vertices_avx2(&v0, &v1, w, is_const, &mut da_sh) };
+                        assert_eq!(cs, ca);
+                        for i in 0..len {
+                            assert_eq!(ds_sh[i].to_bits(), da_sh[i].to_bits());
+                        }
+                    }
+                }
+            }
+
+            // NaN handling parity for both SSE2 and AVX2
+            if len > 0 {
+                let mut v0_nan = v0.clone();
+                v0_nan[len / 2] = f32::NAN;
+                let mut dst_s = v0_nan.clone();
+                let mut dst_e = v0_nan.clone();
+                let mut dst_a = v0_nan.clone();
+                let ch_s = lerp_vector_scalar(&v0_nan, &v1, 0.5, false, &mut dst_s);
+                let ch_e = unsafe { lerp_vector_sse2(&v0_nan, &v1, 0.5, false, &mut dst_e) };
+                assert_eq!(ch_s, ch_e);
+                if run_avx2 {
+                    let ch_a = unsafe { lerp_vector_avx2(&v0_nan, &v1, 0.5, false, &mut dst_a) };
+                    assert_eq!(ch_s, ch_a);
+                }
+            }
+
+            // Test FFI KeyframeTrack seek_vec (dispatches AVX2 for len >= 8, SSE2 for 4..7) vs scalar
+            if len > 0 {
+                unsafe {
+                    let tr = skia_rs_skottie_core_kf_track_new(false, len, 2);
+                    assert!(skia_rs_skottie_core_kf_track_push_vec(
+                        tr, 0.0, v0.as_ptr(), len, false, false, 0.0, 0.0, 0.0, 0.0
+                    ));
+                    assert!(skia_rs_skottie_core_kf_track_push_vec(
+                        tr, 1.0, v1.as_ptr(), len, false, false, 0.0, 0.0, 0.0, 0.0
+                    ));
+                    assert!(skia_rs_skottie_core_kf_track_finish(tr));
+
+                    let mut dst_ffi = vec![7.5_f32; len];
+                    let mut dst_ref = vec![7.5_f32; len];
+                    let ch_ffi = skia_rs_skottie_core_kf_track_seek_vec(tr, 0.37, dst_ffi.as_mut_ptr(), len);
+                    let ch_ref = lerp_vector_scalar(&v0, &v1, 0.37, false, &mut dst_ref);
+                    assert_eq!(ch_ffi, ch_ref);
+                    for i in 0..len {
+                        assert_eq!(dst_ffi[i].to_bits(), dst_ref[i].to_bits());
+                    }
+                    skia_rs_skottie_core_kf_track_destroy(tr);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn test_ffi_decode_shape_into_matches_decode_shape() {
+        let encoded = [
+            0.0_f32, 0.0, 0.0, 0.0, 5.0, 0.0,
+            10.0, 10.0, 0.0, -5.0, 0.0, 0.0,
+            20.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+            1.0,
+        ];
+        let expected = decode_shape(&encoded);
+        let mut out = [SkiaRsShapeCommand {
+            kind: 0,
+            c0: [0.0; 2],
+            c1: [0.0; 2],
+            p1: [0.0; 2],
+        }; 8];
+        let n = unsafe {
+            skia_rs_skottie_core_decode_shape_into(
+                encoded.as_ptr(),
+                encoded.len(),
+                out.as_mut_ptr(),
+                out.len(),
+            )
+        };
+        assert_eq!(n, expected.len());
+        for i in 0..n {
+            assert_eq!(out[i].kind, expected[i].kind);
+            assert_eq!(out[i].c0, expected[i].c0);
+            assert_eq!(out[i].c1, expected[i].c1);
+            assert_eq!(out[i].p1, expected[i].p1);
+        }
+    }
 }

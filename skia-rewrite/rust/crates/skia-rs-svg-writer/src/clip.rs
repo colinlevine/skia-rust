@@ -1,8 +1,8 @@
 //! Clip stack diffing and `<clipPath>` emission matching `SkSVGDevice::syncClipStack`.
 
-use crate::paint::emit_rect_attrs;
-use crate::resource_bucket::{format_clip_id, format_url_ref};
-use crate::xml_ops::XmlOpList;
+use crate::paint::emit_rect_attrs_to;
+use crate::resource_bucket::{format_clip_id_buf, format_url_ref_buf};
+use crate::xml_ops::{XmlEmitter, XmlOpList};
 
 /// Result of diffing the current SVG `<g clip-path="...">` stack against a new `SkClipStack`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -79,22 +79,25 @@ pub enum ClipElementKind<'a> {
     Shader,
 }
 
-/// Emits `<clipPath id="cl_%x">...</clipPath>` matching `define_clip` in `syncClipStack`.
-/// Returns `"url(#cl_%x)"` for the subsequent `<g clip-path="...">`.
-pub fn emit_clip_path_def_ops(
-    ops: &mut XmlOpList,
+/// Zero-alloc `<clipPath id="cl_%x">...</clipPath>` emitter matching `define_clip`.
+/// Writes `"url(#cl_%x)"` into `out_url` and returns its byte length.
+pub fn emit_clip_path_def_to<E: XmlEmitter>(
+    out: &mut E,
     gen_id: u32,
     kind: ClipElementKind<'_>,
-) -> String {
-    let cid = format_clip_id(gen_id);
+    out_url: &mut [u8; 40],
+) -> usize {
+    let mut cid_buf = [0u8; 32];
+    let cid_len = format_clip_id_buf(gen_id, &mut cid_buf);
+    let cid = core::str::from_utf8(&cid_buf[..cid_len]).unwrap_or("");
 
-    ops.start_element("clipPath");
-    ops.attr_str("id", &cid);
+    out.start_element("clipPath");
+    out.attr_str_safe("id", cid);
 
     match kind {
         ClipElementKind::Empty => {
-            ops.start_element("rect");
-            ops.end_element();
+            out.start_element("rect");
+            out.end_element();
         }
         ClipElementKind::Rect {
             x,
@@ -102,9 +105,9 @@ pub fn emit_clip_path_def_ops(
             width,
             height,
         } => {
-            ops.start_element("rect");
-            emit_rect_attrs(ops, x, y, width, height);
-            ops.end_element();
+            out.start_element("rect");
+            emit_rect_attrs_to(out, x, y, width, height);
+            out.end_element();
         }
         ClipElementKind::RRect {
             x,
@@ -114,26 +117,38 @@ pub fn emit_clip_path_def_ops(
             rx,
             ry,
         } => {
-            ops.start_element("rect");
-            emit_rect_attrs(ops, x, y, width, height);
-            ops.attr_scalar("rx", rx);
-            ops.attr_scalar("ry", ry);
-            ops.end_element();
+            out.start_element("rect");
+            emit_rect_attrs_to(out, x, y, width, height);
+            out.attr_scalar("rx", rx);
+            out.attr_scalar("ry", ry);
+            out.end_element();
         }
         ClipElementKind::Path { d, is_even_odd } => {
-            ops.start_element("path");
-            ops.attr_str("d", d);
+            out.start_element("path");
+            out.attr_str("d", d);
             if is_even_odd {
-                ops.attr_str("clip-rule", "evenodd");
+                out.attr_str_safe("clip-rule", "evenodd");
             }
-            ops.end_element();
+            out.end_element();
         }
         ClipElementKind::Shader => {
             // Shader clip emits an empty <clipPath id="cl_..."/> matching SkSVGDevice.cpp.
         }
     }
 
-    ops.end_element();
+    out.end_element();
 
-    format_url_ref(&cid)
+    format_url_ref_buf(&cid_buf[..cid_len], out_url)
+}
+
+/// Emits `<clipPath id="cl_%x">...</clipPath>` matching `define_clip` in `syncClipStack`.
+/// Returns `"url(#cl_%x)"` for the subsequent `<g clip-path="...">`.
+pub fn emit_clip_path_def_ops(
+    ops: &mut XmlOpList,
+    gen_id: u32,
+    kind: ClipElementKind<'_>,
+) -> String {
+    let mut url_buf = [0u8; 40];
+    let n = emit_clip_path_def_to(ops, gen_id, kind, &mut url_buf);
+    String::from_utf8(url_buf[..n].to_vec()).unwrap_or_default()
 }

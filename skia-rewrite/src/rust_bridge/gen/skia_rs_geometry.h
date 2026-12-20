@@ -20,6 +20,10 @@ typedef struct IRect IRect;
 #define SKIA_RS_FWD_M44_DEFINED
 typedef struct M44 M44;
 #endif
+#ifndef SKIA_RS_FWD_Matrix_DEFINED
+#define SKIA_RS_FWD_Matrix_DEFINED
+typedef struct Matrix Matrix;
+#endif
 #ifndef SKIA_RS_FWD_Point3_DEFINED
 #define SKIA_RS_FWD_Point3_DEFINED
 typedef struct Point3 Point3;
@@ -133,6 +137,11 @@ void skia_rs_m44_rect_to_rect(const Rect* src, const Rect* dst, M44* out);
 void skia_rs_m44_look_at(const V3* eye, const V3* center, const V3* up, M44* out);
 void skia_rs_m44_perspective(float near, float far, float angle, M44* out);
 void skia_rs_compute_givens_rotation(SkiaRsPoint h, float* sin_out, float* cos_out);
+void skia_rs_geometry_map_pts_proc(int32_t proc_kind, const Matrix* m, SkiaRsPoint* dst, const SkiaRsPoint* src, int32_t count);
+void skia_rs_geometry_map_vectors(const Matrix* m, SkiaRsPoint* dst, const SkiaRsPoint* src, size_t count);
+void skia_rs_geometry_map_points_to_homogeneous(const Matrix* m, Point3* dst, const SkiaRsPoint* src, size_t count);
+void skia_rs_geometry_map_rect_scale_translate(const Matrix* m, Rect* dst, const Rect* src);
+bool skia_rs_geometry_map_rect_non_perspective(const Matrix* m, Rect* dst, const Rect* src, bool* rect_stays_rect_out);
 bool skia_rs_vert_state_step(int32_t mode, const uint16_t* indices, int32_t count, int32_t* curr_index, int32_t* f0, int32_t* f1, int32_t* f2);
 
 #ifdef __cplusplus

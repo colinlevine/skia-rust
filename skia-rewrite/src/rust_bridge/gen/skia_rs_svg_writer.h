@@ -32,10 +32,6 @@ typedef struct SkiaRsSvgMatrixDesc SkiaRsSvgMatrixDesc;
 #define SKIA_RS_FWD_SkiaRsSvgPaintDesc_DEFINED
 typedef struct SkiaRsSvgPaintDesc SkiaRsSvgPaintDesc;
 #endif
-#ifndef SKIA_RS_FWD_SkiaRsSvgWriterBytes_DEFINED
-#define SKIA_RS_FWD_SkiaRsSvgWriterBytes_DEFINED
-typedef struct SkiaRsSvgWriterBytes SkiaRsSvgWriterBytes;
-#endif
 #ifndef SKIA_RS_FWD_SkiaRsSvgWriterState_DEFINED
 #define SKIA_RS_FWD_SkiaRsSvgWriterState_DEFINED
 typedef struct SkiaRsSvgWriterState SkiaRsSvgWriterState;
@@ -112,13 +108,9 @@ struct SkiaRsSvgPaintDesc {
 };
 #endif
 
-#ifndef SKIA_RS_TYPE_SkiaRsSvgWriterBytes_DEFINED
-#define SKIA_RS_TYPE_SkiaRsSvgWriterBytes_DEFINED
-struct SkiaRsSvgWriterBytes {
-    uint8_t* ptr;
-    size_t len;
-    size_t cap;
-};
+#ifndef SKIA_RS_TYPE_SkiaRsSvgStreamWriteFn_DEFINED
+#define SKIA_RS_TYPE_SkiaRsSvgStreamWriteFn_DEFINED
+typedef void (*SkiaRsSvgStreamWriteFn)(void* ctx, const uint8_t* data, size_t len);
 #endif
 
 #ifndef SKIA_RS_TYPE_SkiaRsSvgXmlSink_DEFINED
@@ -134,30 +126,38 @@ struct SkiaRsSvgXmlSink {
 };
 #endif
 
-void skia_rs_svg_writer_free_bytes(SkiaRsSvgWriterBytes buf);
 SkiaRsSvgWriterState* skia_rs_svg_writer_state_new(void);
+void skia_rs_svg_writer_state_attach_stream(SkiaRsSvgWriterState* state, SkiaRsSvgStreamWriteFn write_cb, void* write_ctx, uint32_t xml_flags);
+void skia_rs_svg_writer_direct_flush(SkiaRsSvgWriterState* state);
 void skia_rs_svg_writer_state_destroy(SkiaRsSvgWriterState* state);
+void skia_rs_svg_writer_direct_write_header(SkiaRsSvgWriterState* state);
+void skia_rs_svg_writer_direct_start_element(SkiaRsSvgWriterState* state, const uint8_t* name, size_t name_len);
+void skia_rs_svg_writer_direct_attr(SkiaRsSvgWriterState* state, const uint8_t* name, size_t name_len, const uint8_t* val, size_t val_len);
+void skia_rs_svg_writer_direct_text(SkiaRsSvgWriterState* state, const uint8_t* text, size_t text_len);
+void skia_rs_svg_writer_direct_end_element(SkiaRsSvgWriterState* state);
+void skia_rs_svg_writer_direct_draw_rect(SkiaRsSvgWriterState* state, const SkiaRsSvgPaintDesc* paint_desc, const SkiaRsSvgMatrixDesc* matrix_desc, float x, float y, float width, float height);
+void skia_rs_svg_writer_direct_draw_oval(SkiaRsSvgWriterState* state, const SkiaRsSvgPaintDesc* paint_desc, const SkiaRsSvgMatrixDesc* matrix_desc, float cx, float cy, float rx, float ry);
+void skia_rs_svg_writer_direct_draw_path(SkiaRsSvgWriterState* state, const SkiaRsSvgPaintDesc* paint_desc, const SkiaRsSvgMatrixDesc* matrix_desc, const uint8_t* d, size_t d_len, bool is_even_odd);
 uint32_t skia_rs_svg_writer_xml_flags(uint32_t canvas_flags);
 bool skia_rs_svg_writer_is_relative_path_encoding(uint32_t canvas_flags);
 bool skia_rs_svg_writer_should_convert_text_to_paths(uint32_t canvas_flags, bool has_path_effect);
 bool skia_rs_svg_writer_requires_viewport_reset(uint32_t tile_x, uint32_t tile_y);
 uint32_t skia_rs_svg_writer_detect_image_signature(const uint8_t* data, size_t len);
-void skia_rs_svg_writer_encode_data_uri(const uint8_t* data, size_t len, bool is_jpeg, SkiaRsSvgWriterBytes* out);
-void skia_rs_svg_writer_color(uint32_t argb, SkiaRsSvgWriterBytes* out);
-void skia_rs_svg_writer_emit_root_attrs(const SkiaRsSvgXmlSink* sink, int32_t width, int32_t height);
-void skia_rs_svg_writer_emit_paint_and_transform(const SkiaRsSvgXmlSink* sink, const SkiaRsSvgPaintDesc* paint_desc, const uint8_t* paint_server, size_t paint_server_len, const uint8_t* color_filter, size_t color_filter_len, const SkiaRsSvgMatrixDesc* matrix_desc);
-void skia_rs_svg_writer_emit_rect_attrs(const SkiaRsSvgXmlSink* sink, float x, float y, float width, float height);
-void skia_rs_svg_writer_emit_viewport_reset_rect_attrs(const SkiaRsSvgXmlSink* sink);
-void skia_rs_svg_writer_emit_oval_attrs(const SkiaRsSvgXmlSink* sink, float cx, float cy, float rx, float ry);
-void skia_rs_svg_writer_emit_annotation(const SkiaRsSvgXmlSink* sink, const uint8_t* url, size_t url_len, float x, float y, float width, float height);
-bool skia_rs_svg_writer_emit_color_filter(SkiaRsSvgWriterState* state, const SkiaRsSvgXmlSink* sink, uint32_t filter_color, uint32_t blend_mode, SkiaRsSvgWriterBytes* out_url);
-bool skia_rs_svg_writer_emit_gradient_def(SkiaRsSvgWriterState* state, const SkiaRsSvgXmlSink* sink, const SkiaRsSvgGradientDesc* desc, SkiaRsSvgWriterBytes* out_url);
-void skia_rs_svg_writer_emit_image_pattern(SkiaRsSvgWriterState* state, const SkiaRsSvgXmlSink* sink, int32_t image_width, int32_t image_height, uint32_t tile_x, uint32_t tile_y, const uint8_t* data_uri, size_t data_uri_len, SkiaRsSvgWriterBytes* out_url);
-void skia_rs_svg_writer_emit_bitmap_def(SkiaRsSvgWriterState* state, const SkiaRsSvgXmlSink* sink, int32_t width, int32_t height, const uint8_t* png_data, size_t png_len, SkiaRsSvgWriterBytes* out_href);
+size_t skia_rs_svg_writer_color_buf(uint32_t argb, uint8_t* out, size_t out_cap);
+void skia_rs_svg_writer_emit_root_attrs(SkiaRsSvgWriterState* state, const SkiaRsSvgXmlSink* sink, int32_t width, int32_t height);
+void skia_rs_svg_writer_emit_paint_and_transform(SkiaRsSvgWriterState* state, const SkiaRsSvgXmlSink* sink, const SkiaRsSvgPaintDesc* paint_desc, const uint8_t* paint_server, size_t paint_server_len, const uint8_t* color_filter, size_t color_filter_len, const SkiaRsSvgMatrixDesc* matrix_desc);
+void skia_rs_svg_writer_emit_rect_attrs(SkiaRsSvgWriterState* state, const SkiaRsSvgXmlSink* sink, float x, float y, float width, float height);
+void skia_rs_svg_writer_emit_viewport_reset_rect_attrs(SkiaRsSvgWriterState* state, const SkiaRsSvgXmlSink* sink);
+void skia_rs_svg_writer_emit_oval_attrs(SkiaRsSvgWriterState* state, const SkiaRsSvgXmlSink* sink, float cx, float cy, float rx, float ry);
+void skia_rs_svg_writer_emit_annotation(SkiaRsSvgWriterState* state, const SkiaRsSvgXmlSink* sink, const uint8_t* url, size_t url_len, float x, float y, float width, float height);
+size_t skia_rs_svg_writer_emit_color_filter_buf(SkiaRsSvgWriterState* state, const SkiaRsSvgXmlSink* sink, uint32_t filter_color, uint32_t blend_mode, uint8_t* out_url, size_t out_cap);
+size_t skia_rs_svg_writer_emit_gradient_def_buf(SkiaRsSvgWriterState* state, const SkiaRsSvgXmlSink* sink, const SkiaRsSvgGradientDesc* desc, uint8_t* out_url, size_t out_cap);
+size_t skia_rs_svg_writer_emit_image_pattern_raw_buf(SkiaRsSvgWriterState* state, const SkiaRsSvgXmlSink* sink, int32_t image_width, int32_t image_height, uint32_t tile_x, uint32_t tile_y, const uint8_t* img_data, size_t img_len, bool is_jpeg, uint8_t* out_url, size_t out_cap);
+size_t skia_rs_svg_writer_emit_bitmap_def_buf(SkiaRsSvgWriterState* state, const SkiaRsSvgXmlSink* sink, int32_t width, int32_t height, const uint8_t* png_data, size_t png_len, uint8_t* out_href, size_t out_cap);
 void skia_rs_svg_writer_sync_clip_stack(SkiaRsSvgWriterState* state, const uint32_t* gen_ids, size_t count, SkiaRsSvgClipDiff* out_diff);
-void skia_rs_svg_writer_emit_clip_path_def(const SkiaRsSvgXmlSink* sink, const SkiaRsSvgClipElemDesc* elem, SkiaRsSvgWriterBytes* out_url);
-void skia_rs_svg_writer_emit_text_font_attrs(const SkiaRsSvgXmlSink* sink, float font_size, int32_t weight, int32_t width, uint32_t slant, const uint8_t** const family_ptrs, const size_t* family_lens, size_t family_count);
-void skia_rs_svg_writer_emit_text_run(const SkiaRsSvgXmlSink* sink, float origin_x, float origin_y, const int32_t* unichars, const float* positions_xy, size_t count);
+size_t skia_rs_svg_writer_emit_clip_path_def_buf(SkiaRsSvgWriterState* state, const SkiaRsSvgXmlSink* sink, const SkiaRsSvgClipElemDesc* elem, uint8_t* out_url, size_t out_cap);
+void skia_rs_svg_writer_emit_text_font_attrs(SkiaRsSvgWriterState* state, const SkiaRsSvgXmlSink* sink, float font_size, int32_t weight, int32_t width, uint32_t slant, const uint8_t** const family_ptrs, const size_t* family_lens, size_t family_count);
+void skia_rs_svg_writer_emit_text_run(SkiaRsSvgWriterState* state, const SkiaRsSvgXmlSink* sink, float origin_x, float origin_y, const int32_t* unichars, const float* positions_xy, size_t count);
 
 #ifdef __cplusplus
 }  // extern "C"

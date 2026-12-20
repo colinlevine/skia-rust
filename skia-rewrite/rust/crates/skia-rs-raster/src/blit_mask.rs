@@ -7,7 +7,9 @@ use skia_rs_color::color::{color_get_a, premultiply_color};
 
 use crate::blit_row::alpha_mul_q;
 #[cfg(target_arch = "x86_64")]
-use crate::blit_row::{load_u32x4, load_u32x8, store_u32x4, store_u32x8};
+use crate::blit_row::{load_u32x16, load_u32x4, load_u32x8, store_u32x16, store_u32x4, store_u32x8};
+#[cfg(target_arch = "aarch64")]
+use crate::blit_row::{load_u32x4_neon, store_u32x4_neon};
 
 /// `SK_ColorBLACK` = `0xFF000000`.
 pub const COLOR_BLACK: u32 = 0xFF00_0000;
@@ -342,6 +344,301 @@ pub fn blit_mask_d32_a8_row_avx2(dst: &mut [u32], mask: &[u8], mode: BlitMaskMod
         BlitMaskMode::Black => blit_mask_d32_a8_row_black_avx2(dst, mask),
         BlitMaskMode::Opaque(pmc) => blit_mask_d32_a8_row_opaque_avx2(dst, mask, pmc),
         BlitMaskMode::General(pmc) => blit_mask_d32_a8_row_general_avx2(dst, mask, pmc),
+    }
+}
+
+/// Safe AVX-512F+BW+VL `blit_mask_d32_a8_row_black` (16-wide ZMM + AVX2/SSE2/scalar tail).
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx512f,avx512bw,avx512vl,avx2")]
+pub fn blit_mask_d32_a8_row_black_avx512(dst: &mut [u32], mask: &[u8]) {
+    let n = dst.len().min(mask.len());
+    let (dst16, dst_rem16) = dst[..n].as_chunks_mut::<16>();
+    let (mask16, mask_rem16) = mask[..n].as_chunks::<16>();
+
+    if !dst16.is_empty() {
+        let mask_rb = _mm512_set1_epi32(0x00ff_00ff);
+        let c256 = _mm512_set1_epi16(256);
+        for (dc, mc) in dst16.iter_mut().zip(mask16.iter()) {
+            let aa32 = _mm512_setr_epi32(
+                mc[0] as i32, mc[1] as i32, mc[2] as i32, mc[3] as i32,
+                mc[4] as i32, mc[5] as i32, mc[6] as i32, mc[7] as i32,
+                mc[8] as i32, mc[9] as i32, mc[10] as i32, mc[11] as i32,
+                mc[12] as i32, mc[13] as i32, mc[14] as i32, mc[15] as i32,
+            );
+            let aa_x2 = _mm512_or_si512(aa32, _mm512_slli_epi32::<16>(aa32));
+            let scale_x2 = _mm512_sub_epi16(c256, aa_x2);
+            let d = load_u32x16(dc);
+            let rb = _mm512_srli_epi16::<8>(_mm512_mullo_epi16(
+                _mm512_and_si512(mask_rb, d),
+                scale_x2,
+            ));
+            let ga = _mm512_andnot_si512(
+                mask_rb,
+                _mm512_mullo_epi16(_mm512_srli_epi16::<8>(d), scale_x2),
+            );
+            let res = _mm512_add_epi32(_mm512_slli_epi32::<24>(aa32), _mm512_or_si512(rb, ga));
+            store_u32x16(res, dc);
+        }
+    }
+
+    if !dst_rem16.is_empty() {
+        blit_mask_d32_a8_row_black_avx2(dst_rem16, mask_rem16);
+    }
+}
+
+/// Safe AVX-512F+BW+VL `blit_mask_d32_a8_row_opaque` (16-wide ZMM + AVX2/SSE2/scalar tail).
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx512f,avx512bw,avx512vl,avx2")]
+pub fn blit_mask_d32_a8_row_opaque_avx512(dst: &mut [u32], mask: &[u8], pmc: u32) {
+    let n = dst.len().min(mask.len());
+    let (dst16, dst_rem16) = dst[..n].as_chunks_mut::<16>();
+    let (mask16, mask_rem16) = mask[..n].as_chunks::<16>();
+
+    if !dst16.is_empty() {
+        let mask_rb = _mm512_set1_epi32(0x00ff_00ff);
+        let c256 = _mm512_set1_epi16(256);
+        let c1 = _mm512_set1_epi16(1);
+        let pmc_rb = _mm512_set1_epi32((pmc & 0x00ff_00ff) as i32);
+        let pmc_ga = _mm512_set1_epi32(((pmc >> 8) & 0x00ff_00ff) as i32);
+        for (dc, mc) in dst16.iter_mut().zip(mask16.iter()) {
+            let aa32 = _mm512_setr_epi32(
+                mc[0] as i32, mc[1] as i32, mc[2] as i32, mc[3] as i32,
+                mc[4] as i32, mc[5] as i32, mc[6] as i32, mc[7] as i32,
+                mc[8] as i32, mc[9] as i32, mc[10] as i32, mc[11] as i32,
+                mc[12] as i32, mc[13] as i32, mc[14] as i32, mc[15] as i32,
+            );
+            let aa_x2 = _mm512_or_si512(aa32, _mm512_slli_epi32::<16>(aa32));
+            let aa1_x2 = _mm512_add_epi16(aa_x2, c1);
+            let scale_x2 = _mm512_sub_epi16(c256, aa_x2);
+
+            let left = _mm512_or_si512(
+                _mm512_srli_epi16::<8>(_mm512_mullo_epi16(pmc_rb, aa1_x2)),
+                _mm512_andnot_si512(mask_rb, _mm512_mullo_epi16(pmc_ga, aa1_x2)),
+            );
+            let d = load_u32x16(dc);
+            let right = _mm512_or_si512(
+                _mm512_srli_epi16::<8>(_mm512_mullo_epi16(
+                    _mm512_and_si512(mask_rb, d),
+                    scale_x2,
+                )),
+                _mm512_andnot_si512(
+                    mask_rb,
+                    _mm512_mullo_epi16(_mm512_srli_epi16::<8>(d), scale_x2),
+                ),
+            );
+            store_u32x16(_mm512_add_epi32(left, right), dc);
+        }
+    }
+
+    if !dst_rem16.is_empty() {
+        blit_mask_d32_a8_row_opaque_avx2(dst_rem16, mask_rem16, pmc);
+    }
+}
+
+/// Safe AVX-512F+BW+VL `blit_mask_d32_a8_row_general` (16-wide ZMM + AVX2/SSE2/scalar tail).
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx512f,avx512bw,avx512vl,avx2")]
+pub fn blit_mask_d32_a8_row_general_avx512(dst: &mut [u32], mask: &[u8], pmc: u32) {
+    let n = dst.len().min(mask.len());
+    let (dst16, dst_rem16) = dst[..n].as_chunks_mut::<16>();
+    let (mask16, mask_rem16) = mask[..n].as_chunks::<16>();
+
+    if !dst16.is_empty() {
+        let mask_rb = _mm512_set1_epi32(0x00ff_00ff);
+        let c256 = _mm512_set1_epi16(256);
+        let c1 = _mm512_set1_epi16(1);
+        let pmc_rb = _mm512_set1_epi32((pmc & 0x00ff_00ff) as i32);
+        let pmc_ga = _mm512_set1_epi32(((pmc >> 8) & 0x00ff_00ff) as i32);
+        for (dc, mc) in dst16.iter_mut().zip(mask16.iter()) {
+            let aa32 = _mm512_setr_epi32(
+                mc[0] as i32, mc[1] as i32, mc[2] as i32, mc[3] as i32,
+                mc[4] as i32, mc[5] as i32, mc[6] as i32, mc[7] as i32,
+                mc[8] as i32, mc[9] as i32, mc[10] as i32, mc[11] as i32,
+                mc[12] as i32, mc[13] as i32, mc[14] as i32, mc[15] as i32,
+            );
+            let aa_x2 = _mm512_or_si512(aa32, _mm512_slli_epi32::<16>(aa32));
+            let aa1_x2 = _mm512_add_epi16(aa_x2, c1);
+
+            let left = _mm512_or_si512(
+                _mm512_srli_epi16::<8>(_mm512_mullo_epi16(pmc_rb, aa1_x2)),
+                _mm512_andnot_si512(mask_rb, _mm512_mullo_epi16(pmc_ga, aa1_x2)),
+            );
+            let left_a = _mm512_srli_epi32::<24>(left);
+            let left_a_x2 = _mm512_or_si512(left_a, _mm512_slli_epi32::<16>(left_a));
+            let scale_x2 = _mm512_sub_epi16(c256, left_a_x2);
+
+            let d = load_u32x16(dc);
+            let right = _mm512_or_si512(
+                _mm512_srli_epi16::<8>(_mm512_mullo_epi16(
+                    _mm512_and_si512(mask_rb, d),
+                    scale_x2,
+                )),
+                _mm512_andnot_si512(
+                    mask_rb,
+                    _mm512_mullo_epi16(_mm512_srli_epi16::<8>(d), scale_x2),
+                ),
+            );
+            store_u32x16(_mm512_add_epi32(left, right), dc);
+        }
+    }
+
+    if !dst_rem16.is_empty() {
+        blit_mask_d32_a8_row_general_avx2(dst_rem16, mask_rem16, pmc);
+    }
+}
+
+/// Safe AArch64 NEON `blit_mask_d32_a8_row_black` (4-wide NEON + scalar tail).
+#[cfg(target_arch = "aarch64")]
+pub fn blit_mask_d32_a8_row_black_neon(dst: &mut [u32], mask: &[u8]) {
+    use core::arch::aarch64::{
+        vaddq_u32, vandq_u32, vbicq_u32, vdupq_n_u16, vdupq_n_u32, vmulq_u16, vorrq_u32,
+        vreinterpretq_u16_u32, vreinterpretq_u32_u16, vsetq_lane_u32, vshlq_n_u32, vshrq_n_u16,
+        vsubq_u16,
+    };
+    let n = dst.len().min(mask.len());
+    let (dst4, dst_rem4) = dst[..n].as_chunks_mut::<4>();
+    let (mask4, mask_rem4) = mask[..n].as_chunks::<4>();
+
+    if !dst4.is_empty() {
+        let mask_rb = vdupq_n_u32(0x00ff_00ff);
+        let c256 = vdupq_n_u16(256);
+        for (dc, mc) in dst4.iter_mut().zip(mask4.iter()) {
+            let aa32 = vdupq_n_u32(mc[0] as u32);
+            let aa32 = vsetq_lane_u32::<1>(mc[1] as u32, aa32);
+            let aa32 = vsetq_lane_u32::<2>(mc[2] as u32, aa32);
+            let aa32 = vsetq_lane_u32::<3>(mc[3] as u32, aa32);
+            let aa_x2 = vreinterpretq_u16_u32(vorrq_u32(aa32, vshlq_n_u32::<16>(aa32)));
+            let scale_x2 = vsubq_u16(c256, aa_x2);
+            let d = load_u32x4_neon(dc);
+            let rb = vreinterpretq_u32_u16(vshrq_n_u16::<8>(vmulq_u16(
+                vreinterpretq_u16_u32(vandq_u32(mask_rb, d)),
+                scale_x2,
+            )));
+            let ga = vbicq_u32(
+                vreinterpretq_u32_u16(vmulq_u16(
+                    vshrq_n_u16::<8>(vreinterpretq_u16_u32(d)),
+                    scale_x2,
+                )),
+                mask_rb,
+            );
+            let res = vaddq_u32(vshlq_n_u32::<24>(aa32), vorrq_u32(rb, ga));
+            store_u32x4_neon(res, dc);
+        }
+    }
+
+    if !dst_rem4.is_empty() {
+        blit_mask_d32_a8_row_black(dst_rem4, mask_rem4);
+    }
+}
+
+/// Safe AArch64 NEON `blit_mask_d32_a8_row_opaque` (4-wide NEON + scalar tail).
+#[cfg(target_arch = "aarch64")]
+pub fn blit_mask_d32_a8_row_opaque_neon(dst: &mut [u32], mask: &[u8], pmc: u32) {
+    use core::arch::aarch64::{
+        vaddq_u16, vaddq_u32, vandq_u32, vbicq_u32, vdupq_n_u16, vdupq_n_u32, vmulq_u16,
+        vorrq_u32, vreinterpretq_u16_u32, vreinterpretq_u32_u16, vsetq_lane_u32, vshlq_n_u32,
+        vshrq_n_u16, vsubq_u16,
+    };
+    let n = dst.len().min(mask.len());
+    let (dst4, dst_rem4) = dst[..n].as_chunks_mut::<4>();
+    let (mask4, mask_rem4) = mask[..n].as_chunks::<4>();
+
+    if !dst4.is_empty() {
+        let mask_rb = vdupq_n_u32(0x00ff_00ff);
+        let c256 = vdupq_n_u16(256);
+        let c1 = vdupq_n_u16(1);
+        let pmc_rb = vreinterpretq_u16_u32(vdupq_n_u32(pmc & 0x00ff_00ff));
+        let pmc_ga = vreinterpretq_u16_u32(vdupq_n_u32((pmc >> 8) & 0x00ff_00ff));
+        for (dc, mc) in dst4.iter_mut().zip(mask4.iter()) {
+            let aa32 = vdupq_n_u32(mc[0] as u32);
+            let aa32 = vsetq_lane_u32::<1>(mc[1] as u32, aa32);
+            let aa32 = vsetq_lane_u32::<2>(mc[2] as u32, aa32);
+            let aa32 = vsetq_lane_u32::<3>(mc[3] as u32, aa32);
+            let aa_x2 = vreinterpretq_u16_u32(vorrq_u32(aa32, vshlq_n_u32::<16>(aa32)));
+            let aa1_x2 = vaddq_u16(aa_x2, c1);
+            let scale_x2 = vsubq_u16(c256, aa_x2);
+
+            let left = vorrq_u32(
+                vreinterpretq_u32_u16(vshrq_n_u16::<8>(vmulq_u16(pmc_rb, aa1_x2))),
+                vbicq_u32(vreinterpretq_u32_u16(vmulq_u16(pmc_ga, aa1_x2)), mask_rb),
+            );
+            let d = load_u32x4_neon(dc);
+            let right = vorrq_u32(
+                vreinterpretq_u32_u16(vshrq_n_u16::<8>(vmulq_u16(
+                    vreinterpretq_u16_u32(vandq_u32(mask_rb, d)),
+                    scale_x2,
+                ))),
+                vbicq_u32(
+                    vreinterpretq_u32_u16(vmulq_u16(
+                        vshrq_n_u16::<8>(vreinterpretq_u16_u32(d)),
+                        scale_x2,
+                    )),
+                    mask_rb,
+                ),
+            );
+            store_u32x4_neon(vaddq_u32(left, right), dc);
+        }
+    }
+
+    if !dst_rem4.is_empty() {
+        blit_mask_d32_a8_row_opaque(dst_rem4, mask_rem4, pmc);
+    }
+}
+
+/// Safe AArch64 NEON `blit_mask_d32_a8_row_general` (4-wide NEON + scalar tail).
+#[cfg(target_arch = "aarch64")]
+pub fn blit_mask_d32_a8_row_general_neon(dst: &mut [u32], mask: &[u8], pmc: u32) {
+    use core::arch::aarch64::{
+        vaddq_u16, vaddq_u32, vandq_u32, vbicq_u32, vdupq_n_u16, vdupq_n_u32, vmulq_u16,
+        vorrq_u32, vreinterpretq_u16_u32, vreinterpretq_u32_u16, vsetq_lane_u32, vshlq_n_u32,
+        vshrq_n_u16, vshrq_n_u32, vsubq_u16,
+    };
+    let n = dst.len().min(mask.len());
+    let (dst4, dst_rem4) = dst[..n].as_chunks_mut::<4>();
+    let (mask4, mask_rem4) = mask[..n].as_chunks::<4>();
+
+    if !dst4.is_empty() {
+        let mask_rb = vdupq_n_u32(0x00ff_00ff);
+        let c256 = vdupq_n_u16(256);
+        let c1 = vdupq_n_u16(1);
+        let pmc_rb = vreinterpretq_u16_u32(vdupq_n_u32(pmc & 0x00ff_00ff));
+        let pmc_ga = vreinterpretq_u16_u32(vdupq_n_u32((pmc >> 8) & 0x00ff_00ff));
+        for (dc, mc) in dst4.iter_mut().zip(mask4.iter()) {
+            let aa32 = vdupq_n_u32(mc[0] as u32);
+            let aa32 = vsetq_lane_u32::<1>(mc[1] as u32, aa32);
+            let aa32 = vsetq_lane_u32::<2>(mc[2] as u32, aa32);
+            let aa32 = vsetq_lane_u32::<3>(mc[3] as u32, aa32);
+            let aa_x2 = vreinterpretq_u16_u32(vorrq_u32(aa32, vshlq_n_u32::<16>(aa32)));
+            let aa1_x2 = vaddq_u16(aa_x2, c1);
+
+            let left = vorrq_u32(
+                vreinterpretq_u32_u16(vshrq_n_u16::<8>(vmulq_u16(pmc_rb, aa1_x2))),
+                vbicq_u32(vreinterpretq_u32_u16(vmulq_u16(pmc_ga, aa1_x2)), mask_rb),
+            );
+            let left_a = vshrq_n_u32::<24>(left);
+            let left_a_x2 = vreinterpretq_u16_u32(vorrq_u32(left_a, vshlq_n_u32::<16>(left_a)));
+            let scale_x2 = vsubq_u16(c256, left_a_x2);
+
+            let d = load_u32x4_neon(dc);
+            let right = vorrq_u32(
+                vreinterpretq_u32_u16(vshrq_n_u16::<8>(vmulq_u16(
+                    vreinterpretq_u16_u32(vandq_u32(mask_rb, d)),
+                    scale_x2,
+                ))),
+                vbicq_u32(
+                    vreinterpretq_u32_u16(vmulq_u16(
+                        vshrq_n_u16::<8>(vreinterpretq_u16_u32(d)),
+                        scale_x2,
+                    )),
+                    mask_rb,
+                ),
+            );
+            store_u32x4_neon(vaddq_u32(left, right), dc);
+        }
+    }
+
+    if !dst_rem4.is_empty() {
+        blit_mask_d32_a8_row_general(dst_rem4, mask_rem4, pmc);
     }
 }
 

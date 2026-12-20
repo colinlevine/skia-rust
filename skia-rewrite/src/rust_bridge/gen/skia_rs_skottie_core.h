@@ -32,6 +32,10 @@ typedef struct SkiaRsAnimationTiming SkiaRsAnimationTiming;
 #define SKIA_RS_FWD_SkiaRsKeyframeTrack_DEFINED
 typedef struct SkiaRsKeyframeTrack SkiaRsKeyframeTrack;
 #endif
+#ifndef SKIA_RS_FWD_SkiaRsShapeCommand_DEFINED
+#define SKIA_RS_FWD_SkiaRsShapeCommand_DEFINED
+typedef struct SkiaRsShapeCommand SkiaRsShapeCommand;
+#endif
 #ifndef SKIA_RS_FWD_SkiaRsToolRenderPlan_DEFINED
 #define SKIA_RS_FWD_SkiaRsToolRenderPlan_DEFINED
 typedef struct SkiaRsToolRenderPlan SkiaRsToolRenderPlan;
@@ -82,6 +86,16 @@ struct SkiaRsAnimationTiming {
     float out_point;
     float duration;
     float fps;
+};
+#endif
+
+#ifndef SKIA_RS_TYPE_SkiaRsShapeCommand_DEFINED
+#define SKIA_RS_TYPE_SkiaRsShapeCommand_DEFINED
+struct SkiaRsShapeCommand {
+    uint8_t kind;
+    float c0[2];
+    float c1[2];
+    float p1[2];
 };
 #endif
 
@@ -143,6 +157,7 @@ void skia_rs_skottie_core_vector_to_v3(const float* data, size_t len, float* out
 void skia_rs_skottie_core_color_to_rgba4f(const float* data, size_t len, float* out_rgba);
 size_t skia_rs_skottie_core_shape_encoding_len(size_t vertex_count);
 void skia_rs_skottie_core_decode_shape(const float* encoded, size_t encoded_len, void (*cb)(void*, uint8_t, float, float, float, float, float, float), void* ctx);
+size_t skia_rs_skottie_core_decode_shape_into(const float* encoded, size_t encoded_len, SkiaRsShapeCommand* out, size_t out_cap);
 void skia_rs_skottie_core_compute_transform_2d(const SkiaRsTransform2DParams* params, float* out_mat9);
 void skia_rs_skottie_core_compute_3d_rotation(const float* orient, float rx, float ry, float rz, float* out_rot);
 void skia_rs_skottie_core_compute_transform_3d(const SkiaRsTransform3DParams* params, float* out_mat16);

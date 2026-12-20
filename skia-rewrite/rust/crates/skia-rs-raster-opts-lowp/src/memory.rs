@@ -115,16 +115,24 @@ pub trait LowpMemory {
     #[inline]
     fn set_tail(&mut self, _tail: u8) {}
 
-    /// Reciprocal matching `lowp::rcp_precise(z)` (defaults to exact IEEE `1.0 / z`;
-    /// `skia-rs-ffi` overrides on x86_64 with `_mm_rcp_ps` + FMA Newton-Raphson to match
-    /// `ml3::lowp::matrix_perspective` bit-for-bit).
+    /// Reciprocal matching `lowp::rcp_precise(z)` (defaults to NEON `vrecpeq_f32` +
+    /// 2 Newton-Raphson `vrecpsq_f32` steps on AArch64, exact IEEE `1.0 / z` on other
+    /// targets; `skia-rs-ffi` overrides on x86_64 with `_mm_rcp_ps` + FMA Newton-Raphson
+    /// to match `ml3::lowp::matrix_perspective` bit-for-bit).
     #[inline]
     fn rcp_precise(&self, z: &[f32; LOWP_N]) -> [f32; LOWP_N] {
-        let mut out = [0.0f32; LOWP_N];
-        for i in 0..LOWP_N {
-            out[i] = 1.0f32 / z[i];
+        #[cfg(target_arch = "aarch64")]
+        {
+            crate::math::rcp_precise_16_neon(z)
         }
-        out
+        #[cfg(not(target_arch = "aarch64"))]
+        {
+            let mut out = [0.0f32; LOWP_N];
+            for i in 0..LOWP_N {
+                out[i] = 1.0f32 / z[i];
+            }
+            out
+        }
     }
 }
 

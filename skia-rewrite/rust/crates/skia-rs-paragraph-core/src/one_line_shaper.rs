@@ -1,7 +1,8 @@
 //! Safe Rust port of `modules/skparagraph/src/OneLineShaper.cpp`.
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::VecDeque;
 
+use crate::fx_hash::FxHashSet;
 use crate::styles::FontStyle;
 
 /// Sentinel index matching `skia::textlayout::EMPTY_INDEX`.
@@ -285,10 +286,13 @@ impl<'a> RunShapingView<'a> {
         text_range
     }
 
-    /// Exact port of `OneLineShaper::sortOutGlyphs`.
-    /// Returns all contiguous unresolved `GlyphRange`s (with control-only clusters treated as resolved).
-    pub fn sort_out_glyphs(&self) -> Vec<IndexRange> {
-        let mut unresolved = Vec::new();
+    /// Streaming zero-allocation port of `OneLineShaper::sortOutGlyphs`.
+    /// Calls `emit(block)` for each contiguous unresolved `GlyphRange` (with control-only
+    /// clusters treated as resolved). Fast-paths immediately when all glyphs are non-zero.
+    pub fn sort_out_glyphs_cb(&self, mut emit: impl FnMut(IndexRange)) {
+        if !self.glyphs.contains(&0) {
+            return;
+        }
         let mut block = EMPTY_RANGE;
         let mut grapheme_resolved = false;
         let mut grapheme_start = EMPTY_INDEX;
@@ -330,16 +334,22 @@ impl<'a> RunShapingView<'a> {
                 }
             } else if block.start != EMPTY_INDEX {
                 block.end = i;
-                unresolved.push(block);
+                emit(block);
                 block = EMPTY_RANGE;
             }
         }
 
         if block.start != EMPTY_INDEX {
             block.end = self.size();
-            unresolved.push(block);
+            emit(block);
         }
+    }
 
+    /// Exact port of `OneLineShaper::sortOutGlyphs`.
+    /// Returns all contiguous unresolved `GlyphRange`s (with control-only clusters treated as resolved).
+    pub fn sort_out_glyphs(&self) -> Vec<IndexRange> {
+        let mut unresolved = Vec::new();
+        self.sort_out_glyphs_cb(|r| unresolved.push(r));
         unresolved
     }
 }
@@ -721,12 +731,12 @@ pub enum ShapingRegionStep {
     },
 }
 
-/// Exact port of `OneLineShaper::iterateThroughShapingRegions` region/placeholder scheduling.
-pub fn plan_shaping_regions(
+/// Streaming zero-allocation port of `OneLineShaper::iterateThroughShapingRegions`.
+pub fn plan_shaping_regions_cb(
     placeholders: &[PlaceholderRegionInput],
     bidi_regions: &[BidiRegionInput],
-) -> Vec<ShapingRegionStep> {
-    let mut steps = Vec::new();
+    mut emit: impl FnMut(ShapingRegionStep),
+) {
     let mut bidi_index = 0usize;
 
     for (ph_idx, placeholder) in placeholders.iter().enumerate() {
@@ -736,7 +746,7 @@ pub fn plan_shaping_regions(
                 let start = bidi.start.max(placeholder.text_before.start);
                 let end = bidi.end.min(placeholder.text_before.end);
 
-                steps.push(ShapingRegionStep::TextRegion {
+                emit(ShapingRegionStep::TextRegion {
                     start,
                     end,
                     bidi_level: bidi.level,
@@ -759,12 +769,20 @@ pub fn plan_shaping_regions(
         } else {
             2
         };
-        steps.push(ShapingRegionStep::Placeholder {
+        emit(ShapingRegionStep::Placeholder {
             placeholder_index: ph_idx,
             bidi_level,
         });
     }
+}
 
+/// Exact port of `OneLineShaper::iterateThroughShapingRegions` region/placeholder scheduling.
+pub fn plan_shaping_regions(
+    placeholders: &[PlaceholderRegionInput],
+    bidi_regions: &[BidiRegionInput],
+) -> Vec<ShapingRegionStep> {
+    let mut steps = Vec::new();
+    plan_shaping_regions_cb(placeholders, bidi_regions, |s| steps.push(s));
     steps
 }
 
@@ -782,8 +800,8 @@ pub enum FallbackCandidate {
 /// Safe Rust state machine for the inner fallback loop of `OneLineShaper::matchResolvedFonts`.
 pub struct FallbackBlockScanner {
     offset: usize,
-    already_tried_codepoints: HashSet<i32>,
-    already_tried_typefaces: HashSet<u32>,
+    already_tried_codepoints: FxHashSet<i32>,
+    already_tried_typefaces: FxHashSet<u32>,
 }
 
 impl Default for FallbackBlockScanner {
@@ -796,8 +814,8 @@ impl FallbackBlockScanner {
     pub fn new() -> Self {
         Self {
             offset: 0,
-            already_tried_codepoints: HashSet::new(),
-            already_tried_typefaces: HashSet::new(),
+            already_tried_codepoints: FxHashSet::default(),
+            already_tried_typefaces: FxHashSet::default(),
         }
     }
 

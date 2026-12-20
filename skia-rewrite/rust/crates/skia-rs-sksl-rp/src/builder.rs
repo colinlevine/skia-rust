@@ -1,8 +1,9 @@
 //! Complete safe Rust implementation of `SkSL::RP::Builder` and `SkSL::RP::Program`
 //! (`src/sksl/codegen/SkSLRasterPipelineBuilder.cpp`).
 
-use std::collections::HashMap;
 use std::fmt::Write as _;
+
+use crate::FxHashMap;
 
 use crate::float_fmt::format_imm;
 use crate::types::{
@@ -11,43 +12,6 @@ use crate::types::{
     BuilderOp, Instruction, NumberKind, ProgramOp, SkRPOffset, Slot, SlotRange, NA,
     NUM_RASTER_PIPELINE_HIGHP_OPS,
 };
-
-/// Abstraction over the instruction buffer so `RpBuilder` works identically on:
-/// - `Vec<Instruction>` (pure Rust codegen & tests, zero overhead)
-/// - C++ `skia_private::TArray<Instruction>` via FFI callbacks (O(1) per call, zero copying)
-pub trait InstructionList {
-    fn len(&self) -> usize;
-    fn is_empty(&self) -> bool {
-        self.len() == 0
-    }
-    fn get(&self, index: usize) -> Instruction;
-    fn set(&mut self, index: usize, inst: Instruction);
-    fn push(&mut self, inst: Instruction);
-    fn pop(&mut self) -> Option<Instruction>;
-}
-
-impl InstructionList for Vec<Instruction> {
-    #[inline]
-    fn len(&self) -> usize {
-        Vec::len(self)
-    }
-    #[inline]
-    fn get(&self, index: usize) -> Instruction {
-        self[index]
-    }
-    #[inline]
-    fn set(&mut self, index: usize, inst: Instruction) {
-        self[index] = inst;
-    }
-    #[inline]
-    fn push(&mut self, inst: Instruction) {
-        Vec::push(self, inst);
-    }
-    #[inline]
-    fn pop(&mut self) -> Option<Instruction> {
-        Vec::pop(self)
-    }
-}
 
 /// Guard peephole optimization arithmetic against `i32` overflow (matches `add_into`).
 #[inline]
@@ -60,21 +24,21 @@ fn add_into(target: &mut i32, delta: i32) -> bool {
     }
 }
 
-/// Complete safe Rust port of `SkSL::RP::Builder`.
-pub struct RpBuilder<L: InstructionList = Vec<Instruction>> {
-    pub instrs: L,
+/// Complete safe Rust port of `SkSL::RP::Builder`, backed directly by a native `Vec<Instruction>`.
+pub struct RpBuilder {
+    pub instrs: Vec<Instruction>,
     pub num_labels: i32,
     pub execution_mask_writes_enabled: i32,
     pub current_stack_id: i32,
 }
 
-impl Default for RpBuilder<Vec<Instruction>> {
+impl Default for RpBuilder {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl RpBuilder<Vec<Instruction>> {
+impl RpBuilder {
     pub fn new() -> Self {
         Self {
             instrs: Vec::new(),
@@ -83,11 +47,9 @@ impl RpBuilder<Vec<Instruction>> {
             current_stack_id: 0,
         }
     }
-}
 
-impl<L: InstructionList> RpBuilder<L> {
     pub fn with_list(
-        instrs: L,
+        instrs: Vec<Instruction>,
         num_labels: i32,
         execution_mask_writes_enabled: i32,
         current_stack_id: i32,
@@ -157,7 +119,7 @@ impl<L: InstructionList> RpBuilder<L> {
             return None;
         }
         let idx = len - 1 - from_back;
-        let inst = self.instrs.get(idx);
+        let inst = self.instrs[idx];
         if inst.stack_id != self.current_stack_id {
             return None;
         }
@@ -170,7 +132,7 @@ impl<L: InstructionList> RpBuilder<L> {
             return None;
         }
         let idx = len - 1 - from_back;
-        Some((idx, self.instrs.get(idx)))
+        Some((idx, self.instrs[idx]))
     }
 
     // ---- Simple inline-header instructions ----
@@ -515,8 +477,8 @@ impl<L: InstructionList> RpBuilder<L> {
             if imm_slot == push_slot {
                 push_inst.imm_a -= imm_inst.imm_a;
                 imm_inst.slot_a = imm_slot - imm_inst.imm_a;
-                self.instrs.set(push_idx, push_inst);
-                self.instrs.set(imm_idx, imm_inst);
+                self.instrs[push_idx] = push_inst;
+                self.instrs[imm_idx] = imm_inst;
                 self.instrs.pop();
                 return true;
             }
@@ -541,7 +503,7 @@ impl<L: InstructionList> RpBuilder<L> {
             match last_inst.op {
                 BuilderOp::discard_stack => {
                     if add_into(&mut last_inst.imm_a, count) {
-                        self.instrs.set(last_idx, last_inst);
+                        self.instrs[last_idx] = last_inst;
                         return;
                     }
                 }
@@ -562,7 +524,7 @@ impl<L: InstructionList> RpBuilder<L> {
                     if last_inst.imm_a == 0 {
                         self.instrs.pop();
                     } else {
-                        self.instrs.set(last_idx, last_inst);
+                        self.instrs[last_idx] = last_inst;
                     }
                     continue;
                 }
@@ -732,7 +694,7 @@ impl<L: InstructionList> RpBuilder<L> {
         if let Some((last_idx, mut last_inst)) = self.last_instruction(0) {
             if last_inst.op == op && last_inst.slot_a + last_inst.imm_a == src.index {
                 last_inst.imm_a += src.count;
-                self.instrs.set(last_idx, last_inst);
+                self.instrs[last_idx] = last_inst;
                 src.count = 0;
             }
         }
@@ -790,7 +752,7 @@ impl<L: InstructionList> RpBuilder<L> {
                 && last_inst.slot_a + last_inst.imm_a == src.index
             {
                 last_inst.imm_a += src.count;
-                self.instrs.set(last_idx, last_inst);
+                self.instrs[last_idx] = last_inst;
                 return;
             }
         }
@@ -842,7 +804,7 @@ impl<L: InstructionList> RpBuilder<L> {
                     && last_inst.imm_b == val
                     && add_into(&mut last_inst.imm_a, count)
                 {
-                    self.instrs.set(last_idx, last_inst);
+                    self.instrs[last_idx] = last_inst;
                     return;
                 }
             }
@@ -853,7 +815,7 @@ impl<L: InstructionList> RpBuilder<L> {
     pub fn push_duplicates(&mut self, mut count: i32) {
         if let Some((last_idx, mut last_inst)) = self.last_instruction(0) {
             if last_inst.op == BuilderOp::push_constant && add_into(&mut last_inst.imm_a, count) {
-                self.instrs.set(last_idx, last_inst);
+                self.instrs[last_idx] = last_inst;
                 return;
             }
         }
@@ -878,7 +840,7 @@ impl<L: InstructionList> RpBuilder<L> {
         if num_slots == 1 && offset_from_stack_top == 0 {
             if let Some((last_idx, mut last_inst)) = self.last_instruction(0) {
                 if last_inst.op == BuilderOp::push_constant && add_into(&mut last_inst.imm_a, 1) {
-                    self.instrs.set(last_idx, last_inst);
+                    self.instrs[last_idx] = last_inst;
                     return;
                 }
             }
@@ -907,7 +869,7 @@ impl<L: InstructionList> RpBuilder<L> {
                 && last_inst.imm_c - last_inst.imm_a == offset_from_stack_top
             {
                 last_inst.imm_a += range.count;
-                self.instrs.set(last_idx, last_inst);
+                self.instrs[last_idx] = last_inst;
                 return;
             }
         }
@@ -965,7 +927,7 @@ impl<L: InstructionList> RpBuilder<L> {
             if last_inst.imm_a == 0 {
                 self.instrs.pop();
             } else {
-                self.instrs.set(last_idx, last_inst);
+                self.instrs[last_idx] = last_inst;
             }
 
             dst.count -= 1;
@@ -981,7 +943,7 @@ impl<L: InstructionList> RpBuilder<L> {
             if last_inst.imm_a == 0 {
                 self.instrs.pop();
             } else {
-                self.instrs.set(last_idx, last_inst);
+                self.instrs[last_idx] = last_inst;
             }
 
             dst.count -= 1;
@@ -1000,7 +962,7 @@ impl<L: InstructionList> RpBuilder<L> {
             if last_inst.imm_a == 0 {
                 self.instrs.pop();
             } else {
-                self.instrs.set(last_idx, last_inst);
+                self.instrs[last_idx] = last_inst;
             }
 
             dst.count -= 1;
@@ -1061,7 +1023,7 @@ impl<L: InstructionList> RpBuilder<L> {
                 && last_inst.imm_b - last_inst.imm_a == offset_from_stack_top
             {
                 last_inst.imm_a += dst.count;
-                self.instrs.set(last_idx, last_inst);
+                self.instrs[last_idx] = last_inst;
                 return;
             }
         }
@@ -1100,7 +1062,7 @@ impl<L: InstructionList> RpBuilder<L> {
                 && last_inst.slot_a + last_inst.imm_a == slot
             {
                 last_inst.imm_a += 1;
-                self.instrs.set(last_idx, last_inst);
+                self.instrs[last_idx] = last_inst;
                 return;
             }
         }
@@ -1126,7 +1088,7 @@ impl<L: InstructionList> RpBuilder<L> {
                 )
             {
                 last_inst.imm_a += dst.count;
-                self.instrs.set(last_idx, last_inst);
+                self.instrs[last_idx] = last_inst;
                 return;
             }
         }
@@ -1149,7 +1111,7 @@ impl<L: InstructionList> RpBuilder<L> {
                 && last_inst.slot_b + last_inst.imm_a == src.index
             {
                 last_inst.imm_a += dst.count;
-                self.instrs.set(last_idx, last_inst);
+                self.instrs[last_idx] = last_inst;
                 return;
             }
         }
@@ -1172,7 +1134,7 @@ impl<L: InstructionList> RpBuilder<L> {
                 && last_inst.slot_a + last_inst.imm_a == src.index
             {
                 last_inst.imm_a += dst.count;
-                self.instrs.set(last_idx, last_inst);
+                self.instrs[last_idx] = last_inst;
                 return;
             }
         }
@@ -1196,7 +1158,7 @@ impl<L: InstructionList> RpBuilder<L> {
                 && last_inst.imm_b - last_inst.imm_a == offset_from_stack_top
             {
                 last_inst.imm_a += dst.count;
-                self.instrs.set(last_idx, last_inst);
+                self.instrs[last_idx] = last_inst;
                 return;
             }
         }
@@ -1249,13 +1211,13 @@ impl<L: InstructionList> RpBuilder<L> {
             if last_inst.op == BuilderOp::copy_constant && last_inst.imm_b == 0 {
                 if last_inst.slot_a + last_inst.imm_a == dst.index {
                     last_inst.imm_a += dst.count;
-                    self.instrs.set(last_idx, last_inst);
+                    self.instrs[last_idx] = last_inst;
                     return;
                 }
                 if last_inst.slot_a == dst.index + dst.count {
                     last_inst.slot_a = dst.index;
                     last_inst.imm_a += dst.count;
-                    self.instrs.set(last_idx, last_inst);
+                    self.instrs[last_idx] = last_inst;
                     return;
                 }
             }
@@ -2753,7 +2715,7 @@ fn build_unique_slot_names(debug_trace: Option<&DumpDebugTrace>) -> Vec<String> 
         return Vec::new();
     };
     let mut result = Vec::with_capacity(dt.slot_info.len());
-    let mut unique_name_map: HashMap<&str, HashMap<i32, String>> = HashMap::new();
+    let mut unique_name_map: FxHashMap<&str, FxHashMap<i32, String>> = FxHashMap::default();
 
     for slot_info in &dt.slot_info {
         let pos = if slot_info.pos_valid {
@@ -2830,7 +2792,7 @@ struct Dumper<'a> {
     immutable_bits: &'a [i32],
     debug_trace: Option<&'a DumpDebugTrace>,
     slot_name_list: Vec<String>,
-    label_to_stage: HashMap<i32, usize>,
+    label_to_stage: FxHashMap<i32, usize>,
 }
 
 impl<'a> Dumper<'a> {
@@ -2988,7 +2950,7 @@ pub fn dump_program(
     let lowered = make_stages(instrs, temp_stack_max_depths, cfg);
     let stages = &lowered.stages;
 
-    let mut label_to_stage = HashMap::new();
+    let mut label_to_stage = FxHashMap::default();
     for (index, stage) in stages.iter().enumerate() {
         if stage.op == ProgramOp::label {
             if let StageContext::BitPunInt(label_id) = stage.ctx {

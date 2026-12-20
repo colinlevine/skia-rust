@@ -1451,3 +1451,101 @@ fn test_effects_logic() {
         })
     );
 }
+
+#[test]
+fn test_lru_cache_intrusive_filter_lists_and_zero_alloc_evict() {
+    let make_key = |id: u64| {
+        CacheKeyBytes::from_key(&CacheKey {
+            unique_id: id,
+            matrix: Matrix::identity(),
+            clip_bounds: IRect {
+                left: 0,
+                top: 0,
+                right: 32,
+                bottom: 32,
+            },
+            src_gen_id: 1,
+            src_subset: IRect {
+                left: 0,
+                top: 0,
+                right: 32,
+                bottom: 32,
+            },
+            pad: 0,
+        })
+    };
+
+    let mut cache = LruCacheIndex::new(500);
+    let mut evicted = Vec::new();
+    // Insert 4 entries under filter 100 and 2 under filter 200
+    let h1 = cache.set_with_evict(make_key(1), 100, 100, |h| evicted.push(h));
+    let h2 = cache.set_with_evict(make_key(2), 100, 100, |h| evicted.push(h));
+    let h3 = cache.set_with_evict(make_key(3), 100, 100, |h| evicted.push(h));
+    let h4 = cache.set_with_evict(make_key(4), 200, 100, |h| evicted.push(h));
+    let h5 = cache.set_with_evict(make_key(5), 100, 100, |h| evicted.push(h));
+    assert!(evicted.is_empty());
+    assert_eq!(cache.count(), 5);
+    assert_eq!(cache.current_bytes(), 500);
+
+    // Replace middle entry (key 2) moving it to filter 200
+    let h2_new = cache.set_with_evict(make_key(2), 200, 100, |h| evicted.push(h));
+    assert_eq!(evicted, vec![h2]);
+    evicted.clear();
+    assert_eq!(cache.get(&make_key(2)), Some(h2_new));
+
+    // Trigger LRU eviction (oldest is key 1, head/tail of filter 100)
+    let h6 = cache.set_with_evict(make_key(6), 0, 100, |h| evicted.push(h));
+    assert_eq!(evicted, vec![h1]);
+    evicted.clear();
+    assert_eq!(cache.get(&make_key(1)), None);
+    assert_eq!(cache.get(&make_key(6)), Some(h6));
+
+    // Purge all remaining filter 100 entries (keys 3 and 5)
+    cache.purge_by_filter_with_evict(100, |h| evicted.push(h));
+    evicted.sort();
+    let mut expected = vec![h3, h5];
+    expected.sort();
+    assert_eq!(evicted, expected);
+    evicted.clear();
+    assert_eq!(cache.count(), 3);
+    assert_eq!(cache.get(&make_key(3)), None);
+    assert_eq!(cache.get(&make_key(5)), None);
+    assert_eq!(cache.get(&make_key(4)), Some(h4));
+
+    // Purge everything
+    cache.purge_with_evict(|h| evicted.push(h));
+    assert_eq!(evicted.len(), 3);
+    assert_eq!(cache.count(), 0);
+    assert_eq!(cache.current_bytes(), 0);
+}
+
+#[test]
+fn test_plan_morphology_passes_into_parity() {
+    use crate::effects::{plan_morphology_passes_into, MorphPassStep};
+    let bounds = IRect {
+        left: 5,
+        top: 10,
+        right: 120,
+        bottom: 90,
+    };
+    for &dir in &[MorphDirection::X, MorphDirection::Y] {
+        for &r in &[0, 1, 7, 14, 15, 28, 63, 128, 256] {
+            let expected = plan_morphology_passes(dir, r, bounds);
+            let mut buf = [MorphPassStep {
+                is_linear: false,
+                step_radius: 0,
+                sample_bounds: IRect::make_empty(),
+                step_desired_output: IRect::make_empty(),
+            }; 6];
+            let n = plan_morphology_passes_into(dir, r, bounds, &mut buf);
+            assert_eq!(n, expected.len());
+            assert_eq!(&buf[..n], expected.as_slice());
+
+            // Truncated buffer still returns full count and writes prefix
+            let mut small = [buf[0]; 2];
+            let n2 = plan_morphology_passes_into(dir, r, bounds, &mut small);
+            assert_eq!(n2, expected.len());
+            assert_eq!(&small[..n.min(2)], &expected[..n.min(2)]);
+        }
+    }
+}

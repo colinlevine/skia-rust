@@ -1716,6 +1716,10 @@ SkPathBuilder& SkPathBuilder::polylineTo(SkSpan<const SkPoint> pts) {
 }
 
 SkPathBuilder& SkPathBuilder::offset(SkScalar dx, SkScalar dy) {
+    if (fPts.size() >= 8) {
+        SkMatrix::Translate(dx, dy).mapPoints(fPts);
+        return *this;
+    }
     for (auto& p : fPts) {
         p += {dx, dy};
     }
@@ -1794,6 +1798,20 @@ void SkPathBuilder::setPoint(size_t index, SkPoint p) {
 
 SkPathBuilder& SkPathBuilder::transform(const SkMatrix& matrix) {
     if (matrix.isIdentity() || this->isEmpty()) { return *this; }
+    if (!matrix.hasPerspective()) {
+        uint8_t isAType = static_cast<uint8_t>(fType);
+        uint8_t isADir = static_cast<uint8_t>(fIsA.fDirection);
+        uint8_t isAStart = fIsA.fStartIndex;
+        uint8_t conv = static_cast<uint8_t>(fConvexity);
+        skia_rs_path_transform_non_persp(
+                rs(&matrix), rs(fPts.data()), static_cast<size_t>(fPts.size()),
+                &isAType, &isADir, &isAStart, &conv);
+        fType = static_cast<SkPathIsAType>(isAType);
+        fIsA.fDirection = static_cast<SkPathDirection>(isADir);
+        fIsA.fStartIndex = isAStart;
+        fConvexity = static_cast<SkPathConvexity>(conv);
+        return *this;
+    }
     FfiPathBuilder in = PACK_THIS_BUILDER();
     APPLY_THIS_BUILDER(skia_rs_builder_transform(&in, rs(&matrix)));
     return *this;
@@ -1814,6 +1832,9 @@ std::optional<SkRect> SkPathBuilder::computeTightBounds() const {
 }
 
 bool SkPathBuilder::isFinite() const {
+    if (fPts.size() >= 16) {
+        return skia_rs_path_points_is_finite(rs(fPts.data()), static_cast<size_t>(fPts.size()));
+    }
     for (auto p : fPts) {
         if (!p.isFinite()) { return false; }
     }

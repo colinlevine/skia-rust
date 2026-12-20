@@ -19,68 +19,51 @@ use skia_rs_shaper::utf8;
 use skia_rs_shaper::{Feature, FontMetrics, Options, Point, Utf8Range};
 
 // ============================================================================
-// Owned UTF-16 buffer helper
+// Zero-copy UTF-8 -> UTF-16 helper (runtime AVX2 dispatch)
 // ============================================================================
 
-#[repr(C)]
-pub struct SkiaRsShaperU16s {
-    pub ptr: *mut u16,
-    pub len: usize,
-    pub cap: usize,
-}
-
-impl SkiaRsShaperU16s {
-    fn from_vec(mut v: Vec<u16>) -> Self {
-        let out = Self {
-            ptr: v.as_mut_ptr(),
-            len: v.len(),
-            cap: v.capacity(),
-        };
-        std::mem::forget(v);
-        out
-    }
-
-    fn empty() -> Self {
-        Self {
-            ptr: ptr::null_mut(),
-            len: 0,
-            cap: 0,
-        }
-    }
-}
-
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_shaper_utf8_to_utf16(
+pub unsafe extern "C" fn skia_rs_shaper_utf8_to_utf16_into(
     utf8_ptr: *const u8,
     utf8_len: usize,
-    out_buf: *mut SkiaRsShaperU16s,
+    dst_ptr: *mut u16,
+    dst_cap: usize,
+    out_len: *mut usize,
 ) -> bool {
-    if out_buf.is_null() {
+    if out_len.is_null() {
         return false;
     }
     let bytes = if utf8_len == 0 {
         &[][..]
     } else if utf8_ptr.is_null() {
+        *out_len = 0;
         return false;
     } else {
         slice::from_raw_parts(utf8_ptr, utf8_len)
     };
-    match utf8::utf8_to_utf16(bytes) {
-        Some(v) => {
-            *out_buf = SkiaRsShaperU16s::from_vec(v);
+    let dst = if dst_cap == 0 || dst_ptr.is_null() {
+        &mut [][..]
+    } else {
+        slice::from_raw_parts_mut(dst_ptr, dst_cap)
+    };
+    #[cfg(target_arch = "x86_64")]
+    let res = if bytes.len() >= 16 && dst.len() >= 16 && std::is_x86_feature_detected!("avx2") {
+        utf8::utf8_to_utf16_into_avx2(bytes, dst)
+    } else {
+        utf8::utf8_to_utf16_into(bytes, dst)
+    };
+    #[cfg(not(target_arch = "x86_64"))]
+    let res = utf8::utf8_to_utf16_into(bytes, dst);
+
+    match res {
+        Some(n) => {
+            *out_len = n;
             true
         }
         None => {
-            *out_buf = SkiaRsShaperU16s::empty();
+            *out_len = 0;
             false
         }
-    }
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn skia_rs_shaper_free_u16s(buf: SkiaRsShaperU16s) {
-    if !buf.ptr.is_null() && buf.cap > 0 {
-        drop(Vec::from_raw_parts(buf.ptr, buf.len, buf.cap));
     }
 }
 
@@ -241,12 +224,15 @@ pub unsafe extern "C" fn skia_rs_shaper_blob_commit_line(state: *mut SkiaRsBlobH
 #[derive(Clone, Copy)]
 pub struct SkiaRsFontFallbackCallbacks {
     pub ctx: *mut c_void,
+    pub has_fallback_mgr: bool,
     pub primary_has_glyph: extern "C" fn(*mut c_void, i32) -> bool,
     pub fallback_has_glyph: extern "C" fn(*mut c_void, i32) -> bool,
     pub install_fallback_for_char: extern "C" fn(*mut c_void, i32) -> bool,
     pub probe_fallback_for_char: extern "C" fn(*mut c_void, i32) -> bool,
     pub current_is_primary_typeface: extern "C" fn(*mut c_void, bool) -> bool,
     pub current_has_glyph: extern "C" fn(*mut c_void, bool, i32) -> bool,
+    pub ascii_glyph_mask: extern "C" fn(*mut c_void, bool, *mut u64, *mut u64) -> bool,
+    pub batch_has_glyphs: extern "C" fn(*mut c_void, bool, *const i32, usize, *mut bool),
 }
 
 struct FfiFontFallbackLookup<'a> {
@@ -254,6 +240,10 @@ struct FfiFontFallbackLookup<'a> {
 }
 
 impl FontFallbackLookup for FfiFontFallbackLookup<'_> {
+    #[inline]
+    fn has_fallback_mgr(&self) -> bool {
+        self.cbs.has_fallback_mgr
+    }
     fn primary_has_glyph(&mut self, unichar: i32) -> bool {
         (self.cbs.primary_has_glyph)(self.cbs.ctx, unichar)
     }
@@ -271,6 +261,33 @@ impl FontFallbackLookup for FfiFontFallbackLookup<'_> {
     }
     fn current_has_glyph(&mut self, using_fallback: bool, unichar: i32) -> bool {
         (self.cbs.current_has_glyph)(self.cbs.ctx, using_fallback, unichar)
+    }
+    fn ascii_glyph_mask(&mut self, use_fallback: bool) -> Option<u128> {
+        let mut lo = 0u64;
+        let mut hi = 0u64;
+        if (self.cbs.ascii_glyph_mask)(self.cbs.ctx, use_fallback, &mut lo, &mut hi) {
+            Some((lo as u128) | ((hi as u128) << 64))
+        } else {
+            None
+        }
+    }
+    fn batch_has_glyphs(
+        &mut self,
+        use_fallback: bool,
+        unicodes: &[i32],
+        out_has: &mut [bool],
+    ) -> bool {
+        let n = unicodes.len().min(out_has.len());
+        if n > 0 {
+            (self.cbs.batch_has_glyphs)(
+                self.cbs.ctx,
+                use_fallback,
+                unicodes.as_ptr(),
+                n,
+                out_has.as_mut_ptr(),
+            );
+        }
+        true
     }
 }
 
@@ -479,7 +496,7 @@ pub unsafe extern "C" fn skia_rs_shaper_primitive_fill_buffer(
     let all_glyphs = slice::from_raw_parts(all_glyphs_ptr, glyph_total);
     let all_advances = slice::from_raw_parts(all_advances_ptr, glyph_total);
     let out_glyphs = slice::from_raw_parts_mut(out_glyphs_ptr, l.num_glyphs);
-    let mut positions = vec![Point::ZERO; l.num_glyphs];
+    let out_positions_xy = slice::from_raw_parts_mut(out_positions_xy_ptr, l.num_glyphs * 2);
     let mut out_clusters = if out_clusters_ptr.is_null() {
         None
     } else {
@@ -493,22 +510,16 @@ pub unsafe extern "C" fn skia_rs_shaper_primitive_fill_buffer(
         advance_x: l.advance_x,
     };
 
-    primitive::fill_primitive_line_buffer(
+    primitive::fill_primitive_line_buffer_xy(
         bytes,
         &rust_line,
         all_glyphs,
         all_advances,
         Point::new(point_x, point_y),
         out_glyphs,
-        &mut positions,
+        out_positions_xy,
         out_clusters.as_deref_mut(),
     );
-
-    let pos_floats = slice::from_raw_parts_mut(out_positions_xy_ptr, l.num_glyphs * 2);
-    for (i, p) in positions.iter().enumerate() {
-        pos_floats[i * 2] = p.x;
-        pos_floats[i * 2 + 1] = p.y;
-    }
 }
 
 // ============================================================================
@@ -618,7 +629,9 @@ pub struct SkiaRsHbWrapCallbacks {
 #[cfg(feature = "harfbuzz")]
 mod hb_impl {
     use super::*;
-    use skia_rs_shaper::harfbuzz::{HbFaceLruCache, RawHbGlyph};
+    use skia_rs_shaper::harfbuzz::{
+        HbFaceLruCache, ShapedGlyph, HB_GLYPH_FLAG_UNSAFE_TO_BREAK, HB_POS_INV_SCALE,
+    };
     use std::sync::{Mutex, OnceLock};
 
     pub const HB_SCRIPT_UNKNOWN: u32 = 0x5A7A7A7A; // HB_TAG('Z','z','z','z')
@@ -815,21 +828,28 @@ mod hb_impl {
         );
     }
 
+    static HB_ASCII_SCRIPT: OnceLock<[u32; 128]> = OnceLock::new();
+
+    #[inline]
     pub unsafe fn unicode_script(u: i32) -> u32 {
+        if (u as u32) < 128 {
+            let table = HB_ASCII_SCRIPT.get_or_init(|| {
+                let ufuncs = hb_unicode_funcs_get_default();
+                let mut arr = [0u32; 128];
+                for (i, slot) in arr.iter_mut().enumerate() {
+                    *slot = hb_unicode_script(ufuncs, i as u32);
+                }
+                arr
+            });
+            return table[u as usize];
+        }
         hb_unicode_script(hb_unicode_funcs_get_default(), u as u32)
     }
 
     struct SubFontData {
-        sk_font: *mut c_void,
+        sk_font: *const c_void,
         ops: SkiaRsShaperFontOps,
         is_subpixel: bool,
-    }
-
-    extern "C" fn destroy_sub_font_data(p: *mut c_void) {
-        if !p.is_null() {
-            let boxed = unsafe { Box::from_raw(p as *mut SubFontData) };
-            (boxed.ops.destroy_font)(boxed.sk_font);
-        }
     }
 
     struct TableUserData {
@@ -909,23 +929,37 @@ mod hb_impl {
         glyph_stride: u32,
         _user_data: *mut c_void,
     ) -> u32 {
+        const CHUNK: usize = 128;
         let fd = &*(font_data as *const SubFontData);
-        let n = count as usize;
-        let mut u_buf = vec![0u32; n];
-        for slot in &mut u_buf {
-            *slot = *unicodes;
-            unicodes = (unicodes as *const u8).add(unicode_stride as usize) as *const u32;
-        }
-        let mut g_buf = vec![0u16; n];
-        (fd.ops.text_to_glyphs_utf32)(fd.sk_font, u_buf.as_ptr(), count, g_buf.as_mut_ptr());
+        let total = count as usize;
+        let mut u_buf = [0u32; CHUNK];
+        let mut g_buf = [0u16; CHUNK];
         let mut done = 0u32;
-        for &g in &g_buf {
-            if g == 0 {
-                break;
+        let mut rem = total;
+
+        while rem > 0 {
+            let n = rem.min(CHUNK);
+            let u_ptr = if unicode_stride == 4 {
+                let p = unicodes;
+                unicodes = unicodes.add(n);
+                p
+            } else {
+                for slot in &mut u_buf[..n] {
+                    *slot = *unicodes;
+                    unicodes = (unicodes as *const u8).add(unicode_stride as usize) as *const u32;
+                }
+                u_buf.as_ptr()
+            };
+            (fd.ops.text_to_glyphs_utf32)(fd.sk_font, u_ptr, n as u32, g_buf.as_mut_ptr());
+            for &g in &g_buf[..n] {
+                if g == 0 {
+                    return done;
+                }
+                *glyphs = g as u32;
+                glyphs = (glyphs as *mut u8).add(glyph_stride as usize) as *mut u32;
+                done += 1;
             }
-            *glyphs = g as u32;
-            glyphs = (glyphs as *mut u8).add(glyph_stride as usize) as *mut u32;
-            done += 1;
+            rem -= n;
         }
         done
     }
@@ -953,20 +987,24 @@ mod hb_impl {
         advance_stride: u32,
         _user_data: *mut c_void,
     ) {
+        const CHUNK: usize = 128;
         let fd = &*(font_data as *const SubFontData);
-        let n = count as usize;
-        let mut g_buf = vec![0u16; n];
-        for slot in &mut g_buf {
-            *slot = *glyphs as u16;
-            glyphs = (glyphs as *const u8).add(glyph_stride as usize) as *const u32;
-        }
-        let mut adv_f = vec![0.0f32; n];
-        (fd.ops.get_widths)(fd.sk_font, g_buf.as_ptr(), count, adv_f.as_mut_ptr());
-        let mut adv_hb = vec![0i32; n];
-        harfbuzz::skhb_advances_to_hb(&adv_f, fd.is_subpixel, &mut adv_hb);
-        for &v in &adv_hb {
-            *advances = v;
-            advances = (advances as *mut u8).add(advance_stride as usize) as *mut i32;
+        let mut g_buf = [0u16; CHUNK];
+        let mut adv_f = [0.0f32; CHUNK];
+        let mut rem = count as usize;
+
+        while rem > 0 {
+            let n = rem.min(CHUNK);
+            for slot in &mut g_buf[..n] {
+                *slot = *glyphs as u16;
+                glyphs = (glyphs as *const u8).add(glyph_stride as usize) as *const u32;
+            }
+            (fd.ops.get_widths)(fd.sk_font, g_buf.as_ptr(), n as u32, adv_f.as_mut_ptr());
+            for &a in &adv_f[..n] {
+                *advances = harfbuzz::skhb_advance_to_hb(a, fd.is_subpixel);
+                advances = (advances as *mut u8).add(advance_stride as usize) as *mut i32;
+            }
+            rem -= n;
         }
     }
 
@@ -1136,11 +1174,9 @@ mod hb_impl {
         ot_font
     }
 
-    unsafe fn get_or_create_sub_font(
+    unsafe fn create_sub_font_locked(
         sk_font: *const c_void,
         ops: &SkiaRsShaperFontOps,
-        font_size: f32,
-        is_subpixel: bool,
         typeface_id: u32,
     ) -> *mut c_void {
         let mutex = HB_FACE_CACHE.get_or_init(|| Mutex::new(HbFaceLruCache::new(100)));
@@ -1160,16 +1196,8 @@ mod hb_impl {
         if parent_font.is_null() {
             return ptr::null_mut();
         }
-        let sub = hb_font_create_sub_font(parent_font);
-        let fd = Box::into_raw(Box::new(SubFontData {
-            sk_font: (ops.clone_font)(sk_font),
-            ops: *ops,
-            is_subpixel,
-        })) as *mut c_void;
-        hb_font_set_funcs(sub, get_font_funcs(), fd, Some(destroy_sub_font_data));
-        let scale = harfbuzz::skhb_position(font_size);
-        hb_font_set_scale(sub, scale, scale);
-        sub
+        // Increment parent refcount via hb_font_create_sub_font while holding HB_FACE_CACHE.
+        hb_font_create_sub_font(parent_font)
     }
 
     pub unsafe fn purge_caches() {
@@ -1197,7 +1225,7 @@ mod hb_impl {
         cur_lang: *const c_char,
         features: &[Feature],
         text_tracking: f32,
-    ) -> (Vec<skia_rs_shaper::harfbuzz::ShapedGlyph>, Point) {
+    ) -> (Vec<ShapedGlyph>, Point) {
         let mut font_size = 0.0f32;
         let mut font_scale_x = 1.0f32;
         let mut is_subpixel = false;
@@ -1225,9 +1253,20 @@ mod hb_impl {
             0,
         );
 
-        // Codepoints + cluster indices
-        for (cp, cluster) in harfbuzz::decode_utf8_clusters(utf8, utf8_start, utf8_end) {
-            hb_buffer_add(buffer, cp, cluster);
+        // Stream codepoints + cluster indices directly without allocating a temporary Vec.
+        let end = utf8_end.min(utf8.len());
+        let mut pos = utf8_start.min(end);
+        while pos < end {
+            let b = utf8[pos];
+            if b < 0x80 {
+                hb_buffer_add(buffer, b as u32, pos as u32);
+                pos += 1;
+            } else {
+                let cluster = pos as u32;
+                let (u, consumed) = utf8::next_utf8_with_replacement(&utf8[pos..end]);
+                hb_buffer_add(buffer, u as u32, cluster);
+                pos += consumed;
+            }
         }
 
         // Postcontext
@@ -1260,36 +1299,89 @@ mod hb_impl {
         hb_buffer_set_language(buffer, hb_lang);
         hb_buffer_guess_segment_properties(buffer);
 
-        let hb_font = get_or_create_sub_font(sk_font, ops, font_size, is_subpixel, typeface_id);
+        let hb_font = create_sub_font_locked(sk_font, ops, typeface_id);
         if hb_font.is_null() {
             hb_buffer_clear_contents(buffer);
             return (Vec::new(), Point::ZERO);
         }
+        // Stack-local SubFontData: hb_font is destroyed immediately after hb_shape returns,
+        // eliminating per-segment `new SkFont` + `Box::new(SubFontData)` + atomic ref/unref.
+        let mut sub_font_data = SubFontData {
+            sk_font,
+            ops: *ops,
+            is_subpixel,
+        };
+        hb_font_set_funcs(
+            hb_font,
+            get_font_funcs(),
+            (&mut sub_font_data as *mut SubFontData) as *mut c_void,
+            None,
+        );
+        let scale = harfbuzz::skhb_position(font_size);
+        hb_font_set_scale(hb_font, scale, scale);
 
-        let hb_feats: Vec<HbFeatureC> = if features.is_empty() {
-            Vec::new()
-        } else {
-            harfbuzz::filter_features_for_run(features, utf8_start, utf8_end)
-                .into_iter()
-                .map(|f| HbFeatureC {
+        if features.is_empty() {
+            hb_shape(hb_font, buffer, ptr::null(), 0);
+        } else if features.len() <= 16 {
+            let mut stack_feats = [HbFeatureC {
+                tag: 0,
+                value: 0,
+                start: 0,
+                end: 0,
+            }; 16];
+            let mut nf = 0usize;
+            for f in features {
+                if f.end < utf8_start || utf8_end <= f.start {
+                    continue;
+                }
+                let (st, en) = if f.start <= utf8_start && utf8_end <= f.end {
+                    (
+                        harfbuzz::HB_FEATURE_GLOBAL_START,
+                        harfbuzz::HB_FEATURE_GLOBAL_END,
+                    )
+                } else {
+                    (f.start as u32, f.end as u32)
+                };
+                stack_feats[nf] = HbFeatureC {
                     tag: f.tag,
                     value: f.value,
-                    start: f.start,
-                    end: f.end,
-                })
-                .collect()
-        };
-
-        hb_shape(
-            hb_font,
-            buffer,
-            if hb_feats.is_empty() {
-                ptr::null()
-            } else {
-                hb_feats.as_ptr()
-            },
-            hb_feats.len() as u32,
-        );
+                    start: st,
+                    end: en,
+                };
+                nf += 1;
+            }
+            hb_shape(
+                hb_font,
+                buffer,
+                if nf == 0 {
+                    ptr::null()
+                } else {
+                    stack_feats.as_ptr()
+                },
+                nf as u32,
+            );
+        } else {
+            let hb_feats: Vec<HbFeatureC> =
+                harfbuzz::filter_features_for_run(features, utf8_start, utf8_end)
+                    .into_iter()
+                    .map(|f| HbFeatureC {
+                        tag: f.tag,
+                        value: f.value,
+                        start: f.start,
+                        end: f.end,
+                    })
+                    .collect();
+            hb_shape(
+                hb_font,
+                buffer,
+                if hb_feats.is_empty() {
+                    ptr::null()
+                } else {
+                    hb_feats.as_ptr()
+                },
+                hb_feats.len() as u32,
+            );
+        }
         hb_font_destroy(hb_font);
 
         let len = hb_buffer_get_length(buffer) as usize;
@@ -1306,41 +1398,63 @@ mod hb_impl {
         let poss =
             slice::from_raw_parts(hb_buffer_get_glyph_positions(buffer, ptr::null_mut()), len);
 
-        let mut glyph_ids = vec![0u16; len];
-        for (i, info) in infos.iter().enumerate() {
-            glyph_ids[i] = info.codepoint as u16;
-        }
-        let mut bounds_ltrb = vec![0.0f32; len * 4];
-        (ops.get_bounds)(
-            sk_font,
-            glyph_ids.as_ptr(),
-            len as u32,
-            true,
-            bounds_ltrb.as_mut_ptr(),
-        );
+        // Chunked stack bounds query + direct ShapedGlyph construction (0 intermediate Vecs).
+        const BCHUNK: usize = 64;
+        let mut g_ids = [0u16; BCHUNK];
+        let mut bounds_ltrb = [0.0f32; BCHUNK * 4];
+        let scale_x = HB_POS_INV_SCALE * (font_scale_x as f64);
+        let scale_y = -HB_POS_INV_SCALE;
+        let tracking_advance = text_tracking * font_size * font_scale_x;
 
-        let raw_glyphs: Vec<RawHbGlyph> = (0..len)
-            .map(|i| {
+        let mut glyphs = Vec::with_capacity(len);
+        let mut run_advance = Point::ZERO;
+        let mut base = 0usize;
+        while base < len {
+            let n = (len - base).min(BCHUNK);
+            for i in 0..n {
+                g_ids[i] = infos[base + i].codepoint as u16;
+            }
+            (ops.get_bounds)(
+                sk_font,
+                g_ids.as_ptr(),
+                n as u32,
+                true,
+                bounds_ltrb.as_mut_ptr(),
+            );
+            for i in 0..n {
+                let info = infos[base + i];
+                let pos_hb = poss[base + i];
                 let l = bounds_ltrb[i * 4];
                 let t = bounds_ltrb[i * 4 + 1];
                 let r = bounds_ltrb[i * 4 + 2];
                 let b = bounds_ltrb[i * 4 + 3];
-                let is_empty = !(l < r && t < b);
-                RawHbGlyph {
-                    codepoint: infos[i].codepoint,
-                    cluster: infos[i].cluster,
-                    mask: infos[i].mask,
-                    x_offset: poss[i].x_offset,
-                    y_offset: poss[i].y_offset,
-                    x_advance: poss[i].x_advance,
-                    y_advance: poss[i].y_advance,
-                    has_visual: !is_empty,
-                }
-            })
-            .collect();
+                let has_visual = l < r && t < b;
+                let offset = Point::new(
+                    ((pos_hb.x_offset as f64) * scale_x) as f32,
+                    ((pos_hb.y_offset as f64) * scale_y) as f32,
+                );
+                let advance = Point::new(
+                    ((pos_hb.x_advance as f64) * scale_x + (tracking_advance as f64)) as f32,
+                    ((pos_hb.y_advance as f64) * scale_y) as f32,
+                );
+                run_advance.add_assign(advance);
+                glyphs.push(ShapedGlyph {
+                    id: info.codepoint as u16,
+                    cluster: info.cluster,
+                    offset,
+                    advance,
+                    may_line_break_before: false,
+                    must_line_break_before: false,
+                    has_visual,
+                    grapheme_break_before: false,
+                    unsafe_to_break: (info.mask & HB_GLYPH_FLAG_UNSAFE_TO_BREAK) != 0,
+                });
+            }
+            base += n;
+        }
 
         hb_buffer_clear_contents(buffer);
-        harfbuzz::hb_glyphs_to_shaped(&raw_glyphs, font_size, font_scale_x, text_tracking)
+        (glyphs, run_advance)
     }
 }
 
@@ -1735,11 +1849,12 @@ impl HbWrapHost for FfiHbWrapHost<'_> {
 
             if glyph_count > 0 && !glyphs_ptr.is_null() && !positions_ptr.is_null() {
                 let out_glyphs = unsafe { slice::from_raw_parts_mut(glyphs_ptr, glyph_count) };
-                let mut pos_vec = vec![Point::ZERO; glyph_count];
-                let mut off_vec = if offsets_ptr.is_null() {
+                let out_positions_xy =
+                    unsafe { slice::from_raw_parts_mut(positions_ptr, glyph_count * 2) };
+                let mut out_offsets_xy = if offsets_ptr.is_null() {
                     None
                 } else {
-                    Some(vec![Point::ZERO; glyph_count])
+                    Some(unsafe { slice::from_raw_parts_mut(offsets_ptr, glyph_count * 2) })
                 };
                 let mut out_clusters = if clusters_ptr.is_null() {
                     None
@@ -1747,31 +1862,17 @@ impl HbWrapHost for FfiHbWrapHost<'_> {
                     Some(unsafe { slice::from_raw_parts_mut(clusters_ptr, glyph_count) })
                 };
 
-                harfbuzz::fill_hb_run_buffer(
+                harfbuzz::fill_hb_run_buffer_xy(
                     &run.glyphs,
                     run.level,
                     sub.start_glyph,
                     sub.end_glyph,
                     Point::new(point_x, point_y),
                     out_glyphs,
-                    &mut pos_vec,
-                    off_vec.as_deref_mut(),
+                    out_positions_xy,
+                    out_offsets_xy.as_deref_mut(),
                     out_clusters.as_deref_mut(),
                 );
-
-                let pos_floats = unsafe { slice::from_raw_parts_mut(positions_ptr, glyph_count * 2) };
-                for (i, p) in pos_vec.iter().enumerate() {
-                    pos_floats[i * 2] = p.x;
-                    pos_floats[i * 2 + 1] = p.y;
-                }
-                if let Some(offs) = off_vec {
-                    let off_floats =
-                        unsafe { slice::from_raw_parts_mut(offsets_ptr, glyph_count * 2) };
-                    for (i, o) in offs.iter().enumerate() {
-                        off_floats[i * 2] = o.x;
-                        off_floats[i * 2 + 1] = o.y;
-                    }
-                }
             }
 
             (self.cbs.commit_run_buffer)(
@@ -1846,5 +1947,48 @@ pub unsafe extern "C" fn skia_rs_shaper_hb_wrap(
         1 => harfbuzz::wrap_shape_then_wrap(width, &mut host),
         2 => harfbuzz::wrap_dont_wrap_or_reorder(&mut host),
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod shaper_ffi_tests {
+    use super::*;
+
+    #[test]
+    fn shaper_utf8_to_utf16_into_matches_scalar_lengths_0_to_67() {
+        for len in 0..=67usize {
+            let ascii: Vec<u8> = (0..len).map(|i| ((i * 29 + 3) % 128) as u8).collect();
+            let mut dst = vec![0u16; len + 4];
+            let mut out_len = 0usize;
+            unsafe {
+                assert!(skia_rs_shaper_utf8_to_utf16_into(
+                    ascii.as_ptr(),
+                    ascii.len(),
+                    dst.as_mut_ptr(),
+                    dst.len(),
+                    &mut out_len,
+                ));
+            }
+            assert_eq!(out_len, len);
+            let expected = utf8::utf8_to_utf16(&ascii).unwrap();
+            assert_eq!(&dst[..out_len], expected.as_slice());
+
+            if len > 0 {
+                let mut mixed = ascii.clone();
+                mixed.splice(len / 2..len / 2 + 1, "中😀".bytes());
+                let mut dst2 = vec![0u16; mixed.len() + 4];
+                let mut out_len2 = 0usize;
+                unsafe {
+                    assert!(skia_rs_shaper_utf8_to_utf16_into(
+                        mixed.as_ptr(),
+                        mixed.len(),
+                        dst2.as_mut_ptr(),
+                        dst2.len(),
+                        &mut out_len2,
+                    ));
+                }
+                assert_eq!(&dst2[..out_len2], utf8::utf8_to_utf16(&mixed).unwrap().as_slice());
+            }
+        }
     }
 }

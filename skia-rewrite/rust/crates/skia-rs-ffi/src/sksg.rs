@@ -10,15 +10,15 @@ use skia_rs_sksg::{
         LUMINANCE_MATRIX,
     },
     geometry::{
-        geometry_bounds_contains, image_bounds, merge_mode_to_path_op, normalize_dash_intervals,
-        plan_offset_effect, plane_bounds, revalidate_path_bounds, text_aligned_position,
-        text_revalidate_bounds, MergeMode, PathFillType, TextAlign,
+        geometry_bounds_contains, image_bounds, merge_mode_to_path_op,
+        normalize_dash_intervals_into, plan_offset_effect, plane_bounds, revalidate_path_bounds,
+        text_aligned_position, text_revalidate_bounds, MergeMode, PathFillType, TextAlign,
     },
     invalidation::inval_rect_update,
-    math::{Color4f, Matrix3, Matrix44, Point, Rect},
+    math::{Matrix3, Matrix44, Point, Rect},
     node::{begin_revalidate, finish_revalidate, initial_bounds, initial_flags, step_invalidate},
     paint::{
-        compute_paint_alpha, normalize_gradient_stops, radial_gradient_use_simple_radial, ColorStop,
+        compute_paint_alpha, normalize_gradient_stops_into, radial_gradient_use_simple_radial,
     },
     render::{
         draw_should_skip, is_visible, mask_shader_relative_matrix, modulate_opacity,
@@ -480,35 +480,25 @@ pub unsafe extern "C" fn skia_rs_sksg_gradient_normalize_stops(
     out_colors_f32x4: *mut f32,
     out_positions: *mut f32,
 ) -> usize {
+    const _: () = {
+        assert!(std::mem::size_of::<SkiaRsSksgColorStop>() == std::mem::size_of::<[f32; 5]>());
+        assert!(std::mem::align_of::<SkiaRsSksgColorStop>() == std::mem::align_of::<[f32; 5]>());
+    };
     if stops.is_null() || count == 0 {
         return 0;
     }
-    let rust_stops: Vec<ColorStop> = slice::from_raw_parts(stops, count)
-        .iter()
-        .map(|s| ColorStop {
-            position: s.position,
-            color: Color4f {
-                r: s.color[0],
-                g: s.color[1],
-                b: s.color[2],
-                a: s.color[3],
-            },
-        })
-        .collect();
-    let Some(norm) = normalize_gradient_stops(&rust_stops) else {
-        return 0;
+    let stops_flat = slice::from_raw_parts(stops as *const [f32; 5], count);
+    let out_colors = if out_colors_f32x4.is_null() {
+        None
+    } else {
+        Some(slice::from_raw_parts_mut(out_colors_f32x4, count * 4))
     };
-    let n = norm.colors.len();
-    if !out_colors_f32x4.is_null() {
-        let dst = slice::from_raw_parts_mut(out_colors_f32x4, n * 4);
-        for (i, c) in norm.colors.iter().enumerate() {
-            dst[i * 4..i * 4 + 4].copy_from_slice(&[c.r, c.g, c.b, c.a]);
-        }
-    }
-    if !out_positions.is_null() {
-        slice::from_raw_parts_mut(out_positions, n).copy_from_slice(&norm.positions);
-    }
-    n
+    let out_pos = if out_positions.is_null() {
+        None
+    } else {
+        Some(slice::from_raw_parts_mut(out_positions, count))
+    };
+    normalize_gradient_stops_into(stops_flat, out_colors, out_pos)
 }
 
 #[no_mangle]
@@ -553,13 +543,13 @@ pub unsafe extern "C" fn skia_rs_sksg_dash_normalize_intervals(
     if intervals.is_null() || len == 0 {
         return 0;
     }
-    let Some(norm) = normalize_dash_intervals(slice::from_raw_parts(intervals, len)) else {
-        return 0;
+    let norm_len = if (len & 1) != 0 { len * 2 } else { len };
+    let dst = if out.is_null() {
+        None
+    } else {
+        Some(slice::from_raw_parts_mut(out, norm_len))
     };
-    if !out.is_null() {
-        slice::from_raw_parts_mut(out, norm.len()).copy_from_slice(&norm);
-    }
-    norm.len()
+    normalize_dash_intervals_into(slice::from_raw_parts(intervals, len), dst)
 }
 #[no_mangle]
 pub extern "C" fn skia_rs_sksg_offset_plan(offset: f32, min_scale: f32) -> SkiaRsSksgOffsetPlan {

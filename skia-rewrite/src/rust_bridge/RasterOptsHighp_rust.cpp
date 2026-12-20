@@ -221,3 +221,7 @@ void Init_RasterPipelineHighp() {
 extern "C" void skia_rs_bridge_init_highp_opts() {
     raster_opts_highp_install_dispatch();
 }
+
+extern "C" const RasterOptsHighpTraceFns* skia_rs_bridge_highp_trace_fns() {
+    return &kRasterOptsHighpTraceFns;
+}

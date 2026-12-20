@@ -586,6 +586,12 @@ pub unsafe extern "C" fn skia_rs_color_space_xform_steps_apply_premul(
 // SkSwizzle & SkSwizzler_opts
 // ============================================================================
 
+#[cfg(target_arch = "x86_64")]
+#[inline]
+fn has_avx2() -> bool {
+    std::is_x86_feature_detected!("avx2")
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_swizzle_rgba_to_bgra(
     dst: *mut u32,
@@ -597,12 +603,22 @@ pub unsafe extern "C" fn skia_rs_swizzle_rgba_to_bgra(
     }
     let n = count as usize;
     if dst as *const u32 == src {
-        swizzle::rgba_to_bgra_in_place(std::slice::from_raw_parts_mut(dst, n));
+        let buf = std::slice::from_raw_parts_mut(dst, n);
+        #[cfg(target_arch = "x86_64")]
+        if n >= 4 && has_avx2() {
+            swizzle::avx2::rgba_to_bgra_in_place(buf);
+            return;
+        }
+        swizzle::rgba_to_bgra_in_place(buf);
     } else {
-        swizzle::rgba_to_bgra(
-            std::slice::from_raw_parts_mut(dst, n),
-            std::slice::from_raw_parts(src, n),
-        );
+        let d = std::slice::from_raw_parts_mut(dst, n);
+        let s = std::slice::from_raw_parts(src, n);
+        #[cfg(target_arch = "x86_64")]
+        if n >= 4 && has_avx2() {
+            swizzle::avx2::rgba_to_bgra(d, s);
+            return;
+        }
+        swizzle::rgba_to_bgra(d, s);
     }
 }
 
@@ -617,12 +633,22 @@ pub unsafe extern "C" fn skia_rs_swizzle_rgba_to_rgba_premul(
     }
     let n = count as usize;
     if dst as *const u32 == src {
-        swizzle::rgba_to_rgba_premul_in_place(std::slice::from_raw_parts_mut(dst, n));
+        let buf = std::slice::from_raw_parts_mut(dst, n);
+        #[cfg(target_arch = "x86_64")]
+        if n >= 4 && has_avx2() {
+            swizzle::avx2::rgba_to_rgba_premul_in_place(buf);
+            return;
+        }
+        swizzle::rgba_to_rgba_premul_in_place(buf);
     } else {
-        swizzle::rgba_to_rgba_premul(
-            std::slice::from_raw_parts_mut(dst, n),
-            std::slice::from_raw_parts(src, n),
-        );
+        let d = std::slice::from_raw_parts_mut(dst, n);
+        let s = std::slice::from_raw_parts(src, n);
+        #[cfg(target_arch = "x86_64")]
+        if n >= 4 && has_avx2() {
+            swizzle::avx2::rgba_to_rgba_premul(d, s);
+            return;
+        }
+        swizzle::rgba_to_rgba_premul(d, s);
     }
 }
 
@@ -637,12 +663,22 @@ pub unsafe extern "C" fn skia_rs_swizzle_rgba_to_bgra_premul(
     }
     let n = count as usize;
     if dst as *const u32 == src {
-        swizzle::rgba_to_bgra_premul_in_place(std::slice::from_raw_parts_mut(dst, n));
+        let buf = std::slice::from_raw_parts_mut(dst, n);
+        #[cfg(target_arch = "x86_64")]
+        if n >= 4 && has_avx2() {
+            swizzle::avx2::rgba_to_bgra_premul_in_place(buf);
+            return;
+        }
+        swizzle::rgba_to_bgra_premul_in_place(buf);
     } else {
-        swizzle::rgba_to_bgra_premul(
-            std::slice::from_raw_parts_mut(dst, n),
-            std::slice::from_raw_parts(src, n),
-        );
+        let d = std::slice::from_raw_parts_mut(dst, n);
+        let s = std::slice::from_raw_parts(src, n);
+        #[cfg(target_arch = "x86_64")]
+        if n >= 4 && has_avx2() {
+            swizzle::avx2::rgba_to_bgra_premul(d, s);
+            return;
+        }
+        swizzle::rgba_to_bgra_premul(d, s);
     }
 }
 
@@ -657,13 +693,22 @@ pub unsafe extern "C" fn skia_rs_swizzle_rgba_premul_to_rgba(
     }
     let n = count as usize;
     if dst as *const u32 == src {
-        swizzle::rgba_premul_to_rgba_in_place(std::slice::from_raw_parts_mut(dst, n), false);
+        let buf = std::slice::from_raw_parts_mut(dst, n);
+        #[cfg(target_arch = "x86_64")]
+        if n >= 8 && has_avx2() {
+            swizzle::avx2::rgba_premul_to_rgba_in_place(buf, false);
+            return;
+        }
+        swizzle::rgba_premul_to_rgba_in_place(buf, false);
     } else {
-        swizzle::rgba_premul_to_rgba(
-            std::slice::from_raw_parts_mut(dst, n),
-            std::slice::from_raw_parts(src, n),
-            false,
-        );
+        let d = std::slice::from_raw_parts_mut(dst, n);
+        let s = std::slice::from_raw_parts(src, n);
+        #[cfg(target_arch = "x86_64")]
+        if n >= 8 && has_avx2() {
+            swizzle::avx2::rgba_premul_to_rgba(d, s, false);
+            return;
+        }
+        swizzle::rgba_premul_to_rgba(d, s, false);
     }
 }
 
@@ -678,13 +723,22 @@ pub unsafe extern "C" fn skia_rs_swizzle_rgba_premul_to_rgba_fast(
     }
     let n = count as usize;
     if dst as *const u32 == src {
-        swizzle::rgba_premul_to_rgba_in_place(std::slice::from_raw_parts_mut(dst, n), true);
+        let buf = std::slice::from_raw_parts_mut(dst, n);
+        #[cfg(target_arch = "x86_64")]
+        if n >= 8 && has_avx2() {
+            swizzle::avx2::rgba_premul_to_rgba_in_place(buf, true);
+            return;
+        }
+        swizzle::rgba_premul_to_rgba_in_place(buf, true);
     } else {
-        swizzle::rgba_premul_to_rgba(
-            std::slice::from_raw_parts_mut(dst, n),
-            std::slice::from_raw_parts(src, n),
-            true,
-        );
+        let d = std::slice::from_raw_parts_mut(dst, n);
+        let s = std::slice::from_raw_parts(src, n);
+        #[cfg(target_arch = "x86_64")]
+        if n >= 8 && has_avx2() {
+            swizzle::avx2::rgba_premul_to_rgba(d, s, true);
+            return;
+        }
+        swizzle::rgba_premul_to_rgba(d, s, true);
     }
 }
 
@@ -699,13 +753,22 @@ pub unsafe extern "C" fn skia_rs_swizzle_rgba_premul_to_bgra(
     }
     let n = count as usize;
     if dst as *const u32 == src {
-        swizzle::rgba_premul_to_bgra_in_place(std::slice::from_raw_parts_mut(dst, n), false);
+        let buf = std::slice::from_raw_parts_mut(dst, n);
+        #[cfg(target_arch = "x86_64")]
+        if n >= 8 && has_avx2() {
+            swizzle::avx2::rgba_premul_to_bgra_in_place(buf, false);
+            return;
+        }
+        swizzle::rgba_premul_to_bgra_in_place(buf, false);
     } else {
-        swizzle::rgba_premul_to_bgra(
-            std::slice::from_raw_parts_mut(dst, n),
-            std::slice::from_raw_parts(src, n),
-            false,
-        );
+        let d = std::slice::from_raw_parts_mut(dst, n);
+        let s = std::slice::from_raw_parts(src, n);
+        #[cfg(target_arch = "x86_64")]
+        if n >= 8 && has_avx2() {
+            swizzle::avx2::rgba_premul_to_bgra(d, s, false);
+            return;
+        }
+        swizzle::rgba_premul_to_bgra(d, s, false);
     }
 }
 
@@ -720,13 +783,22 @@ pub unsafe extern "C" fn skia_rs_swizzle_rgba_premul_to_bgra_fast(
     }
     let n = count as usize;
     if dst as *const u32 == src {
-        swizzle::rgba_premul_to_bgra_in_place(std::slice::from_raw_parts_mut(dst, n), true);
+        let buf = std::slice::from_raw_parts_mut(dst, n);
+        #[cfg(target_arch = "x86_64")]
+        if n >= 8 && has_avx2() {
+            swizzle::avx2::rgba_premul_to_bgra_in_place(buf, true);
+            return;
+        }
+        swizzle::rgba_premul_to_bgra_in_place(buf, true);
     } else {
-        swizzle::rgba_premul_to_bgra(
-            std::slice::from_raw_parts_mut(dst, n),
-            std::slice::from_raw_parts(src, n),
-            true,
-        );
+        let d = std::slice::from_raw_parts_mut(dst, n);
+        let s = std::slice::from_raw_parts(src, n);
+        #[cfg(target_arch = "x86_64")]
+        if n >= 8 && has_avx2() {
+            swizzle::avx2::rgba_premul_to_bgra(d, s, true);
+            return;
+        }
+        swizzle::rgba_premul_to_bgra(d, s, true);
     }
 }
 
@@ -741,12 +813,22 @@ pub unsafe extern "C" fn skia_rs_swizzle_inverted_cmyk_to_rgb1(
     }
     let n = count as usize;
     if dst as *const u32 == src {
-        swizzle::inverted_cmyk_to_rgb1_in_place(std::slice::from_raw_parts_mut(dst, n));
+        let buf = std::slice::from_raw_parts_mut(dst, n);
+        #[cfg(target_arch = "x86_64")]
+        if n >= 4 && has_avx2() {
+            swizzle::avx2::inverted_cmyk_to_rgb1_in_place(buf);
+            return;
+        }
+        swizzle::inverted_cmyk_to_rgb1_in_place(buf);
     } else {
-        swizzle::inverted_cmyk_to_rgb1(
-            std::slice::from_raw_parts_mut(dst, n),
-            std::slice::from_raw_parts(src, n),
-        );
+        let d = std::slice::from_raw_parts_mut(dst, n);
+        let s = std::slice::from_raw_parts(src, n);
+        #[cfg(target_arch = "x86_64")]
+        if n >= 4 && has_avx2() {
+            swizzle::avx2::inverted_cmyk_to_rgb1(d, s);
+            return;
+        }
+        swizzle::inverted_cmyk_to_rgb1(d, s);
     }
 }
 
@@ -761,12 +843,22 @@ pub unsafe extern "C" fn skia_rs_swizzle_inverted_cmyk_to_bgr1(
     }
     let n = count as usize;
     if dst as *const u32 == src {
-        swizzle::inverted_cmyk_to_bgr1_in_place(std::slice::from_raw_parts_mut(dst, n));
+        let buf = std::slice::from_raw_parts_mut(dst, n);
+        #[cfg(target_arch = "x86_64")]
+        if n >= 4 && has_avx2() {
+            swizzle::avx2::inverted_cmyk_to_bgr1_in_place(buf);
+            return;
+        }
+        swizzle::inverted_cmyk_to_bgr1_in_place(buf);
     } else {
-        swizzle::inverted_cmyk_to_bgr1(
-            std::slice::from_raw_parts_mut(dst, n),
-            std::slice::from_raw_parts(src, n),
-        );
+        let d = std::slice::from_raw_parts_mut(dst, n);
+        let s = std::slice::from_raw_parts(src, n);
+        #[cfg(target_arch = "x86_64")]
+        if n >= 4 && has_avx2() {
+            swizzle::avx2::inverted_cmyk_to_bgr1(d, s);
+            return;
+        }
+        swizzle::inverted_cmyk_to_bgr1(d, s);
     }
 }
 
@@ -780,10 +872,14 @@ pub unsafe extern "C" fn skia_rs_swizzle_rgb_to_rgb1(
         return;
     }
     let n = count as usize;
-    swizzle::rgb_to_rgb1(
-        std::slice::from_raw_parts_mut(dst, n),
-        std::slice::from_raw_parts(src, n * 3),
-    );
+    let d = std::slice::from_raw_parts_mut(dst, n);
+    let s = std::slice::from_raw_parts(src, n * 3);
+    #[cfg(target_arch = "x86_64")]
+    if n >= 6 && has_avx2() {
+        swizzle::avx2::rgb_to_rgb1(d, s);
+        return;
+    }
+    swizzle::rgb_to_rgb1(d, s);
 }
 
 #[no_mangle]
@@ -796,10 +892,14 @@ pub unsafe extern "C" fn skia_rs_swizzle_rgb_to_bgr1(
         return;
     }
     let n = count as usize;
-    swizzle::rgb_to_bgr1(
-        std::slice::from_raw_parts_mut(dst, n),
-        std::slice::from_raw_parts(src, n * 3),
-    );
+    let d = std::slice::from_raw_parts_mut(dst, n);
+    let s = std::slice::from_raw_parts(src, n * 3);
+    #[cfg(target_arch = "x86_64")]
+    if n >= 6 && has_avx2() {
+        swizzle::avx2::rgb_to_bgr1(d, s);
+        return;
+    }
+    swizzle::rgb_to_bgr1(d, s);
 }
 
 #[no_mangle]
@@ -812,10 +912,14 @@ pub unsafe extern "C" fn skia_rs_swizzle_gray_to_rgb1(
         return;
     }
     let n = count as usize;
-    swizzle::gray_to_rgb1(
-        std::slice::from_raw_parts_mut(dst, n),
-        std::slice::from_raw_parts(src, n),
-    );
+    let d = std::slice::from_raw_parts_mut(dst, n);
+    let s = std::slice::from_raw_parts(src, n);
+    #[cfg(target_arch = "x86_64")]
+    if n >= 8 && has_avx2() {
+        swizzle::avx2::gray_to_rgb1(d, s);
+        return;
+    }
+    swizzle::gray_to_rgb1(d, s);
 }
 
 #[no_mangle]
@@ -828,10 +932,14 @@ pub unsafe extern "C" fn skia_rs_swizzle_graya_to_rgba(
         return;
     }
     let n = count as usize;
-    swizzle::graya_to_rgba(
-        std::slice::from_raw_parts_mut(dst, n),
-        std::slice::from_raw_parts(src, n * 2),
-    );
+    let d = std::slice::from_raw_parts_mut(dst, n);
+    let s = std::slice::from_raw_parts(src, n * 2);
+    #[cfg(target_arch = "x86_64")]
+    if n >= 8 && has_avx2() {
+        swizzle::avx2::graya_to_rgba(d, s);
+        return;
+    }
+    swizzle::graya_to_rgba(d, s);
 }
 
 #[no_mangle]
@@ -844,10 +952,14 @@ pub unsafe extern "C" fn skia_rs_swizzle_graya_to_rgba_premul(
         return;
     }
     let n = count as usize;
-    swizzle::graya_to_rgba_premul(
-        std::slice::from_raw_parts_mut(dst, n),
-        std::slice::from_raw_parts(src, n * 2),
-    );
+    let d = std::slice::from_raw_parts_mut(dst, n);
+    let s = std::slice::from_raw_parts(src, n * 2);
+    #[cfg(target_arch = "x86_64")]
+    if n >= 8 && has_avx2() {
+        swizzle::avx2::graya_to_rgba_premul(d, s);
+        return;
+    }
+    swizzle::graya_to_rgba_premul(d, s);
 }
 
 // ============================================================================
@@ -1220,4 +1332,248 @@ pub unsafe extern "C" fn skia_rs_yuva_compute_plane_offsets(
 pub unsafe extern "C" fn skia_rs_yuva_recommended_rgba_color_type(data_type: i32) -> i32 {
     let dt = YuvaDataType::from_i32(data_type).unwrap_or(YuvaDataType::Unorm8);
     yuva_pixmaps::recommended_rgba_color_type(dt) as i32
+}
+
+#[cfg(all(test, target_arch = "x86_64"))]
+mod swizzle_avx2_tests {
+    use super::*;
+
+    fn pattern_u32(len: usize, seed: u32) -> Vec<u32> {
+        let mut s = seed ^ 0x9E37_79B9;
+        (0..len)
+            .map(|_| {
+                s ^= s << 13;
+                s ^= s >> 17;
+                s ^= s << 5;
+                s
+            })
+            .collect()
+    }
+
+    fn pattern_u8(len: usize, seed: u32) -> Vec<u8> {
+        let mut s = seed ^ 0x85EB_CA6B;
+        (0..len)
+            .map(|_| {
+                s ^= s << 13;
+                s ^= s >> 17;
+                s ^= s << 5;
+                (s >> 16) as u8
+            })
+            .collect()
+    }
+
+    #[test]
+    fn exhaustive_256x256_swizzle_avx2_parity() {
+        if !std::is_x86_feature_detected!("avx2") {
+            return;
+        }
+        let mut src_u32 = Vec::with_capacity(65536);
+        let mut src_ga = Vec::with_capacity(65536 * 2);
+        for a in 0u32..=255 {
+            for c in 0u32..=255 {
+                let g = (c.wrapping_mul(7) ^ a) & 0xFF;
+                let b = 255 - c;
+                src_u32.push((a << 24) | (b << 16) | (g << 8) | c);
+                src_ga.push(c as u8);
+                src_ga.push(a as u8);
+            }
+        }
+        let n = src_u32.len();
+        let mut got = vec![0u32; n];
+        let mut exp = vec![0u32; n];
+
+        unsafe {
+            // 1) RGBA -> rgbA
+            swizzle::avx2::rgba_to_rgba_premul(&mut got, &src_u32);
+            swizzle::rgba_to_rgba_premul(&mut exp, &src_u32);
+            assert_eq!(got, exp, "rgba_to_rgba_premul 256x256");
+
+            let mut inp = src_u32.clone();
+            swizzle::avx2::rgba_to_rgba_premul_in_place(&mut inp);
+            assert_eq!(inp, exp, "rgba_to_rgba_premul_in_place 256x256");
+
+            // 2) RGBA -> bgrA
+            swizzle::avx2::rgba_to_bgra_premul(&mut got, &src_u32);
+            swizzle::rgba_to_bgra_premul(&mut exp, &src_u32);
+            assert_eq!(got, exp, "rgba_to_bgra_premul 256x256");
+
+            let mut inp = src_u32.clone();
+            swizzle::avx2::rgba_to_bgra_premul_in_place(&mut inp);
+            assert_eq!(inp, exp, "rgba_to_bgra_premul_in_place 256x256");
+
+            // 3) inverted_CMYK -> RGB1 & BGR1
+            swizzle::avx2::inverted_cmyk_to_rgb1(&mut got, &src_u32);
+            swizzle::inverted_cmyk_to_rgb1(&mut exp, &src_u32);
+            assert_eq!(got, exp, "inverted_cmyk_to_rgb1 256x256");
+
+            swizzle::avx2::inverted_cmyk_to_bgr1(&mut got, &src_u32);
+            swizzle::inverted_cmyk_to_bgr1(&mut exp, &src_u32);
+            assert_eq!(got, exp, "inverted_cmyk_to_bgr1 256x256");
+
+            // 4) grayA -> rgbA
+            swizzle::avx2::graya_to_rgba_premul(&mut got, &src_ga);
+            swizzle::graya_to_rgba_premul(&mut exp, &src_ga);
+            assert_eq!(got, exp, "graya_to_rgba_premul 256x256");
+
+            // 5) rgbA -> RGBA & BGRA (both RP-simulating and fast_unpremul modes)
+            for fast in [false, true] {
+                swizzle::avx2::rgba_premul_to_rgba(&mut got, &src_u32, fast);
+                swizzle::rgba_premul_to_rgba(&mut exp, &src_u32, fast);
+                assert_eq!(got, exp, "rgba_premul_to_rgba fast={fast} 256x256");
+
+                let mut inp = src_u32.clone();
+                swizzle::avx2::rgba_premul_to_rgba_in_place(&mut inp, fast);
+                assert_eq!(inp, exp, "rgba_premul_to_rgba_in_place fast={fast} 256x256");
+
+                swizzle::avx2::rgba_premul_to_bgra(&mut got, &src_u32, fast);
+                swizzle::rgba_premul_to_bgra(&mut exp, &src_u32, fast);
+                assert_eq!(got, exp, "rgba_premul_to_bgra fast={fast} 256x256");
+
+                let mut inp = src_u32.clone();
+                swizzle::avx2::rgba_premul_to_bgra_in_place(&mut inp, fast);
+                assert_eq!(inp, exp, "rgba_premul_to_bgra_in_place fast={fast} 256x256");
+            }
+        }
+    }
+
+    #[test]
+    fn all_lengths_0_to_67_swizzle_avx2_parity() {
+        if !std::is_x86_feature_detected!("avx2") {
+            return;
+        }
+        for len in 0usize..=67 {
+            let src32 = pattern_u32(len, len as u32 + 1);
+            let src32_bytes: Vec<u8> = src32.iter().flat_map(|p| p.to_ne_bytes()).collect();
+            let src_rgb = pattern_u8(len * 3, len as u32 + 100);
+            let src_gray = pattern_u8(len, len as u32 + 200);
+            let src_ga = pattern_u8(len * 2, len as u32 + 300);
+
+            let mut got = vec![0xDEAD_BEEFu32; len];
+            let mut exp = vec![0xDEAD_BEEFu32; len];
+            let mut got_b = vec![0xCCu8; len * 4];
+            let mut exp_b = vec![0xCCu8; len * 4];
+
+            unsafe {
+                // RGBA <-> BGRA
+                swizzle::avx2::rgba_to_bgra(&mut got, &src32);
+                swizzle::rgba_to_bgra(&mut exp, &src32);
+                assert_eq!(got, exp, "rgba_to_bgra len={len}");
+                let mut inp = src32.clone();
+                swizzle::avx2::rgba_to_bgra_in_place(&mut inp);
+                assert_eq!(inp, exp, "rgba_to_bgra_in_place len={len}");
+                swizzle::avx2::rgba_to_bgra_bytes(&mut got_b, &src32_bytes);
+                swizzle::rgba_to_bgra_bytes(&mut exp_b, &src32_bytes);
+                assert_eq!(got_b, exp_b, "rgba_to_bgra_bytes len={len}");
+
+                // RGBA -> rgbA
+                swizzle::avx2::rgba_to_rgba_premul(&mut got, &src32);
+                swizzle::rgba_to_rgba_premul(&mut exp, &src32);
+                assert_eq!(got, exp, "rgba_to_rgba_premul len={len}");
+                let mut inp = src32.clone();
+                swizzle::avx2::rgba_to_rgba_premul_in_place(&mut inp);
+                assert_eq!(inp, exp, "rgba_to_rgba_premul_in_place len={len}");
+                swizzle::avx2::rgba_to_rgba_premul_bytes(&mut got_b, &src32_bytes);
+                swizzle::rgba_to_rgba_premul_bytes(&mut exp_b, &src32_bytes);
+                assert_eq!(got_b, exp_b, "rgba_to_rgba_premul_bytes len={len}");
+
+                // RGBA -> bgrA
+                swizzle::avx2::rgba_to_bgra_premul(&mut got, &src32);
+                swizzle::rgba_to_bgra_premul(&mut exp, &src32);
+                assert_eq!(got, exp, "rgba_to_bgra_premul len={len}");
+                let mut inp = src32.clone();
+                swizzle::avx2::rgba_to_bgra_premul_in_place(&mut inp);
+                assert_eq!(inp, exp, "rgba_to_bgra_premul_in_place len={len}");
+                swizzle::avx2::rgba_to_bgra_premul_bytes(&mut got_b, &src32_bytes);
+                swizzle::rgba_to_bgra_premul_bytes(&mut exp_b, &src32_bytes);
+                assert_eq!(got_b, exp_b, "rgba_to_bgra_premul_bytes len={len}");
+
+                // inverted CMYK
+                swizzle::avx2::inverted_cmyk_to_rgb1(&mut got, &src32);
+                swizzle::inverted_cmyk_to_rgb1(&mut exp, &src32);
+                assert_eq!(got, exp, "inverted_cmyk_to_rgb1 len={len}");
+                let mut inp = src32.clone();
+                swizzle::avx2::inverted_cmyk_to_rgb1_in_place(&mut inp);
+                assert_eq!(inp, exp, "inverted_cmyk_to_rgb1_in_place len={len}");
+                swizzle::avx2::inverted_cmyk_to_rgb1_bytes(&mut got_b, &src32_bytes);
+                swizzle::inverted_cmyk_to_rgb1_bytes(&mut exp_b, &src32_bytes);
+                assert_eq!(got_b, exp_b, "inverted_cmyk_to_rgb1_bytes len={len}");
+
+                swizzle::avx2::inverted_cmyk_to_bgr1(&mut got, &src32);
+                swizzle::inverted_cmyk_to_bgr1(&mut exp, &src32);
+                assert_eq!(got, exp, "inverted_cmyk_to_bgr1 len={len}");
+                let mut inp = src32.clone();
+                swizzle::avx2::inverted_cmyk_to_bgr1_in_place(&mut inp);
+                assert_eq!(inp, exp, "inverted_cmyk_to_bgr1_in_place len={len}");
+                swizzle::avx2::inverted_cmyk_to_bgr1_bytes(&mut got_b, &src32_bytes);
+                swizzle::inverted_cmyk_to_bgr1_bytes(&mut exp_b, &src32_bytes);
+                assert_eq!(got_b, exp_b, "inverted_cmyk_to_bgr1_bytes len={len}");
+
+                // Unpremul (both modes)
+                for fast in [false, true] {
+                    swizzle::avx2::rgba_premul_to_rgba(&mut got, &src32, fast);
+                    swizzle::rgba_premul_to_rgba(&mut exp, &src32, fast);
+                    assert_eq!(got, exp, "rgba_premul_to_rgba len={len} fast={fast}");
+                    let mut inp = src32.clone();
+                    swizzle::avx2::rgba_premul_to_rgba_in_place(&mut inp, fast);
+                    assert_eq!(inp, exp, "rgba_premul_to_rgba_in_place len={len} fast={fast}");
+
+                    swizzle::avx2::rgba_premul_to_bgra(&mut got, &src32, fast);
+                    swizzle::rgba_premul_to_bgra(&mut exp, &src32, fast);
+                    assert_eq!(got, exp, "rgba_premul_to_bgra len={len} fast={fast}");
+                    let mut inp = src32.clone();
+                    swizzle::avx2::rgba_premul_to_bgra_in_place(&mut inp, fast);
+                    assert_eq!(inp, exp, "rgba_premul_to_bgra_in_place len={len} fast={fast}");
+                }
+
+                // RGB -> RGB1 & BGR1
+                swizzle::avx2::rgb_to_rgb1(&mut got, &src_rgb);
+                swizzle::rgb_to_rgb1(&mut exp, &src_rgb);
+                assert_eq!(got, exp, "rgb_to_rgb1 len={len}");
+                swizzle::avx2::rgb_to_rgb1_bytes(&mut got_b, &src_rgb);
+                swizzle::rgb_to_rgb1_bytes(&mut exp_b, &src_rgb);
+                assert_eq!(got_b, exp_b, "rgb_to_rgb1_bytes len={len}");
+
+                swizzle::avx2::rgb_to_bgr1(&mut got, &src_rgb);
+                swizzle::rgb_to_bgr1(&mut exp, &src_rgb);
+                assert_eq!(got, exp, "rgb_to_bgr1 len={len}");
+                swizzle::avx2::rgb_to_bgr1_bytes(&mut got_b, &src_rgb);
+                swizzle::rgb_to_bgr1_bytes(&mut exp_b, &src_rgb);
+                assert_eq!(got_b, exp_b, "rgb_to_bgr1_bytes len={len}");
+
+                // Gray -> RGB1
+                swizzle::avx2::gray_to_rgb1(&mut got, &src_gray);
+                swizzle::gray_to_rgb1(&mut exp, &src_gray);
+                assert_eq!(got, exp, "gray_to_rgb1 len={len}");
+                swizzle::avx2::gray_to_rgb1_bytes(&mut got_b, &src_gray);
+                swizzle::gray_to_rgb1_bytes(&mut exp_b, &src_gray);
+                assert_eq!(got_b, exp_b, "gray_to_rgb1_bytes len={len}");
+
+                // GrayA -> RGBA & rgbA
+                swizzle::avx2::graya_to_rgba(&mut got, &src_ga);
+                swizzle::graya_to_rgba(&mut exp, &src_ga);
+                assert_eq!(got, exp, "graya_to_rgba len={len}");
+                swizzle::avx2::graya_to_rgba_bytes(&mut got_b, &src_ga);
+                swizzle::graya_to_rgba_bytes(&mut exp_b, &src_ga);
+                assert_eq!(got_b, exp_b, "graya_to_rgba_bytes len={len}");
+
+                swizzle::avx2::graya_to_rgba_premul(&mut got, &src_ga);
+                swizzle::graya_to_rgba_premul(&mut exp, &src_ga);
+                assert_eq!(got, exp, "graya_to_rgba_premul len={len}");
+                swizzle::avx2::graya_to_rgba_premul_bytes(&mut got_b, &src_ga);
+                swizzle::graya_to_rgba_premul_bytes(&mut exp_b, &src_ga);
+                assert_eq!(got_b, exp_b, "graya_to_rgba_premul_bytes len={len}");
+
+                // Verify FFI entry points end-to-end (both disjoint and in-place)
+                if len > 0 {
+                    skia_rs_swizzle_rgba_to_bgra(got.as_mut_ptr(), src32.as_ptr(), len as i32);
+                    swizzle::rgba_to_bgra(&mut exp, &src32);
+                    assert_eq!(got, exp, "ffi rgba_to_bgra len={len}");
+
+                    let mut inp = src32.clone();
+                    skia_rs_swizzle_rgba_to_bgra(inp.as_mut_ptr(), inp.as_ptr(), len as i32);
+                    assert_eq!(inp, exp, "ffi rgba_to_bgra in-place len={len}");
+                }
+            }
+        }
+    }
 }

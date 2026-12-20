@@ -301,6 +301,7 @@ public:
     bool get(const SkImageFilterCacheKey& key, skif::FilterResult* result) const override {
         SkASSERT(result);
         SkAutoMutexExclusive mutex(fMutex);
+        if (fValues.empty()) return false;
         uint64_t handle = 0;
         if (skia_rs_if_cache_get(fIndex, as_key(&key), &handle)) {
             if (const auto* found = fValues.find(handle)) { *result = *found; return true; }
@@ -319,11 +320,13 @@ public:
 
     void purge() override {
         SkAutoMutexExclusive mutex(fMutex);
+        if (fValues.empty()) return;
         skia_rs_if_cache_purge(fIndex, &OnEvict, this);
     }
 
     void purgeByImageFilter(const SkImageFilter* filter) override {
         SkAutoMutexExclusive mutex(fMutex);
+        if (fValues.empty()) return;
         skia_rs_if_cache_purge_by_filter(fIndex, reinterpret_cast<size_t>(filter), &OnEvict, this);
     }
 

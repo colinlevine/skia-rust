@@ -1,7 +1,7 @@
 //! Complete safe Rust implementation of `SkSLDebugTracePlayer`
 //! (`src/sksl/tracing/SkSLDebugTracePlayer.cpp`).
 
-use std::collections::{HashMap, HashSet};
+use crate::{FxBuildHasher, FxHashMap, FxHashSet};
 
 use crate::debug_trace::interpret_value_bits;
 use crate::types::{TraceInfo, TraceOp};
@@ -181,8 +181,8 @@ pub struct TracePlayer {
     pub stack: Vec<StackFrame>,
     pub dirty_mask: BitSet,
     pub return_values: BitSet,
-    pub line_numbers: HashMap<i32, i32>,
-    pub breakpoints: HashSet<i32>,
+    pub line_numbers: FxHashMap<i32, i32>,
+    pub breakpoints: FxHashSet<i32>,
 }
 
 impl Default for TracePlayer {
@@ -197,8 +197,8 @@ impl Default for TracePlayer {
             stack: Vec::new(),
             dirty_mask: BitSet::new(0),
             return_values: BitSet::new(0),
-            line_numbers: HashMap::new(),
-            breakpoints: HashSet::new(),
+            line_numbers: FxHashMap::default(),
+            breakpoints: FxHashSet::default(),
         }
     }
 }
@@ -282,11 +282,12 @@ impl TracePlayer {
                 display_mask: BitSet::from_packed_bytes(nslots, slice),
             });
         }
-        let mut line_map = HashMap::with_capacity(line_numbers.len());
+        let mut line_map =
+            FxHashMap::with_capacity_and_hasher(line_numbers.len(), FxBuildHasher::default());
         for entry in line_numbers {
             line_map.insert(entry.line, entry.count);
         }
-        let bp_set: HashSet<i32> = breakpoints.iter().copied().collect();
+        let bp_set: FxHashSet<i32> = breakpoints.iter().copied().collect();
 
         Self {
             has_trace,

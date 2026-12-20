@@ -15,5 +15,6 @@
 pub mod cache;
 pub mod font_args;
 pub mod font_collection;
+pub mod fx_hash;
 pub mod one_line_shaper;
 pub mod styles;

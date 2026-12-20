@@ -1929,16 +1929,238 @@ fn verify_scaled_mult_and_bilerp_avx2_inner() {
 }
 
 #[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx512f,avx512bw,avx512vl,avx2,fma")]
+fn verify_avx512_lowp_kernels_inner() {
+    use crate::math::{scaled_mult, scaled_mult_32_avx512};
+    use crate::pipeline::{analyze_lowp_plan, run_pipeline_avx512, run_plan_avx512};
+    let a0 = [0, 1, -1, 127, -128, 16384, -16384, 32767, -32767, 12345, -23456, 777, -888, 32000, -32000, 100];
+    let a1 = [5, -5, 255, -255, 8192, -8192, 32767, -32768, 9999, -9999, 444, -555, 20000, -20000, 1, 0];
+    let b0 = [32640, -32640, 128, -128, 32640, 16384, -16384, 32640, -32640, 12800, -12800, 6400, -6400, 256, -256, 512];
+    let b1 = [128, -128, 32640, -32640, 6400, -6400, 256, -256, 12800, -12800, 512, -512, 32640, -32640, 128, 0];
+    let (r0, r1) = scaled_mult_32_avx512(&a0, &a1, &b0, &b1);
+    for i in 0..LOWP_N {
+        assert_eq!(r0[i], scaled_mult(a0[i], b0[i]));
+        assert_eq!(r1[i], scaled_mult(a1[i], b1[i]));
+    }
+
+    let mut base = SliceMemory::new();
+    let tex_data: Vec<u32> = (0..16 * 16)
+        .map(|i| {
+            let x = (i % 16) as u32;
+            let y = (i / 16) as u32;
+            ((x * 17) & 0xFF)
+                | (((y * 19) & 0xFF) << 8)
+                | ((((x + y) * 11) & 0xFF) << 16)
+                | (0xC0 << 24)
+        })
+        .collect();
+    let tex = base.add_gather_u32(
+        GatherDesc {
+            stride: 16,
+            width: 16.0,
+            height: 16.0,
+            round_down_at_integer: false,
+        },
+        tex_data,
+    );
+    let dst_id = base.add_u32(vec![0x8040_2010u32; 96 * 3], 96);
+    let stages = [
+        LowpStage::SeedShader,
+        LowpStage::MatrixScaleTranslate([0.21, 0.37, -0.5, -0.2]),
+        LowpStage::BilerpClamp8888UniformY { gather_id: tex },
+        LowpStage::SrcOverRgba8888 { mem_id: dst_id },
+    ];
+    let plan = analyze_lowp_plan(&stages);
+    let mut m_scalar = base.clone();
+    let mut m_512 = base.clone();
+    let mut m_512_plan = base.clone();
+    run_pipeline(0, 0, 73, 3, &stages, &mut m_scalar);
+    run_pipeline_avx512(0, 0, 73, 3, &stages, &mut m_512);
+    run_plan_avx512(plan, 0, 0, 73, 3, &stages, &mut m_512_plan);
+    assert_eq!(m_512.buf_u32(dst_id), m_scalar.buf_u32(dst_id));
+    assert_eq!(m_512_plan.buf_u32(dst_id), m_scalar.buf_u32(dst_id));
+}
+
+#[cfg(target_arch = "x86_64")]
 #[test]
 fn test_scaled_mult_and_bilerp_avx2_typechecks() {
     // `skia-rs-raster-opts-lowp` is `#![forbid(unsafe_code)]`, so calling a
-    // `#[target_feature(enable = "avx2,fma")]` function from a `#[test]` is
-    // forbidden; verify the AVX2 test helper compiles cleanly and check the
-    // scalar Q15 / bilerp invariants exhaustively here.
+    // `#[target_feature]` function from a `#[test]` is forbidden; verify both
+    // AVX2 and AVX-512 test helpers compile cleanly (live runtime execution is
+    // exercised in `skia-rs-ffi` tests).
     let _ = verify_scaled_mult_and_bilerp_avx2_inner as unsafe fn();
+    let _ = verify_avx512_lowp_kernels_inner as unsafe fn();
     for d in -255i16..=255i16 {
         let w = d.wrapping_shl(7);
         assert_ne!(w, i16::MIN, "bilerp_lerp_x width is never -32768");
+    }
+}
+
+#[test]
+fn test_fused_bilerp_gradient_and_strip_mining_bit_exact() {
+    use crate::pipeline::{analyze_lowp_plan, run_plan};
+
+    let w = 137usize;
+    let h = 3usize;
+    let mut base = SliceMemory::new();
+    let tex_data: Vec<u32> = (0..16 * 16)
+        .map(|i| {
+            let r = ((i * 37 + 13) & 0xFF) as u32;
+            let g = ((i * 53 + 29) & 0xFF) as u32;
+            let b = ((i * 71 + 41) & 0xFF) as u32;
+            let a = (128 + ((i * 19) & 0x7F)) as u32;
+            (r.min(a)) | (g.min(a) << 8) | (b.min(a) << 16) | (a << 24)
+        })
+        .collect();
+    let tex = base.add_gather_u32(
+        GatherDesc {
+            stride: 16,
+            width: 16.0,
+            height: 16.0,
+            round_down_at_integer: false,
+        },
+        tex_data,
+    );
+    let dst_init: Vec<u32> = (0..w * h)
+        .map(|i| {
+            let r = ((i * 17) & 0x7F) as u32;
+            let g = ((i * 31) & 0x7F) as u32;
+            let b = ((i * 47) & 0x7F) as u32;
+            let a = 0xC0u32;
+            r | (g << 8) | (b << 16) | (a << 24)
+        })
+        .collect();
+    let dst_id = base.add_u32(dst_init.clone(), w);
+    let out_id = base.add_u32(vec![0xDEAD_BEEFu32; w * h], w);
+    let mask_data: Vec<u8> = (0..w * h).map(|i| ((i * 29 + 7) & 0xFF) as u8).collect();
+    let mask_id = base.add_u8(mask_data, w);
+    let scratch_id = base.add_scratch();
+
+    let grad_id = base.add_gradient(SafeGradient {
+        stop_count: 3,
+        factors: [
+            vec![0.5, -0.25, 0.1],
+            vec![0.25, 0.5, -0.1],
+            vec![-0.1, 0.25, 0.5],
+            vec![0.0, 0.2, -0.2],
+        ],
+        biases: [
+            vec![0.1, 0.4, 0.2],
+            vec![0.2, 0.1, 0.3],
+            vec![0.3, 0.2, 0.1],
+            vec![0.8, 0.7, 0.9],
+        ],
+        ts: vec![0.0, 0.35, 1.0],
+    });
+
+    let cases: Vec<(&str, Vec<LowpStage>, usize)> = vec![
+        (
+            "fused_bilerp_scale_translate_uniform_y_srcover_rgba",
+            vec![
+                LowpStage::SeedShader,
+                LowpStage::MatrixScaleTranslate([0.13, 0.27, -0.4, 0.1]),
+                LowpStage::BilerpClamp8888UniformY { gather_id: tex },
+                LowpStage::Clamp01,
+                LowpStage::Scale1Float(0.63),
+                LowpStage::SrcOverRgba8888 { mem_id: dst_id },
+            ],
+            dst_id,
+        ),
+        (
+            "fused_bilerp_affine_scaleu8_loaddst_srcover_store",
+            vec![
+                LowpStage::SeedShader,
+                LowpStage::Matrix2x3([0.11, -0.05, 1.2, 0.04, 0.19, -0.3]),
+                LowpStage::BilerpClamp8888 { gather_id: tex },
+                LowpStage::SwapRb,
+                LowpStage::ScaleU8 { mem_id: mask_id },
+                LowpStage::Load8888Dst { mem_id: dst_id },
+                LowpStage::SrcOver,
+                LowpStage::Store8888 { mem_id: out_id },
+            ],
+            out_id,
+        ),
+        (
+            "fused_radial_evenly_spaced_gradient_srcover",
+            vec![
+                LowpStage::SeedShader,
+                LowpStage::MatrixScaleTranslate([0.02, 0.03, -1.1, -0.5]),
+                LowpStage::XyToRadius,
+                LowpStage::ClampX1,
+                LowpStage::EvenlySpacedGradient { grad_id },
+                LowpStage::Clamp01,
+                LowpStage::SrcOverRgba8888 { mem_id: dst_id },
+            ],
+            dst_id,
+        ),
+        (
+            "fused_sweep_2stop_gradient_mirror_scale_store",
+            vec![
+                LowpStage::SeedShader,
+                LowpStage::Matrix2x3([0.03, -0.01, -2.0, 0.02, 0.04, -1.0]),
+                LowpStage::XyToUnitAngle,
+                LowpStage::MirrorX1,
+                LowpStage::EvenlySpaced2StopGradient {
+                    factor: [0.4, -0.2, 0.3, 0.1],
+                    bias: [0.2, 0.5, 0.1, 0.7],
+                },
+                LowpStage::Scale1Float(0.75),
+                LowpStage::Load8888Dst { mem_id: dst_id },
+                LowpStage::SrcOver,
+                LowpStage::Store8888 { mem_id: out_id },
+            ],
+            out_id,
+        ),
+        (
+            "strip_mined_general_multistage",
+            vec![
+                LowpStage::SeedShader,
+                LowpStage::Matrix2x3([0.12, 0.03, 0.5, -0.02, 0.15, 0.2]),
+                LowpStage::BilerpClamp8888 { gather_id: tex },
+                LowpStage::Clamp01,
+                LowpStage::Load8888Dst { mem_id: dst_id },
+                LowpStage::Multiply,
+                LowpStage::Store8888 { mem_id: out_id },
+            ],
+            out_id,
+        ),
+        (
+            "scratch_pipeline_must_not_corrupt_across_chunks",
+            vec![
+                LowpStage::SeedShader,
+                LowpStage::MatrixScaleTranslate([0.1, 0.2, 0.0, 0.0]),
+                LowpStage::BilerpClamp8888 { gather_id: tex },
+                LowpStage::StoreSrcA { scratch_id },
+                LowpStage::UniformColor([200, 120, 80, 220]),
+                LowpStage::ScaleNative { scratch_id },
+                LowpStage::Store8888 { mem_id: out_id },
+            ],
+            out_id,
+        ),
+    ];
+
+    for (name, stages, check_id) in &cases {
+        let plan = analyze_lowp_plan(stages);
+        for width in [1usize, 7, 16, 17, 32, 64, 65, 137] {
+            // Reference: pure chunk-by-chunk `run_chunk`.
+            let mut m_ref = base.clone();
+            for dy in 0..h {
+                let mut dx = 0;
+                while dx < width {
+                    let count = (width - dx).min(LOWP_N);
+                    let mut regs = LowpRegs::default();
+                    run_chunk(dx, dy, count, stages, &mut m_ref, &mut regs);
+                    dx += count;
+                }
+            }
+            let mut m_plan = base.clone();
+            run_plan(plan, 0, 0, width, h, stages, &mut m_plan);
+            assert_eq!(
+                m_plan.buf_u32(*check_id),
+                m_ref.buf_u32(*check_id),
+                "run_plan mismatch for {name} width={width}"
+            );
+        }
     }
 }
 

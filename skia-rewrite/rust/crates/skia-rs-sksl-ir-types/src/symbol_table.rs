@@ -1,7 +1,7 @@
 //! SkSL `Symbol` and `SymbolTable` scoping, lookup, duplicate checks, and instantiation rules
 //! (`SkSLSymbol.cpp`, `SkSLSymbolTable.cpp`).
 
-use std::collections::HashMap;
+use crate::FxHashMap;
 
 /// Mirror of `SkSL::ProgramElementKind`.
 #[repr(i32)]
@@ -180,7 +180,7 @@ pub struct SymbolEntry {
 pub struct RustSymbolTable {
     pub builtin: bool,
     pub at_module_boundary: bool,
-    pub symbols: HashMap<String, usize>,
+    pub symbols: FxHashMap<String, usize>,
     pub entries: Vec<SymbolEntry>,
     pub parent: Option<Box<RustSymbolTable>>,
 }
@@ -190,7 +190,7 @@ impl RustSymbolTable {
         Self {
             builtin,
             at_module_boundary: false,
-            symbols: HashMap::new(),
+            symbols: FxHashMap::default(),
             entries: Vec::new(),
             parent: None,
         }
@@ -200,7 +200,7 @@ impl RustSymbolTable {
         Self {
             builtin,
             at_module_boundary: false,
-            symbols: HashMap::new(),
+            symbols: FxHashMap::default(),
             entries: Vec::new(),
             parent: Some(parent),
         }

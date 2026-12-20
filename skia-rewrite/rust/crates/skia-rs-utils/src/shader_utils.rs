@@ -2,8 +2,6 @@
 
 //! Safe Rust port of `src/utils/SkShaderUtils.cpp`.
 
-use std::fmt::Write as _;
-
 struct GlslPrettyPrint<'a> {
     input: &'a [u8],
     index: usize,
@@ -225,25 +223,70 @@ where
 
 /// Port of `SkShaderUtils::SpirvAsHexStream`.
 pub fn spirv_as_hex_stream(spirv: &[u32]) -> String {
-    let mut result = String::new();
-    result.push_str(
+    const HEADER: &[u8] = concat!(
         "Paste the following SPIR-V binary in https://www.khronos.org/spir/visualizer/\n",
-    );
-    result.push_str(
         "      or pass to `spirv-dis` (optionally with `--comment --nested-indent`)\n",
-    );
-
+    )
+    .as_bytes();
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
     const INDICES_PER_ROW: usize = 10;
+
+    let newlines = spirv.len().saturating_sub(1) / INDICES_PER_ROW;
+    let mut out = Vec::with_capacity(HEADER.len() + spirv.len() * 11 + newlines);
+    out.extend_from_slice(HEADER);
+
     let mut row_offset = 0usize;
     for &word in spirv {
         if row_offset == INDICES_PER_ROW {
-            result.push('\n');
+            out.push(b'\n');
             row_offset = 0;
         }
-        let _ = write!(&mut result, "0x{word:08X},");
+        let buf = [
+            b'0',
+            b'x',
+            HEX[((word >> 28) & 0xF) as usize],
+            HEX[((word >> 24) & 0xF) as usize],
+            HEX[((word >> 20) & 0xF) as usize],
+            HEX[((word >> 16) & 0xF) as usize],
+            HEX[((word >> 12) & 0xF) as usize],
+            HEX[((word >> 8) & 0xF) as usize],
+            HEX[((word >> 4) & 0xF) as usize],
+            HEX[(word & 0xF) as usize],
+            b',',
+        ];
+        out.extend_from_slice(&buf);
         row_offset += 1;
     }
-    result
+    String::from_utf8(out).expect("ASCII hex stream is valid UTF-8")
+}
+
+/// Appends `format!("{n:4}\t")` directly into `out` without heap allocation.
+#[inline]
+fn push_line_prefix(out: &mut Vec<u8>, n: i32) {
+    let mut digits = [0u8; 12];
+    let mut pos = digits.len();
+    let neg = n < 0;
+    let mut v = n.unsigned_abs();
+    if v == 0 {
+        pos -= 1;
+        digits[pos] = b'0';
+    } else {
+        while v > 0 {
+            pos -= 1;
+            digits[pos] = b'0' + (v % 10) as u8;
+            v /= 10;
+        }
+    }
+    if neg {
+        pos -= 1;
+        digits[pos] = b'-';
+    }
+    let len = digits.len() - pos;
+    for _ in len..4 {
+        out.push(b' ');
+    }
+    out.extend_from_slice(&digits[pos..]);
+    out.push(b'\t');
 }
 
 /// Port of `SkShaderUtils::BuildShaderErrorMessage`.
@@ -252,12 +295,11 @@ pub fn build_shader_error_message(shader: &[u8], errors: &[u8]) -> Vec<u8> {
         Some(pos) => &errors[..pos],
         None => errors,
     };
-    let mut out = Vec::from(
-        b"Shader compilation error\n------------------------\n".as_slice(),
-    );
+    const PREFIX: &[u8] = b"Shader compilation error\n------------------------\n";
+    let mut out = Vec::with_capacity(PREFIX.len() + shader.len() + errors.len() + 64);
+    out.extend_from_slice(PREFIX);
     visit_line_by_line(shader, |line_number, line_bytes| {
-        let prefix = format!("{line_number:4}\t");
-        out.extend_from_slice(prefix.as_bytes());
+        push_line_prefix(&mut out, line_number);
         out.extend_from_slice(line_bytes);
         out.push(b'\n');
     });

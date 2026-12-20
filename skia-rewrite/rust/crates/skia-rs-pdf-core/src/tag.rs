@@ -6,7 +6,7 @@
 //! ordering, mode-page selection, 3-way `/K` merging, `/IDTree` sorting,
 //! and both outline generators (`StructureElements` and `StructureElementHeaders`).
 
-use std::collections::HashMap;
+use crate::fxhash::FxHashMap;
 use std::fmt::Write as _;
 
 /// Sentinel indirect reference for a page's main content stream
@@ -342,7 +342,7 @@ pub trait OutlineEmitter {
 pub struct StructTree {
     pub elems: Vec<StructElem>,
     pub root_idx: Option<usize>,
-    pub elem_for_id: HashMap<i32, usize>,
+    pub elem_for_id: FxHashMap<i32, usize>,
     pub outline: OutlineMode,
     pub parent_tree: Vec<ParentTreeEntry>,
 }
@@ -352,7 +352,7 @@ impl StructTree {
         Self {
             elems: Vec::new(),
             root_idx: None,
-            elem_for_id: HashMap::new(),
+            elem_for_id: FxHashMap::default(),
             outline,
             parent_tree: Vec::new(),
         }

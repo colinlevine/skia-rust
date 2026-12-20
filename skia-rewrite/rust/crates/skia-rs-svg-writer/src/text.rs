@@ -1,7 +1,7 @@
 //! Text glyph-run whitespace consolidation, XML escaping, and position list builder
 //! matching `SVGTextBuilder` in `src/svg/SkSVGDevice.cpp`.
 
-use crate::format::{append_unichar_utf8, format_c99_g};
+use crate::format::{append_unichar_utf8, fmt_c99_g_stack};
 
 /// Matches `SK_ScalarNearlyZero = SK_Scalar1 / (1 << 12)`.
 const SCALAR_NEARLY_ZERO: f32 = 1.0_f32 / 4096.0_f32;
@@ -35,6 +35,20 @@ impl SvgTextBuilder {
             last_char_was_whitespace: true,
             has_const_y: true,
         }
+    }
+
+    /// Resets the builder for a new glyph run while preserving existing buffer capacities.
+    #[inline]
+    pub fn reset(&mut self, origin_x: f32, origin_y: f32) {
+        self.origin_x = origin_x;
+        self.origin_y = origin_y;
+        self.text.clear();
+        self.pos_x.clear();
+        self.pos_y.clear();
+        self.const_y_str.clear();
+        self.const_y = 0.0;
+        self.last_char_was_whitespace = true;
+        self.has_const_y = true;
     }
 
     /// Appends one glyph's `SkUnichar` and local `(x, y)` position.
@@ -73,9 +87,16 @@ impl SvgTextBuilder {
 
         let x = px + self.origin_x;
         let y = py + self.origin_y;
-        self.pos_x.push_str(&format_c99_g(x as f64, 8));
+        let mut num_buf = [0u8; 64];
+        let x_len = fmt_c99_g_stack(x as f64, 8, &mut num_buf);
+        if let Ok(xs) = core::str::from_utf8(&num_buf[..x_len]) {
+            self.pos_x.push_str(xs);
+        }
         self.pos_x.push_str(", ");
-        self.pos_y.push_str(&format_c99_g(y as f64, 8));
+        let y_len = fmt_c99_g_stack(y as f64, 8, &mut num_buf);
+        if let Ok(ys) = core::str::from_utf8(&num_buf[..y_len]) {
+            self.pos_y.push_str(ys);
+        }
         self.pos_y.push_str(", ");
 
         if self.const_y_str.is_empty() {

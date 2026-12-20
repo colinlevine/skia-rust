@@ -53,16 +53,17 @@ fn opt_id(v: u32) -> Option<u32> {
     if v == CG_INVALID_ID { None } else { Some(v) }
 }
 
-fn to_glsl_ir(cg: &CodegenProgram) -> ProgramIr {
+fn to_glsl_ir(cg: &mut CodegenProgram) -> ProgramIr {
     let mut ir = ProgramIr::new();
-    for t in &cg.types {
+    ir.types.reserve(cg.types.len());
+    for t in cg.types.drain(..) {
         let fields = t
             .fields
-            .iter()
+            .into_iter()
             .map(|f| FieldIr {
                 layout: cvt_layout(f.layout),
                 modifier_flags: f.modifier_flags,
-                name: f.name.clone(),
+                name: f.name,
                 type_id: f.type_id,
             })
             .collect();
@@ -72,8 +73,8 @@ fn to_glsl_ir(cg: &CodegenProgram) -> ProgramIr {
             BuiltinTypeTag::None
         };
         ir.add_type(TypeIr {
-            name: t.name.clone(),
-            display_name: t.display_name.clone(),
+            name: t.name,
+            display_name: t.display_name,
             type_kind: TypeKind::from_i8(t.type_kind),
             number_kind: NumberKind::from_i8(t.number_kind),
             resolved_type: t.resolved_scalar_type,
@@ -87,39 +88,35 @@ fn to_glsl_ir(cg: &CodegenProgram) -> ProgramIr {
             fields,
         });
     }
-    for v in &cg.vars {
+    ir.vars.reserve(cg.vars.len());
+    for v in cg.vars.drain(..) {
         ir.add_var(VarIr {
-            name: v.name.clone(),
-            mangled_name: v.mangled_name.clone(),
+            name: v.name,
+            mangled_name: v.mangled_name,
             type_id: v.type_id,
             layout: cvt_layout(v.layout),
             modifier_flags: v.modifier_flags,
             is_builtin: v.is_builtin,
         });
     }
-    for f in &cg.funcs {
+    ir.funcs.reserve(cg.funcs.len());
+    for f in cg.funcs.drain(..) {
         ir.add_func(FuncDeclIr {
-            name: f.name.clone(),
-            mangled_name: f.mangled_name.clone(),
+            name: f.name,
+            mangled_name: f.mangled_name,
             return_type: f.return_type,
             modifier_flags: f.modifier_flags,
             module_type: ModuleType::from_i8(f.module_type),
             intrinsic_kind: IntrinsicKind::from_i8(f.intrinsic_kind),
             is_main: f.is_main,
-            params: f.params.clone(),
+            params: f.params,
             main_coords_param: opt_id(f.main_coords_param),
             main_input_color_param: opt_id(f.main_input_color_param),
             main_dest_color_param: opt_id(f.main_dest_color_param),
         });
     }
-    for (idx, e) in cg.exprs.iter().enumerate() {
-        let single_arg_vec = || {
-            if e.children.is_empty() && e.a != INVALID_ID {
-                vec![e.a]
-            } else {
-                e.children.clone()
-            }
-        };
+    ir.exprs.reserve(cg.exprs.len());
+    for (idx, e) in cg.exprs.drain(..).enumerate() {
         let kind = match e.kind {
             0 => ExprIr::Binary {
                 op: OperatorKind::from_u8(e.op),
@@ -129,19 +126,26 @@ fn to_glsl_ir(cg: &CodegenProgram) -> ProgramIr {
             },
             1 => ExprIr::ChildCall {
                 child: e.aux_type_or_func,
-                args: e.children.clone(),
+                args: e.children,
             },
-            2 | 3 | 7 | 8 => ExprIr::ConstructorAny {
-                type_id: e.aux_type_or_func,
-                args: single_arg_vec(),
-            },
+            2 | 3 | 7 | 8 => {
+                let args = if e.children.is_empty() && e.a != INVALID_ID {
+                    vec![e.a]
+                } else {
+                    e.children
+                };
+                ExprIr::ConstructorAny {
+                    type_id: e.aux_type_or_func,
+                    args,
+                }
+            }
             4 => ExprIr::ConstructorArrayCast {
                 type_id: e.aux_type_or_func,
                 arg: e.a,
             },
             5 => ExprIr::ConstructorCompound {
                 type_id: e.aux_type_or_func,
-                args: e.children.clone(),
+                args: e.children,
                 first_arg_is_trivial: e.flag,
             },
             6 => ExprIr::ConstructorDiagonalMatrix {
@@ -161,7 +165,7 @@ fn to_glsl_ir(cg: &CodegenProgram) -> ProgramIr {
             13 => ExprIr::FunctionCall {
                 call_site_id: idx as u32,
                 func: e.aux_type_or_func,
-                args: e.children.clone(),
+                args: e.children,
             },
             14 => ExprIr::Index {
                 base: e.a,
@@ -184,9 +188,7 @@ fn to_glsl_ir(cg: &CodegenProgram) -> ProgramIr {
                 op: OperatorKind::from_u8(e.op),
                 operand: e.a,
             },
-            20 => ExprIr::Setting {
-                name: e.text.clone(),
-            },
+            20 => ExprIr::Setting { name: e.text },
             21 => ExprIr::Swizzle {
                 base: e.a,
                 components: e.swizzle.iter().map(|&c| SwizzleComponent::from_i8(c)).collect(),
@@ -206,11 +208,12 @@ fn to_glsl_ir(cg: &CodegenProgram) -> ProgramIr {
             kind,
         });
     }
-    for s in &cg.stmts {
+    ir.stmts.reserve(cg.stmts.len());
+    for s in cg.stmts.drain(..) {
         let kind = match s.kind {
             0 => StmtIr::Block {
                 is_scope: s.flag,
-                children: s.children.clone(),
+                children: s.children,
             },
             1 => StmtIr::Break,
             2 => StmtIr::Continue,
@@ -240,7 +243,7 @@ fn to_glsl_ir(cg: &CodegenProgram) -> ProgramIr {
                 value: s.a,
                 cases: s
                     .cases
-                    .iter()
+                    .into_iter()
                     .map(|c| SwitchCaseIr {
                         is_default: c.is_default,
                         value: c.value,
@@ -262,17 +265,18 @@ fn to_glsl_ir(cg: &CodegenProgram) -> ProgramIr {
             kind,
         });
     }
-    for el in &cg.elements {
+    ir.elements.reserve(cg.elements.len());
+    for el in cg.elements.drain(..) {
         let elem = match el.kind {
-            0 => ProgramElementIr::Extension {
-                name: el.name.clone(),
-            },
+            0 => ProgramElementIr::Extension { name: el.name },
             1 => {
-                let body_children = cg
-                    .stmts
-                    .get(el.b as usize)
-                    .map(|s| s.children.clone())
-                    .unwrap_or_default();
+                let body_children = match ir.stmts.get(el.b as usize) {
+                    Some(StmtNode {
+                        kind: StmtIr::Block { children, .. },
+                        ..
+                    }) => children.clone(),
+                    _ => Vec::new(),
+                };
                 ProgramElementIr::Function {
                     decl: el.a,
                     body_children,
@@ -282,9 +286,9 @@ fn to_glsl_ir(cg: &CodegenProgram) -> ProgramIr {
             3 => ProgramElementIr::GlobalVar { decl: el.a },
             4 => ProgramElementIr::InterfaceBlock {
                 var: el.a,
-                type_name: el.name.clone(),
+                type_name: el.name,
                 struct_type: el.b,
-                instance_name: el.instance_name.clone(),
+                instance_name: el.instance_name,
                 array_size: el.array_size,
             },
             5 => ProgramElementIr::Modifiers {
@@ -296,23 +300,23 @@ fn to_glsl_ir(cg: &CodegenProgram) -> ProgramIr {
         };
         ir.add_element(elem, el.is_shared);
     }
-    ir.usage_var_names = cg.usage_var_names.clone();
-    for (func_id, entries) in &cg.spec_funcs {
+    ir.usage_var_names = std::mem::take(&mut cg.usage_var_names);
+    for (func_id, entries) in cg.spec_funcs.drain(..) {
         let slot = ir
             .specialization
             .func_specializations
-            .entry(*func_id)
+            .entry(func_id)
             .or_default();
         for entry in entries {
             slot.push(SpecializationEntry {
                 param_mappings: entry
-                    .iter()
-                    .map(|m| (m.param_var, m.target_var, m.desc.clone()))
+                    .into_iter()
+                    .map(|m| (m.param_var, m.target_var, m.desc))
                     .collect(),
             });
         }
     }
-    for &(call_site_id, parent_idx, target_idx) in &cg.spec_calls {
+    for (call_site_id, parent_idx, target_idx) in cg.spec_calls.drain(..) {
         ir.specialization
             .call_map
             .insert((call_site_id, parent_idx), target_idx);
@@ -663,7 +667,7 @@ impl PipelineStageCallbacks for FfiCallbacksAdapter {
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_sksl_glsl_generate(
-    prog: *const c_void,
+    prog: *mut c_void,
     caps: *const FfiShaderCaps,
     settings: *const FfiGlslSettings,
     ctx: *mut c_void,
@@ -673,7 +677,7 @@ pub unsafe extern "C" fn skia_rs_sksl_glsl_generate(
     if prog.is_null() || caps.is_null() || settings.is_null() {
         return false;
     }
-    let ir = to_glsl_ir(&*(prog as *const CodegenProgram));
+    let ir = to_glsl_ir(&mut *(prog as *mut CodegenProgram));
     let c = &*caps;
     let s = &*settings;
     let rust_caps = ShaderCaps {
@@ -742,14 +746,14 @@ pub unsafe extern "C" fn skia_rs_sksl_glsl_generate(
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_sksl_stage_convert(
-    prog: *const c_void,
+    prog: *mut c_void,
     cfg: *const FfiPipelineStageConfig,
     cbs: *const FfiPipelineStageCallbacks,
 ) {
     if prog.is_null() || cfg.is_null() || cbs.is_null() {
         return;
     }
-    let ir = to_glsl_ir(&*(prog as *const CodegenProgram));
+    let ir = to_glsl_ir(&mut *(prog as *mut CodegenProgram));
     let c = &*cfg;
     let rust_cfg = PipelineStageConfig {
         program_kind: ProgramKind::from_i8(c.program_kind),

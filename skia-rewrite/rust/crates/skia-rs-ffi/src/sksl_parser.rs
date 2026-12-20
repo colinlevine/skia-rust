@@ -6,6 +6,7 @@
 use std::ffi::c_void;
 use std::slice;
 
+use skia_rs_sksl_core::lexer::Lexer as RustSkslLexer;
 use skia_rs_sksl_parser::compiler::{
     finalize_settings, format_error_count, format_error_with_source_caret,
     module_for_program_kind, module_minify_plan, program_finalize_plan, program_optimize_plan,
@@ -662,17 +663,51 @@ pub struct FfiParserHostVTable {
 struct FfiHostAdapter<'a> {
     vt: &'a FfiParserHostVTable,
     ctx: *mut c_void,
+    lexer: RustSkslLexer<'a>,
+    #[cfg(target_arch = "x86_64")]
+    has_avx2: bool,
 }
 
 impl<'a> ParserHost for FfiHostAdapter<'a> {
+    #[inline]
     fn lexer_next(&mut self) -> RawToken {
-        unsafe { (self.vt.lexer_next)(self.ctx) }
+        #[cfg(target_arch = "x86_64")]
+        let t = if self.has_avx2 {
+            unsafe { self.lexer.next_token_avx2() }
+        } else {
+            self.lexer.next_token()
+        };
+        #[cfg(not(target_arch = "x86_64"))]
+        let t = self.lexer.next_token();
+        RawToken {
+            kind: t.kind as i32,
+            offset: t.offset,
+            length: t.length,
+        }
     }
+    #[inline]
+    fn lexer_next_non_whitespace(&mut self) -> RawToken {
+        #[cfg(target_arch = "x86_64")]
+        let t = if self.has_avx2 {
+            unsafe { self.lexer.next_non_whitespace_token_avx2() }
+        } else {
+            self.lexer.next_non_whitespace_token()
+        };
+        #[cfg(not(target_arch = "x86_64"))]
+        let t = self.lexer.next_non_whitespace_token();
+        RawToken {
+            kind: t.kind as i32,
+            offset: t.offset,
+            length: t.length,
+        }
+    }
+    #[inline]
     fn lexer_checkpoint(&self) -> i32 {
-        unsafe { (self.vt.lexer_checkpoint)(self.ctx) }
+        self.lexer.offset() as i32
     }
+    #[inline]
     fn lexer_rewind(&mut self, offset: i32) {
-        unsafe { (self.vt.lexer_rewind)(self.ctx, offset) }
+        self.lexer.set_offset(offset.max(0) as usize);
     }
     fn report_error(&mut self, pos: FfiPosition, msg: &[u8]) {
         unsafe { (self.vt.report_error)(self.ctx, pos, msg.as_ptr(), msg.len()) }
@@ -1136,7 +1171,13 @@ pub unsafe extern "C" fn skia_rs_sksl_parser_parse_declarations(
     }
     let src = slice_from_raw(src_ptr, src_len);
     let kind = ProgramKind::from_i8(program_kind).unwrap_or(ProgramKind::Fragment);
-    let host = FfiHostAdapter { vt: &*vtable, ctx };
+    let host = FfiHostAdapter {
+        vt: &*vtable,
+        ctx,
+        lexer: RustSkslLexer::new(src),
+        #[cfg(target_arch = "x86_64")]
+        has_avx2: std::is_x86_feature_detected!("avx2"),
+    };
     let mut engine = ParserEngine::new(src, kind, host);
     engine.parse_declarations();
     if !out_fatal.is_null() {

@@ -203,14 +203,53 @@ pub trait FontFallbackLookup {
 
     /// Returns true if the currently selected font has a non-zero glyph for `unichar`.
     fn current_has_glyph(&mut self, using_fallback: bool, unichar: i32) -> bool;
+
+    /// Optional fast path: returns `false` if no fallback `SkFontMgr` is configured (in which
+    /// case `install_fallback_for_char` and `probe_fallback_for_char` always return `false` and
+    /// the entire input is a single primary run). Defaults to `true`.
+    #[inline]
+    fn has_fallback_mgr(&self) -> bool {
+        true
+    }
+
+    /// Optional batched coverage mask: returns a 128-bit bitmask where bit `c` (`0..128`) is 1
+    /// iff the selected font (`use_fallback == false` => primary, `true` => active fallback) has
+    /// a non-zero glyph for ASCII codepoint `c`. Returning `None` falls back to batch/single calls.
+    #[inline]
+    fn ascii_glyph_mask(&mut self, _use_fallback: bool) -> Option<u128> {
+        None
+    }
+
+    /// Optional batched glyph coverage lookup: fills `out_has[i]` with whether the selected font
+    /// (`use_fallback == false` => primary, `true` => active fallback) has a non-zero glyph for
+    /// `unicodes[i]`. Returns `true` if implemented; returning `false` falls back to per-char calls.
+    #[inline]
+    fn batch_has_glyphs(
+        &mut self,
+        _use_fallback: bool,
+        _unicodes: &[i32],
+        _out_has: &mut [bool],
+    ) -> bool {
+        false
+    }
 }
 
+/// Minimum remaining UTF-8 bytes before computing and caching a 128-bit ASCII coverage mask
+/// (below this threshold, batch `textToGlyphs` inspects fewer glyphs than building the 128-entry mask).
+const ASCII_MASK_THRESHOLD: usize = 48;
+
 /// Pure-Rust state machine for `FontMgrRunIterator` (`SkShaper.cpp`).
+///
+/// Caches 128-bit ASCII glyph coverage masks for the primary and active fallback fonts and
+/// batches non-ASCII / short-string glyph queries into 64-codepoint chunks, eliminating
+/// per-codepoint FFI callbacks while preserving 100% bit-exact run boundaries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FontMgrRunState {
     current: usize,
     total_len: usize,
     using_fallback: bool,
+    primary_ascii_mask: Option<u128>,
+    fallback_ascii_mask: Option<u128>,
 }
 
 impl FontMgrRunState {
@@ -219,7 +258,59 @@ impl FontMgrRunState {
             current: 0,
             total_len: utf8_bytes,
             using_fallback: false,
+            primary_ascii_mask: None,
+            fallback_ascii_mask: None,
         }
+    }
+
+    #[inline]
+    fn ensure_primary_ascii_mask(&mut self, lookup: &mut impl FontFallbackLookup) -> Option<u128> {
+        if self.primary_ascii_mask.is_none() {
+            self.primary_ascii_mask = lookup.ascii_glyph_mask(false);
+        }
+        self.primary_ascii_mask
+    }
+
+    #[inline]
+    fn ensure_fallback_ascii_mask(&mut self, lookup: &mut impl FontFallbackLookup) -> Option<u128> {
+        if self.fallback_ascii_mask.is_none() {
+            self.fallback_ascii_mask = lookup.ascii_glyph_mask(true);
+        }
+        self.fallback_ascii_mask
+    }
+
+    #[inline]
+    fn primary_has_single(
+        &mut self,
+        u: i32,
+        rem_bytes: usize,
+        lookup: &mut impl FontFallbackLookup,
+    ) -> bool {
+        if (u as u32) < 128 {
+            if let Some(mask) = self.primary_ascii_mask {
+                return ((mask >> (u as u32)) & 1) != 0;
+            }
+            if rem_bytes >= ASCII_MASK_THRESHOLD {
+                if let Some(mask) = self.ensure_primary_ascii_mask(lookup) {
+                    return ((mask >> (u as u32)) & 1) != 0;
+                }
+            }
+        }
+        lookup.primary_has_glyph(u)
+    }
+
+    #[inline]
+    fn fallback_has_single(
+        &mut self,
+        u: i32,
+        lookup: &mut impl FontFallbackLookup,
+    ) -> bool {
+        if (u as u32) < 128 {
+            if let Some(mask) = self.fallback_ascii_mask {
+                return ((mask >> (u as u32)) & 1) != 0;
+            }
+        }
+        lookup.fallback_has_glyph(u)
     }
 
     /// Consumes the next font run from `utf8` (whose length must equal `total_len`).
@@ -228,38 +319,217 @@ impl FontMgrRunState {
         if self.current >= utf8.len() {
             return;
         }
+        if !lookup.has_fallback_mgr() {
+            self.current = utf8.len();
+            self.using_fallback = false;
+            return;
+        }
+
+        let rem_before = utf8.len() - self.current;
         let (u, consumed) = next_utf8_with_replacement(&utf8[self.current..]);
         self.current += consumed;
 
-        if lookup.primary_has_glyph(u) {
+        if self.primary_has_single(u, rem_before, lookup) {
             self.using_fallback = false;
-        } else if lookup.fallback_has_glyph(u) {
+        } else if self.fallback_has_single(u, lookup) {
             self.using_fallback = true;
         } else if lookup.install_fallback_for_char(u) {
             self.using_fallback = true;
+            self.fallback_ascii_mask = None;
         } else {
             self.using_fallback = false;
         }
 
-        while self.current < utf8.len() {
-            let prev = self.current;
-            let (u, consumed) = next_utf8_with_replacement(&utf8[self.current..]);
-            self.current += consumed;
+        let cur_is_primary = lookup.current_is_primary_typeface(self.using_fallback);
 
-            // End run if not using initial typeface and initial typeface has this character.
-            if !lookup.current_is_primary_typeface(self.using_fallback)
-                && lookup.primary_has_glyph(u)
-            {
-                self.current = prev;
-                return;
+        if cur_is_primary {
+            self.consume_tail_primary(utf8, lookup);
+        } else {
+            self.consume_tail_fallback(utf8, lookup);
+        }
+    }
+
+    fn consume_tail_primary(&mut self, utf8: &[u8], lookup: &mut impl FontFallbackLookup) {
+        let len = utf8.len();
+        while self.current < len {
+            // Fast path 1: cached (or newly built for long strings) 128-bit ASCII coverage mask.
+            if utf8[self.current] < 0x80 {
+                let mask = if self.primary_ascii_mask.is_some() {
+                    self.primary_ascii_mask
+                } else if len - self.current >= ASCII_MASK_THRESHOLD {
+                    self.ensure_primary_ascii_mask(lookup)
+                } else {
+                    None
+                };
+                if let Some(m) = mask {
+                    while self.current < len {
+                        let b = utf8[self.current];
+                        if b >= 0x80 {
+                            break;
+                        }
+                        if ((m >> b) & 1) != 0 {
+                            self.current += 1;
+                        } else {
+                            if lookup.probe_fallback_for_char(b as i32) {
+                                return;
+                            }
+                            self.current += 1;
+                        }
+                    }
+                    continue;
+                }
             }
 
-            // End run if current typeface does not have this character and some other font does.
-            if !lookup.current_has_glyph(self.using_fallback, u)
-                && lookup.probe_fallback_for_char(u)
-            {
-                self.current = prev;
-                return;
+            // Fast path 2: batch up to 64 codepoints in a single host `textToGlyphs` call.
+            let mut cps = [0i32; 64];
+            let mut starts = [0usize; 64];
+            let mut ends = [0usize; 64];
+            let mut has = [false; 64];
+            let mut n = 0usize;
+            let mut pos = self.current;
+            let has_mask = self.primary_ascii_mask.is_some();
+
+            while pos < len && n < 64 {
+                let b = utf8[pos];
+                if has_mask && b < 0x80 {
+                    break;
+                }
+                starts[n] = pos;
+                if b < 0x80 {
+                    cps[n] = b as i32;
+                    pos += 1;
+                } else {
+                    let (u, consumed) = next_utf8_with_replacement(&utf8[pos..]);
+                    cps[n] = u;
+                    pos += consumed;
+                }
+                ends[n] = pos;
+                n += 1;
+            }
+
+            if n == 0 {
+                continue;
+            }
+
+            if lookup.batch_has_glyphs(self.using_fallback, &cps[..n], &mut has[..n]) {
+                for i in 0..n {
+                    if !has[i] && lookup.probe_fallback_for_char(cps[i]) {
+                        self.current = starts[i];
+                        return;
+                    }
+                }
+                self.current = ends[n - 1];
+            } else {
+                // Fallback for mock lookups without batch support.
+                for i in 0..n {
+                    if !lookup.current_has_glyph(self.using_fallback, cps[i])
+                        && lookup.probe_fallback_for_char(cps[i])
+                    {
+                        self.current = starts[i];
+                        return;
+                    }
+                }
+                self.current = ends[n - 1];
+            }
+        }
+    }
+
+    fn consume_tail_fallback(&mut self, utf8: &[u8], lookup: &mut impl FontFallbackLookup) {
+        let len = utf8.len();
+        while self.current < len {
+            // Fast path 1: cached (or newly built for long strings) 128-bit ASCII masks.
+            if utf8[self.current] < 0x80 {
+                let want_masks = (self.primary_ascii_mask.is_some()
+                    && self.fallback_ascii_mask.is_some())
+                    || (len - self.current >= ASCII_MASK_THRESHOLD);
+                if want_masks {
+                    if let (Some(pm), Some(fm)) = (
+                        self.ensure_primary_ascii_mask(lookup),
+                        self.ensure_fallback_ascii_mask(lookup),
+                    ) {
+                        while self.current < len {
+                            let b = utf8[self.current];
+                            if b >= 0x80 {
+                                break;
+                            }
+                            if ((pm >> b) & 1) != 0 {
+                                return;
+                            }
+                            if ((fm >> b) & 1) != 0 {
+                                self.current += 1;
+                            } else {
+                                if lookup.probe_fallback_for_char(b as i32) {
+                                    return;
+                                }
+                                self.current += 1;
+                            }
+                        }
+                        continue;
+                    }
+                }
+            }
+
+            // Fast path 2: batch up to 64 codepoints for both primary and fallback.
+            let mut cps = [0i32; 64];
+            let mut starts = [0usize; 64];
+            let mut ends = [0usize; 64];
+            let mut p_has = [false; 64];
+            let mut f_has = [false; 64];
+            let mut n = 0usize;
+            let mut pos = self.current;
+            let has_both_masks =
+                self.primary_ascii_mask.is_some() && self.fallback_ascii_mask.is_some();
+
+            while pos < len && n < 64 {
+                let b = utf8[pos];
+                if has_both_masks && b < 0x80 {
+                    break;
+                }
+                starts[n] = pos;
+                if b < 0x80 {
+                    cps[n] = b as i32;
+                    pos += 1;
+                } else {
+                    let (u, consumed) = next_utf8_with_replacement(&utf8[pos..]);
+                    cps[n] = u;
+                    pos += consumed;
+                }
+                ends[n] = pos;
+                n += 1;
+            }
+
+            if n == 0 {
+                continue;
+            }
+
+            let batched = lookup.batch_has_glyphs(false, &cps[..n], &mut p_has[..n])
+                && lookup.batch_has_glyphs(true, &cps[..n], &mut f_has[..n]);
+            if batched {
+                for i in 0..n {
+                    if p_has[i] {
+                        self.current = starts[i];
+                        return;
+                    }
+                    if !f_has[i] && lookup.probe_fallback_for_char(cps[i]) {
+                        self.current = starts[i];
+                        return;
+                    }
+                }
+                self.current = ends[n - 1];
+            } else {
+                for i in 0..n {
+                    if lookup.primary_has_glyph(cps[i]) {
+                        self.current = starts[i];
+                        return;
+                    }
+                    if !lookup.current_has_glyph(self.using_fallback, cps[i])
+                        && lookup.probe_fallback_for_char(cps[i])
+                    {
+                        self.current = starts[i];
+                        return;
+                    }
+                }
+                self.current = ends[n - 1];
             }
         }
     }
@@ -610,6 +880,146 @@ mod tests {
                 (7, 9, false, 2),
             ]
         );
+    }
+
+    struct BatchedMockFontLookup {
+        fallback_kind: u8,
+        enable_batch: bool,
+        enable_mask: bool,
+        single_calls: usize,
+        batch_calls: usize,
+        mask_calls: usize,
+    }
+
+    impl BatchedMockFontLookup {
+        fn has_for_kind(kind: u8, u: i32) -> bool {
+            match kind {
+                0 => (b'a' as i32..=b'z' as i32).contains(&u) || u == b' ' as i32 || u == 0x00E9, // lowercase, space, 'é'
+                1 => (b'0' as i32..=b'9' as i32).contains(&u) || u == 0x4E2D, // digits, '中'
+                2 => (b'A' as i32..=b'Z' as i32).contains(&u) || u == 0x1F600, // uppercase, '😀'
+                _ => false,
+            }
+        }
+        fn mask_for_kind(kind: u8) -> u128 {
+            let mut m = 0u128;
+            for c in 0..128 {
+                if Self::has_for_kind(kind, c) {
+                    m |= 1u128 << c;
+                }
+            }
+            m
+        }
+    }
+
+    impl FontFallbackLookup for BatchedMockFontLookup {
+        fn primary_has_glyph(&mut self, u: i32) -> bool {
+            self.single_calls += 1;
+            Self::has_for_kind(0, u)
+        }
+        fn fallback_has_glyph(&mut self, u: i32) -> bool {
+            self.single_calls += 1;
+            if self.fallback_kind == 0 {
+                false
+            } else {
+                Self::has_for_kind(self.fallback_kind, u)
+            }
+        }
+        fn install_fallback_for_char(&mut self, u: i32) -> bool {
+            if Self::has_for_kind(1, u) {
+                self.fallback_kind = 1;
+                true
+            } else if Self::has_for_kind(2, u) {
+                self.fallback_kind = 2;
+                true
+            } else {
+                false
+            }
+        }
+        fn probe_fallback_for_char(&mut self, u: i32) -> bool {
+            Self::has_for_kind(1, u) || Self::has_for_kind(2, u)
+        }
+        fn current_is_primary_typeface(&self, using_fallback: bool) -> bool {
+            !using_fallback
+        }
+        fn current_has_glyph(&mut self, using_fallback: bool, u: i32) -> bool {
+            if using_fallback {
+                self.fallback_has_glyph(u)
+            } else {
+                self.primary_has_glyph(u)
+            }
+        }
+        fn ascii_glyph_mask(&mut self, use_fallback: bool) -> Option<u128> {
+            if !self.enable_mask {
+                return None;
+            }
+            self.mask_calls += 1;
+            if use_fallback {
+                if self.fallback_kind == 0 {
+                    Some(0)
+                } else {
+                    Some(Self::mask_for_kind(self.fallback_kind))
+                }
+            } else {
+                Some(Self::mask_for_kind(0))
+            }
+        }
+        fn batch_has_glyphs(&mut self, use_fallback: bool, unicodes: &[i32], out_has: &mut [bool]) -> bool {
+            if !self.enable_batch {
+                return false;
+            }
+            self.batch_calls += 1;
+            let kind = if use_fallback { self.fallback_kind } else { 0 };
+            for (u, dst) in unicodes.iter().zip(out_has.iter_mut()) {
+                *dst = if use_fallback && kind == 0 {
+                    false
+                } else {
+                    Self::has_for_kind(kind, *u)
+                };
+            }
+            true
+        }
+    }
+
+    #[test]
+    fn font_mgr_batched_and_ascii_mask_matches_per_char_exactly() {
+        let long_ascii = b"the quick brown fox jumps over the lazy dog again and again and again 12345!XYZ hello world! 098765432109876543210987654321098765432109876543210987654321 end";
+        let mixed_utf8 = "hello world ééé 中中123!😀ABC xyz trailing long ascii text to trigger the 128-bit mask path cleanly!".as_bytes();
+        let short_text = b"ab12!CDxy";
+        let invalid_utf8 = b"abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz\xFF123";
+
+        for &text in &[short_text.as_slice(), long_ascii.as_slice(), mixed_utf8, invalid_utf8.as_slice()] {
+            let run_with = |enable_batch: bool, enable_mask: bool| {
+                let mut state = FontMgrRunState::new(text.len());
+                let mut lookup = BatchedMockFontLookup {
+                    fallback_kind: 0,
+                    enable_batch,
+                    enable_mask,
+                    single_calls: 0,
+                    batch_calls: 0,
+                    mask_calls: 0,
+                };
+                let mut runs = Vec::new();
+                while !state.at_end() {
+                    let s = state.end_of_current_run();
+                    state.consume(text, &mut lookup);
+                    runs.push((s, state.end_of_current_run(), state.using_fallback(), lookup.fallback_kind));
+                }
+                (runs, lookup.single_calls, lookup.batch_calls, lookup.mask_calls)
+            };
+
+            let (ref_runs, ref_singles, _, _) = run_with(false, false);
+            let (batch_runs, batch_singles, batch_calls, _) = run_with(true, false);
+            let (mask_runs, mask_singles, _, mask_calls) = run_with(true, true);
+
+            assert_eq!(batch_runs, ref_runs);
+            assert_eq!(mask_runs, ref_runs);
+            if text.len() >= 48 {
+                assert!(mask_calls >= 1);
+                assert!(mask_singles < ref_singles / 4, "mask path should drastically cut single calls: {} vs {}", mask_singles, ref_singles);
+                assert!(batch_calls >= 1);
+                assert!(batch_singles < ref_singles / 4);
+            }
+        }
     }
 
     #[test]

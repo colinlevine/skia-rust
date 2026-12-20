@@ -1,7 +1,7 @@
 //! Finalization checks (`SkSLFinalizationChecks.cpp`) and
 //! symbol-table correctness checks (`SkSLCheckSymbolTableCorrectness.cpp`).
 
-use std::collections::HashSet;
+use crate::FxHashSet;
 
 use crate::types::{modifier_flag, ExpressionKind, ProgramKind, VARIABLE_SLOT_LIMIT};
 
@@ -65,7 +65,7 @@ pub fn do_finalization_checks(
 ) -> Vec<FinalizationError> {
     let mut errors = Vec::new();
     let mut global_slots_used: usize = 0;
-    let mut bindings: HashSet<u64> = HashSet::new();
+    let mut bindings: FxHashSet<u64> = FxHashSet::default();
     let mut local_size_x: i32 = -1;
     let mut local_size_y: i32 = -1;
     let mut local_size_z: i32 = -1;

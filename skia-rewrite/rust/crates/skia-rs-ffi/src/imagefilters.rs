@@ -599,13 +599,11 @@ pub unsafe extern "C" fn skia_rs_if_cache_set(
         return 0;
     }
     let kb = CacheKeyBytes::from_key(&*key);
-    let (handle, evicted) = (*cache).0.set(kb, filter_tag, bytes);
-    if let Some(cb) = evict_cb {
-        for h in evicted {
+    (*cache).0.set_with_evict(kb, filter_tag, bytes, |h| {
+        if let Some(cb) = evict_cb {
             cb(user_data, h);
         }
-    }
-    handle
+    })
 }
 
 #[no_mangle]
@@ -617,12 +615,11 @@ pub unsafe extern "C" fn skia_rs_if_cache_purge(
     if cache.is_null() {
         return;
     }
-    let evicted = (*cache).0.purge();
-    if let Some(cb) = evict_cb {
-        for h in evicted {
+    (*cache).0.purge_with_evict(|h| {
+        if let Some(cb) = evict_cb {
             cb(user_data, h);
         }
-    }
+    });
 }
 
 #[no_mangle]
@@ -635,12 +632,11 @@ pub unsafe extern "C" fn skia_rs_if_cache_purge_by_filter(
     if cache.is_null() {
         return;
     }
-    let evicted = (*cache).0.purge_by_filter(filter_tag);
-    if let Some(cb) = evict_cb {
-        for h in evicted {
+    (*cache).0.purge_by_filter_with_evict(filter_tag, |h| {
+        if let Some(cb) = evict_cb {
             cb(user_data, h);
         }
-    }
+    });
 }
 
 // ============================================================================
@@ -1324,12 +1320,12 @@ pub unsafe extern "C" fn skia_rs_if_morph_plan_passes(
     } else {
         MorphDirection::Y
     };
-    let steps = effects::plan_morphology_passes(md, radius, desired_output);
-    let n = steps.len().min(max_steps);
-    if !out_steps.is_null() && n > 0 {
-        std::slice::from_raw_parts_mut(out_steps, n).copy_from_slice(&steps[..n]);
-    }
-    steps.len()
+    let out_slice = if !out_steps.is_null() && max_steps > 0 {
+        std::slice::from_raw_parts_mut(out_steps, max_steps)
+    } else {
+        &mut []
+    };
+    effects::plan_morphology_passes_into(md, radius, desired_output, out_slice)
 }
 
 #[no_mangle]

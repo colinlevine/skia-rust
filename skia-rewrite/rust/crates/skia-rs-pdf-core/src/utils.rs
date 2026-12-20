@@ -2,6 +2,7 @@
 //! plus exact `SkFloatToDecimal` formatting.
 
 use crate::resource_dict::{self, ResourceType};
+use crate::types::{self, ByteSink};
 
 /// Maximum length of a decimal float string including NUL terminator (`49`).
 pub const MAX_FLOAT_TO_DECIMAL_LEN: usize = 49;
@@ -65,9 +66,8 @@ fn frexp_exp_positive(value: f32) -> i32 {
     }
 }
 
-/// Formats `value` into decimal notation without scientific notation, matching
-/// Skia's `SkFloatToDecimal` bit-for-bit. Returns `(buffer, len)` with NUL at `buffer[len]`.
-pub fn float_to_decimal(mut value: f32) -> ([u8; MAX_FLOAT_TO_DECIMAL_LEN], usize) {
+/// Reference `SkFloatToDecimal` slow path for non-integer or large floats.
+fn float_to_decimal_slow(mut value: f32) -> ([u8; MAX_FLOAT_TO_DECIMAL_LEN], usize) {
     let mut output = [0u8; MAX_FLOAT_TO_DECIMAL_LEN];
     let mut out_idx = 0usize;
     let end = MAX_FLOAT_TO_DECIMAL_LEN - 1;
@@ -159,11 +159,56 @@ pub fn float_to_decimal(mut value: f32) -> ([u8; MAX_FLOAT_TO_DECIMAL_LEN], usiz
     (output, out_idx)
 }
 
+/// Formats `value` into decimal notation without scientific notation, matching
+/// Skia's `SkFloatToDecimal` bit-for-bit. Returns `(buffer, len)` with NUL at `buffer[len]`.
+#[inline]
+pub fn float_to_decimal(value: f32) -> ([u8; MAX_FLOAT_TO_DECIMAL_LEN], usize) {
+    if (-16_777_216.0..=16_777_216.0).contains(&value) {
+        let iv = value as i32;
+        if iv as f32 == value {
+            let mut output = [0u8; MAX_FLOAT_TO_DECIMAL_LEN];
+            let mut tmp = [0u8; 12];
+            let mut n = iv.unsigned_abs();
+            let mut pos = tmp.len();
+            loop {
+                pos -= 1;
+                tmp[pos] = b'0' + (n % 10) as u8;
+                n /= 10;
+                if n == 0 {
+                    break;
+                }
+            }
+            if iv < 0 {
+                pos -= 1;
+                tmp[pos] = b'-';
+            }
+            let digits = &tmp[pos..];
+            output[..digits.len()].copy_from_slice(digits);
+            output[digits.len()] = 0;
+            return (output, digits.len());
+        }
+    }
+    float_to_decimal_slow(value)
+}
+
+/// Appends a formatted PDF scalar into any `ByteSink` (fast-pathing exact small integers).
+#[inline]
+pub fn append_scalar_into<S: ByteSink + ?Sized>(value: f32, out: &mut S) {
+    if (-16_777_216.0..=16_777_216.0).contains(&value) {
+        let iv = value as i32;
+        if iv as f32 == value {
+            types::write_int_into(out, iv);
+            return;
+        }
+    }
+    let (buf, len) = float_to_decimal_slow(value);
+    out.push_slice(&buf[..len]);
+}
+
 /// Appends a formatted PDF scalar to `out`.
 #[inline]
 pub fn append_scalar(value: f32, out: &mut Vec<u8>) {
-    let (buf, len) = float_to_decimal(value);
-    out.extend_from_slice(&buf[..len]);
+    append_scalar_into(value, out);
 }
 
 // ============================================================================
@@ -275,18 +320,54 @@ pub struct Point {
     pub y: f32,
 }
 
+#[inline]
+pub fn move_to_into<S: ByteSink + ?Sized>(x: f32, y: f32, out: &mut S) {
+    append_scalar_into(x, out);
+    out.push_byte(b' ');
+    append_scalar_into(y, out);
+    out.push_slice(b" m\n");
+}
+
 pub fn move_to(x: f32, y: f32, out: &mut Vec<u8>) {
-    append_scalar(x, out);
-    out.push(b' ');
-    append_scalar(y, out);
-    out.extend_from_slice(b" m\n");
+    move_to_into(x, y, out);
+}
+
+#[inline]
+pub fn append_line_into<S: ByteSink + ?Sized>(x: f32, y: f32, out: &mut S) {
+    append_scalar_into(x, out);
+    out.push_byte(b' ');
+    append_scalar_into(y, out);
+    out.push_slice(b" l\n");
 }
 
 pub fn append_line(x: f32, y: f32, out: &mut Vec<u8>) {
-    append_scalar(x, out);
-    out.push(b' ');
-    append_scalar(y, out);
-    out.extend_from_slice(b" l\n");
+    append_line_into(x, y, out);
+}
+
+pub fn append_cubic_into<S: ByteSink + ?Sized>(
+    ctl1_x: f32,
+    ctl1_y: f32,
+    ctl2_x: f32,
+    ctl2_y: f32,
+    dst_x: f32,
+    dst_y: f32,
+    out: &mut S,
+) {
+    let use_c = ctl2_x != dst_x || ctl2_y != dst_y;
+    append_scalar_into(ctl1_x, out);
+    out.push_byte(b' ');
+    append_scalar_into(ctl1_y, out);
+    out.push_byte(b' ');
+    if use_c {
+        append_scalar_into(ctl2_x, out);
+        out.push_byte(b' ');
+        append_scalar_into(ctl2_y, out);
+        out.push_byte(b' ');
+    }
+    append_scalar_into(dst_x, out);
+    out.push_byte(b' ');
+    append_scalar_into(dst_y, out);
+    out.push_slice(if use_c { b" c\n" } else { b" y\n" });
 }
 
 pub fn append_cubic(
@@ -298,25 +379,10 @@ pub fn append_cubic(
     dst_y: f32,
     out: &mut Vec<u8>,
 ) {
-    let use_c = ctl2_x != dst_x || ctl2_y != dst_y;
-    append_scalar(ctl1_x, out);
-    out.push(b' ');
-    append_scalar(ctl1_y, out);
-    out.push(b' ');
-    if use_c {
-        append_scalar(ctl2_x, out);
-        out.push(b' ');
-        append_scalar(ctl2_y, out);
-        out.push(b' ');
-    }
-    append_scalar(dst_x, out);
-    out.push(b' ');
-    append_scalar(dst_y, out);
-    out.push(b' ');
-    out.extend_from_slice(if use_c { b"c\n" } else { b"y\n" });
+    append_cubic_into(ctl1_x, ctl1_y, ctl2_x, ctl2_y, dst_x, dst_y, out);
 }
 
-pub fn append_quad(p0: Point, p1: Point, p2: Point, out: &mut Vec<u8>) {
+pub fn append_quad_into<S: ByteSink + ?Sized>(p0: Point, p1: Point, p2: Point, out: &mut S) {
     // Matches SkConvertQuadToCubic exactly:
     // scale = (float)(2.0 / 3.0)
     // c1 = s0 + (s1 - s0) * scale
@@ -326,60 +392,98 @@ pub fn append_quad(p0: Point, p1: Point, p2: Point, out: &mut Vec<u8>) {
     let c1_y = p0.y + (p1.y - p0.y) * scale;
     let c2_x = p2.x + (p1.x - p2.x) * scale;
     let c2_y = p2.y + (p1.y - p2.y) * scale;
-    append_cubic(c1_x, c1_y, c2_x, c2_y, p2.x, p2.y, out);
+    append_cubic_into(c1_x, c1_y, c2_x, c2_y, p2.x, p2.y, out);
+}
+
+pub fn append_quad(p0: Point, p1: Point, p2: Point, out: &mut Vec<u8>) {
+    append_quad_into(p0, p1, p2, out);
+}
+
+pub fn append_rectangle_into<S: ByteSink + ?Sized>(
+    left: f32,
+    top: f32,
+    right: f32,
+    bottom: f32,
+    out: &mut S,
+) {
+    // Matches std::min(rect.fBottom, rect.fTop)
+    let b = if bottom < top { bottom } else { top };
+    append_scalar_into(left, out);
+    out.push_byte(b' ');
+    append_scalar_into(b, out);
+    out.push_byte(b' ');
+    append_scalar_into(right - left, out);
+    out.push_byte(b' ');
+    append_scalar_into(bottom - top, out);
+    out.push_slice(b" re\n");
 }
 
 pub fn append_rectangle(left: f32, top: f32, right: f32, bottom: f32, out: &mut Vec<u8>) {
-    // Matches std::min(rect.fBottom, rect.fTop)
-    let b = if bottom < top { bottom } else { top };
-    append_scalar(left, out);
-    out.push(b' ');
-    append_scalar(b, out);
-    out.push(b' ');
-    append_scalar(right - left, out);
-    out.push(b' ');
-    append_scalar(bottom - top, out);
-    out.extend_from_slice(b" re\n");
+    append_rectangle_into(left, top, right, bottom, out);
+}
+
+#[inline]
+pub fn close_path_into<S: ByteSink + ?Sized>(out: &mut S) {
+    out.push_slice(b"h\n");
 }
 
 pub fn close_path(out: &mut Vec<u8>) {
-    out.extend_from_slice(b"h\n");
+    close_path_into(out);
 }
 
 /// `style`: 0 = Fill, 1 = Stroke, 2 = StrokeAndFill (matches `SkPaint::Style`).
 /// `fill_type`: 0 = Winding, 1 = EvenOdd, 2 = InverseWinding, 3 = InverseEvenOdd.
-pub fn paint_path(style: u32, fill_type: u32, out: &mut Vec<u8>) {
+#[inline]
+pub fn paint_path_into<S: ByteSink + ?Sized>(style: u32, fill_type: u32, out: &mut S) {
     match style {
-        0 => out.push(b'f'),
-        2 => out.push(b'B'),
-        1 => out.push(b'S'),
+        0 => out.push_byte(b'f'),
+        2 => out.push_byte(b'B'),
+        1 => out.push_byte(b'S'),
         _ => {}
     }
     if style != 1 && fill_type == 1 {
-        out.push(b'*');
+        out.push_byte(b'*');
     }
-    out.push(b'\n');
+    out.push_byte(b'\n');
+}
+
+pub fn paint_path(style: u32, fill_type: u32, out: &mut Vec<u8>) {
+    paint_path_into(style, fill_type, out);
+}
+
+#[inline]
+pub fn apply_graphic_state_into<S: ByteSink + ?Sized>(object_index: i32, out: &mut S) {
+    resource_dict::write_resource_name_into(out, ResourceType::ExtGState, object_index);
+    out.push_slice(b" gs\n");
 }
 
 pub fn apply_graphic_state(object_index: i32, out: &mut Vec<u8>) {
-    resource_dict::write_resource_name(out, ResourceType::ExtGState, object_index);
-    out.extend_from_slice(b" gs\n");
+    apply_graphic_state_into(object_index, out);
+}
+
+#[inline]
+pub fn apply_pattern_into<S: ByteSink + ?Sized>(object_index: i32, out: &mut S) {
+    out.push_slice(b"/Pattern CS/Pattern cs");
+    resource_dict::write_resource_name_into(out, ResourceType::Pattern, object_index);
+    out.push_slice(b" SCN");
+    resource_dict::write_resource_name_into(out, ResourceType::Pattern, object_index);
+    out.push_slice(b" scn\n");
 }
 
 pub fn apply_pattern(object_index: i32, out: &mut Vec<u8>) {
-    out.extend_from_slice(b"/Pattern CS/Pattern cs");
-    resource_dict::write_resource_name(out, ResourceType::Pattern, object_index);
-    out.extend_from_slice(b" SCN");
-    resource_dict::write_resource_name(out, ResourceType::Pattern, object_index);
-    out.extend_from_slice(b" scn\n");
+    apply_pattern_into(object_index, out);
+}
+
+pub fn append_transform_into<S: ByteSink + ?Sized>(affine: [f32; 6], out: &mut S) {
+    for v in affine {
+        append_scalar_into(v, out);
+        out.push_byte(b' ');
+    }
+    out.push_slice(b"cm\n");
 }
 
 pub fn append_transform(affine: [f32; 6], out: &mut Vec<u8>) {
-    for v in affine {
-        append_scalar(v, out);
-        out.push(b' ');
-    }
-    out.extend_from_slice(b"cm\n");
+    append_transform_into(affine, out);
 }
 
 // ============================================================================
@@ -644,6 +748,99 @@ pub fn emit_path_verbs(
     cb.finish()
 }
 
+/// Stack-first byte buffer used by `emit_path_verbs_streaming` to avoid heap allocations
+/// for small and medium contours while bounding peak memory on large paths.
+struct SmallPathBuf {
+    inline: [u8; 512],
+    inline_len: usize,
+    heap: Vec<u8>,
+    spilled: bool,
+}
+
+impl SmallPathBuf {
+    #[inline]
+    fn new() -> Self {
+        Self {
+            inline: [0u8; 512],
+            inline_len: 0,
+            heap: Vec::new(),
+            spilled: false,
+        }
+    }
+
+    #[inline]
+    fn len(&self) -> usize {
+        if self.spilled {
+            self.heap.len()
+        } else {
+            self.inline_len
+        }
+    }
+
+    #[inline]
+    fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    #[inline]
+    fn as_slice(&self) -> &[u8] {
+        if self.spilled {
+            &self.heap
+        } else {
+            &self.inline[..self.inline_len]
+        }
+    }
+
+    #[inline]
+    fn clear(&mut self) {
+        if self.spilled {
+            self.heap.clear();
+        } else {
+            self.inline_len = 0;
+        }
+    }
+
+    #[cold]
+    fn spill_with(&mut self, extra: &[u8]) {
+        self.heap
+            .reserve((self.inline_len + extra.len()).max(4096));
+        self.heap.extend_from_slice(&self.inline[..self.inline_len]);
+        self.heap.extend_from_slice(extra);
+        self.inline_len = 0;
+        self.spilled = true;
+    }
+}
+
+impl ByteSink for SmallPathBuf {
+    #[inline]
+    fn push_byte(&mut self, b: u8) {
+        if !self.spilled {
+            if self.inline_len < self.inline.len() {
+                self.inline[self.inline_len] = b;
+                self.inline_len += 1;
+                return;
+            }
+            self.spill_with(&[b]);
+        } else {
+            self.heap.push(b);
+        }
+    }
+
+    #[inline]
+    fn push_slice(&mut self, s: &[u8]) {
+        if !self.spilled {
+            if self.inline_len + s.len() <= self.inline.len() {
+                self.inline[self.inline_len..self.inline_len + s.len()].copy_from_slice(s);
+                self.inline_len += s.len();
+                return;
+            }
+            self.spill_with(s);
+        } else {
+            self.heap.extend_from_slice(s);
+        }
+    }
+}
+
 /// Streams `ContourBuffer` over a flat slice of path verbs & xy coordinates, flushing
 /// emitted PDF path operators in ~4 KB chunks directly to `on_chunk` without ever
 /// materializing the full path content in a single contiguous `Vec<u8>`.
@@ -655,8 +852,7 @@ pub fn emit_path_verbs_streaming(
     mut on_chunk: impl FnMut(&[u8]),
 ) -> bool {
     const FLUSH_THRESHOLD: usize = 4096;
-    let mut buffer: Vec<u8> =
-        Vec::with_capacity(if verbs.len() > 64 { FLUSH_THRESHOLD } else { 0 });
+    let mut buffer = SmallPathBuf::new();
     let mut current_line: Option<Line> = None;
     let mut all_collinear = true;
     let mut contour_flushed = false;
@@ -686,20 +882,20 @@ pub fn emit_path_verbs_streaming(
             }
         };
 
-    let flush_if_guaranteed = |buffer: &mut Vec<u8>,
+    let flush_if_guaranteed = |buffer: &mut SmallPathBuf,
                                all_collinear: bool,
                                contour_flushed: &mut bool,
                                wrote_content: &mut bool,
                                on_chunk: &mut dyn FnMut(&[u8])| {
         if (!discard_empty_area || !all_collinear) && buffer.len() >= FLUSH_THRESHOLD {
-            on_chunk(buffer);
+            on_chunk(buffer.as_slice());
             buffer.clear();
             *contour_flushed = true;
             *wrote_content = true;
         }
     };
 
-    let flush_contour = |buffer: &mut Vec<u8>,
+    let flush_contour = |buffer: &mut SmallPathBuf,
                          current_line: &mut Option<Line>,
                          all_collinear: &mut bool,
                          contour_flushed: &mut bool,
@@ -707,7 +903,7 @@ pub fn emit_path_verbs_streaming(
                          on_chunk: &mut dyn FnMut(&[u8])| {
         let discard = discard_empty_area && *all_collinear && !*contour_flushed;
         if !discard && !buffer.is_empty() {
-            on_chunk(buffer);
+            on_chunk(buffer.as_slice());
             *wrote_content = true;
         }
         buffer.clear();
@@ -733,7 +929,7 @@ pub fn emit_path_verbs_streaming(
                     &mut on_chunk,
                 );
                 let p0 = pt(i);
-                move_to(p0.x, p0.y, &mut buffer);
+                move_to_into(p0.x, p0.y, &mut buffer);
                 i += 2;
             }
             1 if i + 4 <= pts.len() => {
@@ -742,7 +938,7 @@ pub fn emit_path_verbs_streaming(
                 let s = [p0, p1];
                 if preserve_empty_verbs || !all_points_eq(&s) {
                     update_state(&s, &mut current_line, &mut all_collinear);
-                    append_line(p1.x, p1.y, &mut buffer);
+                    append_line_into(p1.x, p1.y, &mut buffer);
                     flush_if_guaranteed(
                         &mut buffer,
                         all_collinear,
@@ -758,7 +954,7 @@ pub fn emit_path_verbs_streaming(
                 let s = [p0, p1, p2];
                 if preserve_empty_verbs || !all_points_eq(&s) {
                     update_state(&s, &mut current_line, &mut all_collinear);
-                    append_quad(p0, p1, p2, &mut buffer);
+                    append_quad_into(p0, p1, p2, &mut buffer);
                     flush_if_guaranteed(
                         &mut buffer,
                         all_collinear,
@@ -773,7 +969,7 @@ pub fn emit_path_verbs_streaming(
                 i += 6;
                 let s = [p0, p1, p2];
                 update_state(&s, &mut current_line, &mut all_collinear);
-                append_quad(p0, p1, p2, &mut buffer);
+                append_quad_into(p0, p1, p2, &mut buffer);
                 flush_if_guaranteed(
                     &mut buffer,
                     all_collinear,
@@ -788,7 +984,7 @@ pub fn emit_path_verbs_streaming(
                 let s = [p0, p1, p2, p3];
                 if preserve_empty_verbs || !all_points_eq(&s) {
                     update_state(&s, &mut current_line, &mut all_collinear);
-                    append_cubic(p1.x, p1.y, p2.x, p2.y, p3.x, p3.y, &mut buffer);
+                    append_cubic_into(p1.x, p1.y, p2.x, p2.y, p3.x, p3.y, &mut buffer);
                     flush_if_guaranteed(
                         &mut buffer,
                         all_collinear,
@@ -799,7 +995,7 @@ pub fn emit_path_verbs_streaming(
                 }
             }
             5 => {
-                close_path(&mut buffer);
+                close_path_into(&mut buffer);
                 flush_contour(
                     &mut buffer,
                     &mut current_line,
@@ -870,6 +1066,51 @@ mod tests {
         // Inf -> FLT_MAX
         assert_eq!(fmt(f32::INFINITY), fmt(f32::MAX));
         assert_eq!(fmt(f32::NEG_INFINITY), fmt(-f32::MAX));
+    }
+
+    #[test]
+    fn test_float_to_decimal_integer_fast_path_bit_exact() {
+        let check = |v: f32| {
+            let (b_fast, l_fast) = float_to_decimal(v);
+            let (b_slow, l_slow) = float_to_decimal_slow(v);
+            assert_eq!(
+                &b_fast[..l_fast],
+                &b_slow[..l_slow],
+                "fast/slow mismatch for {v}"
+            );
+            assert_eq!(b_fast[l_fast], 0);
+            let mut sink_buf = [0u8; MAX_FLOAT_TO_DECIMAL_LEN];
+            let mut sink = types::SliceSink::new(&mut sink_buf);
+            append_scalar_into(v, &mut sink);
+            assert_eq!(sink.as_slice(), &b_slow[..l_slow]);
+        };
+        for i in -100_000i32..=100_000 {
+            check(i as f32);
+        }
+        for v in [
+            -0.0f32,
+            0.0,
+            f32::NAN,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            9_999_999.0,
+            -9_999_999.0,
+            10_000_000.0,
+            -10_000_000.0,
+            16_777_214.0,
+            -16_777_214.0,
+            16_777_215.0,
+            -16_777_215.0,
+            16_777_216.0,
+            -16_777_216.0,
+            16_777_218.0,
+            -16_777_218.0,
+            0.5,
+            -0.5,
+            123.456,
+        ] {
+            check(v);
+        }
     }
 
     #[test]

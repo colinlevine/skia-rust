@@ -6,7 +6,7 @@ use std::ffi::{c_char, c_void};
 use std::ptr;
 use std::slice;
 
-use skia_rs_pdf_core::metadata::DateTime;
+use skia_rs_pdf_core::{metadata::DateTime, types::SliceSink};
 use skia_rs_pdf_device::{
     bitmap::{self, StreamFormat},
     device::{self, CompositePlan, GlyphPositioner},
@@ -18,6 +18,18 @@ use skia_rs_pdf_device::{
 };
 
 use crate::pdf_core::SkiaRsPdfStructTree;
+
+#[inline]
+fn has_avx2() -> bool {
+    #[cfg(target_arch = "x86_64")]
+    {
+        std::is_x86_feature_detected!("avx2")
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        false
+    }
+}
 
 // ============================================================================
 // Owned byte buffer, slice helper & callback types
@@ -224,17 +236,10 @@ pub unsafe extern "C" fn skia_rs_pdf_doc_format_footer(
 }
 
 // ============================================================================
-// 2. Rust-Owned SkPDFGraphicStackState
+// 2. Rust-Owned SkPDFGraphicStackState (Zero-Alloc Stack Buffer Streaming)
 // ============================================================================
 
 pub struct SkiaRsPdfDevStack(GraphicStackState);
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct SkiaRsPdfDevClipRectElement {
-    pub elem_type: i32, pub left: f32, pub top: f32, pub right: f32, pub bottom: f32,
-    pub is_replace_op: bool, pub is_intersect_op: bool,
-}
 
 #[no_mangle] pub extern "C" fn skia_rs_pdf_dev_stack_new() -> *mut SkiaRsPdfDevStack {
     Box::into_raw(Box::new(SkiaRsPdfDevStack(GraphicStackState::new())))
@@ -245,55 +250,134 @@ pub struct SkiaRsPdfDevClipRectElement {
 #[no_mangle] pub unsafe extern "C" fn skia_rs_pdf_dev_stack_reset(s: *mut SkiaRsPdfDevStack) {
     if !s.is_null() { (*s).0.reset(); }
 }
-#[no_mangle] pub unsafe extern "C" fn skia_rs_pdf_dev_stack_drain(s: *mut SkiaRsPdfDevStack) -> SkiaRsPdfDevBytes {
-    if s.is_null() { return SkiaRsPdfDevBytes::empty(); }
-    let mut out = Vec::with_capacity(8);
-    (*s).0.drain_stack(&mut out);
-    SkiaRsPdfDevBytes::from_vec(out)
+#[no_mangle]
+pub unsafe extern "C" fn skia_rs_pdf_dev_stack_drain_buf(
+    s: *mut SkiaRsPdfDevStack,
+    out_buf: *mut u8,
+    out_cap: usize,
+) -> usize {
+    if s.is_null() || out_buf.is_null() || out_cap == 0 { return 0; }
+    let mut sink = SliceSink::new(slice::from_raw_parts_mut(out_buf, out_cap));
+    (*s).0.drain_stack_into(&mut sink);
+    sink.len()
 }
-#[no_mangle] pub unsafe extern "C" fn skia_rs_pdf_dev_stack_update_clip_begin(
-    s: *mut SkiaRsPdfDevStack, gen_id: u32, out_needs_emit: *mut bool,
-) -> SkiaRsPdfDevBytes {
-    if s.is_null() { if !out_needs_emit.is_null() { *out_needs_emit = false; } return SkiaRsPdfDevBytes::empty(); }
-    let mut out = Vec::with_capacity(16);
-    let needs = (*s).0.update_clip_begin(gen_id, &mut out);
-    if !out_needs_emit.is_null() { *out_needs_emit = needs; }
-    SkiaRsPdfDevBytes::from_vec(out)
-}
-#[no_mangle] pub unsafe extern "C" fn skia_rs_pdf_dev_stack_update_matrix_and_state(
-    s: *mut SkiaRsPdfDevStack, mat9: *const f32, gen_id: u32,
-    r: f32, g: f32, b: f32, a: f32, text_scale_x: f32, shader_idx: i32, gs_idx: i32,
-) -> SkiaRsPdfDevBytes {
-    if s.is_null() || mat9.is_null() { return SkiaRsPdfDevBytes::empty(); }
+#[no_mangle]
+pub unsafe extern "C" fn skia_rs_pdf_dev_stack_update(
+    s: *mut SkiaRsPdfDevStack,
+    gen_id: u32,
+    mat9: *const f32,
+    r: f32,
+    g: f32,
+    b: f32,
+    a: f32,
+    text_scale_x: f32,
+    shader_idx: i32,
+    gs_idx: i32,
+    out_buf: *mut u8,
+    out_cap: usize,
+    out_needs_clip: *mut bool,
+) -> usize {
+    if s.is_null() || mat9.is_null() || out_buf.is_null() || out_cap == 0 {
+        if !out_needs_clip.is_null() { *out_needs_clip = false; }
+        return 0;
+    }
     let mut matrix = [0.0f32; 9];
     matrix.copy_from_slice(slice::from_raw_parts(mat9, 9));
     let entry = StackEntry {
-        matrix, clip_stack_gen_id: gen_id, color: [r, g, b, a],
-        text_scale_x, shader_index: shader_idx, graphic_state_index: gs_idx,
+        matrix,
+        clip_stack_gen_id: gen_id,
+        color: [r, g, b, a],
+        text_scale_x,
+        shader_index: shader_idx,
+        graphic_state_index: gs_idx,
     };
-    let mut out = Vec::with_capacity(96);
-    (*s).0.update_matrix_and_drawing_state(&matrix, &entry, &mut out);
-    SkiaRsPdfDevBytes::from_vec(out)
+    let mut sink = SliceSink::new(slice::from_raw_parts_mut(out_buf, out_cap));
+    let needs = (*s).0.update_fused_into(gen_id, &matrix, &entry, &mut sink);
+    if !out_needs_clip.is_null() { *out_needs_clip = needs; }
+    sink.len()
 }
+#[no_mangle]
+pub unsafe extern "C" fn skia_rs_pdf_dev_stack_update_matrix_and_state_buf(
+    s: *mut SkiaRsPdfDevStack,
+    mat9: *const f32,
+    gen_id: u32,
+    r: f32,
+    g: f32,
+    b: f32,
+    a: f32,
+    text_scale_x: f32,
+    shader_idx: i32,
+    gs_idx: i32,
+    out_buf: *mut u8,
+    out_cap: usize,
+) -> usize {
+    if s.is_null() || mat9.is_null() || out_buf.is_null() || out_cap == 0 { return 0; }
+    let mut matrix = [0.0f32; 9];
+    matrix.copy_from_slice(slice::from_raw_parts(mat9, 9));
+    let entry = StackEntry {
+        matrix,
+        clip_stack_gen_id: gen_id,
+        color: [r, g, b, a],
+        text_scale_x,
+        shader_index: shader_idx,
+        graphic_state_index: gs_idx,
+    };
+    let mut sink = SliceSink::new(slice::from_raw_parts_mut(out_buf, out_cap));
+    (*s).0.update_matrix_and_drawing_state_into(&matrix, &entry, &mut sink);
+    sink.len()
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct SkiaRsPdfDevClipRectElement {
+    pub elem_type: i32,
+    pub left: f32,
+    pub top: f32,
+    pub right: f32,
+    pub bottom: f32,
+    pub is_replace_op: bool,
+    pub is_intersect_op: bool,
+}
+
+const _: () = {
+    assert!(core::mem::size_of::<SkiaRsPdfDevClipRectElement>() == core::mem::size_of::<ClipRectElement>());
+    assert!(core::mem::align_of::<SkiaRsPdfDevClipRectElement>() == core::mem::align_of::<ClipRectElement>());
+};
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_pdf_dev_is_simple_rect_clip(
-    elems: *const SkiaRsPdfDevClipRectElement, count: usize, bounds: Rect, out_rect: *mut Rect,
+    elems: *const SkiaRsPdfDevClipRectElement,
+    count: usize,
+    bounds: Rect,
+    out_rect: *mut Rect,
 ) -> bool {
-    let conv: Vec<ClipRectElement> = raw_slice(elems, count).iter().map(|e| ClipRectElement {
-        elem_type: e.elem_type, left: e.left, top: e.top, right: e.right, bottom: e.bottom,
-        is_replace_op: e.is_replace_op, is_intersect_op: e.is_intersect_op,
-    }).collect();
-    match stack_state::is_simple_rect_clip(&conv, bounds) {
+    let slice = raw_slice(elems as *const ClipRectElement, count);
+    match stack_state::is_simple_rect_clip(slice, bounds) {
         Some(r) => { if !out_rect.is_null() { *out_rect = r; } true }
         None => false,
     }
 }
-#[no_mangle] pub extern "C" fn skia_rs_pdf_dev_append_rect_clip(rect: Rect) -> SkiaRsPdfDevBytes {
-    let mut out = Vec::with_capacity(48); stack_state::append_rect_clip(rect, &mut out); SkiaRsPdfDevBytes::from_vec(out)
+#[no_mangle]
+pub unsafe extern "C" fn skia_rs_pdf_dev_append_rect_clip_buf(
+    rect: Rect,
+    out_buf: *mut u8,
+    out_cap: usize,
+) -> usize {
+    if out_buf.is_null() || out_cap == 0 { return 0; }
+    let mut sink = SliceSink::new(slice::from_raw_parts_mut(out_buf, out_cap));
+    stack_state::append_rect_clip_into(rect, &mut sink);
+    sink.len()
 }
-#[no_mangle] pub extern "C" fn skia_rs_pdf_dev_append_clip_op_for_fill_type(fill: u32) -> SkiaRsPdfDevBytes {
-    let mut out = Vec::with_capacity(8); stack_state::append_clip_op_for_fill_type(fill, &mut out); SkiaRsPdfDevBytes::from_vec(out)
+#[no_mangle]
+pub unsafe extern "C" fn skia_rs_pdf_dev_append_clip_op_for_fill_type_buf(
+    fill: u32,
+    out_buf: *mut u8,
+    out_cap: usize,
+) -> usize {
+    if out_buf.is_null() || out_cap == 0 { return 0; }
+    let mut sink = SliceSink::new(slice::from_raw_parts_mut(out_buf, out_cap));
+    stack_state::append_clip_op_for_fill_type_into(fill, &mut sink);
+    sink.len()
 }
 
 // ============================================================================
@@ -536,6 +620,60 @@ mod zlib_stream {
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn skia_rs_pdf_dev_bitmap_is_all_opaque_u32(
+    pixels: *const u8,
+    pixel_count: usize,
+) -> bool {
+    if pixels.is_null() || pixel_count == 0 {
+        return true;
+    }
+    let px = slice::from_raw_parts(pixels as *const u32, pixel_count);
+    #[cfg(target_arch = "x86_64")]
+    if has_avx2() {
+        return bitmap::is_all_opaque_u32_avx2(px);
+    }
+    bitmap::is_all_opaque_u32(px)
+}
+
+#[inline]
+unsafe fn dispatch_extract_rgb(
+    color_kind: i32,
+    px: &[u32],
+    w: usize,
+    h: usize,
+    is_opaque: bool,
+    mut on_chunk: impl FnMut(&[u8]),
+) {
+    let is_rgba = color_kind == 3;
+    #[cfg(target_arch = "x86_64")]
+    if has_avx2() {
+        match (is_rgba, is_opaque) {
+            (false, true) => bitmap::extract_bgra_rgb_chunks_opaque_avx2(px, on_chunk),
+            (true, true) => bitmap::extract_rgba_rgb_chunks_opaque_avx2(px, on_chunk),
+            (false, false) => bitmap::extract_bgra_rgb_chunks_avx2(px, w, h, on_chunk),
+            (true, false) => bitmap::extract_rgba_rgb_chunks_avx2(px, w, h, on_chunk),
+        }
+        return;
+    }
+    match (is_rgba, is_opaque) {
+        (false, true) => bitmap::extract_bgra_rgb_chunks_opaque(px, &mut on_chunk),
+        (true, true) => bitmap::extract_rgba_rgb_chunks_opaque(px, &mut on_chunk),
+        (false, false) => bitmap::extract_bgra_rgb_chunks(px, w, h, &mut on_chunk),
+        (true, false) => bitmap::extract_rgba_rgb_chunks(px, w, h, &mut on_chunk),
+    }
+}
+
+#[inline]
+unsafe fn dispatch_extract_alpha(px: &[u32], mut on_chunk: impl FnMut(&[u8])) {
+    #[cfg(target_arch = "x86_64")]
+    if has_avx2() {
+        bitmap::extract_bgra_alpha_chunks_avx2(px, on_chunk);
+        return;
+    }
+    bitmap::extract_bgra_alpha_chunks(px, &mut on_chunk);
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn skia_rs_pdf_dev_bitmap_encode_main_stream(
     color_kind: i32,
     pixels: *const u8,
@@ -574,15 +712,9 @@ pub unsafe extern "C" fn skia_rs_pdf_dev_bitmap_encode_main_stream(
             _ => {
                 if !pixels.is_null() && n_px > 0 {
                     let px = slice::from_raw_parts(pixels as *const u32, n_px);
-                    if is_opaque {
-                        bitmap::extract_bgra_rgb_chunks_opaque(px, |c| {
-                            deflater.write(c, &mut emit_out)
-                        });
-                    } else {
-                        bitmap::extract_bgra_rgb_chunks(px, wu, hu, |c| {
-                            deflater.write(c, &mut emit_out)
-                        });
-                    }
+                    dispatch_extract_rgb(color_kind, px, wu, hu, is_opaque, |c| {
+                        deflater.write(c, &mut emit_out)
+                    });
                 }
                 "DeviceRGB"
             }
@@ -606,11 +738,7 @@ pub unsafe extern "C" fn skia_rs_pdf_dev_bitmap_encode_main_stream(
                 let len = if !pixels.is_null() && n_px > 0 {
                     if write_cb.is_some() {
                         let px = slice::from_raw_parts(pixels as *const u32, n_px);
-                        if is_opaque {
-                            bitmap::extract_bgra_rgb_chunks_opaque(px, &mut emit_out);
-                        } else {
-                            bitmap::extract_bgra_rgb_chunks(px, wu, hu, &mut emit_out);
-                        }
+                        dispatch_extract_rgb(color_kind, px, wu, hu, is_opaque, &mut emit_out);
                     }
                     n_px * 3
                 } else {
@@ -657,7 +785,7 @@ pub unsafe extern "C" fn skia_rs_pdf_dev_bitmap_encode_alpha_stream(
             deflater.write(raw_slice(pixels, n_px), &mut emit_out);
         } else if !pixels.is_null() && n_px > 0 {
             let px = slice::from_raw_parts(pixels as *const u32, n_px);
-            bitmap::extract_bgra_alpha_chunks(px, |c| deflater.write(c, &mut emit_out));
+            dispatch_extract_alpha(px, |c| deflater.write(c, &mut emit_out));
         }
         deflater.finish(&mut emit_out)
     } else if color_kind == 0 {
@@ -667,7 +795,7 @@ pub unsafe extern "C" fn skia_rs_pdf_dev_bitmap_encode_alpha_stream(
     } else if !pixels.is_null() && n_px > 0 {
         if write_cb.is_some() {
             let px = slice::from_raw_parts(pixels as *const u32, n_px);
-            bitmap::extract_bgra_alpha_chunks(px, &mut emit_out);
+            dispatch_extract_alpha(px, &mut emit_out);
         }
         n_px
     } else {
@@ -722,26 +850,90 @@ pub unsafe extern "C" fn skia_rs_pdf_dev_tiling_pattern_dict(
     let mut out = Vec::with_capacity(4); device::emit_mark_end(&mut out); SkiaRsPdfDevBytes::from_vec(out)
 }
 
-pub struct SkiaRsPdfDevGlyphPositioner(GlyphPositioner);
+pub struct SkiaRsPdfDevGlyphPositioner {
+    gp: GlyphPositioner,
+    buf: [u8; 1024],
+    len: usize,
+    write_cb: Option<SkiaRsPdfDevWriteCb>,
+    write_ctx: *mut c_void,
+}
 
-#[no_mangle] pub extern "C" fn skia_rs_pdf_dev_glyph_positioner_new(skew_x: f32, ox: f32, oy: f32) -> *mut SkiaRsPdfDevGlyphPositioner {
-    Box::into_raw(Box::new(SkiaRsPdfDevGlyphPositioner(GlyphPositioner::new(skew_x, ox, oy))))
+impl SkiaRsPdfDevGlyphPositioner {
+    #[inline]
+    fn flush_buf(&mut self) {
+        if self.len > 0 {
+            if let Some(cb) = self.write_cb {
+                cb(self.write_ctx, self.buf.as_ptr(), self.len);
+            }
+            self.len = 0;
+        }
+    }
 }
-#[no_mangle] pub unsafe extern "C" fn skia_rs_pdf_dev_glyph_positioner_set_font(
-    gp: *mut SkiaRsPdfDevGlyphPositioner, mb: bool, t3: bool, upem: i32,
-) -> SkiaRsPdfDevBytes {
-    if gp.is_null() { return SkiaRsPdfDevBytes::empty(); }
-    let mut out = Vec::with_capacity(16); (*gp).0.set_font(mb, t3, upem, &mut out); SkiaRsPdfDevBytes::from_vec(out)
+
+#[no_mangle]
+pub extern "C" fn skia_rs_pdf_dev_glyph_positioner_new(
+    skew_x: f32,
+    ox: f32,
+    oy: f32,
+    write_cb: Option<SkiaRsPdfDevWriteCb>,
+    write_ctx: *mut c_void,
+) -> *mut SkiaRsPdfDevGlyphPositioner {
+    Box::into_raw(Box::new(SkiaRsPdfDevGlyphPositioner {
+        gp: GlyphPositioner::new(skew_x, ox, oy),
+        buf: [0u8; 1024],
+        len: 0,
+        write_cb,
+        write_ctx,
+    }))
 }
-#[no_mangle] pub unsafe extern "C" fn skia_rs_pdf_dev_glyph_positioner_write_glyph(
-    gp: *mut SkiaRsPdfDevGlyphPositioner, g: u16, adv: f32, x: f32, y: f32,
-) -> SkiaRsPdfDevBytes {
-    if gp.is_null() { return SkiaRsPdfDevBytes::empty(); }
-    let mut out = Vec::with_capacity(64); (*gp).0.write_glyph(g, adv, x, y, &mut out); SkiaRsPdfDevBytes::from_vec(out)
+#[no_mangle]
+pub unsafe extern "C" fn skia_rs_pdf_dev_glyph_positioner_set_font(
+    gp: *mut SkiaRsPdfDevGlyphPositioner,
+    mb: bool,
+    t3: bool,
+    upem: i32,
+) {
+    if gp.is_null() { return; }
+    let s = &mut *gp;
+    if s.len + 16 > s.buf.len() {
+        s.flush_buf();
+    }
+    let mut sink = SliceSink::new(&mut s.buf[s.len..]);
+    s.gp.set_font_into(mb, t3, upem, &mut sink);
+    s.len += sink.len();
+    s.flush_buf();
 }
-#[no_mangle] pub unsafe extern "C" fn skia_rs_pdf_dev_glyph_positioner_flush(gp: *mut SkiaRsPdfDevGlyphPositioner) -> SkiaRsPdfDevBytes {
-    if gp.is_null() { return SkiaRsPdfDevBytes::empty(); }
-    let mut out = Vec::with_capacity(8); (*gp).0.flush(&mut out); SkiaRsPdfDevBytes::from_vec(out)
+#[no_mangle]
+pub unsafe extern "C" fn skia_rs_pdf_dev_glyph_positioner_write_glyph(
+    gp: *mut SkiaRsPdfDevGlyphPositioner,
+    g: u16,
+    adv: f32,
+    x: f32,
+    y: f32,
+) {
+    if gp.is_null() { return; }
+    let s = &mut *gp;
+    // Max single glyph emission is < 280 bytes; flushing at >= 700 keeps >= 324 bytes free.
+    if s.len >= 700 {
+        s.flush_buf();
+    }
+    let mut sink = SliceSink::new(&mut s.buf[s.len..]);
+    s.gp.write_glyph_into(g, adv, x, y, &mut sink);
+    s.len += sink.len();
+}
+#[no_mangle]
+pub unsafe extern "C" fn skia_rs_pdf_dev_glyph_positioner_flush(
+    gp: *mut SkiaRsPdfDevGlyphPositioner,
+) {
+    if gp.is_null() { return; }
+    let s = &mut *gp;
+    if s.len + 16 > s.buf.len() {
+        s.flush_buf();
+    }
+    let mut sink = SliceSink::new(&mut s.buf[s.len..]);
+    s.gp.flush_into(&mut sink);
+    s.len += sink.len();
+    s.flush_buf();
 }
 #[no_mangle] pub unsafe extern "C" fn skia_rs_pdf_dev_glyph_positioner_free(gp: *mut SkiaRsPdfDevGlyphPositioner) {
     if !gp.is_null() { drop(Box::from_raw(gp)); }
@@ -757,11 +949,28 @@ pub struct SkiaRsPdfDevGlyphPositioner(GlyphPositioner);
 #[no_mangle] pub extern "C" fn skia_rs_pdf_dev_is_integral_rect(l: f32, t: f32, r: f32, b: f32) -> bool { device::is_integral_rect(l, t, r, b) }
 #[no_mangle] pub extern "C" fn skia_rs_pdf_dev_rect_contains_point(l: f32, t: f32, r: f32, b: f32, x: f32, y: f32) -> bool { device::rect_contains_point(l, t, r, b, x, y) }
 #[no_mangle] pub extern "C" fn skia_rs_pdf_dev_plan_finish_entry(m: i32, e: bool, s: bool) -> CompositePlan { device::plan_finish_content_entry(m, e, s) }
-#[no_mangle] pub extern "C" fn skia_rs_pdf_dev_emit_font_select(idx: i32, sz: f32) -> SkiaRsPdfDevBytes {
-    let mut out = Vec::with_capacity(32); device::emit_font_select(idx, sz, &mut out); SkiaRsPdfDevBytes::from_vec(out)
+#[no_mangle]
+pub unsafe extern "C" fn skia_rs_pdf_dev_emit_font_select_buf(
+    idx: i32,
+    sz: f32,
+    out_buf: *mut u8,
+    out_cap: usize,
+) -> usize {
+    if out_buf.is_null() || out_cap == 0 { return 0; }
+    let mut sink = SliceSink::new(slice::from_raw_parts_mut(out_buf, out_cap));
+    device::emit_font_select_into(idx, sz, &mut sink);
+    sink.len()
 }
-#[no_mangle] pub extern "C" fn skia_rs_pdf_dev_emit_draw_xobject(idx: i32) -> SkiaRsPdfDevBytes {
-    let mut out = Vec::with_capacity(16); device::emit_draw_xobject(idx, &mut out); SkiaRsPdfDevBytes::from_vec(out)
+#[no_mangle]
+pub unsafe extern "C" fn skia_rs_pdf_dev_emit_draw_xobject_buf(
+    idx: i32,
+    out_buf: *mut u8,
+    out_cap: usize,
+) -> usize {
+    if out_buf.is_null() || out_cap == 0 { return 0; }
+    let mut sink = SliceSink::new(slice::from_raw_parts_mut(out_buf, out_cap));
+    device::emit_draw_xobject_into(idx, &mut sink);
+    sink.len()
 }
 #[no_mangle] pub unsafe extern "C" fn skia_rs_pdf_dev_emit_points(
     mode: i32, xy: *const f32, count: usize, write_cb: Option<SkiaRsPdfDevWriteCb>, write_ctx: *mut c_void,
@@ -783,8 +992,16 @@ pub struct SkiaRsPdfDevGlyphPositioner(GlyphPositioner);
 #[no_mangle] pub unsafe extern "C" fn skia_rs_pdf_dev_end_indirect_object(out_len: *mut usize) -> *const u8 {
     if !out_len.is_null() { *out_len = document::END_INDIRECT_OBJECT.len(); } document::END_INDIRECT_OBJECT.as_ptr()
 }
-#[no_mangle] pub extern "C" fn skia_rs_pdf_dev_format_begin_obj(ref_num: i32) -> SkiaRsPdfDevBytes {
-    let mut out = Vec::with_capacity(20); document::format_begin_indirect_object(ref_num, &mut out); SkiaRsPdfDevBytes::from_vec(out)
+#[no_mangle]
+pub unsafe extern "C" fn skia_rs_pdf_dev_format_begin_obj_buf(
+    ref_num: i32,
+    out_buf: *mut u8,
+    out_cap: usize,
+) -> usize {
+    if out_buf.is_null() || out_cap == 0 { return 0; }
+    let mut sink = SliceSink::new(slice::from_raw_parts_mut(out_buf, out_cap));
+    document::format_begin_indirect_object_into(ref_num, &mut sink);
+    sink.len()
 }
 #[no_mangle] pub unsafe extern "C" fn skia_rs_pdf_dev_normalize_metadata(dpi: *mut f32, q: *mut i32) {
     if !dpi.is_null() && !q.is_null() { let (d, eq) = document::normalize_metadata_params(*dpi, *q); *dpi = d; *q = eq; }
@@ -958,5 +1175,137 @@ mod tests {
         };
         assert_eq!(raw_len, (w * h * 3) as usize);
         assert_eq!(raw_main, bitmap::extract_bgra_rgb_vec(&pixels, w as usize, h as usize));
+
+        // 4. RGBA_8888 (color_kind = 3) must produce byte-identical Flate & Alpha streams to BGRA_8888
+        let rgba_pixels: Vec<u32> = pixels
+            .iter()
+            .map(|&p| (p & 0xFF00_0000) | ((p & 0xFF) << 16) | (p & 0x0000_FF00) | ((p >> 16) & 0xFF))
+            .collect();
+        let mut rgba_main = Vec::new();
+        let rgba_len = unsafe {
+            skia_rs_pdf_dev_bitmap_encode_main_stream(
+                3,
+                rgba_pixels.as_ptr() as *const u8,
+                w,
+                h,
+                false,
+                -1,
+                -1,
+                20,
+                Some(write_cb),
+                &mut rgba_main as *mut Vec<u8> as *mut c_void,
+                ptr::null_mut(),
+            )
+        };
+        assert_eq!(rgba_len, len_main2);
+        assert_eq!(rgba_main, main2);
+
+        let mut rgba_alpha = Vec::new();
+        let rgba_alpha_len = unsafe {
+            skia_rs_pdf_dev_bitmap_encode_alpha_stream(
+                3,
+                rgba_pixels.as_ptr() as *const u8,
+                w,
+                h,
+                -1,
+                Some(write_cb),
+                &mut rgba_alpha as *mut Vec<u8> as *mut c_void,
+                ptr::null_mut(),
+            )
+        };
+        assert_eq!(rgba_alpha_len, len_alpha2);
+        assert_eq!(rgba_alpha, alpha2);
+
+        // 5. Opaque detection FFI
+        assert!(!unsafe {
+            skia_rs_pdf_dev_bitmap_is_all_opaque_u32(
+                pixels.as_ptr() as *const u8,
+                pixels.len(),
+            )
+        });
+        let all_opaque: Vec<u32> = pixels.iter().map(|&p| p | 0xFF00_0000).collect();
+        assert!(unsafe {
+            skia_rs_pdf_dev_bitmap_is_all_opaque_u32(
+                all_opaque.as_ptr() as *const u8,
+                all_opaque.len(),
+            )
+        });
+    }
+
+    #[test]
+    fn test_zero_alloc_stack_and_glyph_positioner_ffi() {
+        extern "C" fn write_cb(ctx: *mut c_void, data: *const u8, len: usize) {
+            let out = unsafe { &mut *(ctx as *mut Vec<u8>) };
+            out.extend_from_slice(unsafe { raw_slice(data, len) });
+        }
+
+        // GraphicStackState fused zero-alloc FFI
+        unsafe {
+            let stack = skia_rs_pdf_dev_stack_new();
+            let mut stream = Vec::new();
+            let mut buf = [0u8; 512];
+            let mut needs_clip = false;
+            let m1 = [1.0f32, 0.0, 10.0, 0.0, 1.0, 20.0, 0.0, 0.0, 1.0];
+
+            // Clip gen 5 -> needs_clip = true
+            let n = skia_rs_pdf_dev_stack_update(
+                stack, 5, m1.as_ptr(), 1.0, 0.5, 0.0, 1.0, 1.0, -1, 4,
+                buf.as_mut_ptr(), buf.len(), &mut needs_clip,
+            );
+            assert!(needs_clip);
+            stream.extend_from_slice(&buf[..n]);
+
+            let clip_rect = Rect { left: 0.0, top: 0.0, right: 100.0, bottom: 50.0 };
+            let cn = skia_rs_pdf_dev_append_rect_clip_buf(clip_rect, buf.as_mut_ptr(), buf.len());
+            stream.extend_from_slice(&buf[..cn]);
+
+            let n2 = skia_rs_pdf_dev_stack_update_matrix_and_state_buf(
+                stack, m1.as_ptr(), 5, 1.0, 0.5, 0.0, 1.0, 1.0, -1, 4,
+                buf.as_mut_ptr(), buf.len(),
+            );
+            stream.extend_from_slice(&buf[..n2]);
+
+            // Same state again -> fused returns 0 bytes, needs_clip = false
+            let n3 = skia_rs_pdf_dev_stack_update(
+                stack, 5, m1.as_ptr(), 1.0, 0.5, 0.0, 1.0, 1.0, -1, 4,
+                buf.as_mut_ptr(), buf.len(), &mut needs_clip,
+            );
+            assert!(!needs_clip);
+            assert_eq!(n3, 0);
+
+            let dn = skia_rs_pdf_dev_stack_drain_buf(stack, buf.as_mut_ptr(), buf.len());
+            stream.extend_from_slice(&buf[..dn]);
+            skia_rs_pdf_dev_stack_free(stack);
+
+            assert_eq!(
+                std::str::from_utf8(&stream).unwrap(),
+                "q\n0 0 100 50 re\nW* n\nq\n1 0 0 1 10 20 cm\n1 .5 0 RG 1 .5 0 rg\n/G4 gs\nQ\nQ\n"
+            );
+        }
+
+        // Buffered GlyphPositioner FFI (> 1024 bytes triggers automatic mid-run flush)
+        unsafe {
+            let mut ffi_out = Vec::new();
+            let mut ref_gp = GlyphPositioner::new(0.0, 5.0, 10.0);
+            let mut ref_out = Vec::new();
+
+            let gp = skia_rs_pdf_dev_glyph_positioner_new(
+                0.0, 5.0, 10.0, Some(write_cb), &mut ffi_out as *mut Vec<u8> as *mut c_void,
+            );
+            skia_rs_pdf_dev_glyph_positioner_set_font(gp, true, false, 1000);
+            ref_gp.set_font(true, false, 1000, &mut ref_out);
+            for i in 0..400u16 {
+                let x = (i as f32) * 8.0;
+                let y = if i % 50 == 0 { (i / 50) as f32 * 12.0 } else { 0.0 };
+                skia_rs_pdf_dev_glyph_positioner_write_glyph(gp, i + 1, 8.0, x, y);
+                ref_gp.write_glyph(i + 1, 8.0, x, y, &mut ref_out);
+            }
+            skia_rs_pdf_dev_glyph_positioner_flush(gp);
+            ref_gp.flush(&mut ref_out);
+            skia_rs_pdf_dev_glyph_positioner_free(gp);
+
+            assert_eq!(ffi_out, ref_out);
+            assert!(ffi_out.len() > 1500);
+        }
     }
 }

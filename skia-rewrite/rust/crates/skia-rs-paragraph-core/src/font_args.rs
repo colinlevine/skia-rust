@@ -1,7 +1,8 @@
 //! Safe Rust port of `modules/skparagraph/src/FontArguments.cpp`.
 
-use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
+
+use crate::fx_hash::FxHasher;
 
 /// A single variation axis coordinate (`SkFontArguments::VariationPosition::Coordinate`).
 #[derive(Debug, Clone, Copy)]
@@ -137,7 +138,7 @@ pub fn hash_font_args_slices(
     palette_index: i32,
     overrides: &[PaletteOverride],
 ) -> usize {
-    let mut h = DefaultHasher::new();
+    let mut h = FxHasher::new();
     collection_index.hash(&mut h);
     coords.len().hash(&mut h);
     for c in coords {

@@ -16,10 +16,6 @@ extern "C" {
 #define SKIA_RS_FWD_SkiaRsParaClusterSync_DEFINED
 typedef struct SkiaRsParaClusterSync SkiaRsParaClusterSync;
 #endif
-#ifndef SKIA_RS_FWD_SkiaRsParaLayoutBuildClustersResult_DEFINED
-#define SKIA_RS_FWD_SkiaRsParaLayoutBuildClustersResult_DEFINED
-typedef struct SkiaRsParaLayoutBuildClustersResult SkiaRsParaLayoutBuildClustersResult;
-#endif
 #ifndef SKIA_RS_FWD_SkiaRsParaLayoutClipContext_DEFINED
 #define SKIA_RS_FWD_SkiaRsParaLayoutClipContext_DEFINED
 typedef struct SkiaRsParaLayoutClipContext SkiaRsParaLayoutClipContext;
@@ -144,14 +140,6 @@ typedef struct SkiaRsParaLayoutStateInvalidation SkiaRsParaLayoutStateInvalidati
 #define SKIA_RS_FWD_SkiaRsParaLayoutStatePlan_DEFINED
 typedef struct SkiaRsParaLayoutStatePlan SkiaRsParaLayoutStatePlan;
 #endif
-#ifndef SKIA_RS_FWD_SkiaRsParaLayoutTextBox_DEFINED
-#define SKIA_RS_FWD_SkiaRsParaLayoutTextBox_DEFINED
-typedef struct SkiaRsParaLayoutTextBox SkiaRsParaLayoutTextBox;
-#endif
-#ifndef SKIA_RS_FWD_SkiaRsParaLayoutTextBoxBuf_DEFINED
-#define SKIA_RS_FWD_SkiaRsParaLayoutTextBoxBuf_DEFINED
-typedef struct SkiaRsParaLayoutTextBoxBuf SkiaRsParaLayoutTextBoxBuf;
-#endif
 #ifndef SKIA_RS_FWD_SkiaRsParaLayoutUsizeBuf_DEFINED
 #define SKIA_RS_FWD_SkiaRsParaLayoutUsizeBuf_DEFINED
 typedef struct SkiaRsParaLayoutUsizeBuf SkiaRsParaLayoutUsizeBuf;
@@ -208,22 +196,6 @@ struct SkiaRsParaClusterSync {
     bool is_ideographic;
     bool is_soft_hyphen;
     bool is_zero_width_default_ignorable;
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_SkiaRsParaLayoutBuildClustersResult_DEFINED
-#define SKIA_RS_TYPE_SkiaRsParaLayoutBuildClustersResult_DEFINED
-struct SkiaRsParaLayoutBuildClustersResult {
-    SkiaRsParaClusterSync* clusters_ptr;
-    size_t clusters_len;
-    size_t clusters_cap;
-    SkiaRsParaLayoutRange* run_ranges_ptr;
-    size_t run_ranges_len;
-    size_t run_ranges_cap;
-    size_t* c_from_cu_ptr;
-    size_t c_from_cu_len;
-    size_t c_from_cu_cap;
-    float max_intrinsic_width_delta;
 };
 #endif
 
@@ -420,9 +392,7 @@ struct SkiaRsParaLayoutLineMetrics {
 #ifndef SKIA_RS_TYPE_SkiaRsParaLayoutLineInitResult_DEFINED
 #define SKIA_RS_TYPE_SkiaRsParaLayoutLineInitResult_DEFINED
 struct SkiaRsParaLayoutLineInitResult {
-    size_t* runs_visual_ptr;
     size_t runs_visual_len;
-    size_t runs_visual_cap;
     SkiaRsParaLayoutLineMetrics max_run_metrics;
     float shift;
 };
@@ -568,23 +538,6 @@ struct SkiaRsParaLayoutStatePlan {
     uint32_t new_state;
     bool has_set_width;
     float set_width;
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_SkiaRsParaLayoutTextBox_DEFINED
-#define SKIA_RS_TYPE_SkiaRsParaLayoutTextBox_DEFINED
-struct SkiaRsParaLayoutTextBox {
-    SkiaRsParaLayoutRect rect;
-    uint8_t direction;
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_SkiaRsParaLayoutTextBoxBuf_DEFINED
-#define SKIA_RS_TYPE_SkiaRsParaLayoutTextBoxBuf_DEFINED
-struct SkiaRsParaLayoutTextBoxBuf {
-    SkiaRsParaLayoutTextBox* ptr;
-    size_t len;
-    size_t cap;
 };
 #endif
 
@@ -771,16 +724,14 @@ void skia_rs_para_state_reset_shifts(SkiaRsParagraphState* state);
 void skia_rs_para_state_set_para_align(SkiaRsParagraphState* state, uint8_t align);
 void skia_rs_para_state_set_strut(SkiaRsParagraphState* state, SkiaRsParaLayoutLineMetrics strut_metrics);
 void skia_rs_para_state_set_max_width_with_trailing_spaces(SkiaRsParagraphState* state, float val);
-SkiaRsParaLayoutBuildClustersResult skia_rs_para_state_build_cluster_table(SkiaRsParagraphState* state, const SkiaRsParaRunSync* runs_ptr, size_t runs_len, uint32_t* code_unit_props_out, size_t code_unit_props_len, bool (*is_default_ignorable_cb)(void*, int32_t), void* cb_ctx);
-void skia_rs_para_layout_free_build_clusters(SkiaRsParaLayoutBuildClustersResult res);
+float skia_rs_para_state_build_cluster_table(SkiaRsParagraphState* state, const SkiaRsParaRunSync* runs_ptr, size_t runs_len, uint32_t* code_unit_props_out, size_t code_unit_props_len, SkiaRsParaLayoutRange* run_ranges_out, size_t* c_from_cu_out, size_t c_from_cu_cap, size_t* out_c_from_cu_len, bool (*is_default_ignorable_cb)(void*, int32_t), void* cb_ctx, void (*clusters_reserve_cb)(void*, size_t), void (*clusters_push_cb)(void*, const SkiaRsParaClusterSync*, size_t), void* clusters_ctx);
 SkiaRsParaLayoutSpacingMode skia_rs_para_layout_classify_spacing(const SkiaRsParaLayoutSpacingBlock* blocks_ptr, size_t blocks_len, size_t text_len, size_t runs_len, bool has_whitespaces_inside, bool letter_spacing_by_css_spec, bool has_default_ignorables);
 void skia_rs_para_state_set_all_half_letter_spacing(SkiaRsParagraphState* state, float half_ls);
 void skia_rs_para_state_apply_complex_spacing(SkiaRsParagraphState* state, const SkiaRsParaLayoutSpacingBlock* blocks_ptr, size_t blocks_len, bool letter_spacing_by_css_spec, void (*run_writeback_cb)(void*, size_t, float, const SkiaRsParaLayoutPoint*, size_t), void (*cluster_writeback_cb)(void*, size_t, float, float), void* cb_ctx);
 SkiaRsParaLayoutWrapResult skia_rs_para_state_wrap_lines(SkiaRsParagraphState* state, SkiaRsParaLayoutWrapConfig config, float (*soft_hyphen_width_cb)(void*, size_t), void* cb_ctx);
 void skia_rs_para_layout_free_wrap_result(SkiaRsParaLayoutWrapResult res);
 SkiaRsParaLayoutSingleRunFastPath skia_rs_para_state_single_run_fast_path(const SkiaRsParagraphState* state, size_t trailing_spaces, uint32_t text_height_behavior, bool strut_enabled, bool strut_force_height, SkiaRsParaLayoutLineMetrics strut_metrics);
-SkiaRsParaLayoutLineInitResult skia_rs_para_state_add_line(SkiaRsParagraphState* state, SkiaRsParaLayoutPoint offset, SkiaRsParaLayoutPoint advance, SkiaRsParaLayoutRange block_range, SkiaRsParaLayoutRange text_excluding_spaces, SkiaRsParaLayoutRange text, SkiaRsParaLayoutRange text_including_newlines, SkiaRsParaLayoutRange cluster_range, SkiaRsParaLayoutRange ghost_cluster_range, float width_with_spaces, SkiaRsParaLayoutLineMetrics sizes, size_t first_run_index, size_t num_runs, const int32_t* logical_order_ptr, size_t logical_order_len);
-void skia_rs_para_layout_free_line_init(SkiaRsParaLayoutLineInitResult res);
+SkiaRsParaLayoutLineInitResult skia_rs_para_state_add_line(SkiaRsParagraphState* state, SkiaRsParaLayoutPoint offset, SkiaRsParaLayoutPoint advance, SkiaRsParaLayoutRange block_range, SkiaRsParaLayoutRange text_excluding_spaces, SkiaRsParaLayoutRange text, SkiaRsParaLayoutRange text_including_newlines, SkiaRsParaLayoutRange cluster_range, SkiaRsParaLayoutRange ghost_cluster_range, float width_with_spaces, SkiaRsParaLayoutLineMetrics sizes, size_t first_run_index, size_t num_runs, const int32_t* logical_order_ptr, size_t logical_order_len, size_t* out_runs_visual, size_t out_runs_visual_cap);
 void skia_rs_para_state_line_set_shift(SkiaRsParagraphState* state, size_t line_idx, float shift);
 void skia_rs_para_state_line_set_max_run_metrics(SkiaRsParagraphState* state, size_t line_idx, SkiaRsParaLayoutLineMetrics metrics);
 void skia_rs_para_state_line_set_styles(SkiaRsParagraphState* state, size_t line_idx, uint8_t ascent_style, uint8_t descent_style);
@@ -791,19 +742,18 @@ SkiaRsParaLayoutEllipsisPlan skia_rs_para_state_line_plan_ellipsis(const SkiaRsP
 void skia_rs_para_state_line_apply_ellipsis(SkiaRsParagraphState* state, size_t line_idx, const SkiaRsParaRunSync* ellipsis, float advance_x, SkiaRsParaLayoutRange cluster_range, SkiaRsParaLayoutRange ghost_cluster_range, SkiaRsParaLayoutRange text, SkiaRsParaLayoutRange text_including_newlines, SkiaRsParaLayoutRange text_excluding_spaces, float width_with_spaces);
 SkiaRsParaLayoutJustifyResult skia_rs_para_state_line_justify(SkiaRsParagraphState* state, size_t line_idx, float max_width);
 void skia_rs_para_layout_free_justify_result(SkiaRsParaLayoutJustifyResult res);
-void skia_rs_para_layout_free_text_box_buf(SkiaRsParaLayoutTextBoxBuf buf);
 SkiaRsParaLayoutClipContext skia_rs_para_state_line_fast_blob_ctx(const SkiaRsParagraphState* state, size_t line_idx);
 SkiaRsParaLayoutLineMetricsSummary skia_rs_para_state_line_metrics_summary(const SkiaRsParagraphState* state, size_t line_idx, bool hard_break);
 void skia_rs_para_state_line_iterate_clusters_order(const SkiaRsParagraphState* state, size_t line_idx, bool reversed, bool include_ghosts, bool (*visitor_cb)(void*, size_t, size_t, bool), void* cb_ctx);
 SkiaRsParaLayoutClipContext skia_rs_para_state_line_measure_run(const SkiaRsParagraphState* state, size_t line_idx, SkiaRsParaLayoutRange text_range, size_t run_index, uint8_t affix_kind, float run_offset_in_line, float text_offset_in_run_in_line, bool include_ghost_spaces, uint32_t adjustment, SkiaRsParaLayoutMeasureUtf8Cb measure_cb, void* measure_ctx);
 float skia_rs_para_state_line_iterate_run_by_styles(const SkiaRsParagraphState* state, size_t line_idx, uint32_t adjustment, size_t run_index, uint8_t affix_kind, float run_offset, SkiaRsParaLayoutRange text_range, uint32_t style_type, SkiaRsParaLayoutMeasureUtf8Cb measure_cb, void* measure_ctx, bool (*styles_match_cb)(void*, size_t, size_t), void* match_ctx, void (*seg_cb)(void*, SkiaRsParaLayoutRange, size_t, SkiaRsParaLayoutClipContext), void* seg_ctx);
 void skia_rs_para_state_line_iterate_visual_runs(const SkiaRsParagraphState* state, size_t line_idx, bool including_ghost_spaces, SkiaRsParaLayoutMeasureUtf8Cb measure_cb, void* measure_ctx, bool (*visit_cb)(void*, size_t, uint8_t, float, SkiaRsParaLayoutRange, float*), void* visit_ctx);
-SkiaRsParaLayoutTextBoxBuf skia_rs_para_state_line_get_rects_for_range(const SkiaRsParagraphState* state, size_t line_idx, SkiaRsParaLayoutRange text_range, uint8_t rect_height_style, uint8_t rect_width_style, SkiaRsParaLayoutMeasureUtf8Cb measure_cb, void* measure_ctx, bool (*same_font_cb)(void*, size_t, bool, size_t, bool), void* same_font_ctx);
-SkiaRsParaLayoutTextBoxBuf skia_rs_para_state_get_rects_for_range(const SkiaRsParagraphState* state, uint32_t start, uint32_t end, uint8_t rect_height_style, uint8_t rect_width_style, SkiaRsParaLayoutMeasureUtf8Cb measure_cb, void* measure_ctx, bool (*same_font_cb)(void*, size_t, size_t, bool, size_t, bool), void* same_font_ctx);
+void skia_rs_para_state_line_get_rects_for_range_cb(const SkiaRsParagraphState* state, size_t line_idx, SkiaRsParaLayoutRange text_range, uint8_t rect_height_style, uint8_t rect_width_style, SkiaRsParaLayoutMeasureUtf8Cb measure_cb, void* measure_ctx, bool (*same_font_cb)(void*, size_t, bool, size_t, bool), void* same_font_ctx, void (*emit_cb)(void*, SkiaRsParaLayoutRect, uint8_t), void* emit_ctx);
+void skia_rs_para_state_get_rects_for_range_cb(const SkiaRsParagraphState* state, uint32_t start, uint32_t end, uint8_t rect_height_style, uint8_t rect_width_style, SkiaRsParaLayoutMeasureUtf8Cb measure_cb, void* measure_ctx, bool (*same_font_cb)(void*, size_t, size_t, bool, size_t, bool), void* same_font_ctx, void (*emit_cb)(void*, SkiaRsParaLayoutRect, uint8_t), void* emit_ctx);
 SkiaRsParaLayoutPosAffinity skia_rs_para_state_line_get_glyph_pos(const SkiaRsParagraphState* state, size_t line_idx, float dx, SkiaRsParaLayoutMeasureUtf8Cb measure_cb, void* measure_ctx);
 SkiaRsParaLayoutPosAffinity skia_rs_para_state_get_glyph_pos_at_coord(const SkiaRsParagraphState* state, float dx, float dy, SkiaRsParaLayoutMeasureUtf8Cb measure_cb, void* measure_ctx);
-SkiaRsParaLayoutTextBoxBuf skia_rs_para_state_line_get_rects_for_placeholders(const SkiaRsParagraphState* state, size_t line_idx, SkiaRsParaLayoutMeasureUtf8Cb measure_cb, void* measure_ctx);
-SkiaRsParaLayoutTextBoxBuf skia_rs_para_state_get_rects_for_placeholders(const SkiaRsParagraphState* state, SkiaRsParaLayoutMeasureUtf8Cb measure_cb, void* measure_ctx);
+void skia_rs_para_state_line_get_rects_for_placeholders_cb(const SkiaRsParagraphState* state, size_t line_idx, SkiaRsParaLayoutMeasureUtf8Cb measure_cb, void* measure_ctx, void (*emit_cb)(void*, SkiaRsParaLayoutRect, uint8_t), void* emit_ctx);
+void skia_rs_para_state_get_rects_for_placeholders_cb(const SkiaRsParagraphState* state, SkiaRsParaLayoutMeasureUtf8Cb measure_cb, void* measure_ctx, void (*emit_cb)(void*, SkiaRsParaLayoutRect, uint8_t), void* emit_ctx);
 SkiaRsParaLayoutRange skia_rs_para_state_find_all_blocks(const SkiaRsParagraphState* state, SkiaRsParaLayoutRange text_range);
 size_t skia_rs_para_state_affix_block(const SkiaRsParagraphState* state, SkiaRsParaLayoutRange block_range, SkiaRsParaLayoutRange cluster_text_range, bool ltr);
 int32_t skia_rs_para_state_find_line_number_at(const SkiaRsParagraphState* state, size_t code_unit_index);

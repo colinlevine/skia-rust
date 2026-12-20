@@ -138,20 +138,29 @@ pub struct GradientColorStop {
     pub a: f32,
 }
 
-/// Merge-sorts Lottie consolidated RGB + opacity stop arrays into `GradientColorStop`s.
-/// Returns `None` if `stops.len()` does not validly decompose into
-/// `color_stop_count * 4 + opacity_stop_count * 2`.
-pub fn resolve_gradient_stops(
+/// Merge-sorts Lottie consolidated RGB + opacity stop arrays into `GradientColorStop`s
+/// and invokes `emit` with the resolved slice. Uses a 32-entry stack buffer when possible
+/// to avoid per-frame heap allocations.
+pub fn resolve_gradient_stops_with(
     stops: &[f32],
     color_stop_count: usize,
-) -> Option<Vec<GradientColorStop>> {
-    let c_size = color_stop_count.checked_mul(4)?;
-    let rem = stops.len().checked_sub(c_size)?;
+    emit: impl FnOnce(&[GradientColorStop]),
+) -> bool {
+    let Some(c_size) = color_stop_count.checked_mul(4) else {
+        return false;
+    };
+    let Some(rem) = stops.len().checked_sub(c_size) else {
+        return false;
+    };
     let o_count = rem / 2;
-    let o_size = o_count.checked_mul(2)?;
-    let total_size = c_size.checked_add(o_size)?;
+    let Some(o_size) = o_count.checked_mul(2) else {
+        return false;
+    };
+    let Some(total_size) = c_size.checked_add(o_size) else {
+        return false;
+    };
     if stops.len() != total_size {
-        return None;
+        return false;
     }
 
     let mut c_idx: Option<usize> = if color_stop_count > 0 { Some(0) } else { None };
@@ -165,7 +174,16 @@ pub fn resolve_gradient_stops(
         a: if o_idx.is_some() { stops[c_size + 1] } else { 1.0 },
     };
 
-    let mut out = Vec::with_capacity(color_stop_count);
+    const STACK_CAP: usize = 32;
+    let mut stack = [GradientColorStop {
+        position: 0.0,
+        r: 0.0,
+        g: 0.0,
+        b: 0.0,
+        a: 0.0,
+    }; STACK_CAP];
+    let mut stack_len = 0usize;
+    let mut heap: Option<Vec<GradientColorStop>> = None;
 
     while c_idx.is_some() || o_idx.is_some() {
         let (cs_t, cs_r, cs_g, cs_b) = match c_idx {
@@ -211,7 +229,17 @@ pub fn resolve_gradient_stops(
             b: lerp(current_stop.b, cs_b, t_c),
             a: lerp(current_stop.a, os_a, t_o),
         };
-        out.push(current_stop);
+        if let Some(vec) = heap.as_mut() {
+            vec.push(current_stop);
+        } else if stack_len < STACK_CAP {
+            stack[stack_len] = current_stop;
+            stack_len += 1;
+        } else {
+            let mut vec = Vec::with_capacity(STACK_CAP * 2);
+            vec.extend_from_slice(&stack[..stack_len]);
+            vec.push(current_stop);
+            heap = Some(vec);
+        }
 
         if c_pos.is_nan() || c_pos <= o_pos {
             c_idx = c_idx.and_then(|i| {
@@ -227,7 +255,28 @@ pub fn resolve_gradient_stops(
         }
     }
 
-    Some(out)
+    match heap {
+        Some(vec) => emit(&vec),
+        None => emit(&stack[..stack_len]),
+    }
+    true
+}
+
+/// Merge-sorts Lottie consolidated RGB + opacity stop arrays into `GradientColorStop`s.
+/// Returns `None` if `stops.len()` does not validly decompose into
+/// `color_stop_count * 4 + opacity_stop_count * 2`.
+pub fn resolve_gradient_stops(
+    stops: &[f32],
+    color_stop_count: usize,
+) -> Option<Vec<GradientColorStop>> {
+    let mut out = None;
+    if resolve_gradient_stops_with(stops, color_stop_count, |slice| {
+        out = Some(slice.to_vec());
+    }) {
+        out
+    } else {
+        None
+    }
 }
 
 // ============================================================================
@@ -272,16 +321,17 @@ pub fn resolve_polystar_type(sy: usize) -> Option<PolystarType> {
     }
 }
 
-/// Generates closed polystar polygon vertices (first vertex is `moveTo`, subsequent are `lineTo`, then `close`).
-/// Exact match for `PolystarGeometryAdapter::onSync`.
-pub fn generate_polystar_points(
+/// Generates closed polystar polygon vertices into a stack buffer (for `<= 64` vertices)
+/// and invokes `emit`, avoiding per-frame heap allocations for typical stars/polygons.
+pub fn generate_polystar_points_with(
     star_type: PolystarType,
     point_count: f32,
     pos: [f32; 2],
     rotation: f32,
     inner_radius: f32,
     outer_radius: f32,
-) -> Vec<[f32; 2]> {
+    emit: impl FnOnce(&[[f32; 2]]),
+) {
     const MAX_POINT_COUNT: i32 = 100_000;
     let count = pin_i32(sk_float_round2int(point_count), 0, MAX_POINT_COUNT) as u32;
     let arc = ieee_float_divide(SK_FLOAT_PI * 2.0_f32, count as f32);
@@ -295,11 +345,30 @@ pub fn generate_polystar_points(
     } else {
         count as usize
     };
-    let mut pts = Vec::with_capacity(capacity);
 
     let mut angle = degrees_to_radians(rotation - 90.0_f32);
-    pts.push(pt_on_circle(pos, outer_radius, angle));
 
+    const STACK_CAP: usize = 64;
+    if capacity <= STACK_CAP {
+        let mut stack = [[0.0_f32; 2]; STACK_CAP];
+        let mut n = 0usize;
+        stack[n] = pt_on_circle(pos, outer_radius, angle);
+        n += 1;
+        for _ in 0..count {
+            if star_type == PolystarType::Star {
+                stack[n] = pt_on_circle(pos, inner_radius, angle + arc * 0.5_f32);
+                n += 1;
+            }
+            angle += arc;
+            stack[n] = pt_on_circle(pos, outer_radius, angle);
+            n += 1;
+        }
+        emit(&stack[..n]);
+        return;
+    }
+
+    let mut pts = Vec::with_capacity(capacity);
+    pts.push(pt_on_circle(pos, outer_radius, angle));
     for _ in 0..count {
         if star_type == PolystarType::Star {
             pts.push(pt_on_circle(pos, inner_radius, angle + arc * 0.5_f32));
@@ -307,8 +376,30 @@ pub fn generate_polystar_points(
         angle += arc;
         pts.push(pt_on_circle(pos, outer_radius, angle));
     }
+    emit(&pts);
+}
 
-    pts
+/// Generates closed polystar polygon vertices (first vertex is `moveTo`, subsequent are `lineTo`, then `close`).
+/// Exact match for `PolystarGeometryAdapter::onSync`.
+pub fn generate_polystar_points(
+    star_type: PolystarType,
+    point_count: f32,
+    pos: [f32; 2],
+    rotation: f32,
+    inner_radius: f32,
+    outer_radius: f32,
+) -> Vec<[f32; 2]> {
+    let mut out = Vec::new();
+    generate_polystar_points_with(
+        star_type,
+        point_count,
+        pos,
+        rotation,
+        inner_radius,
+        outer_radius,
+        |pts| out.extend_from_slice(pts),
+    );
+    out
 }
 
 // ============================================================================
@@ -876,5 +967,25 @@ mod tests {
 
         let unknown = find_shape_info(b"zz");
         assert!(!unknown.found);
+    }
+
+    #[test]
+    fn test_stack_and_heap_gradient_and_polystar_paths() {
+        // 40 color stops (> 32 stack threshold -> exercises heap fallback)
+        let mut raw = Vec::with_capacity(40 * 4);
+        for i in 0..40 {
+            let t = (i as f32) / 39.0;
+            raw.extend_from_slice(&[t, t, 1.0 - t, 0.5]);
+        }
+        let resolved = resolve_gradient_stops(&raw, 40).unwrap();
+        assert_eq!(resolved.len(), 40);
+        assert!((resolved[0].position - 0.0).abs() < 1e-6);
+        assert!((resolved[39].position - 1.0).abs() < 1e-6);
+
+        // Polystar stack path (5-point star = 11 verts) and heap path (40-point star = 81 verts)
+        let small = generate_polystar_points(PolystarType::Star, 5.0, [0.0, 0.0], 0.0, 10.0, 20.0);
+        assert_eq!(small.len(), 11);
+        let large = generate_polystar_points(PolystarType::Star, 40.0, [0.0, 0.0], 0.0, 10.0, 20.0);
+        assert_eq!(large.len(), 81);
     }
 }

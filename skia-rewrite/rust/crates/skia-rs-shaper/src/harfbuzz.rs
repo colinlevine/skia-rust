@@ -426,6 +426,51 @@ pub struct EmitSubRun {
     pub advance: Point,
 }
 
+/// Zero-allocation variant of [`fill_hb_run_buffer`] writing directly into flat interleaved
+/// `[x0, y0, x1, y1, ...]` `f32` buffers (matching `SkPoint*`).
+#[allow(clippy::too_many_arguments)]
+pub fn fill_hb_run_buffer_xy(
+    run_glyphs: &[ShapedGlyph],
+    level: u8,
+    start_glyph_index: usize,
+    end_glyph_index: usize,
+    buffer_point: Point,
+    out_glyphs: &mut [GlyphId],
+    out_positions_xy: &mut [f32],
+    mut out_offsets_xy: Option<&mut [f32]>,
+    mut out_clusters: Option<&mut [u32]>,
+) {
+    debug_assert!(start_glyph_index <= end_glyph_index);
+    let glyph_len = end_glyph_index - start_glyph_index;
+    let ltr = is_ltr(level);
+    let mut advance = Point::ZERO;
+
+    for i in 0..glyph_len {
+        let src_idx = if ltr {
+            start_glyph_index + i
+        } else {
+            end_glyph_index - 1 - i
+        };
+        let glyph = &run_glyphs[src_idx];
+        out_glyphs[i] = glyph.id;
+        if let Some(offsets) = out_offsets_xy.as_deref_mut() {
+            let p = advance.add(buffer_point);
+            out_positions_xy[i * 2] = p.x;
+            out_positions_xy[i * 2 + 1] = p.y;
+            offsets[i * 2] = glyph.offset.x;
+            offsets[i * 2 + 1] = glyph.offset.y;
+        } else {
+            let p = advance.add(buffer_point).add(glyph.offset);
+            out_positions_xy[i * 2] = p.x;
+            out_positions_xy[i * 2 + 1] = p.y;
+        }
+        if let Some(clusters) = out_clusters.as_deref_mut() {
+            clusters[i] = glyph.cluster;
+        }
+        advance.add_assign(glyph.advance);
+    }
+}
+
 /// Fills a `RunHandler::Buffer` with glyphs/positions/offsets/clusters for a shaped sub-run,
 /// matching `append()` in `SkShaper_harfbuzz.cpp` lines 576-605.
 pub fn fill_hb_run_buffer(
@@ -569,7 +614,23 @@ pub trait HbWrapHost {
 
 fn emit_whole_line(host: &mut impl HbWrapHost, line: &ShapedLine, reorder: bool) {
     let num_runs = line.runs.len();
-    let order: Vec<i32> = if reorder && num_runs > 0 {
+    if num_runs == 0 {
+        host.emit_line(&line.runs, &[]);
+        return;
+    }
+    if num_runs == 1 {
+        let run = &line.runs[0];
+        let sub = [EmitSubRun {
+            run_index: 0,
+            start_glyph: 0,
+            end_glyph: run.glyphs.len(),
+            utf8_range: run.utf8_range,
+            advance: run.advance,
+        }];
+        host.emit_line(&line.runs, &sub);
+        return;
+    }
+    let order: Vec<i32> = if reorder {
         let levels: Vec<u8> = line.runs.iter().map(|r| r.level).collect();
         host.reorder_visual(&levels)
     } else {

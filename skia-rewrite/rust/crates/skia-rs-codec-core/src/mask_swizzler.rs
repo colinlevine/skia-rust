@@ -513,3 +513,477 @@ pub fn swizzle_mask_row(
         }
     }
 }
+
+// ============================================================================
+// Safe AVX2 mask swizzle execution (`#![forbid(unsafe_code)]`)
+// ============================================================================
+
+#[cfg(target_arch = "x86_64")]
+mod avx2_impl {
+    use core::arch::x86_64::*;
+
+    use skia_rs_color::masks::{MaskInfo, Masks};
+    use skia_rs_color::swizzle::avx2 as swz;
+
+    use super::{
+        pack_888_to_rgb16, pack_bgra, pack_rgba, premul_bgra, premul_rgba, read_pixel_16,
+        read_pixel_32, swizzle_mask_row, MaskSwizzleProcId,
+    };
+
+    /// Returns `Some(-1)` for an absent channel (`size == 0`), or `Some(byte_idx)` for a
+    /// byte-aligned 8-bit channel (`mask == 0xFF << (8 * byte_idx)`), or `None` otherwise.
+    #[inline]
+    const fn byte_channel(info: MaskInfo) -> Option<i8> {
+        if info.size == 0 {
+            Some(-1)
+        } else if info.size == 8 && (info.shift & 7) == 0 && info.mask == (0xFFu32 << info.shift) {
+            Some((info.shift >> 3) as i8)
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    #[target_feature(enable = "avx2")]
+    fn make_px_shuffle(c0: i8, c1: i8, c2: i8, c3: i8) -> __m256i {
+        #[inline]
+        const fn lane(c: i8, px_off: i8) -> i8 {
+            if c < 0 {
+                -1
+            } else {
+                c + px_off
+            }
+        }
+        _mm256_setr_epi8(
+            lane(c0, 0),
+            lane(c1, 0),
+            lane(c2, 0),
+            lane(c3, 0),
+            lane(c0, 4),
+            lane(c1, 4),
+            lane(c2, 4),
+            lane(c3, 4),
+            lane(c0, 8),
+            lane(c1, 8),
+            lane(c2, 8),
+            lane(c3, 8),
+            lane(c0, 12),
+            lane(c1, 12),
+            lane(c2, 12),
+            lane(c3, 12),
+            lane(c0, 0),
+            lane(c1, 0),
+            lane(c2, 0),
+            lane(c3, 0),
+            lane(c0, 4),
+            lane(c1, 4),
+            lane(c2, 4),
+            lane(c3, 4),
+            lane(c0, 8),
+            lane(c1, 8),
+            lane(c2, 8),
+            lane(c3, 8),
+            lane(c0, 12),
+            lane(c1, 12),
+            lane(c2, 12),
+            lane(c3, 12),
+        )
+    }
+
+    #[target_feature(enable = "avx2")]
+    fn mask32_byte_aligned_n32<const SWAP_RB: bool, const OPAQUE: bool, const PREMUL: bool>(
+        dst: &mut [u8],
+        src: &[u8],
+        masks: &Masks,
+        r_b: i8,
+        g_b: i8,
+        b_b: i8,
+        a_b: i8,
+    ) {
+        if PREMUL && a_b < 0 {
+            dst.fill(0);
+            return;
+        }
+        let (c0, c2) = if SWAP_RB { (b_b, r_b) } else { (r_b, b_b) };
+        let shuf = make_px_shuffle(c0, g_b, c2, if OPAQUE { -1 } else { a_b });
+        let alpha_mask = _mm256_set1_epi32(0xFF00_0000u32 as i32);
+        let (m_lo, m_hi, a_lo, a_hi) = swz::premul_masks_256::<false>();
+        let c128 = _mm256_set1_epi16(128);
+        let c257 = _mm256_set1_epi16(257);
+
+        let (dst32, dst_rem) = dst.as_chunks_mut::<32>();
+        let (src32, src_rem) = src.as_chunks::<32>();
+        for (d, s) in dst32.iter_mut().zip(src32.iter()) {
+            let mut v = _mm256_shuffle_epi8(swz::load_bytes32(s), shuf);
+            if OPAQUE {
+                v = _mm256_or_si256(v, alpha_mask);
+            } else if PREMUL {
+                v = swz::premul_8px::<false>(v, m_lo, m_hi, a_lo, a_hi, c128, c257, alpha_mask);
+            }
+            swz::store_bytes32(v, d);
+        }
+
+        for (out, chunk) in dst_rem.chunks_exact_mut(4).zip(src_rem.chunks_exact(4)) {
+            let p = read_pixel_32(chunk, 0);
+            let r = masks.get_red(p);
+            let g = masks.get_green(p);
+            let b = masks.get_blue(p);
+            let c = if OPAQUE {
+                if SWAP_RB {
+                    pack_bgra(0xFF, r, g, b)
+                } else {
+                    pack_rgba(0xFF, r, g, b)
+                }
+            } else {
+                let a = masks.get_alpha(p);
+                match (SWAP_RB, PREMUL) {
+                    (false, false) => pack_rgba(a, r, g, b),
+                    (true, false) => pack_bgra(a, r, g, b),
+                    (false, true) => premul_rgba(a, r, g, b),
+                    (true, true) => premul_bgra(a, r, g, b),
+                }
+            };
+            out.copy_from_slice(&c.to_ne_bytes());
+        }
+    }
+
+    #[target_feature(enable = "avx2")]
+    fn mask32_byte_aligned_565(
+        dst: &mut [u8],
+        src: &[u8],
+        masks: &Masks,
+        r_b: i8,
+        g_b: i8,
+        b_b: i8,
+    ) {
+        let shuf = make_px_shuffle(r_b, g_b, b_b, -1);
+        let mr = _mm256_set1_epi32(0xF800);
+        let mg = _mm256_set1_epi32(0x07E0);
+        let mb = _mm256_set1_epi32(0x001F);
+
+        let (dst32, dst_rem) = dst.as_chunks_mut::<32>();
+        let (src64, src_rem) = src.as_chunks::<64>();
+        for (d, s) in dst32.iter_mut().zip(src64.iter()) {
+            let (s32, _) = s.as_chunks::<32>();
+            let p0 = _mm256_shuffle_epi8(swz::load_bytes32(&s32[0]), shuf);
+            let p1 = _mm256_shuffle_epi8(swz::load_bytes32(&s32[1]), shuf);
+
+            let v0 = _mm256_or_si256(
+                _mm256_or_si256(
+                    _mm256_and_si256(_mm256_slli_epi32::<8>(p0), mr),
+                    _mm256_and_si256(_mm256_srli_epi32::<5>(p0), mg),
+                ),
+                _mm256_and_si256(_mm256_srli_epi32::<19>(p0), mb),
+            );
+            let v1 = _mm256_or_si256(
+                _mm256_or_si256(
+                    _mm256_and_si256(_mm256_slli_epi32::<8>(p1), mr),
+                    _mm256_and_si256(_mm256_srli_epi32::<5>(p1), mg),
+                ),
+                _mm256_and_si256(_mm256_srli_epi32::<19>(p1), mb),
+            );
+            let packed = _mm256_permute4x64_epi64::<0b11_01_10_00>(_mm256_packus_epi32(v0, v1));
+            swz::store_bytes32(packed, d);
+        }
+
+        for (out, chunk) in dst_rem.chunks_exact_mut(2).zip(src_rem.chunks_exact(4)) {
+            let p = read_pixel_32(chunk, 0);
+            let c = pack_888_to_rgb16(masks.get_red(p), masks.get_green(p), masks.get_blue(p));
+            out.copy_from_slice(&c.to_ne_bytes());
+        }
+    }
+
+    #[inline]
+    const fn is_rgb565_masks(m: &Masks) -> bool {
+        m.red.mask == 0xF800
+            && m.red.shift == 11
+            && m.red.size == 5
+            && m.green.mask == 0x07E0
+            && m.green.shift == 5
+            && m.green.size == 6
+            && m.blue.mask == 0x001F
+            && m.blue.shift == 0
+            && m.blue.size == 5
+            && m.alpha.size == 0
+    }
+
+    #[inline]
+    const fn is_rgb555_masks(m: &Masks) -> bool {
+        m.red.mask == 0x7C00
+            && m.red.shift == 10
+            && m.red.size == 5
+            && m.green.mask == 0x03E0
+            && m.green.shift == 5
+            && m.green.size == 5
+            && m.blue.mask == 0x001F
+            && m.blue.shift == 0
+            && m.blue.size == 5
+            && m.alpha.size == 0
+    }
+
+    /// 16-bit RGB565 or RGB555 -> RGBA/BGRA (opaque), 16 px/iter AVX2.
+    /// Uses exact `(c5 * 527 + 23) >> 6` and `(c6 * 259 + 33) >> 6` matching
+    /// `N_BIT_TO_8_BIT_LOOKUP_TABLE` for all 32 / 64 inputs.
+    #[target_feature(enable = "avx2")]
+    fn mask16_565_or_555_to_n32<const IS_565: bool, const SWAP_RB: bool>(
+        dst: &mut [u8],
+        src: &[u8],
+        masks: &Masks,
+    ) {
+        let c527 = _mm256_set1_epi16(527);
+        let c23 = _mm256_set1_epi16(23);
+        let c259 = _mm256_set1_epi16(259);
+        let c33 = _mm256_set1_epi16(33);
+        let m5 = _mm256_set1_epi16(0x1F);
+        let m6 = _mm256_set1_epi16(0x3F);
+        let alpha_hi = _mm256_set1_epi16(0xFF00u16 as i16);
+
+        let (dst64, dst_rem) = dst.as_chunks_mut::<64>();
+        let (src32, src_rem) = src.as_chunks::<32>();
+        for (d, s) in dst64.iter_mut().zip(src32.iter()) {
+            let px = swz::load_bytes32(s);
+            let (r5, g8) = if IS_565 {
+                let r5 = _mm256_srli_epi16::<11>(px);
+                let g6 = _mm256_and_si256(_mm256_srli_epi16::<5>(px), m6);
+                let g8 = _mm256_srli_epi16::<6>(_mm256_add_epi16(_mm256_mullo_epi16(g6, c259), c33));
+                (r5, g8)
+            } else {
+                let r5 = _mm256_and_si256(_mm256_srli_epi16::<10>(px), m5);
+                let g5 = _mm256_and_si256(_mm256_srli_epi16::<5>(px), m5);
+                let g8 = _mm256_srli_epi16::<6>(_mm256_add_epi16(_mm256_mullo_epi16(g5, c527), c23));
+                (r5, g8)
+            };
+            let b5 = _mm256_and_si256(px, m5);
+            let r8 = _mm256_srli_epi16::<6>(_mm256_add_epi16(_mm256_mullo_epi16(r5, c527), c23));
+            let b8 = _mm256_srli_epi16::<6>(_mm256_add_epi16(_mm256_mullo_epi16(b5, c527), c23));
+
+            let (c0, c2) = if SWAP_RB { (b8, r8) } else { (r8, b8) };
+            let c0g = _mm256_or_si256(c0, _mm256_slli_epi16::<8>(g8));
+            let c2a = _mm256_or_si256(c2, alpha_hi);
+            let lo = _mm256_unpacklo_epi16(c0g, c2a);
+            let hi = _mm256_unpackhi_epi16(c0g, c2a);
+            let o0 = _mm256_permute2x128_si256::<0x20>(lo, hi);
+            let o1 = _mm256_permute2x128_si256::<0x31>(lo, hi);
+
+            let (d32, _) = d.as_chunks_mut::<32>();
+            swz::store_bytes32(o0, &mut d32[0]);
+            swz::store_bytes32(o1, &mut d32[1]);
+        }
+
+        for (out, chunk) in dst_rem.chunks_exact_mut(4).zip(src_rem.chunks_exact(2)) {
+            let p = read_pixel_16(chunk, 0);
+            let c = if SWAP_RB {
+                pack_bgra(0xFF, masks.get_red(p), masks.get_green(p), masks.get_blue(p))
+            } else {
+                pack_rgba(0xFF, masks.get_red(p), masks.get_green(p), masks.get_blue(p))
+            };
+            out.copy_from_slice(&c.to_ne_bytes());
+        }
+    }
+
+    #[target_feature(enable = "avx2")]
+    pub fn swizzle_mask_row_avx2(
+        proc: MaskSwizzleProcId,
+        dst: &mut [u8],
+        src: &[u8],
+        width: usize,
+        masks: &Masks,
+        start_x: usize,
+        sample_x: usize,
+    ) {
+        if width == 0 {
+            return;
+        }
+        if sample_x == 1 {
+            match proc {
+                // 32-bit byte-aligned mask fast paths (covers 99% of 32-bit BMP/ICO bitfields)
+                MaskSwizzleProcId::Mask32ToRgbaOpaque
+                | MaskSwizzleProcId::Mask32ToBgraOpaque
+                | MaskSwizzleProcId::Mask32ToRgbaUnpremul
+                | MaskSwizzleProcId::Mask32ToBgraUnpremul
+                | MaskSwizzleProcId::Mask32ToRgbaPremul
+                | MaskSwizzleProcId::Mask32ToBgraPremul
+                | MaskSwizzleProcId::Mask32To565 => {
+                    if let (Some(rb), Some(gb), Some(bb), Some(ab)) = (
+                        byte_channel(masks.red),
+                        byte_channel(masks.green),
+                        byte_channel(masks.blue),
+                        byte_channel(masks.alpha),
+                    ) {
+                        let s = &src[start_x * 4..start_x * 4 + width * 4];
+                        match proc {
+                            MaskSwizzleProcId::Mask32ToRgbaOpaque => {
+                                mask32_byte_aligned_n32::<false, true, false>(
+                                    &mut dst[..width * 4],
+                                    s,
+                                    masks,
+                                    rb,
+                                    gb,
+                                    bb,
+                                    ab,
+                                );
+                                return;
+                            }
+                            MaskSwizzleProcId::Mask32ToBgraOpaque => {
+                                mask32_byte_aligned_n32::<true, true, false>(
+                                    &mut dst[..width * 4],
+                                    s,
+                                    masks,
+                                    rb,
+                                    gb,
+                                    bb,
+                                    ab,
+                                );
+                                return;
+                            }
+                            MaskSwizzleProcId::Mask32ToRgbaUnpremul => {
+                                mask32_byte_aligned_n32::<false, false, false>(
+                                    &mut dst[..width * 4],
+                                    s,
+                                    masks,
+                                    rb,
+                                    gb,
+                                    bb,
+                                    ab,
+                                );
+                                return;
+                            }
+                            MaskSwizzleProcId::Mask32ToBgraUnpremul => {
+                                mask32_byte_aligned_n32::<true, false, false>(
+                                    &mut dst[..width * 4],
+                                    s,
+                                    masks,
+                                    rb,
+                                    gb,
+                                    bb,
+                                    ab,
+                                );
+                                return;
+                            }
+                            MaskSwizzleProcId::Mask32ToRgbaPremul => {
+                                mask32_byte_aligned_n32::<false, false, true>(
+                                    &mut dst[..width * 4],
+                                    s,
+                                    masks,
+                                    rb,
+                                    gb,
+                                    bb,
+                                    ab,
+                                );
+                                return;
+                            }
+                            MaskSwizzleProcId::Mask32ToBgraPremul => {
+                                mask32_byte_aligned_n32::<true, false, true>(
+                                    &mut dst[..width * 4],
+                                    s,
+                                    masks,
+                                    rb,
+                                    gb,
+                                    bb,
+                                    ab,
+                                );
+                                return;
+                            }
+                            MaskSwizzleProcId::Mask32To565 => {
+                                mask32_byte_aligned_565(
+                                    &mut dst[..width * 2],
+                                    s,
+                                    masks,
+                                    rb,
+                                    gb,
+                                    bb,
+                                );
+                                return;
+                            }
+                            _ => unreachable!(),
+                        }
+                    }
+                }
+
+                // 24-bit BGR / RGB opaque fast paths (16 px/iter AVX2)
+                MaskSwizzleProcId::Mask24ToRgbaOpaque | MaskSwizzleProcId::Mask24ToBgraOpaque => {
+                    if let (Some(rb), Some(gb), Some(bb)) = (
+                        byte_channel(masks.red),
+                        byte_channel(masks.green),
+                        byte_channel(masks.blue),
+                    ) {
+                        let s = &src[start_x * 3..start_x * 3 + width * 3];
+                        let d = &mut dst[..width * 4];
+                        let is_bgr = rb == 2 && gb == 1 && bb == 0;
+                        let is_rgb = rb == 0 && gb == 1 && bb == 2;
+                        if is_bgr || is_rgb {
+                            let swap_rb = is_bgr
+                                ^ matches!(proc, MaskSwizzleProcId::Mask24ToBgraOpaque);
+                            if swap_rb {
+                                swz::rgb_to_bgr1_bytes(d, s);
+                            } else {
+                                swz::rgb_to_rgb1_bytes(d, s);
+                            }
+                            return;
+                        }
+                    }
+                }
+                MaskSwizzleProcId::Mask24ToRgbaPremul | MaskSwizzleProcId::Mask24ToBgraPremul
+                    if masks.alpha.size == 0 =>
+                {
+                    dst[..width * 4].fill(0);
+                    return;
+                }
+
+                // 16-bit RGB565 / RGB555 fast paths (16 px/iter AVX2)
+                MaskSwizzleProcId::Mask16ToRgbaOpaque => {
+                    let s = &src[start_x * 2..start_x * 2 + width * 2];
+                    if is_rgb565_masks(masks) {
+                        mask16_565_or_555_to_n32::<true, false>(&mut dst[..width * 4], s, masks);
+                        return;
+                    }
+                    if is_rgb555_masks(masks) {
+                        mask16_565_or_555_to_n32::<false, false>(&mut dst[..width * 4], s, masks);
+                        return;
+                    }
+                }
+                MaskSwizzleProcId::Mask16ToBgraOpaque => {
+                    let s = &src[start_x * 2..start_x * 2 + width * 2];
+                    if is_rgb565_masks(masks) {
+                        mask16_565_or_555_to_n32::<true, true>(&mut dst[..width * 4], s, masks);
+                        return;
+                    }
+                    if is_rgb555_masks(masks) {
+                        mask16_565_or_555_to_n32::<false, true>(&mut dst[..width * 4], s, masks);
+                        return;
+                    }
+                }
+                MaskSwizzleProcId::Mask16To565 if is_rgb565_masks(masks) => {
+                    let s = &src[start_x * 2..start_x * 2 + width * 2];
+                    dst[..width * 2].copy_from_slice(s);
+                    return;
+                }
+                MaskSwizzleProcId::Mask16ToRgbaPremul | MaskSwizzleProcId::Mask16ToBgraPremul
+                    if masks.alpha.size == 0 =>
+                {
+                    dst[..width * 4].fill(0);
+                    return;
+                }
+
+                _ => {}
+            }
+        }
+
+        swizzle_mask_row(proc, dst, src, width, masks, start_x, sample_x);
+    }
+}
+
+/// Safe AVX2-accelerated mask swizzle entry point (`#![forbid(unsafe_code)]`).
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+pub fn swizzle_mask_row_avx2(
+    proc: MaskSwizzleProcId,
+    dst: &mut [u8],
+    src: &[u8],
+    width: usize,
+    masks: &Masks,
+    start_x: usize,
+    sample_x: usize,
+) {
+    avx2_impl::swizzle_mask_row_avx2(proc, dst, src, width, masks, start_x, sample_x);
+}

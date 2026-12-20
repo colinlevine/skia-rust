@@ -539,10 +539,15 @@ pub unsafe extern "C" fn skia_rs_pdf_write_text_string(
 }
 
 #[no_mangle]
-pub extern "C" fn skia_rs_pdf_write_indirect_ref(obj_num: i32) -> SkiaRsPdfBytes {
-    let mut out = Vec::with_capacity(16);
-    types::write_indirect_ref(&mut out, obj_num);
-    SkiaRsPdfBytes::from_vec(out)
+pub unsafe extern "C" fn skia_rs_pdf_write_indirect_ref_buf(
+    obj_num: i32,
+    out_buf: *mut u8,
+    out_cap: usize,
+) -> usize {
+    if out_buf.is_null() || out_cap == 0 { return 0; }
+    let mut sink = types::SliceSink::new(slice::from_raw_parts_mut(out_buf, out_cap));
+    types::write_indirect_ref_into(&mut sink, obj_num);
+    sink.len()
 }
 
 #[no_mangle]
@@ -634,33 +639,56 @@ pub unsafe extern "C" fn skia_rs_pdf_color_to_decimal_f(value: f32, out_buf: *mu
 }
 
 #[no_mangle]
-pub extern "C" fn skia_rs_pdf_append_rectangle(l: f32, t: f32, r: f32, b: f32) -> SkiaRsPdfBytes {
-    let mut out = Vec::with_capacity(64);
-    utils::append_rectangle(l, t, r, b, &mut out);
-    SkiaRsPdfBytes::from_vec(out)
+pub unsafe extern "C" fn skia_rs_pdf_append_rectangle_buf(
+    l: f32,
+    t: f32,
+    r: f32,
+    b: f32,
+    out_buf: *mut u8,
+    out_cap: usize,
+) -> usize {
+    if out_buf.is_null() || out_cap == 0 { return 0; }
+    let mut sink = types::SliceSink::new(slice::from_raw_parts_mut(out_buf, out_cap));
+    utils::append_rectangle_into(l, t, r, b, &mut sink);
+    sink.len()
 }
 
 #[no_mangle]
-pub extern "C" fn skia_rs_pdf_paint_path(style: u32, fill_type: u32) -> SkiaRsPdfBytes {
-    let mut out = Vec::with_capacity(4);
-    utils::paint_path(style, fill_type, &mut out);
-    SkiaRsPdfBytes::from_vec(out)
+pub unsafe extern "C" fn skia_rs_pdf_paint_path_buf(
+    style: u32,
+    fill_type: u32,
+    out_buf: *mut u8,
+    out_cap: usize,
+) -> usize {
+    if out_buf.is_null() || out_cap == 0 { return 0; }
+    let mut sink = types::SliceSink::new(slice::from_raw_parts_mut(out_buf, out_cap));
+    utils::paint_path_into(style, fill_type, &mut sink);
+    sink.len()
 }
 
 #[no_mangle]
-pub extern "C" fn skia_rs_pdf_apply_graphic_state(object_index: i32) -> SkiaRsPdfBytes {
-    let mut out = Vec::with_capacity(16);
-    utils::apply_graphic_state(object_index, &mut out);
-    SkiaRsPdfBytes::from_vec(out)
+pub unsafe extern "C" fn skia_rs_pdf_apply_graphic_state_buf(
+    object_index: i32,
+    out_buf: *mut u8,
+    out_cap: usize,
+) -> usize {
+    if out_buf.is_null() || out_cap == 0 { return 0; }
+    let mut sink = types::SliceSink::new(slice::from_raw_parts_mut(out_buf, out_cap));
+    utils::apply_graphic_state_into(object_index, &mut sink);
+    sink.len()
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_pdf_append_transform(affine: *const f32) -> SkiaRsPdfBytes {
-    if affine.is_null() { return SkiaRsPdfBytes::empty(); }
+pub unsafe extern "C" fn skia_rs_pdf_append_transform_buf(
+    affine: *const f32,
+    out_buf: *mut u8,
+    out_cap: usize,
+) -> usize {
+    if affine.is_null() || out_buf.is_null() || out_cap == 0 { return 0; }
     let s = slice::from_raw_parts(affine, 6);
-    let mut out = Vec::with_capacity(64);
-    utils::append_transform([s[0], s[1], s[2], s[3], s[4], s[5]], &mut out);
-    SkiaRsPdfBytes::from_vec(out)
+    let mut sink = types::SliceSink::new(slice::from_raw_parts_mut(out_buf, out_cap));
+    utils::append_transform_into([s[0], s[1], s[2], s[3], s[4], s[5]], &mut sink);
+    sink.len()
 }
 
 #[no_mangle]

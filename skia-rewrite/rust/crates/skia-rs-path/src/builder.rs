@@ -1108,13 +1108,48 @@ pub fn can_interpolate(
     from_pts_len == to_pts_len && from_verbs == to_verbs && from_conics == to_conics
 }
 
+pub fn interpolate_points_into(from_pts: &[Point], to_pts: &[Point], t: f32, out: &mut [Point]) {
+    let n = from_pts.len().min(to_pts.len()).min(out.len());
+    for i in 0..n {
+        let from = from_pts[i];
+        let to = to_pts[i];
+        let diff = to - from;
+        out[i] = Point::new(from.x + diff.x * t, from.y + diff.y * t);
+    }
+}
+
 pub fn interpolate_points(from_pts: &[Point], to_pts: &[Point], t: f32) -> Vec<Point> {
-    from_pts
-        .iter()
-        .zip(to_pts.iter())
-        .map(|(&from, &to)| {
-            let diff = to - from;
-            Point::new(from.x + diff.x * t, from.y + diff.y * t)
-        })
-        .collect()
+    let n = from_pts.len().min(to_pts.len());
+    let mut out = vec![Point::ZERO; n];
+    interpolate_points_into(from_pts, to_pts, t, &mut out);
+    out
+}
+
+/// Scalar zero-allocation non-perspective in-place path transform helper
+/// matching `PathBuilder::transform` for `!matrix.has_perspective()`.
+pub fn transform_non_persp_in_place(
+    matrix: &Matrix,
+    pts: &mut [Point],
+    is_a_type: &mut PathIsAType,
+    is_a_dir: &mut Direction,
+    is_a_start_index: &mut u8,
+    convexity: &mut Convexity,
+) {
+    if !matrix.rect_stays_rect() || !is_axis_aligned(pts) {
+        *is_a_type = PathIsAType::General;
+        if convexity.is_convex() {
+            *convexity = Convexity::Unknown;
+        }
+    }
+    if *is_a_type == PathIsAType::Oval || *is_a_type == PathIsAType::RRect {
+        let (dir, start) = transform_dir_and_start(
+            matrix,
+            *is_a_type == PathIsAType::RRect,
+            *is_a_dir,
+            *is_a_start_index as u32,
+        );
+        *is_a_dir = dir;
+        *is_a_start_index = start as u8;
+    }
+    matrix.map_points_in_place(pts);
 }

@@ -6,7 +6,7 @@
 
 use crate::code_unit_flags;
 use crate::run::{
-    add_letter_spaces_evenly_cluster, classify_cluster, iterate_clusters_in_text_order,
+    add_letter_spaces_evenly_cluster, classify_cluster, for_each_cluster_in_text_order,
     shift_cluster_positions, ClusterClassification,
 };
 use crate::{
@@ -260,7 +260,7 @@ pub fn build_cluster_table(
             code_unit_props[r.text_range.start] |= code_unit_flags::SOFT_LINE_BREAK_BEFORE;
             code_unit_props[r.text_range.end] |= code_unit_flags::SOFT_LINE_BREAK_BEFORE;
         } else {
-            let raw_spans = iterate_clusters_in_text_order(
+            for_each_cluster_in_text_order(
                 r.size,
                 r.left_to_right,
                 r.text_range,
@@ -270,127 +270,144 @@ pub fn build_cluster_table(
                 r.cluster_indexes,
                 r.positions,
                 Some(r.just_shifts),
-            );
-            for span in raw_spans {
-                if span.char_start >= span.char_end {
-                    continue;
-                }
-                let mut has_zero_width = false;
-                let mut has_visible = false;
-                let mut pos = span.char_start;
-                while pos < span.char_end {
-                    let u = next_utf8(&text[..span.char_end], &mut pos);
-                    if u < 0 {
-                        break;
+                |span| {
+                    if span.char_start >= span.char_end {
+                        return;
                     }
-                    if is_default_ignorable(u) {
-                        has_zero_width = true;
-                    } else {
-                        has_visible = true;
-                    }
-                }
-
-                if !has_zero_width || !has_visible {
-                    let cid = clusters.len();
-                    for slot in &mut clusters_index_from_code_unit[span.char_start..span.char_end] {
-                        *slot = cid;
-                    }
-                    let tr = IndexRange::new(span.char_start, span.char_end);
-                    let cls = classify_cluster(&text[tr.start..tr.end], tr, code_unit_props);
-                    clusters.push(BuiltCluster {
-                        run_index: r.run_index,
-                        text_range: tr,
-                        start_pos: span.glyph_start,
-                        end_pos: span.glyph_end,
-                        width: span.width,
-                        half_letter_spacing: 0.0_f32,
-                        classification: cls,
-                        is_zero_width_default_ignorable: has_zero_width
-                            && !has_visible
-                            && sk_scalar_nearly_zero(span.width, SCALAR_NEARLY_ZERO),
-                    });
-                    code_unit_props[span.char_start] |= code_unit_flags::GLYPH_CLUSTER_START;
-                    continue;
-                }
-
-                // Split compound cluster into visible & zero-width grapheme segments
-                let mut sub_clusters: Vec<(IndexRange, bool)> = Vec::new();
-                let mut seg_start = span.char_start;
-                while seg_start < span.char_end {
-                    let mut seg_end = seg_start + 1;
-                    while seg_end < span.char_end
-                        && (code_unit_props[seg_end] & code_unit_flags::GRAPHEME_START) == 0
-                    {
-                        seg_end += 1;
-                    }
-
-                    let mut seg_zero_width = true;
-                    let mut seg_pos = seg_start;
-                    while seg_pos < seg_end {
-                        let u = next_utf8(&text[..seg_end], &mut seg_pos);
-                        if u < 0 || !is_default_ignorable(u) {
-                            seg_zero_width = false;
-                            break;
-                        }
-                    }
-
-                    if let Some(last_sub) = sub_clusters.last_mut() {
-                        if last_sub.1 == seg_zero_width {
-                            last_sub.0.end = seg_end;
+                    let mut has_zero_width = false;
+                    let mut has_visible = false;
+                    if span.char_end - span.char_start == 1 && text[span.char_start] < 0x80 {
+                        if is_default_ignorable(text[span.char_start] as i32) {
+                            has_zero_width = true;
                         } else {
-                            sub_clusters.push((IndexRange::new(seg_start, seg_end), seg_zero_width));
+                            has_visible = true;
                         }
                     } else {
-                        sub_clusters.push((IndexRange::new(seg_start, seg_end), seg_zero_width));
-                    }
-                    seg_start = seg_end;
-                }
-
-                let visible_count = sub_clusters.iter().filter(|s| !s.1).count();
-                let mut visible_emitted = false;
-                for (sub_range, is_zw) in sub_clusters {
-                    let (g_start, g_end, sub_width) = if is_zw {
-                        let g = if r.left_to_right {
-                            if visible_emitted {
-                                span.glyph_end
-                            } else {
-                                span.glyph_start
+                        let mut pos = span.char_start;
+                        while pos < span.char_end {
+                            let u = next_utf8(&text[..span.char_end], &mut pos);
+                            if u < 0 {
+                                break;
                             }
-                        } else if visible_emitted {
-                            span.glyph_start
-                        } else {
-                            span.glyph_end
-                        };
-                        (g, g, 0.0_f32)
-                    } else {
-                        visible_emitted = true;
-                        let sw = if visible_count > 1 {
-                            span.width / (visible_count as f32)
-                        } else {
-                            span.width
-                        };
-                        (span.glyph_start, span.glyph_end, sw)
-                    };
-
-                    let cid = clusters.len();
-                    for slot in &mut clusters_index_from_code_unit[sub_range.start..sub_range.end] {
-                        *slot = cid;
+                            if is_default_ignorable(u) {
+                                has_zero_width = true;
+                            } else {
+                                has_visible = true;
+                            }
+                        }
                     }
-                    let cls =
-                        classify_cluster(&text[sub_range.start..sub_range.end], sub_range, code_unit_props);
-                    clusters.push(BuiltCluster {
-                        run_index: r.run_index,
-                        text_range: sub_range,
-                        start_pos: g_start,
-                        end_pos: g_end,
-                        width: sub_width,
-                        half_letter_spacing: 0.0_f32,
-                        classification: cls,
-                        is_zero_width_default_ignorable: is_zw,
-                    });
-                    code_unit_props[sub_range.start] |= code_unit_flags::GLYPH_CLUSTER_START;
-                }
-            }
+
+                    if !has_zero_width || !has_visible {
+                        let cid = clusters.len();
+                        for slot in
+                            &mut clusters_index_from_code_unit[span.char_start..span.char_end]
+                        {
+                            *slot = cid;
+                        }
+                        let tr = IndexRange::new(span.char_start, span.char_end);
+                        let cls = classify_cluster(&text[tr.start..tr.end], tr, code_unit_props);
+                        clusters.push(BuiltCluster {
+                            run_index: r.run_index,
+                            text_range: tr,
+                            start_pos: span.glyph_start,
+                            end_pos: span.glyph_end,
+                            width: span.width,
+                            half_letter_spacing: 0.0_f32,
+                            classification: cls,
+                            is_zero_width_default_ignorable: has_zero_width
+                                && !has_visible
+                                && sk_scalar_nearly_zero(span.width, SCALAR_NEARLY_ZERO),
+                        });
+                        code_unit_props[span.char_start] |= code_unit_flags::GLYPH_CLUSTER_START;
+                        return;
+                    }
+
+                    // Split compound cluster into visible & zero-width grapheme segments
+                    let mut sub_clusters: Vec<(IndexRange, bool)> = Vec::new();
+                    let mut seg_start = span.char_start;
+                    while seg_start < span.char_end {
+                        let mut seg_end = seg_start + 1;
+                        while seg_end < span.char_end
+                            && (code_unit_props[seg_end] & code_unit_flags::GRAPHEME_START) == 0
+                        {
+                            seg_end += 1;
+                        }
+
+                        let mut seg_zero_width = true;
+                        let mut seg_pos = seg_start;
+                        while seg_pos < seg_end {
+                            let u = next_utf8(&text[..seg_end], &mut seg_pos);
+                            if u < 0 || !is_default_ignorable(u) {
+                                seg_zero_width = false;
+                                break;
+                            }
+                        }
+
+                        if let Some(last_sub) = sub_clusters.last_mut() {
+                            if last_sub.1 == seg_zero_width {
+                                last_sub.0.end = seg_end;
+                            } else {
+                                sub_clusters
+                                    .push((IndexRange::new(seg_start, seg_end), seg_zero_width));
+                            }
+                        } else {
+                            sub_clusters
+                                .push((IndexRange::new(seg_start, seg_end), seg_zero_width));
+                        }
+                        seg_start = seg_end;
+                    }
+
+                    let visible_count = sub_clusters.iter().filter(|s| !s.1).count();
+                    let mut visible_emitted = false;
+                    for (sub_range, is_zw) in sub_clusters {
+                        let (g_start, g_end, sub_width) = if is_zw {
+                            let g = if r.left_to_right {
+                                if visible_emitted {
+                                    span.glyph_end
+                                } else {
+                                    span.glyph_start
+                                }
+                            } else if visible_emitted {
+                                span.glyph_start
+                            } else {
+                                span.glyph_end
+                            };
+                            (g, g, 0.0_f32)
+                        } else {
+                            visible_emitted = true;
+                            let sw = if visible_count > 1 {
+                                span.width / (visible_count as f32)
+                            } else {
+                                span.width
+                            };
+                            (span.glyph_start, span.glyph_end, sw)
+                        };
+
+                        let cid = clusters.len();
+                        for slot in
+                            &mut clusters_index_from_code_unit[sub_range.start..sub_range.end]
+                        {
+                            *slot = cid;
+                        }
+                        let cls = classify_cluster(
+                            &text[sub_range.start..sub_range.end],
+                            sub_range,
+                            code_unit_props,
+                        );
+                        clusters.push(BuiltCluster {
+                            run_index: r.run_index,
+                            text_range: sub_range,
+                            start_pos: g_start,
+                            end_pos: g_end,
+                            width: sub_width,
+                            half_letter_spacing: 0.0_f32,
+                            classification: cls,
+                            is_zero_width_default_ignorable: is_zw,
+                        });
+                        code_unit_props[sub_range.start] |= code_unit_flags::GLYPH_CLUSTER_START;
+                    }
+                },
+            );
         }
 
         code_unit_props[r.text_range.start] |= code_unit_flags::GLYPH_CLUSTER_START;

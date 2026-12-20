@@ -1,7 +1,7 @@
 //! Complete SkSL function inliner decision, cost calculation, return-rewriting,
 //! scoping, and candidate filtering engine (`SkSLInliner.cpp`) in safe Rust.
 
-use std::collections::HashMap;
+use crate::FxHashMap;
 
 use crate::types::{
     ExpressionKind, OperatorKind, ReturnComplexity, StatementKind, INLINED_STATEMENT_LIMIT,
@@ -143,7 +143,7 @@ pub fn filter_candidates_by_cost(
         return;
     }
 
-    let mut total_cost: HashMap<u64, i32> = HashMap::new();
+    let mut total_cost: FxHashMap<u64, i32> = FxHashMap::default();
     for c in &candidates[..n] {
         let entry = total_cost.entry(c.func_decl_id).or_insert(0);
         *entry = entry.saturating_add(c.func_size);

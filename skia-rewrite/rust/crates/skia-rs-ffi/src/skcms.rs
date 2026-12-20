@@ -8,6 +8,8 @@ use std::slice;
 
 #[cfg(target_arch = "x86_64")]
 use skia_rs_skcms::{runtime_cpu_detection_enabled, transform_avx2};
+#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+use skia_rs_skcms::{runtime_cpu_detection_enabled, transform_neon};
 use skia_rs_skcms::{
     adapt_to_xyzd50, approximate_curve, approximately_equal_profiles, are_approximate_inverses,
     disable_runtime_cpu_detection, get_chad, get_input_channel_count, get_tag_by_index,
@@ -1071,6 +1073,25 @@ fn dispatch_transform<'a>(
             // SAFETY: AVX2 support was verified at runtime above.
             return unsafe {
                 transform_avx2(
+                    buffers,
+                    src_fmt,
+                    src_alpha,
+                    src_profile,
+                    dst_fmt,
+                    dst_alpha,
+                    dst_profile,
+                    same_profile,
+                    npixels,
+                )
+            };
+        }
+    }
+    #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+    {
+        if runtime_cpu_detection_enabled() && std::arch::is_aarch64_feature_detected!("neon") {
+            // SAFETY: NEON support was verified at runtime above (and is mandatory on AArch64).
+            return unsafe {
+                transform_neon(
                     buffers,
                     src_fmt,
                     src_alpha,

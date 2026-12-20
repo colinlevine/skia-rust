@@ -192,6 +192,27 @@ pub fn normalize_dash_intervals(intervals: &[f32]) -> Option<Vec<f32>> {
     }
 }
 
+/// Zero-allocation version of [`normalize_dash_intervals`] writing into `out`.
+///
+/// Returns the normalized length (`0` if `intervals` is empty). When `out` is
+/// `Some`, copies the normalized intervals into `out[..norm_len]`.
+#[inline]
+pub fn normalize_dash_intervals_into(intervals: &[f32], out: Option<&mut [f32]>) -> usize {
+    let n = intervals.len();
+    if n == 0 {
+        return 0;
+    }
+    let is_odd = (n & 1) != 0;
+    let norm_len = if is_odd { n * 2 } else { n };
+    if let Some(dst) = out {
+        dst[..n].copy_from_slice(intervals);
+        if is_odd {
+            dst[n..norm_len].copy_from_slice(intervals);
+        }
+    }
+    norm_len
+}
+
 /// Computed parameters for `OffsetEffect::onRevalidateEffect`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct OffsetPlan {

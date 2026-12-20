@@ -193,12 +193,13 @@ public:
     SkString toUpper(const SkString& str) override { return this->toUpper(str, nullptr); }
 
     SkString toUpper(const SkString& str, const char* locale) override {
-        SkiaRsUnicodeBytes out{};
-        skia_rs_unicode_icu_to_upper(
+        SkString res;
+        skia_rs_unicode_icu_to_upper_cb(
                 SkGetICULib(), reinterpret_cast<const uint8_t*>(str.c_str()), str.size(), locale,
-                &out);
-        SkString res(reinterpret_cast<const char*>(out.ptr), out.len);
-        skia_rs_unicode_free_bytes(out);
+                [](void* ctx, const uint8_t* ptr, size_t len) {
+                    static_cast<SkString*>(ctx)->set(reinterpret_cast<const char*>(ptr), len);
+                },
+                &res);
         return res;
     }
 
@@ -206,21 +207,15 @@ public:
                         int utf8Units,
                         TextDirection dir,
                         std::vector<BidiRegion>* results) override {
-        SkiaRsUnicodeBidiRegions out{};
-        if (!skia_rs_unicode_icu_extract_bidi(
-                    SkGetICULib(),
-                    reinterpret_cast<const uint8_t*>(utf8),
-                    utf8Units > 0 ? static_cast<size_t>(utf8Units) : 0,
-                    dir == TextDirection::kLTR ? 0 : 1,
-                    &out)) {
-            return false;
-        }
-        results->reserve(results->size() + out.len);
-        for (size_t i = 0; i < out.len; ++i) {
-            results->emplace_back(out.ptr[i].start, out.ptr[i].end, out.ptr[i].level);
-        }
-        skia_rs_unicode_free_bidi_regions(out);
-        return true;
+        return skia_rs_unicode_icu_extract_bidi_cb(
+                SkGetICULib(),
+                reinterpret_cast<const uint8_t*>(utf8),
+                utf8Units > 0 ? static_cast<size_t>(utf8Units) : 0,
+                dir == TextDirection::kLTR ? 0 : 1,
+                [](void* ctx, size_t start, size_t end, uint8_t level) {
+                    static_cast<std::vector<BidiRegion>*>(ctx)->emplace_back(start, end, level);
+                },
+                results);
     }
 
     bool getWords(const char utf8[],
@@ -241,20 +236,15 @@ public:
                       int utf8Units,
                       const char* /*locale*/,
                       std::vector<Position>* results) override {
-        SkiaRsUnicodePositions out{};
-        if (!skia_rs_unicode_icu_get_sentences(
-                    SkGetICULib(),
-                    reinterpret_cast<const uint8_t*>(utf8),
-                    utf8Units > 0 ? static_cast<size_t>(utf8Units) : 0,
-                    &out)) {
-            return false;
-        }
-        results->reserve(results->size() + out.len);
-        for (size_t i = 0; i < out.len; ++i) {
-            results->emplace_back(out.ptr[i]);
-        }
-        skia_rs_unicode_free_positions(out);
-        return true;
+        return skia_rs_unicode_icu_get_sentences_cb(
+                SkGetICULib(),
+                reinterpret_cast<const uint8_t*>(utf8),
+                utf8Units > 0 ? static_cast<size_t>(utf8Units) : 0,
+                [](void* ctx, const size_t* ptr, size_t len) {
+                    auto* dst = static_cast<std::vector<Position>*>(ctx);
+                    dst->insert(dst->end(), ptr, ptr + len);
+                },
+                results);
     }
 
     bool computeCodeUnitFlags(char utf8[],
@@ -310,22 +300,17 @@ private:
                              const char* locale,
                              bool asUtf8,
                              std::vector<Position>* results) {
-        SkiaRsUnicodePositions out{};
-        if (!skia_rs_unicode_icu_get_words(
-                    SkGetICULib(),
-                    reinterpret_cast<const uint8_t*>(utf8),
-                    utf8Units > 0 ? static_cast<size_t>(utf8Units) : 0,
-                    locale,
-                    asUtf8,
-                    &out)) {
-            return false;
-        }
-        results->reserve(results->size() + out.len);
-        for (size_t i = 0; i < out.len; ++i) {
-            results->emplace_back(out.ptr[i]);
-        }
-        skia_rs_unicode_free_positions(out);
-        return true;
+        return skia_rs_unicode_icu_get_words_cb(
+                SkGetICULib(),
+                reinterpret_cast<const uint8_t*>(utf8),
+                utf8Units > 0 ? static_cast<size_t>(utf8Units) : 0,
+                locale,
+                asUtf8,
+                [](void* ctx, const size_t* ptr, size_t len) {
+                    auto* dst = static_cast<std::vector<Position>*>(ctx);
+                    dst->insert(dst->end(), ptr, ptr + len);
+                },
+                results);
     }
 
     sk_sp<SkBidiFactory> fBidiFact = sk_make_sp<SkBidiICUFactory>();
@@ -389,16 +374,15 @@ std::unique_ptr<SkBidiIterator> SkBidiFactory::MakeIterator(const char utf8[],
     if (!SkTFitsIn<int32_t>(utf8Units) || utf8Units < 0) {
         return nullptr;
     }
-    SkiaRsUnicodeU16s utf16{};
-    if (utf8Units > 0 && (!utf8 || !skia_rs_unicode_utf8_to_utf16(
-                                           reinterpret_cast<const uint8_t*>(utf8),
-                                           static_cast<size_t>(utf8Units), &utf16))) {
-        skia_rs_unicode_free_u16s(utf16);
+    const size_t n = static_cast<size_t>(utf8Units);
+    AutoSTMalloc<256, uint16_t> utf16(n > 0 ? n : 1);
+    size_t utf16Len = 0;
+    if (n > 0 && (!utf8 || !skia_rs_unicode_utf8_to_utf16_into(
+                                   reinterpret_cast<const uint8_t*>(utf8), n, utf16.get(), n,
+                                   &utf16Len))) {
         return nullptr;
     }
-    auto iter = MakeIterator(utf16.ptr, static_cast<int>(utf16.len), dir);
-    skia_rs_unicode_free_u16s(utf16);
-    return iter;
+    return MakeIterator(utf16.get(), static_cast<int>(utf16Len), dir);
 }
 
 bool SkBidiFactory::ExtractBidi(const char utf8[],
@@ -424,8 +408,7 @@ bool SkBidiFactory::ExtractBidi(const char utf8[],
         return true;
     }
     struct Ctx { const SkBidiFactory* f; const UBiDi* b; } ctx{this, bidi.get()};
-    SkiaRsUnicodeBidiRegions regions{};
-    skia_rs_unicode_extract_bidi_regions(
+    skia_rs_unicode_extract_bidi_regions_cb(
             reinterpret_cast<const uint8_t*>(utf8),
             utf8Units > 0 ? static_cast<size_t>(utf8Units) : 0,
             static_cast<size_t>(end16),
@@ -435,11 +418,11 @@ bool SkBidiFactory::ExtractBidi(const char utf8[],
                 return c->f->bidi_getLevelAt(c->b, SkToInt(pos16));
             },
             &ctx,
-            &regions);
-    for (size_t i = 0; i < regions.len; ++i) {
-        bidiRegions->emplace_back(regions.ptr[i].start, regions.ptr[i].end, regions.ptr[i].level);
-    }
-    skia_rs_unicode_free_bidi_regions(regions);
+            [](void* raw, size_t start, size_t end, uint8_t level) {
+                static_cast<std::vector<SkUnicode::BidiRegion>*>(raw)->emplace_back(
+                        start, end, level);
+            },
+            bidiRegions);
     return true;
 }
 

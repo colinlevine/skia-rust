@@ -252,6 +252,7 @@ void skia_rs_string_free(String* s);
 bool skia_rs_path_valid_data(const SkiaRsPoint* pts, size_t pt_count, const uint8_t* vbs, size_t vb_count, const float* conics, size_t conic_count);
 uint8_t skia_rs_path_compute_segment_mask(const uint8_t* vbs, size_t vb_count);
 bool skia_rs_path_trimmed_bounds(const SkiaRsPoint* pts, size_t pt_count, const uint8_t* vbs, size_t vb_count, Rect* out_rect);
+bool skia_rs_path_points_is_finite(const SkiaRsPoint* pts, size_t pt_count);
 int32_t skia_rs_path_find_last_move_to_index(const uint8_t* vbs, size_t vb_count, size_t pt_count);
 bool skia_rs_path_is_axis_aligned(const SkiaRsPoint* pts, size_t pt_count);
 bool skia_rs_path_is_line_degenerate(SkiaRsPoint p1, SkiaRsPoint p2, bool exact);
@@ -281,6 +282,7 @@ bool skia_rs_path_draw_arc_is_convex(float sweep_angle, uint8_t arc_type, bool i
 PathDataBuf* skia_rs_path_create_draw_arc(Rect oval, float start_angle, float sweep_angle, uint8_t arc_type, bool is_fill_no_path_effect);
 bool skia_rs_path_can_interpolate(size_t from_pts_len, const uint8_t* from_vbs, size_t from_vb_len, const float* from_conics, size_t from_conic_len, size_t to_pts_len, const uint8_t* to_vbs, size_t to_vb_len, const float* to_conics, size_t to_conic_len);
 void skia_rs_path_interpolate_points(const SkiaRsPoint* from_pts, const SkiaRsPoint* to_pts, size_t count, float t, SkiaRsPoint* out_pts);
+void skia_rs_path_transform_non_persp(const Matrix* matrix, SkiaRsPoint* pts, size_t pt_count, uint8_t* is_a_type, uint8_t* is_a_dir, uint8_t* is_a_start_index, uint8_t* convexity);
 PathDataBuf* skia_rs_builder_arc_to_oval(const FfiPathBuilder* b, Rect oval, float start_angle, float sweep_angle, bool force_move_to);
 PathDataBuf* skia_rs_builder_add_arc(const FfiPathBuilder* b, Rect oval, float start_angle, float sweep_angle);
 PathDataBuf* skia_rs_builder_arc_to_tangent(const FfiPathBuilder* b, SkiaRsPoint p1, SkiaRsPoint p2, float radius);

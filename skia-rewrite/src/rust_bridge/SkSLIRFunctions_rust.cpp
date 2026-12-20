@@ -198,8 +198,7 @@ std::unique_ptr<Expression> ChildCall::Make(const Context& context,
 
 static bool has_compile_time_constant_arguments(const ExpressionArray& arguments) {
     for (const std::unique_ptr<Expression>& arg : arguments) {
-        const Expression* expr = ConstantFolder::GetConstantValueForVariable(*arg);
-        if (!Analysis::IsCompileTimeConstant(*expr)) {
+        if (!ConstantFolder::GetConstantValueOrNull(*arg)) {
             return false;
         }
     }

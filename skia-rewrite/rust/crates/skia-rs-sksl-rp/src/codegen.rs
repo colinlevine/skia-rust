@@ -1,7 +1,7 @@
 //! Complete safe Rust implementation of `SkSL::MakeRasterPipelineProgram`
 //! (`src/sksl/codegen/SkSLRasterPipelineCodeGenerator.cpp`).
 
-use std::collections::{HashMap, HashSet};
+use crate::{FxHashMap, FxHashSet};
 
 use crate::builder::{DumpSlotDebugInfo, RpBuilder};
 use crate::types::{
@@ -303,7 +303,7 @@ enum SlotKey {
 }
 
 struct SlotManager {
-    slot_map: HashMap<SlotKey, SlotRange>,
+    slot_map: FxHashMap<SlotKey, SlotRange>,
     slot_count: i32,
     overflowed: bool,
     collect_debug_info: bool,
@@ -313,7 +313,7 @@ struct SlotManager {
 impl SlotManager {
     fn new(collect_debug_info: bool) -> Self {
         Self {
-            slot_map: HashMap::new(),
+            slot_map: FxHashMap::default(),
             slot_count: 0,
             overflowed: false,
             collect_debug_info,
@@ -910,8 +910,8 @@ fn push_lvalue_slice(
 
 struct Generator {
     ir: IrProgram,
-    builder: RpBuilder<Vec<Instruction>>,
-    child_effect_map: HashMap<VarId, i32>,
+    builder: RpBuilder,
+    child_effect_map: FxHashMap<VarId, i32>,
 
     program_slots: SlotManager,
     uniform_slots: SlotManager,
@@ -927,9 +927,9 @@ struct Generator {
     next_stack_id: i32,
     recycled_stacks: Vec<i32>,
 
-    immutable_slot_map: HashMap<ImmutableBits, SkSlotHashSet>,
-    immutable_variables: HashSet<VarId>,
-    immutable_var_bits: HashMap<VarId, ExprId>,
+    immutable_slot_map: FxHashMap<ImmutableBits, SkSlotHashSet>,
+    immutable_variables: FxHashSet<VarId>,
+    immutable_var_bits: FxHashMap<VarId, ExprId>,
 
     inside_compound_statement: i32,
     line_offsets: Vec<i32>,
@@ -941,7 +941,7 @@ impl Generator {
         Self {
             ir,
             builder: RpBuilder::new(),
-            child_effect_map: HashMap::new(),
+            child_effect_map: FxHashMap::default(),
             program_slots: SlotManager::new(collect_debug),
             uniform_slots: SlotManager::new(collect_debug),
             immutable_slots: SlotManager::new(false),
@@ -954,9 +954,9 @@ impl Generator {
             current_stack: 0,
             next_stack_id: 0,
             recycled_stacks: Vec::new(),
-            immutable_slot_map: HashMap::new(),
-            immutable_variables: HashSet::new(),
-            immutable_var_bits: HashMap::new(),
+            immutable_slot_map: FxHashMap::default(),
+            immutable_variables: FxHashSet::default(),
+            immutable_var_bits: FxHashMap::default(),
             inside_compound_statement: 0,
             line_offsets: Vec::new(),
         }
@@ -1357,8 +1357,8 @@ impl Generator {
     // ---- Immutable data deduplication ----
 
     fn store_immutable_value_to_slots_inner(
-        immutable_slot_map: &mut HashMap<ImmutableBits, SkSlotHashSet>,
-        builder: &mut RpBuilder<Vec<Instruction>>,
+        immutable_slot_map: &mut FxHashMap<ImmutableBits, SkSlotHashSet>,
+        builder: &mut RpBuilder,
         values: &[ImmutableBits],
         mut slots: SlotRange,
     ) {
@@ -1371,7 +1371,7 @@ impl Generator {
     }
 
     fn find_preexisting_immutable_data_inner(
-        immutable_slot_map: &HashMap<ImmutableBits, SkSlotHashSet>,
+        immutable_slot_map: &FxHashMap<ImmutableBits, SkSlotHashSet>,
         values: &[ImmutableBits],
     ) -> Option<SlotRange> {
         if values.is_empty()

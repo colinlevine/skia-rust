@@ -78,7 +78,24 @@ inline SkiaRsSksgPoint to_pt(const SkPoint& p) { return {p.fX, p.fY}; }
 inline SkPoint from_pt(SkiaRsSksgPoint p) { return SkPoint::Make(p.x, p.y); }
 inline std::array<float, 9> m3_arr(const SkMatrix& m) { std::array<float, 9> a; m.get9(a.data()); return a; }
 inline SkMatrix arr_m3(const float a[9]) { SkMatrix m; m.set9(a); return m; }
-inline std::array<float, 16> m4_arr(const SkM44& m) { std::array<float, 16> a; m.getColMajor(a.data()); return a; }
+
+constexpr float kLargeS32 = static_cast<float>(1 << 29);
+constexpr SkRect kLargeS32Rect = SkRect::MakeLTRB(-kLargeS32, -kLargeS32, kLargeS32, kLargeS32);
+constexpr uint8_t kInvisible_NodeFlag = 1 << 0;
+
+inline float pin_f32(float x, float lo, float hi) {
+    const float m = (hi < x) ? hi : x;
+    return (lo < m) ? m : lo;
+}
+
+inline uint8_t scale_alpha(uint8_t alpha, float opacity) {
+    const int v = SkScalarRoundToInt(static_cast<float>(alpha) * opacity);
+    return static_cast<uint8_t>(std::clamp(v, 0, 255));
+}
+
+inline uint8_t scale_paint_alpha(uint8_t alpha, float opacity) {
+    return scale_alpha(alpha, pin_f32(opacity, 0.0f, 1.0f));
+}
 
 }  // namespace
 
@@ -115,9 +132,9 @@ private:
 
 Node::Node(uint32_t invalTraits)
     : fInvalObserver(nullptr)
-    , fBounds(from_rect(skia_rs_sksg_node_initial_bounds()))
+    , fBounds(kLargeS32Rect)
     , fInvalTraits(invalTraits)
-    , fFlags(skia_rs_sksg_node_initial_flags())
+    , fFlags(kInvalidated_Flag)
     , fNodeFlags(0) {}
 
 Node::~Node() {
@@ -165,69 +182,93 @@ void Node::forEachInvalObserver(Func&& func) const {
 }
 
 void Node::invalidate(bool damageBubbling) {
-    const auto step = skia_rs_sksg_node_step_invalidate(fFlags, fInvalTraits, damageBubbling);
-    if (!step.propagate) return;
+    if (fFlags & kInTraversal_Flag) {
+        return;
+    }
+    if (this->hasInval() && (!damageBubbling || (fFlags & kDamage_Flag))) {
+        return;
+    }
+    if (damageBubbling && !(fInvalTraits & kBubbleDamage_Trait)) {
+        fFlags |= kDamage_Flag;
+        damageBubbling = false;
+    }
+    fFlags |= kInvalidated_Flag;
     ScopedFlag guard(this, kInTraversal_Flag);
-    if (guard.wasSet()) return;
-    fFlags = step.new_flags | kInTraversal_Flag;
-    forEachInvalObserver([&](Node* o) { o->invalidate(step.next_damage_bubbling); });
+    forEachInvalObserver([damageBubbling](Node* o) { o->invalidate(damageBubbling); });
 }
 
 const SkRect& Node::revalidate(InvalidationController* ic, const SkMatrix& ctm) {
-    const auto begin = skia_rs_sksg_node_begin_revalidate(fFlags, fInvalTraits, ic != nullptr);
-    if (!begin.should_revalidate) return fBounds;
-    ScopedFlag guard(this, kInTraversal_Flag);
-    if (guard.wasSet()) return fBounds;
-
-    const SkRect prev = fBounds;
-    fBounds = this->onRevalidate((begin.generate_damage && begin.suppress_child_ic) ? nullptr : ic, ctm);
-
-    const auto fin = skia_rs_sksg_node_finish_revalidate(
-            fFlags, begin.generate_damage, to_rect(prev), to_rect(fBounds));
-    if (ic) {
-        if (fin.emit_prev_bounds) ic->inval(prev, ctm);
-        if (fin.emit_new_bounds)  ic->inval(fBounds, ctm);
+    if ((fFlags & kInTraversal_Flag) || !this->hasInval()) {
+        return fBounds;
     }
-    fFlags = fin.new_flags;
+    ScopedFlag guard(this, kInTraversal_Flag);
+
+    const bool override_damage = (fInvalTraits & kOverrideDamage_Trait) != 0;
+    const bool generate_damage = ic && ((fFlags & kDamage_Flag) || override_damage);
+    const SkRect prev = fBounds;
+    fBounds = this->onRevalidate((generate_damage && override_damage) ? nullptr : ic, ctm);
+
+    if (generate_damage) {
+        ic->inval(prev, ctm);
+        if (fBounds != prev) {
+            ic->inval(fBounds, ctm);
+        }
+    }
+    fFlags &= ~(kInvalidated_Flag | kDamage_Flag);
     return fBounds;
 }
 
 // RenderNode & RenderContext
 RenderNode::RenderNode(uint32_t inval_traits) : INHERITED(inval_traits) {}
-bool RenderNode::isVisible() const { return skia_rs_sksg_render_is_visible(static_cast<uint8_t>(fNodeFlags)); }
+bool RenderNode::isVisible() const { return !(fNodeFlags & kInvisible_NodeFlag); }
 
 void RenderNode::setVisible(bool v) {
-    uint8_t next = 0;
-    if (skia_rs_sksg_render_set_visible(static_cast<uint8_t>(fNodeFlags), v, &next)) {
-        this->invalidate();
-        fNodeFlags = next;
+    if (v == this->isVisible()) {
+        return;
     }
+    this->invalidate();
+    fNodeFlags = v ? (fNodeFlags & ~kInvisible_NodeFlag) : (fNodeFlags | kInvisible_NodeFlag);
 }
 
 void RenderNode::render(SkCanvas* canvas, const RenderContext* ctx) const {
     SkASSERT(!this->hasInval());
-    if (skia_rs_sksg_render_should_render(static_cast<uint8_t>(fNodeFlags), to_rect(this->bounds()))) {
+    if (this->isVisible() && !this->bounds().isEmpty()) {
         this->onRender(canvas, ctx);
     }
 }
 
 const RenderNode* RenderNode::nodeAt(const SkPoint& p) const {
-    return skia_rs_sksg_render_should_hit_test(to_rect(this->bounds()), to_pt(p))
-        ? this->onNodeAt(p) : nullptr;
+    return this->bounds().contains(p.x(), p.y()) ? this->onNodeAt(p) : nullptr;
 }
 
 bool RenderNode::RenderContext::requiresIsolation() const {
-    return skia_rs_sksg_ctx_requires_isolation(fOpacity, !!fColorFilter, !!fMaskShader, !!fBlender);
+    return scale_alpha(255, fOpacity) != 255 || fColorFilter || fMaskShader || fBlender;
 }
 
 void RenderNode::RenderContext::modulatePaint(const SkMatrix& ctm, SkPaint* paint,
                                               bool is_layer_paint) const {
+    const bool need_mask_blend = !is_layer_paint && fMaskShader;
+    if (!fShader && !need_mask_blend) {
+        if (fOpacity != 1.0f) {
+            paint->setAlpha(scale_alpha(paint->getAlpha(), fOpacity));
+        }
+        if (fColorFilter) {
+            paint->setColorFilter(SkColorFilters::Compose(fColorFilter, paint->refColorFilter()));
+        }
+        if (fBlender) {
+            paint->setBlender(fBlender);
+        }
+        return;
+    }
+
     auto sctm = m3_arr(fShaderCTM), mctm = m3_arr(fMaskCTM), cctm = m3_arr(ctm);
     const auto plan = skia_rs_sksg_ctx_plan_paint_modulation(
             paint->getAlpha(), fOpacity, !!fShader, sctm.data(),
             !!fMaskShader, mctm.data(), cctm.data(), is_layer_paint);
     paint->setAlpha(plan.new_alpha);
-    paint->setColorFilter(SkColorFilters::Compose(fColorFilter, paint->refColorFilter()));
+    if (fColorFilter) {
+        paint->setColorFilter(SkColorFilters::Compose(fColorFilter, paint->refColorFilter()));
+    }
     if (plan.apply_shader) {
         paint->setShader(fShader->makeWithLocalMatrix(arr_m3(plan.shader_local_matrix)));
     }
@@ -256,7 +297,7 @@ RenderNode::ScopedRenderContext::~ScopedRenderContext() {
 }
 
 RenderNode::ScopedRenderContext&& RenderNode::ScopedRenderContext::modulateOpacity(float opacity) {
-    fCtx.fOpacity = skia_rs_sksg_ctx_modulate_opacity(fCtx.fOpacity, opacity);
+    fCtx.fOpacity *= opacity;
     return std::move(*this);
 }
 
@@ -295,22 +336,25 @@ RenderNode::ScopedRenderContext&& RenderNode::ScopedRenderContext::modulateBlend
 
 RenderNode::ScopedRenderContext&& RenderNode::ScopedRenderContext::setIsolation(
         const SkRect& bounds, const SkMatrix& ctm, bool isolation) {
-    auto mctm = m3_arr(fCtx.fMaskCTM), cctm = m3_arr(ctm);
-    const auto plan = skia_rs_sksg_ctx_plan_set_isolation(
-            isolation, fCtx.fOpacity, !!fCtx.fColorFilter, !!fCtx.fMaskShader, !!fCtx.fBlender,
-            mctm.data(), cctm.data());
-    if (plan.do_save_layer) {
-        SkPaint lp;
-        fCtx.modulatePaint(ctm, &lp, /*is_layer_paint=*/true);
-        fCanvas->saveLayer(bounds, &lp);
+    if (!isolation || !fCtx.requiresIsolation()) {
+        return std::move(*this);
+    }
+    SkPaint lp;
+    fCtx.modulatePaint(ctm, &lp, /*is_layer_paint=*/true);
+    fCanvas->saveLayer(bounds, &lp);
+    if (fCtx.fMaskShader) {
+        auto mctm = m3_arr(fCtx.fMaskCTM), cctm = m3_arr(ctm);
+        const auto plan = skia_rs_sksg_ctx_plan_set_isolation(
+                true, fCtx.fOpacity, !!fCtx.fColorFilter, true, !!fCtx.fBlender,
+                mctm.data(), cctm.data());
         if (plan.capture_mask_shader) {
             fMaskShader = fCtx.fMaskShader->makeWithLocalMatrix(arr_m3(plan.mask_local_matrix));
         }
-        fCtx.fColorFilter = nullptr;
-        fCtx.fMaskShader  = nullptr;
-        fCtx.fBlender     = nullptr;
-        fCtx.fOpacity     = 1;
     }
+    fCtx.fColorFilter = nullptr;
+    fCtx.fMaskShader  = nullptr;
+    fCtx.fBlender     = nullptr;
+    fCtx.fOpacity     = 1;
     return std::move(*this);
 }
 
@@ -392,12 +436,16 @@ const RenderNode* Group::onNodeAt(const SkPoint& p) const {
     return nullptr;
 }
 SkRect Group::onRevalidate(InvalidationController* ic, const SkMatrix& ctm) {
-    auto st = skia_rs_sksg_group_state_init();
-    for (const auto& c : fChildren) {
-        skia_rs_sksg_group_state_add_child(&st, to_rect(c->revalidate(ic, ctm)));
+    SkRect bounds = SkRect::MakeEmpty();
+    fRequiresIsolation = false;
+    for (size_t i = 0; i < fChildren.size(); ++i) {
+        const auto cb = fChildren[i]->revalidate(ic, ctm);
+        if (!fRequiresIsolation && i > 0 && SkRect::Intersects(bounds, cb)) {
+            fRequiresIsolation = true;
+        }
+        bounds.join(cb);
     }
-    fRequiresIsolation = st.requires_isolation;
-    return from_rect(st.bounds);
+    return bounds;
 }
 
 // Draw
@@ -411,9 +459,8 @@ Draw::~Draw() { this->unobserveInval(fGeometry); this->unobserveInval(fPaint); }
 void Draw::onRender(SkCanvas* canvas, const RenderContext* ctx) const {
     auto paint = fPaint->makePaint();
     if (ctx) ctx->modulatePaint(canvas->getTotalMatrix(), &paint);
-    if (!skia_rs_sksg_draw_should_skip(paint.nothingToDraw(),
-                                       paint.getStyle() == SkPaint::kStroke_Style,
-                                       paint.getStrokeWidth())) {
+    if (!paint.nothingToDraw() &&
+        (paint.getStyle() != SkPaint::kStroke_Style || paint.getStrokeWidth() > 0)) {
         fGeometry->draw(canvas, paint);
     }
 }
@@ -447,12 +494,9 @@ const RenderNode* ClipEffect::onNodeAt(const SkPoint& p) const {
 }
 SkRect ClipEffect::onRevalidate(InvalidationController* ic, const SkMatrix& ctm) {
     const auto cb = fClipNode->revalidate(ic, ctm);
-    const auto chb = this->INHERITED::onRevalidate(ic, ctm);
-    const auto res = skia_rs_sksg_clip_revalidate(
-            to_rect(cb), to_rect(chb), fForceClip,
-            !fForceClip && fClipNode->asPath().conservativelyContainsRect(chb));
-    fNoop = res.noop;
-    return from_rect(res.bounds);
+    auto chb = this->INHERITED::onRevalidate(ic, ctm);
+    fNoop = !fForceClip && fClipNode->asPath().conservativelyContainsRect(chb);
+    return chb.intersect(cb) ? chb : SkRect::MakeEmpty();
 }
 
 MaskEffect::MaskEffect(sk_sp<RenderNode> child, sk_sp<RenderNode> mask, Mode mode)
@@ -462,48 +506,48 @@ MaskEffect::MaskEffect(sk_sp<RenderNode> child, sk_sp<RenderNode> mask, Mode mod
 MaskEffect::~MaskEffect() { this->unobserveInval(fMaskNode); }
 void MaskEffect::onRender(SkCanvas* canvas, const RenderContext* ctx) const {
     SkAutoCanvasRestore acr(canvas, false);
-    const uint8_t flags = skia_rs_sksg_mask_mode_flags(static_cast<uint32_t>(fMaskMode));
+    const uint32_t m = static_cast<uint32_t>(fMaskMode);
+    const bool is_inverted = (m & 1u) != 0;
+    const bool is_luma = (m & 2u) != 0;
     SkPaint mask_lp;
     if (ctx) ctx->modulatePaint(canvas->getTotalMatrix(), &mask_lp);
     RenderContext mctx;
-    if (flags & 1) mctx.fColorFilter = SkLumaColorFilter::Make();
+    if (is_luma) mctx.fColorFilter = SkLumaColorFilter::Make();
     canvas->saveLayer(this->bounds(), &mask_lp);
     fMaskNode->render(canvas, &mctx);
     SkPaint content_lp;
-    content_lp.setBlendMode((flags & 2) ? SkBlendMode::kSrcOut : SkBlendMode::kSrcIn);
+    content_lp.setBlendMode(is_inverted ? SkBlendMode::kSrcOut : SkBlendMode::kSrcIn);
     canvas->saveLayer(this->bounds(), &content_lp);
     this->INHERITED::onRender(canvas, nullptr);
 }
 const RenderNode* MaskEffect::onNodeAt(const SkPoint& p) const {
-    return skia_rs_sksg_mask_hit_test_passes(static_cast<uint32_t>(fMaskMode),
-                                             SkToBool(fMaskNode->nodeAt(p)))
+    const bool is_inverted = (static_cast<uint32_t>(fMaskMode) & 1u) != 0;
+    return (SkToBool(fMaskNode->nodeAt(p)) == !is_inverted)
         ? this->INHERITED::onNodeAt(p) : nullptr;
 }
 SkRect MaskEffect::onRevalidate(InvalidationController* ic, const SkMatrix& ctm) {
-    return from_rect(skia_rs_sksg_mask_revalidate_bounds(
-            static_cast<uint32_t>(fMaskMode),
-            to_rect(fMaskNode->revalidate(ic, ctm)),
-            to_rect(this->INHERITED::onRevalidate(ic, ctm))));
+    const auto mb = fMaskNode->revalidate(ic, ctm);
+    auto cb = this->INHERITED::onRevalidate(ic, ctm);
+    const bool is_inverted = (static_cast<uint32_t>(fMaskMode) & 1u) != 0;
+    return (is_inverted || cb.intersect(mb)) ? cb : SkRect::MakeEmpty();
 }
 
 OpacityEffect::OpacityEffect(sk_sp<RenderNode> child, float opacity)
     : INHERITED(std::move(child)), fOpacity(opacity) {}
 void OpacityEffect::onRender(SkCanvas* c, const RenderContext* ctx) const {
-    switch (skia_rs_sksg_opacity_action(fOpacity)) {
-        case 0: return;
-        case 1: this->INHERITED::onRender(c, ctx); return;
-        default: {
-            const auto lctx = ScopedRenderContext(c, ctx).modulateOpacity(fOpacity);
-            this->INHERITED::onRender(c, lctx);
-        }
+    if (fOpacity <= 0.0f) return;
+    if (fOpacity >= 1.0f) {
+        this->INHERITED::onRender(c, ctx);
+        return;
     }
+    const auto lctx = ScopedRenderContext(c, ctx).modulateOpacity(fOpacity);
+    this->INHERITED::onRender(c, lctx);
 }
 const RenderNode* OpacityEffect::onNodeAt(const SkPoint& p) const {
-    return skia_rs_sksg_opacity_is_active(fOpacity) ? this->INHERITED::onNodeAt(p) : nullptr;
+    return fOpacity > 0.0f ? this->INHERITED::onNodeAt(p) : nullptr;
 }
 SkRect OpacityEffect::onRevalidate(InvalidationController* ic, const SkMatrix& ctm) {
-    return skia_rs_sksg_opacity_is_active(fOpacity)
-        ? this->INHERITED::onRevalidate(ic, ctm) : SkRect::MakeEmpty();
+    return fOpacity > 0.0f ? this->INHERITED::onRevalidate(ic, ctm) : SkRect::MakeEmpty();
 }
 
 // ColorFilter nodes
@@ -700,7 +744,9 @@ SkPaint PaintNode::makePaint() const {
     p.setStrokeJoin(fStrokeJoin);
     p.setStrokeCap(fStrokeCap);
     this->onApplyToPaint(&p);
-    p.setAlpha(skia_rs_sksg_paint_compute_alpha(p.getAlpha(), fOpacity));
+    if (!(fOpacity >= 1.0f)) {
+        p.setAlpha(scale_paint_alpha(p.getAlpha(), fOpacity));
+    }
     return p;
 }
 
@@ -743,7 +789,7 @@ sk_sp<SkShader> LinearGradient::onMakeShader(const std::vector<SkColor4f>& c,
 sk_sp<SkShader> RadialGradient::onMakeShader(const std::vector<SkColor4f>& c,
                                              const std::vector<SkScalar>& p) const {
     SkGradient grad = {{c, p, this->getTileMode()}, {}};
-    return skia_rs_sksg_radial_use_simple(to_pt(fStartCenter), to_pt(fEndCenter), fStartRadius)
+    return (fStartRadius <= 0.0f && fStartCenter == fEndCenter)
         ? SkShaders::RadialGradient(fEndCenter, fEndRadius, grad)
         : SkShaders::TwoPointConicalGradient(fStartCenter, fStartRadius, fEndCenter, fEndRadius, grad);
 }
@@ -753,7 +799,7 @@ GeometryNode::GeometryNode() : INHERITED(kBubbleDamage_Trait) {}
 void GeometryNode::clip(SkCanvas* c, bool aa) const { this->onClip(c, aa); }
 void GeometryNode::draw(SkCanvas* c, const SkPaint& p) const { this->onDraw(c, p); }
 bool GeometryNode::contains(const SkPoint& p) const {
-    return skia_rs_sksg_geometry_bounds_contains(to_rect(this->bounds()), to_pt(p)) && this->onContains(p);
+    return this->bounds().contains(p.x(), p.y()) && this->onContains(p);
 }
 SkPath GeometryNode::asPath() const { return this->onAsPath(); }
 
@@ -764,16 +810,17 @@ bool Path::onContains(const SkPoint& p) const { return fPath.contains(p.x(), p.y
 SkPath Path::onAsPath() const { return fPath; }
 SkRect Path::onRevalidate(InvalidationController*, const SkMatrix&) {
     const auto ft = fPath.getFillType();
-    const bool finite = ft == SkPathFillType::kWinding || ft == SkPathFillType::kEvenOdd;
-    return from_rect(skia_rs_sksg_path_revalidate_bounds(
-            static_cast<uint32_t>(ft), to_rect(finite ? fPath.computeTightBounds() : SkRect::MakeEmpty())));
+    return (ft == SkPathFillType::kWinding || ft == SkPathFillType::kEvenOdd)
+        ? fPath.computeTightBounds() : kLargeS32Rect;
 }
 
 Plane::Plane() = default;
 void Plane::onClip(SkCanvas*, bool) const {}
 void Plane::onDraw(SkCanvas* c, const SkPaint& p) const { c->drawPaint(p); }
 bool Plane::onContains(const SkPoint&) const { return true; }
-SkRect Plane::onRevalidate(InvalidationController*, const SkMatrix&) { return from_rect(skia_rs_sksg_plane_bounds()); }
+SkRect Plane::onRevalidate(InvalidationController*, const SkMatrix&) {
+    return SkRect::MakeLTRB(SK_ScalarMin, SK_ScalarMin, SK_ScalarMax, SK_ScalarMax);
+}
 SkPath Plane::onAsPath() const { SkPath p; p.setFillType(SkPathFillType::kInverseWinding); return p; }
 
 Rect::Rect(const SkRect& r) : fRect(r) {}
@@ -903,8 +950,7 @@ void Image::onRender(SkCanvas* c, const RenderContext* ctx) const {
 }
 const RenderNode* Image::onNodeAt(const SkPoint&) const { return this; }
 SkRect Image::onRevalidate(InvalidationController*, const SkMatrix&) {
-    const auto b = fImage ? fImage->bounds() : SkIRect::MakeEmpty();
-    return from_rect(skia_rs_sksg_image_bounds(!!fImage, b.fLeft, b.fTop, b.fRight, b.fBottom));
+    return fImage ? SkRect::Make(fImage->bounds()) : SkRect::MakeEmpty();
 }
 
 sk_sp<Text> Text::Make(sk_sp<SkTypeface> tf, const SkString& t) { return sk_sp<Text>(new Text(std::move(tf), t)); }
@@ -934,36 +980,9 @@ void Text::onClip(SkCanvas* c, bool aa) const { c->clipPath(this->asPath(), aa);
 namespace {
 
 inline SkMatrix to_m3(const SkMatrix& m) { return m; }
-inline SkMatrix to_m3(const SkM44& m) {
-    auto a = m4_arr(m); float out[9];
-    skia_rs_sksg_transform_op(5, a.data(), nullptr, out);
-    return arr_m3(out);
-}
+inline SkMatrix to_m3(const SkM44& m) { return m.asM33(); }
 inline SkM44 to_m4(const SkM44& m) { return m; }
-inline SkM44 to_m4(const SkMatrix& m) {
-    auto a = m3_arr(m); float out[16];
-    skia_rs_sksg_transform_op(4, a.data(), nullptr, out);
-    return SkM44::ColMajor(out);
-}
-
-template <typename T>
-T eval_transform_op(uint32_t op33, uint32_t op44, const T& a, const T* b = nullptr) {
-    if constexpr (std::is_same_v<T, SkM44>) {
-        auto fa = m4_arr(a);
-        std::array<float, 16> fb{};
-        if (b) fb = m4_arr(*b);
-        float out[16];
-        skia_rs_sksg_transform_op(op44, fa.data(), b ? fb.data() : nullptr, out);
-        return SkM44::ColMajor(out);
-    } else {
-        auto fa = m3_arr(a);
-        std::array<float, 9> fb{};
-        if (b) fb = m3_arr(*b);
-        float out[9];
-        skia_rs_sksg_transform_op(op33, fa.data(), b ? fb.data() : nullptr, out);
-        return arr_m3(out);
-    }
-}
+inline SkM44 to_m4(const SkMatrix& m) { return SkM44(m); }
 
 template <typename T>
 class Concat final : public Transform {
@@ -975,8 +994,7 @@ public:
 protected:
     SkRect onRevalidate(InvalidationController* ic, const SkMatrix& ctm) override {
         fA->revalidate(ic, ctm); fB->revalidate(ic, ctm);
-        const T b = TransformPriv::As<T>(fB);
-        fComposed = eval_transform_op<T>(0, 1, TransformPriv::As<T>(fA), &b);
+        fComposed.setConcat(TransformPriv::As<T>(fA), TransformPriv::As<T>(fB));
         return SkRect::MakeEmpty();
     }
     bool is44() const override { return std::is_same_v<T, SkM44>; }
@@ -995,7 +1013,9 @@ public:
 protected:
     SkRect onRevalidate(InvalidationController* ic, const SkMatrix& ctm) override {
         fT->revalidate(ic, ctm);
-        fInverted = eval_transform_op<T>(2, 3, TransformPriv::As<T>(fT));
+        if (!TransformPriv::As<T>(fT).invert(&fInverted)) {
+            fInverted.setIdentity();
+        }
         return SkRect::MakeEmpty();
     }
     bool is44() const override { return std::is_same_v<T, SkM44>; }
@@ -1009,8 +1029,8 @@ private:
 }  // namespace
 
 template <> SkMatrix Matrix<SkMatrix>::asMatrix() const { return fMatrix; }
-template <> SkM44 Matrix<SkMatrix>::asM44() const { return to_m4(fMatrix); }
-template <> SkMatrix Matrix<SkM44>::asMatrix() const { return to_m3(fMatrix); }
+template <> SkM44 Matrix<SkMatrix>::asM44() const { return SkM44(fMatrix); }
+template <> SkMatrix Matrix<SkM44>::asMatrix() const { return fMatrix.asM33(); }
 template <> SkM44 Matrix<SkM44>::asM44() const { return fMatrix; }
 
 Transform::Transform() : INHERITED(kBubbleDamage_Trait) {}
@@ -1039,17 +1059,15 @@ void TransformEffect::onRender(SkCanvas* c, const RenderContext* ctx) const {
     this->INHERITED::onRender(c, ctx);
 }
 const RenderNode* TransformEffect::onNodeAt(const SkPoint& p) const {
-    auto m = m4_arr(TransformPriv::As<SkM44>(fTransform));
-    return this->INHERITED::onNodeAt(
-            from_pt(skia_rs_sksg_transform_effect_map_hit_point(m.data(), to_pt(p))));
+    const auto p4 = TransformPriv::As<SkM44>(fTransform).map(p.fX, p.fY, 0, 0);
+    return this->INHERITED::onNodeAt({p4.x, p4.y});
 }
 SkRect TransformEffect::onRevalidate(InvalidationController* ic, const SkMatrix& ctm) {
     fTransform->revalidate(ic, ctm);
-    auto rc = m3_arr(ctm), rm = m3_arr(TransformPriv::As<SkMatrix>(fTransform));
-    float child_ctm[9];
-    skia_rs_sksg_transform_op(0, rc.data(), rm.data(), child_ctm);
-    const auto cb = this->INHERITED::onRevalidate(ic, arr_m3(child_ctm));
-    return from_rect(skia_rs_sksg_transform_effect_map_bounds(rm.data(), to_rect(cb)));
+    const auto m = TransformPriv::As<SkMatrix>(fTransform);
+    auto bounds = this->INHERITED::onRevalidate(ic, SkMatrix::Concat(ctm, m));
+    m.mapRect(&bounds);
+    return bounds;
 }
 
 }  // namespace sksg

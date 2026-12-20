@@ -44,6 +44,10 @@ typedef struct RasterOptsLowpCMemoryCtx RasterOptsLowpCMemoryCtx;
 #define SKIA_RS_FWD_RasterOptsLowpCUniformColorCtx_DEFINED
 typedef struct RasterOptsLowpCUniformColorCtx RasterOptsLowpCUniformColorCtx;
 #endif
+#ifndef SKIA_RS_FWD_RasterOptsLowpCompiled_DEFINED
+#define SKIA_RS_FWD_RasterOptsLowpCompiled_DEFINED
+typedef struct RasterOptsLowpCompiled RasterOptsLowpCompiled;
+#endif
 #ifndef SKIA_RS_FWD_RasterOptsLowpStage_DEFINED
 #define SKIA_RS_FWD_RasterOptsLowpStage_DEFINED
 typedef struct RasterOptsLowpStage RasterOptsLowpStage;
@@ -139,6 +143,9 @@ size_t skia_rs_raster_opts_lowp_stride(void);
 size_t skia_rs_raster_opts_lowp_num_ops(void);
 size_t skia_rs_raster_opts_lowp_just_return_tag(void);
 bool skia_rs_raster_opts_lowp_has_op(uint32_t op_idx);
+RasterOptsLowpCompiled* skia_rs_raster_opts_lowp_compile(const RasterOptsLowpStage* program, uint8_t* tail_ptr);
+void skia_rs_raster_opts_lowp_run_compiled(RasterOptsLowpCompiled* compiled, size_t x0, size_t y0, size_t xlimit, size_t ylimit);
+void skia_rs_raster_opts_lowp_destroy(RasterOptsLowpCompiled* compiled);
 void skia_rs_raster_opts_lowp_run(size_t x0, size_t y0, size_t xlimit, size_t ylimit, const RasterOptsLowpStage* program, uint8_t* tail_ptr);
 
 #ifdef __cplusplus

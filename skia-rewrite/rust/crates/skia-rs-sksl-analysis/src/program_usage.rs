@@ -1,7 +1,7 @@
 //! `ProgramUsage` tracking, delta updates, dead-variable detection, and equality
 //! (`SkSLProgramUsage.cpp`).
 
-use std::collections::HashMap;
+use crate::{FxBuildHasher, FxHashMap};
 
 use crate::types::{modifier_flag, VariableCounts, VariableRefKind};
 
@@ -68,9 +68,9 @@ pub struct UsageDeltas {
 /// Standalone safe-Rust representation of `SkSL::ProgramUsage`.
 #[derive(Clone, Debug, Default)]
 pub struct ProgramUsageState {
-    pub struct_counts: HashMap<usize, i32>,
-    pub call_counts: HashMap<usize, i32>,
-    pub variable_counts: HashMap<usize, VariableCounts>,
+    pub struct_counts: FxHashMap<usize, i32>,
+    pub call_counts: FxHashMap<usize, i32>,
+    pub variable_counts: FxHashMap<usize, VariableCounts>,
 }
 
 impl ProgramUsageState {
@@ -362,9 +362,9 @@ pub fn program_usage_equals(
     b_structs: &[SymbolCountEntry],
 ) -> bool {
     let mut state_a = ProgramUsageState {
-        variable_counts: HashMap::with_capacity(a_vars.len()),
-        call_counts: HashMap::with_capacity(a_calls.len()),
-        struct_counts: HashMap::with_capacity(a_structs.len()),
+        variable_counts: FxHashMap::with_capacity_and_hasher(a_vars.len(), FxBuildHasher::default()),
+        call_counts: FxHashMap::with_capacity_and_hasher(a_calls.len(), FxBuildHasher::default()),
+        struct_counts: FxHashMap::with_capacity_and_hasher(a_structs.len(), FxBuildHasher::default()),
     };
     for e in a_vars {
         state_a.variable_counts.insert(e.var_id, e.counts);
@@ -377,9 +377,9 @@ pub fn program_usage_equals(
     }
 
     let mut state_b = ProgramUsageState {
-        variable_counts: HashMap::with_capacity(b_vars.len()),
-        call_counts: HashMap::with_capacity(b_calls.len()),
-        struct_counts: HashMap::with_capacity(b_structs.len()),
+        variable_counts: FxHashMap::with_capacity_and_hasher(b_vars.len(), FxBuildHasher::default()),
+        call_counts: FxHashMap::with_capacity_and_hasher(b_calls.len(), FxBuildHasher::default()),
+        struct_counts: FxHashMap::with_capacity_and_hasher(b_structs.len(), FxBuildHasher::default()),
     };
     for e in b_vars {
         state_b.variable_counts.insert(e.var_id, e.counts);

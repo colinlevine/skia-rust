@@ -1052,14 +1052,15 @@ impl ShapeToFitState {
 }
 
 /// Splits UTF-8 text on explicit `\r` line breaks matching `ShapeImpl`.
-pub fn split_explicit_lines(utf8: &[u8]) -> Vec<(usize, usize)> {
-    let mut lines = Vec::new();
+/// Zero-allocation streaming line splitter invoking `emit(start, end)` for each
+/// `'\r'`-delimited line in `utf8`.
+#[inline]
+pub fn split_explicit_lines_with(utf8: &[u8], mut emit: impl FnMut(usize, usize)) {
     let mut line_start = 0;
     let mut i = 0;
     while i < utf8.len() {
-        let b = utf8[i];
-        if b == b'\r' {
-            lines.push((line_start, i));
+        if utf8[i] == b'\r' {
+            emit(line_start, i);
             i += 1;
             line_start = i;
         } else {
@@ -1067,7 +1068,12 @@ pub fn split_explicit_lines(utf8: &[u8]) -> Vec<(usize, usize)> {
             i += 1;
         }
     }
-    lines.push((line_start, utf8.len()));
+    emit(line_start, utf8.len());
+}
+
+pub fn split_explicit_lines(utf8: &[u8]) -> Vec<(usize, usize)> {
+    let mut lines = Vec::new();
+    split_explicit_lines_with(utf8, |s, e| lines.push((s, e)));
     lines
 }
 

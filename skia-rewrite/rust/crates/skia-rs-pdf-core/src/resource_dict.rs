@@ -2,6 +2,8 @@
 
 use std::fmt::Write as _;
 
+use crate::types::{self, ByteSink};
+
 /// Resource categories matching `SkPDFResourceType`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u32)]
@@ -53,13 +55,18 @@ pub fn format_resource_name(ty: ResourceType, key: i32) -> String {
     s
 }
 
+/// Appends a PDF resource name with leading slash (e.g. `"/G12"`, `"/P7"`) into any `ByteSink`.
+#[inline]
+pub fn write_resource_name_into<S: ByteSink + ?Sized>(out: &mut S, ty: ResourceType, key: i32) {
+    out.push_byte(b'/');
+    out.push_byte(ty.prefix() as u8);
+    types::write_int_into(out, key);
+}
+
 /// Appends a PDF resource name with leading slash (e.g. `"/G12"`, `"/P7"`).
+#[inline]
 pub fn write_resource_name(out: &mut Vec<u8>, ty: ResourceType, key: i32) {
-    out.push(b'/');
-    out.push(ty.prefix() as u8);
-    let mut tmp = String::with_capacity(12);
-    let _ = write!(&mut tmp, "{}", key);
-    out.extend_from_slice(tmp.as_bytes());
+    write_resource_name_into(out, ty, key);
 }
 
 /// One sub-dictionary of a PDF resource dictionary.
@@ -100,28 +107,41 @@ pub fn build_resource_subdicts(
 }
 
 /// Serializes a complete PDF resource dictionary directly to bytes, matching
-/// `SkPDFMakeResourceDict` byte-for-byte.
+/// `SkPDFMakeResourceDict` byte-for-byte without intermediate `PdfDict`/`String` allocations.
 pub fn make_resource_dict_bytes(
     graphic_states: &[i32],
     shaders: &[i32],
     xobjects: &[i32],
     fonts: &[i32],
 ) -> Vec<u8> {
-    use crate::pdf_obj::{PdfArray, PdfDict, PdfVal};
-    let mut dict = PdfDict::new();
-    let mut proc_sets = PdfArray::with_capacity(PROC_SETS.len());
-    for proc_name in PROC_SETS {
-        proc_sets.push_name_escaped(proc_name.as_bytes());
-    }
-    dict.insert_array("ProcSet", proc_sets);
-    for sub in build_resource_subdicts(graphic_states, shaders, xobjects, fonts) {
-        let mut sub_dict = PdfDict::with_capacity(sub.entries.len());
-        for (name, ref_num) in sub.entries {
-            sub_dict.insert_escaped_key(name.as_bytes(), PdfVal::Ref(ref_num));
+    let total_entries = graphic_states.len() + shaders.len() + xobjects.len() + fonts.len();
+    let mut out = Vec::with_capacity(64 + total_entries * 16);
+    out.extend_from_slice(b"<</ProcSet [/PDF /Text /ImageB /ImageC /ImageI]");
+    let lists = [
+        (ResourceType::ExtGState, graphic_states),
+        (ResourceType::Pattern, shaders),
+        (ResourceType::XObject, xobjects),
+        (ResourceType::Font, fonts),
+    ];
+    for (ty, list) in lists {
+        if !list.is_empty() {
+            out.push(b'\n');
+            out.push(b'/');
+            out.extend_from_slice(ty.dict_key().as_bytes());
+            out.extend_from_slice(b" <<");
+            for (i, &r) in list.iter().enumerate() {
+                if i > 0 {
+                    out.push(b'\n');
+                }
+                write_resource_name(&mut out, ty, r);
+                out.push(b' ');
+                types::write_indirect_ref(&mut out, r);
+            }
+            out.extend_from_slice(b">>");
         }
-        dict.insert_dict(sub.dict_key, sub_dict);
     }
-    dict.to_bytes()
+    out.extend_from_slice(b">>");
+    out
 }
 
 #[cfg(test)]
@@ -157,5 +177,31 @@ mod tests {
         assert_eq!(subdicts[1].entries, vec![("X10".into(), 10)]);
         assert_eq!(subdicts[2].dict_key, "Font");
         assert_eq!(subdicts[2].entries, vec![("F7".into(), 7)]);
+    }
+
+    #[test]
+    fn test_make_resource_dict_bytes_matches_pdf_dict() {
+        use crate::pdf_obj::{PdfArray, PdfDict, PdfVal};
+        let cases: &[(&[i32], &[i32], &[i32], &[i32])] = &[
+            (&[], &[], &[], &[]),
+            (&[3, 4], &[], &[10], &[7]),
+            (&[1], &[2, 99], &[5, 6, 7], &[12]),
+        ];
+        for &(gs, sh, xo, fn_) in cases {
+            let mut dict = PdfDict::new();
+            let mut proc_sets = PdfArray::with_capacity(PROC_SETS.len());
+            for proc_name in PROC_SETS {
+                proc_sets.push_name_escaped(proc_name.as_bytes());
+            }
+            dict.insert_array("ProcSet", proc_sets);
+            for sub in build_resource_subdicts(gs, sh, xo, fn_) {
+                let mut sub_dict = PdfDict::with_capacity(sub.entries.len());
+                for (name, ref_num) in sub.entries {
+                    sub_dict.insert_escaped_key(name.as_bytes(), PdfVal::Ref(ref_num));
+                }
+                dict.insert_dict(sub.dict_key, sub_dict);
+            }
+            assert_eq!(make_resource_dict_bytes(gs, sh, xo, fn_), dict.to_bytes());
+        }
     }
 }

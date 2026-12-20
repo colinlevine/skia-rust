@@ -23,12 +23,12 @@ use skia_rs_geometry::{
 // Convexity (matching SkPathPriv::ComputeConvexity & TransformConvexity)
 // ============================================================================
 
+pub(crate) const VALUE_NEVER_RETURNED_BY_SIGN: i32 = 2;
+
 #[inline]
-fn sign_neg(x: f32) -> i32 {
+pub(crate) fn sign_neg(x: f32) -> i32 {
     i32::from(x < 0.0)
 }
-
-const VALUE_NEVER_RETURNED_BY_SIGN: i32 = 2;
 
 #[derive(Copy, Clone, PartialEq, Eq)]
 enum DirChange {
@@ -40,19 +40,19 @@ enum DirChange {
     Invalid,
 }
 
-struct Convexicator {
+pub(crate) struct Convexicator {
     first_pt: Point,
     first_vec: Vector,
     last_pt: Point,
     last_vec: Vector,
     expected_dir: DirChange,
-    first_direction: FirstDirection,
-    reversals: i32,
+    pub(crate) first_direction: FirstDirection,
+    pub(crate) reversals: i32,
     is_finite: bool,
 }
 
 impl Convexicator {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             first_pt: Point::ZERO,
             first_vec: Point::ZERO,
@@ -65,13 +65,13 @@ impl Convexicator {
         }
     }
 
-    fn set_move_pt(&mut self, pt: Point) {
+    pub(crate) fn set_move_pt(&mut self, pt: Point) {
         self.first_pt = pt;
         self.last_pt = pt;
         self.expected_dir = DirChange::Invalid;
     }
 
-    fn add_pt(&mut self, pt: Point) -> bool {
+    pub(crate) fn add_pt(&mut self, pt: Point) -> bool {
         if self.last_pt == pt {
             return true;
         }
@@ -127,7 +127,7 @@ impl Convexicator {
         step(first_pt)
     }
 
-    fn close(&mut self) -> bool {
+    pub(crate) fn close(&mut self) -> bool {
         self.add_pt(self.first_pt) && self.add_vec(self.first_vec)
     }
 
@@ -182,7 +182,7 @@ impl Convexicator {
     }
 }
 
-fn trim_trailing_moves<'a>(
+pub(crate) fn trim_trailing_moves<'a>(
     mut pts: &'a [Point],
     mut vbs: &'a [Verb],
 ) -> (&'a [Point], &'a [Verb]) {
@@ -281,7 +281,7 @@ pub fn transform_convexity(matrix: &Matrix, pts: &[Point], mut convexity: Convex
 // First Direction (matching SkPathPriv::ComputeFirstDirection)
 // ============================================================================
 
-fn cross_prod(p0: Point, p1: Point, p2: Point) -> f32 {
+pub(crate) fn cross_prod(p0: Point, p1: Point, p2: Point) -> f32 {
     let mut cross = (p1 - p0).cross(p2 - p0);
     if cross == 0.0 {
         let p0x = p0.x as f64;
@@ -307,7 +307,7 @@ fn find_max_y(pts: &[Point]) -> usize {
     first_index
 }
 
-fn find_diff_pt(pts: &[Point], index: usize, inc: usize) -> usize {
+pub(crate) fn find_diff_pt(pts: &[Point], index: usize, inc: usize) -> usize {
     let n = pts.len();
     let mut i = index;
     loop {
@@ -319,7 +319,7 @@ fn find_diff_pt(pts: &[Point], index: usize, inc: usize) -> usize {
     i
 }
 
-fn find_min_max_x_at_y(pts: &[Point], index: usize) -> (usize, usize) {
+pub(crate) fn find_min_max_x_at_y(pts: &[Point], index: usize) -> (usize, usize) {
     let y = pts[index].y;
     let mut min_x = pts[index].x;
     let mut max_x = min_x;
@@ -341,7 +341,7 @@ fn find_min_max_x_at_y(pts: &[Point], index: usize) -> (usize, usize) {
 }
 
 /// Iterates contour point slices matching `ContourIter` in `SkPathPriv.cpp`.
-struct FirstDirContourIter<'a> {
+pub(crate) struct FirstDirContourIter<'a> {
     pts: &'a [Point],
     verbs: &'a [Verb],
     pt_pos: usize,
@@ -349,7 +349,7 @@ struct FirstDirContourIter<'a> {
 }
 
 impl<'a> FirstDirContourIter<'a> {
-    fn new(pts: &'a [Point], verbs: &'a [Verb]) -> Self {
+    pub(crate) fn new(pts: &'a [Point], verbs: &'a [Verb]) -> Self {
         Self {
             pts,
             verbs,
@@ -358,7 +358,7 @@ impl<'a> FirstDirContourIter<'a> {
         }
     }
 
-    fn next_pts(&mut self) -> Option<&'a [Point]> {
+    pub(crate) fn next_pts(&mut self) -> Option<&'a [Point]> {
         if self.v_pos >= self.verbs.len() {
             return None;
         }

@@ -1027,8 +1027,8 @@ fn make_function_shader(key: &GradientKey, emitter: &mut impl GradientEmitter) -
     emitter.emit_raw_object(&pattern.to_bytes())
 }
 
-fn find_or_make_gradient_shader(
-    cache: &mut std::collections::HashMap<GradientKey, i32>,
+fn find_or_make_gradient_shader<S: std::hash::BuildHasher>(
+    cache: &mut std::collections::HashMap<GradientKey, i32, S>,
     key: GradientKey,
     make_alpha_shader: bool,
     emitter: &mut impl GradientEmitter,
@@ -1095,8 +1095,8 @@ fn find_or_make_gradient_shader(
 
 /// Complete safe-Rust entry point for `SkPDFGradientShader::Make`.
 #[allow(clippy::too_many_arguments)]
-pub fn make_gradient_shader_cached(
-    cache: &mut std::collections::HashMap<GradientKey, i32>,
+pub fn make_gradient_shader_cached<S: std::hash::BuildHasher>(
+    cache: &mut std::collections::HashMap<GradientKey, i32, S>,
     grad_type: GradientType,
     colors: &[[f32; 4]],
     offsets: &[f32],

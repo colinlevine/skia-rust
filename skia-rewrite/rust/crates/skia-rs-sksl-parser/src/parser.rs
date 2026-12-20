@@ -70,6 +70,15 @@ pub struct FfiTypeLookup {
 /// factories (production FFI) or a pure-Rust mock IR builder (unit tests).
 pub trait ParserHost {
     fn lexer_next(&mut self) -> RawToken;
+    #[inline]
+    fn lexer_next_non_whitespace(&mut self) -> RawToken {
+        loop {
+            let tok = self.lexer_next();
+            if !is_whitespace_token(tok.token_kind()) {
+                return tok;
+            }
+        }
+    }
     fn lexer_checkpoint(&self) -> i32;
     fn lexer_rewind(&mut self, offset: i32);
 
@@ -621,6 +630,35 @@ impl<'a, H: ParserHost> ParserEngine<'a, H> {
         self.depth -= local_depth;
     }
 
+    #[inline]
+    fn process_raw_token(&mut self, token: &mut RawToken) {
+        match token.token_kind() {
+            TokenKind::PrivateIdentifier => {
+                if self.kind.allows_private_identifiers() {
+                    token.kind = TokenKind::Identifier as i32;
+                } else {
+                    let msg = concat_bytes(&[b"name '", self.token_bytes(*token), b"' is reserved"]);
+                    self.error_token(*token, &msg);
+                    token.kind = TokenKind::Identifier as i32;
+                }
+            }
+            TokenKind::Reserved => {
+                let msg = concat_bytes(&[b"name '", self.token_bytes(*token), b"' is reserved"]);
+                self.error_token(*token, &msg);
+                token.kind = TokenKind::Identifier as i32;
+            }
+            TokenKind::BadOctal => {
+                let msg = concat_bytes(&[
+                    b"'",
+                    self.token_bytes(*token),
+                    b"' is not a valid octal number",
+                ]);
+                self.error_token(*token, &msg);
+            }
+            _ => {}
+        }
+    }
+
     pub fn next_raw_token(&mut self) -> RawToken {
         if self.pushback.token_kind() != TokenKind::None {
             let tok = self.pushback;
@@ -628,31 +666,7 @@ impl<'a, H: ParserHost> ParserEngine<'a, H> {
             return tok;
         }
         let mut token = self.host.lexer_next();
-        match token.token_kind() {
-            TokenKind::PrivateIdentifier => {
-                if self.kind.allows_private_identifiers() {
-                    token.kind = TokenKind::Identifier as i32;
-                } else {
-                    let msg = concat_bytes(&[b"name '", self.token_bytes(token), b"' is reserved"]);
-                    self.error_token(token, &msg);
-                    token.kind = TokenKind::Identifier as i32;
-                }
-            }
-            TokenKind::Reserved => {
-                let msg = concat_bytes(&[b"name '", self.token_bytes(token), b"' is reserved"]);
-                self.error_token(token, &msg);
-                token.kind = TokenKind::Identifier as i32;
-            }
-            TokenKind::BadOctal => {
-                let msg = concat_bytes(&[
-                    b"'",
-                    self.token_bytes(token),
-                    b"' is not a valid octal number",
-                ]);
-                self.error_token(token, &msg);
-            }
-            _ => {}
-        }
+        self.process_raw_token(&mut token);
         token
     }
 
@@ -669,12 +683,16 @@ impl<'a, H: ParserHost> ParserEngine<'a, H> {
     }
 
     pub fn next_token(&mut self) -> RawToken {
-        loop {
-            let token = self.next_raw_token();
-            if !is_whitespace_token(token.token_kind()) {
-                return token;
+        if self.pushback.token_kind() != TokenKind::None {
+            let tok = self.pushback;
+            self.pushback = RawToken::NONE;
+            if !is_whitespace_token(tok.token_kind()) {
+                return tok;
             }
         }
+        let mut token = self.host.lexer_next_non_whitespace();
+        self.process_raw_token(&mut token);
+        token
     }
 
     pub fn pushback_token(&mut self, tok: RawToken) {

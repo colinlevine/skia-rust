@@ -130,8 +130,8 @@ struct FfiShaderCaps {
 typedef void (*FfiStringCallback)(void* ctx, const uint8_t* ptr, size_t len);
 #endif
 
-bool skia_rs_sksl_glsl_generate(const void* prog, const FfiShaderCaps* caps, const FfiGlslSettings* settings, void* ctx, FfiStringCallback on_output, FfiErrorCallback on_error);
-void skia_rs_sksl_stage_convert(const void* prog, const FfiPipelineStageConfig* cfg, const FfiPipelineStageCallbacks* cbs);
+bool skia_rs_sksl_glsl_generate(void* prog, const FfiShaderCaps* caps, const FfiGlslSettings* settings, void* ctx, FfiStringCallback on_output, FfiErrorCallback on_error);
+void skia_rs_sksl_stage_convert(void* prog, const FfiPipelineStageConfig* cfg, const FfiPipelineStageCallbacks* cbs);
 
 #ifdef __cplusplus
 }  // extern "C"

@@ -946,18 +946,16 @@ TextLine::TextLine(ParagraphImpl* owner,
     AutoSTArray<4, int32_t> logicalOrder(numRuns);
     fOwner->getUnicode()->reorderVisual(runLevels.data(), numRuns, logicalOrder.data());
 
+    fRunsInVisualOrder.resize(SkToInt(numRuns));
     auto initRes = skia_rs_para_state_add_line(
             fOwner->fRustState, to_ffi_point(fOffset), to_ffi_point(fAdvance),
             to_ffi_range(fBlockRange), to_ffi_range(fTextExcludingSpaces), to_ffi_range(fText),
             to_ffi_range(fTextIncludingNewlines), to_ffi_range(fClusterRange),
             to_ffi_range(fGhostClusterRange), fWidthWithSpaces, SKIA_RS_LM(fSizes), firstRunIdx,
-            numRuns, logicalOrder.data(), numRuns);
-    for (size_t i = 0; i < initRes.runs_visual_len; ++i) {
-        fRunsInVisualOrder.push_back(initRes.runs_visual_ptr[i]);
-    }
+            numRuns, logicalOrder.data(), numRuns, fRunsInVisualOrder.data(), numRuns);
+    fRunsInVisualOrder.resize(SkToInt(initRes.runs_visual_len));
     fMaxRunMetrics = from_ffi_line_metrics(initRes.max_run_metrics);
     fShift = initRes.shift;
-    skia_rs_para_layout_free_line_init(initRes);
 }
 
 void TextLine::setMaxRunMetrics(const InternalLineMetrics& metrics) {
@@ -1511,7 +1509,7 @@ bool TextLine::endsWithHardLineBreak() const {
 
 void TextLine::getRectsForRange(TextRange textRange0, RectHeightStyle hStyle,
                                 RectWidthStyle wStyle, std::vector<TextBox>& boxes) const {
-    auto buf = skia_rs_para_state_line_get_rects_for_range(
+    skia_rs_para_state_line_get_rects_for_range_cb(
             fOwner->fRustState, static_cast<size_t>(this - fOwner->lines().data()),
             to_ffi_range(textRange0), static_cast<uint8_t>(hStyle), static_cast<uint8_t>(wStyle),
             measure_utf8_cb, fOwner,
@@ -1523,13 +1521,12 @@ void TextLine::getRectsForRange(TextRange textRange0, RectHeightStyle hStyle,
                                     : &line->fOwner->run(rb);
                 return a->font() == b->font();
             },
-            const_cast<TextLine*>(this));
-    boxes.reserve(boxes.size() + buf.len);
-    for (size_t i = 0; i < buf.len; ++i) {
-        boxes.emplace_back(from_ffi_rect(buf.ptr[i].rect),
-                           static_cast<TextDirection>(buf.ptr[i].direction));
-    }
-    skia_rs_para_layout_free_text_box_buf(buf);
+            const_cast<TextLine*>(this),
+            [](void* ctx, SkiaRsParaLayoutRect rect, uint8_t dir) {
+                static_cast<std::vector<TextBox>*>(ctx)->emplace_back(
+                        from_ffi_rect(rect), static_cast<TextDirection>(dir));
+            },
+            &boxes);
 }
 
 PositionWithAffinity TextLine::getGlyphPositionAtCoordinate(SkScalar dx) {
@@ -1541,15 +1538,14 @@ PositionWithAffinity TextLine::getGlyphPositionAtCoordinate(SkScalar dx) {
 }
 
 void TextLine::getRectsForPlaceholders(std::vector<TextBox>& boxes) {
-    auto buf = skia_rs_para_state_line_get_rects_for_placeholders(
+    skia_rs_para_state_line_get_rects_for_placeholders_cb(
             fOwner->fRustState, static_cast<size_t>(this - fOwner->lines().data()),
-            measure_utf8_cb, fOwner);
-    boxes.reserve(boxes.size() + buf.len);
-    for (size_t i = 0; i < buf.len; ++i) {
-        boxes.emplace_back(from_ffi_rect(buf.ptr[i].rect),
-                           static_cast<TextDirection>(buf.ptr[i].direction));
-    }
-    skia_rs_para_layout_free_text_box_buf(buf);
+            measure_utf8_cb, fOwner,
+            [](void* ctx, SkiaRsParaLayoutRect rect, uint8_t dir) {
+                static_cast<std::vector<TextBox>*>(ctx)->emplace_back(
+                        from_ffi_rect(rect), static_cast<TextDirection>(dir));
+            },
+            &boxes);
 }
 
 // ============================================================================
@@ -1813,31 +1809,47 @@ void ParagraphImpl::buildClusterTable() {
     STArray<8, SkiaRsParaRunSync, true> runSyncs;
     runSyncs.reserve_exact(fRuns.size());
     for (const auto& r : fRuns) runSyncs.push_back(SKIA_RS_MAKE_RUN_SYNC(r));
+    AutoSTArray<8, SkiaRsParaLayoutRange> runRanges(fRuns.size());
+    const size_t ccuNeeded = fText.size() + 1;
+    if (static_cast<size_t>(fClustersIndexFromCodeUnit.size()) < ccuNeeded) {
+        fClustersIndexFromCodeUnit.resize(SkToInt(ccuNeeded));
+    }
+    size_t ccuLen = 0;
 
-    auto res = skia_rs_para_state_build_cluster_table(
+    float maxDelta = skia_rs_para_state_build_cluster_table(
             fRustState, runSyncs.data(), static_cast<size_t>(runSyncs.size()),
             reinterpret_cast<uint32_t*>(fCodeUnitProperties.data()),
             static_cast<size_t>(fCodeUnitProperties.size()),
+            runRanges.data(),
+            fClustersIndexFromCodeUnit.data(),
+            static_cast<size_t>(fClustersIndexFromCodeUnit.size()),
+            &ccuLen,
             [](void* ctx, int32_t u) -> bool {
                 return static_cast<SkUnicode*>(ctx)->isDefaultIgnorable(static_cast<SkUnichar>(u));
             },
-            fUnicode.get());
+            fUnicode.get(),
+            [](void* ctx, size_t n) {
+                auto* cls = static_cast<TArray<Cluster>*>(ctx);
+                cls->reserve_exact(cls->size() + SkToInt(n));
+            },
+            [](void* ctx, const SkiaRsParaClusterSync* ptr, size_t n) {
+                auto* cls = static_cast<TArray<Cluster>*>(ctx);
+                for (size_t i = 0; i < n; ++i) {
+                    const auto& bc = ptr[i];
+                    cls->emplace_back(bc.run_index, from_ffi_range(bc.text_range), bc.start_pos,
+                                      bc.end_pos, bc.width, bc.half_letter_spacing,
+                                      bc.is_whitespace_break, bc.is_intra_word_break,
+                                      bc.is_hard_break, bc.is_ideographic, bc.is_soft_hyphen,
+                                      bc.is_zero_width_default_ignorable);
+                }
+            },
+            &fClusters);
 
-    fClusters.reserve_exact(fClusters.size() + SkToInt(res.clusters_len));
-    for (size_t i = 0; i < res.clusters_len; ++i) {
-        const auto& bc = res.clusters_ptr[i];
-        fClusters.emplace_back(bc.run_index, from_ffi_range(bc.text_range), bc.start_pos, bc.end_pos,
-                               bc.width, bc.half_letter_spacing, bc.is_whitespace_break,
-                               bc.is_intra_word_break, bc.is_hard_break, bc.is_ideographic,
-                               bc.is_soft_hyphen, bc.is_zero_width_default_ignorable);
+    for (int i = 0; i < fRuns.size(); ++i) {
+        fRuns[i].setClusterRange(runRanges[i].start, runRanges[i].end);
     }
-    for (size_t i = 0; i < res.run_ranges_len; ++i) {
-        fRuns[i].setClusterRange(res.run_ranges_ptr[i].start, res.run_ranges_ptr[i].end);
-    }
-    fClustersIndexFromCodeUnit.resize(SkToInt(res.c_from_cu_len));
-    memcpy(fClustersIndexFromCodeUnit.data(), res.c_from_cu_ptr, res.c_from_cu_len * sizeof(size_t));
-    fMaxIntrinsicWidth += res.max_intrinsic_width_delta;
-    skia_rs_para_layout_free_build_clusters(res);
+    fClustersIndexFromCodeUnit.resize(SkToInt(ccuLen));
+    fMaxIntrinsicWidth += maxDelta;
 }
 
 bool ParagraphImpl::shapeTextIntoEndlessLine() {
@@ -1957,7 +1969,7 @@ std::vector<TextBox> ParagraphImpl::getRectsForRange(unsigned start, unsigned en
         return results;
     }
     this->ensureUTF16Mapping();
-    auto buf = skia_rs_para_state_get_rects_for_range(
+    skia_rs_para_state_get_rects_for_range_cb(
             fRustState, start, end, static_cast<uint8_t>(rectHeightStyle),
             static_cast<uint8_t>(rectWidthStyle), measure_utf8_cb, this,
             [](void* ctx, size_t li, size_t ra, bool aAff, size_t rb, bool bAff) -> bool {
@@ -1969,26 +1981,25 @@ std::vector<TextBox> ParagraphImpl::getRectsForRange(unsigned start, unsigned en
                                     : &self->run(rb);
                 return a->font() == b->font();
             },
-            this);
-    results.reserve(buf.len);
-    for (size_t i = 0; i < buf.len; ++i) {
-        results.emplace_back(from_ffi_rect(buf.ptr[i].rect),
-                             static_cast<TextDirection>(buf.ptr[i].direction));
-    }
-    skia_rs_para_layout_free_text_box_buf(buf);
+            this,
+            [](void* ctx, SkiaRsParaLayoutRect rect, uint8_t dir) {
+                static_cast<std::vector<TextBox>*>(ctx)->emplace_back(
+                        from_ffi_rect(rect), static_cast<TextDirection>(dir));
+            },
+            &results);
     return results;
 }
 
 std::vector<TextBox> ParagraphImpl::getRectsForPlaceholders() {
     std::vector<TextBox> boxes;
     if (fText.isEmpty() || fPlaceholders.size() == 1) return boxes;
-    auto buf = skia_rs_para_state_get_rects_for_placeholders(fRustState, measure_utf8_cb, this);
-    boxes.reserve(buf.len);
-    for (size_t i = 0; i < buf.len; ++i) {
-        boxes.emplace_back(from_ffi_rect(buf.ptr[i].rect),
-                           static_cast<TextDirection>(buf.ptr[i].direction));
-    }
-    skia_rs_para_layout_free_text_box_buf(buf);
+    skia_rs_para_state_get_rects_for_placeholders_cb(
+            fRustState, measure_utf8_cb, this,
+            [](void* ctx, SkiaRsParaLayoutRect rect, uint8_t dir) {
+                static_cast<std::vector<TextBox>*>(ctx)->emplace_back(
+                        from_ffi_rect(rect), static_cast<TextDirection>(dir));
+            },
+            &boxes);
     return boxes;
 }
 

@@ -4,8 +4,9 @@ use std::ffi::c_void;
 use std::slice;
 
 use skia_rs_paragraph_core::cache::{
-    CacheBlockKey, CachePlaceholderKey, CacheTextStyleKey, CacheUpdateDecision, ParagraphCacheCore,
-    ParagraphCacheKey,
+    good_hash_bytes, good_hash_font_style, good_hash_range, good_hash_u32, hash_font_args_u32,
+    mix_hash, relax, CacheBlockKey, CachePlaceholderKey, CacheTextStyleKey, CacheUpdateDecision,
+    ParagraphCacheCore, ParagraphCacheKey,
 };
 use skia_rs_paragraph_core::font_args::{
     font_args_eq_slices, hash_font_args_slices, FontArgs, PaletteOverride, VariationCoordinate,
@@ -17,14 +18,15 @@ use skia_rs_paragraph_core::font_collection::{
 use skia_rs_paragraph_core::one_line_shaper::{
     adjust_features_for_range, append_block_features, commit_buffer_decision,
     compute_fake_font_style, fill_gaps, get_emoji_sequence_start, merge_or_append_unresolved,
-    plan_finish, plan_shaping_regions, BidiRegionInput, CommitBufferAction, FallbackBlockScanner,
-    FallbackCandidate, FinishBlockMeta, IndexRange, PlaceholderRegionInput, ResolvedPiece,
-    RunShapingView, ShaperFeature, ShapingRegionStep, UnresolvedMergeAction,
+    plan_finish, plan_shaping_regions_cb, BidiRegionInput, CommitBufferAction,
+    FallbackBlockScanner, FallbackCandidate, FinishBlockMeta, IndexRange, PlaceholderRegionInput,
+    ResolvedPiece, RunShapingView, ShaperFeature, ShapingRegionStep, UnresolvedMergeAction,
 };
 use skia_rs_paragraph_core::styles::{
-    adjust_font_metrics, effective_align, utf16_to_utf8_strict, Decoration, FontFeature, FontStyle,
-    ParagraphStyleDefaults, PlaceholderStyle, StrutStyle, StyleType, TextAlign, TextDirection,
-    TextShadow, TextStyleData, TextStyleFontFields,
+    adjust_font_metrics, effective_align, nearly_equal, utf16_to_utf8_strict, Decoration,
+    FontFeature, FontStyle, ParagraphStyleDefaults, PlaceholderStyle, StrutStyle, StyleType,
+    TextAlign, TextDirection, TextShadow, TextStyleData, TextStyleFontFields,
+    PLACEHOLDER_ALIGNMENT_BASELINE, SCALAR_NEARLY_ZERO,
 };
 
 // ============================================================================
@@ -658,6 +660,82 @@ pub unsafe extern "C" fn skia_rs_para_core_text_style_adjust_metrics(
 // FontArguments FFI
 // ============================================================================
 
+unsafe fn with_font_args_slices<R>(
+    view: &SkiaRsParaFontArgsView,
+    f: impl FnOnce(i32, &[VariationCoordinate], i32, &[PaletteOverride]) -> R,
+) -> R {
+    let raw_c = read_slice(view.coords_ptr, view.coords_len);
+    let raw_o = read_slice(view.overrides_ptr, view.overrides_len);
+    if raw_c.len() <= 8 && raw_o.len() <= 8 {
+        let mut sc = [VariationCoordinate { axis: 0, value: 0.0 }; 8];
+        for (i, c) in raw_c.iter().enumerate() {
+            sc[i] = VariationCoordinate {
+                axis: c.axis,
+                value: c.value,
+            };
+        }
+        let mut so = [PaletteOverride { index: 0, color: 0 }; 8];
+        for (i, o) in raw_o.iter().enumerate() {
+            so[i] = PaletteOverride {
+                index: o.index,
+                color: o.color,
+            };
+        }
+        f(
+            view.collection_index,
+            &sc[..raw_c.len()],
+            view.palette_index,
+            &so[..raw_o.len()],
+        )
+    } else {
+        let vc: Vec<VariationCoordinate> = raw_c
+            .iter()
+            .map(|c| VariationCoordinate {
+                axis: c.axis,
+                value: c.value,
+            })
+            .collect();
+        let vo: Vec<PaletteOverride> = raw_o
+            .iter()
+            .map(|o| PaletteOverride {
+                index: o.index,
+                color: o.color,
+            })
+            .collect();
+        f(view.collection_index, &vc, view.palette_index, &vo)
+    }
+}
+
+unsafe fn with_opt_font_args_slices<R>(
+    view: Option<&SkiaRsParaFontArgsView>,
+    f: impl FnOnce(Option<(i32, &[VariationCoordinate], i32, &[PaletteOverride])>) -> R,
+) -> R {
+    match view {
+        Some(v) if v.has_args => {
+            with_font_args_slices(v, |ci, c, pi, o| f(Some((ci, c, pi, o))))
+        }
+        _ => f(None),
+    }
+}
+
+unsafe fn with_family_slices<R>(
+    ptr: *const SkiaRsParaSlice,
+    len: usize,
+    f: impl FnOnce(&[&[u8]]) -> R,
+) -> R {
+    let raw = read_slice(ptr, len);
+    if raw.len() <= 8 {
+        let mut stack: [&[u8]; 8] = [&[]; 8];
+        for (i, s) in raw.iter().enumerate() {
+            stack[i] = read_bytes(s.ptr, s.len);
+        }
+        f(&stack[..raw.len()])
+    } else {
+        let v: Vec<&[u8]> = raw.iter().map(|s| read_bytes(s.ptr, s.len)).collect();
+        f(&v)
+    }
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_para_core_font_args_eq(
     a: *const SkiaRsParaFontArgsView,
@@ -666,46 +744,11 @@ pub unsafe extern "C" fn skia_rs_para_core_font_args_eq(
     if a.is_null() || b.is_null() {
         return false;
     }
-    let va = &*a;
-    let vb = &*b;
-    let a_coords: Vec<VariationCoordinate> = read_slice(va.coords_ptr, va.coords_len)
-        .iter()
-        .map(|c| VariationCoordinate {
-            axis: c.axis,
-            value: c.value,
+    with_font_args_slices(&*a, |aci, ac, api, ao| {
+        with_font_args_slices(&*b, |bci, bc, bpi, bo| {
+            font_args_eq_slices(aci, ac, api, ao, bci, bc, bpi, bo)
         })
-        .collect();
-    let b_coords: Vec<VariationCoordinate> = read_slice(vb.coords_ptr, vb.coords_len)
-        .iter()
-        .map(|c| VariationCoordinate {
-            axis: c.axis,
-            value: c.value,
-        })
-        .collect();
-    let a_overrides: Vec<PaletteOverride> = read_slice(va.overrides_ptr, va.overrides_len)
-        .iter()
-        .map(|o| PaletteOverride {
-            index: o.index,
-            color: o.color,
-        })
-        .collect();
-    let b_overrides: Vec<PaletteOverride> = read_slice(vb.overrides_ptr, vb.overrides_len)
-        .iter()
-        .map(|o| PaletteOverride {
-            index: o.index,
-            color: o.color,
-        })
-        .collect();
-    font_args_eq_slices(
-        va.collection_index,
-        &a_coords,
-        va.palette_index,
-        &a_overrides,
-        vb.collection_index,
-        &b_coords,
-        vb.palette_index,
-        &b_overrides,
-    )
+    })
 }
 
 #[no_mangle]
@@ -715,22 +758,7 @@ pub unsafe extern "C" fn skia_rs_para_core_font_args_hash(
     if a.is_null() {
         return 0;
     }
-    let va = &*a;
-    let coords: Vec<VariationCoordinate> = read_slice(va.coords_ptr, va.coords_len)
-        .iter()
-        .map(|c| VariationCoordinate {
-            axis: c.axis,
-            value: c.value,
-        })
-        .collect();
-    let overrides: Vec<PaletteOverride> = read_slice(va.overrides_ptr, va.overrides_len)
-        .iter()
-        .map(|o| PaletteOverride {
-            index: o.index,
-            color: o.color,
-        })
-        .collect();
-    hash_font_args_slices(va.collection_index, &coords, va.palette_index, &overrides)
+    with_font_args_slices(&*a, |ci, c, pi, o| hash_font_args_slices(ci, c, pi, o))
 }
 
 // ============================================================================
@@ -774,44 +802,38 @@ pub unsafe extern "C" fn skia_rs_para_core_face_cache_free(cache: *mut FaceCache
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_para_core_face_cache_find(
+pub unsafe extern "C" fn skia_rs_para_core_face_cache_find_cb(
     cache: *const FaceCacheCore,
     families_ptr: *const SkiaRsParaSlice,
     families_len: usize,
     font_style: SkiaRsParaFontStyle,
     font_args: *const SkiaRsParaFontArgsView,
-    out_handles: *mut SkiaRsParaU64s,
+    emit_cb: extern "C" fn(*mut c_void, *const u64, usize),
+    emit_ctx: *mut c_void,
 ) -> bool {
-    if cache.is_null() || out_handles.is_null() {
+    if cache.is_null() {
         return false;
     }
-    let key = FaceCacheKey {
-        family_names: read_families(families_ptr, families_len),
-        font_style: FontStyle::from(font_style),
-        font_arguments: if font_args.is_null() {
-            None
-        } else {
-            read_opt_font_args(&*font_args)
-        },
+    let opt_args = if font_args.is_null() {
+        None
+    } else {
+        Some(&*font_args)
     };
-    match (*cache).find(&key) {
-        Some(slice) => {
-            *out_handles = vec_into_u64s(slice.to_vec());
-            true
-        }
-        None => {
-            *out_handles = SkiaRsParaU64s {
-                ptr: std::ptr::null_mut(),
-                len: 0,
-                cap: 0,
-            };
-            false
-        }
-    }
+    with_family_slices(families_ptr, families_len, |fams| {
+        with_opt_font_args_slices(opt_args, |args| {
+            match (*cache).find_borrowed(fams, FontStyle::from(font_style), args) {
+                Some(slice) => {
+                    emit_cb(emit_ctx, slice.as_ptr(), slice.len());
+                    true
+                }
+                None => false,
+            }
+        })
+    })
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_para_core_face_cache_insert_if_absent(
+pub unsafe extern "C" fn skia_rs_para_core_face_cache_insert_if_absent_cb(
     cache: *mut FaceCacheCore,
     families_ptr: *const SkiaRsParaSlice,
     families_len: usize,
@@ -819,9 +841,10 @@ pub unsafe extern "C" fn skia_rs_para_core_face_cache_insert_if_absent(
     font_args: *const SkiaRsParaFontArgsView,
     handles_ptr: *const u64,
     handles_len: usize,
-    out_canonical: *mut SkiaRsParaU64s,
+    emit_cb: extern "C" fn(*mut c_void, *const u64, usize),
+    emit_ctx: *mut c_void,
 ) -> bool {
-    if cache.is_null() || out_canonical.is_null() {
+    if cache.is_null() {
         return false;
     }
     let key = FaceCacheKey {
@@ -835,7 +858,9 @@ pub unsafe extern "C" fn skia_rs_para_core_face_cache_insert_if_absent(
     };
     let handles = read_slice(handles_ptr, handles_len).to_vec();
     let (canonical, inserted) = (*cache).insert_if_absent(key, handles);
-    *out_canonical = vec_into_u64s(canonical.to_vec());
+    if !inserted {
+        emit_cb(emit_ctx, canonical.as_ptr(), canonical.len());
+    }
     inserted
 }
 
@@ -875,12 +900,15 @@ pub unsafe extern "C" fn skia_rs_para_core_variation_cache_find(
     if cache.is_null() || font_args.is_null() || out_handle.is_null() {
         return false;
     }
-    let args = read_opt_font_args(&*font_args).unwrap_or_default();
-    let key = VariationCacheKey {
-        typeface_id,
-        font_arguments: args,
+    let fa = &*font_args;
+    let found = if fa.has_args {
+        with_font_args_slices(fa, |ci, c, pi, o| {
+            (*cache).find_borrowed(typeface_id, ci, c, pi, o)
+        })
+    } else {
+        (*cache).find_borrowed(typeface_id, 0, &[], 0, &[])
     };
-    match (*cache).find(&key) {
+    match found {
         Some(h) => {
             *out_handle = h;
             true
@@ -953,18 +981,12 @@ pub unsafe extern "C" fn skia_rs_para_core_fallback_cache_find(
         return false;
     }
     let first_family = if has_family {
-        Some(read_bytes(family_ptr, family_len).to_vec())
+        Some(read_bytes(family_ptr, family_len))
     } else {
         None
     };
-    let key = FallbackCacheKey::new(
-        unicode,
-        emoji,
-        first_family,
-        FontStyle::from(font_style),
-        read_bytes(locale_ptr, locale_len).to_vec(),
-    );
-    match (*cache).find(&key) {
+    let locale = read_bytes(locale_ptr, locale_len);
+    match (*cache).find_borrowed(unicode, emoji, first_family, FontStyle::from(font_style), locale) {
         Some(h) => {
             *out_handle = h;
             true
@@ -1229,6 +1251,227 @@ pub unsafe extern "C" fn skia_rs_para_core_cache_is_possibly_text_editing(
     (*cache).is_possibly_text_editing(read_bytes(text_ptr, text_len))
 }
 
+unsafe fn mix_text_style_view(view: &SkiaRsParaTextStyleView, mut hash: u32) -> u32 {
+    let effective_height = if view.height_override {
+        view.height
+    } else {
+        0.0
+    };
+    hash = mix_hash(hash, good_hash_u32(relax(view.letter_spacing) as u32));
+    hash = mix_hash(hash, good_hash_u32(relax(view.word_spacing) as u32));
+    hash = mix_hash(hash, good_hash_bytes(read_bytes(view.locale_ptr, view.locale_len)));
+    hash = mix_hash(hash, good_hash_u32(relax(effective_height) as u32));
+    hash = mix_hash(hash, good_hash_u32(view.half_leading as u32));
+    hash = mix_hash(hash, good_hash_u32(relax(view.baseline_shift) as u32));
+    for ff in read_slice(view.families_ptr, view.families_len) {
+        hash = mix_hash(hash, good_hash_bytes(read_bytes(ff.ptr, ff.len)));
+    }
+    for feat in read_slice(view.features_ptr, view.features_len) {
+        hash = mix_hash(hash, good_hash_u32(feat.value as u32));
+        hash = mix_hash(
+            hash,
+            good_hash_bytes(read_bytes(feat.name_ptr, feat.name_len)),
+        );
+    }
+    let fa_hash = if view.font_args.has_args {
+        with_font_args_slices(&view.font_args, |ci, c, pi, o| {
+            hash_font_args_u32(ci, c, pi, o)
+        })
+    } else {
+        0
+    };
+    hash = mix_hash(hash, fa_hash);
+    hash = mix_hash(hash, good_hash_font_style(FontStyle::from(view.font_style)));
+    hash = mix_hash(hash, good_hash_u32(relax(view.font_size) as u32));
+    hash = mix_hash(hash, good_hash_u32(view.edging as u32));
+    hash = mix_hash(hash, good_hash_u32(view.hinting as u32));
+    hash = mix_hash(hash, good_hash_u32(view.subpixel as u32));
+    hash
+}
+
+unsafe fn hash_cache_key_view(view: &SkiaRsParaCacheKeyView) -> u32 {
+    let mut hash: u32 = 0;
+    for ph in read_slice(view.placeholders_ptr, view.placeholders_len) {
+        if ph.range_end.saturating_sub(ph.range_start) == 0 {
+            continue;
+        }
+        hash = mix_hash(hash, good_hash_range(ph.range_start, ph.range_end));
+        hash = mix_text_style_view(&ph.text_style, hash);
+        hash = mix_hash(hash, good_hash_u32(relax(ph.style.height) as u32));
+        hash = mix_hash(hash, good_hash_u32(relax(ph.style.width) as u32));
+        hash = mix_hash(hash, good_hash_u32(ph.style.alignment as u32));
+        hash = mix_hash(hash, good_hash_u32(ph.style.baseline as u32));
+        if ph.style.alignment == PLACEHOLDER_ALIGNMENT_BASELINE {
+            hash = mix_hash(hash, good_hash_u32(relax(ph.style.baseline_offset) as u32));
+        }
+    }
+    for ts in read_slice(view.blocks_ptr, view.blocks_len) {
+        if ts.style.is_placeholder {
+            continue;
+        }
+        hash = mix_text_style_view(&ts.style, hash);
+        hash = mix_hash(hash, good_hash_range(ts.range_start, ts.range_end));
+    }
+    hash = mix_hash(hash, good_hash_u32(view.text_direction as u32));
+    hash = mix_hash(
+        hash,
+        good_hash_u32(if view.replace_tab_characters { 1 } else { 0 }),
+    );
+    hash = mix_hash(
+        hash,
+        good_hash_u32(if view.fake_missing_font_styles { 1 } else { 0 }),
+    );
+    hash = mix_hash(
+        hash,
+        good_hash_u32(if view.letter_spacing_by_css_spec { 1 } else { 0 }),
+    );
+    if view.strut_style.enabled {
+        let s = &view.strut_style;
+        hash = mix_hash(hash, good_hash_u32(relax(s.height) as u32));
+        hash = mix_hash(hash, good_hash_u32(relax(s.leading) as u32));
+        hash = mix_hash(hash, good_hash_u32(relax(s.font_size) as u32));
+        hash = mix_hash(hash, good_hash_u32(s.height_override as u32));
+        hash = mix_hash(hash, good_hash_font_style(FontStyle::from(s.font_style)));
+        hash = mix_hash(hash, good_hash_u32(s.force_height as u32));
+        hash = mix_hash(hash, good_hash_u32(s.half_leading as u32));
+        for ff in read_slice(s.families_ptr, s.families_len) {
+            hash = mix_hash(hash, good_hash_bytes(read_bytes(ff.ptr, ff.len)));
+        }
+    }
+    hash = mix_hash(hash, good_hash_bytes(read_bytes(view.text_ptr, view.text_len)));
+    hash
+}
+
+unsafe fn text_style_view_eq_by_fonts(
+    view: &SkiaRsParaTextStyleView,
+    owned: &CacheTextStyleKey,
+) -> bool {
+    if view.is_placeholder || owned.is_placeholder {
+        return false;
+    }
+    let f = &owned.font_fields;
+    let eff_height = if view.height_override {
+        view.height
+    } else {
+        0.0
+    };
+    if FontStyle::from(view.font_style) != f.font_style
+        || !nearly_equal(view.font_size, f.font_size, SCALAR_NEARLY_ZERO)
+        || !nearly_equal(eff_height, f.effective_height, SCALAR_NEARLY_ZERO)
+        || view.half_leading != f.half_leading
+        || !nearly_equal(view.baseline_shift, f.baseline_shift, SCALAR_NEARLY_ZERO)
+        || view.edging != f.edging
+        || view.hinting != f.hinting
+        || view.subpixel != f.subpixel
+        || read_bytes(view.locale_ptr, view.locale_len) != f.locale.as_slice()
+        || !nearly_equal(view.letter_spacing, owned.letter_spacing, SCALAR_NEARLY_ZERO)
+        || !nearly_equal(view.word_spacing, owned.word_spacing, SCALAR_NEARLY_ZERO)
+    {
+        return false;
+    }
+    let fams = read_slice(view.families_ptr, view.families_len);
+    if fams.len() != f.font_families.len()
+        || !fams
+            .iter()
+            .zip(f.font_families.iter())
+            .all(|(a, b)| read_bytes(a.ptr, a.len) == b.as_slice())
+    {
+        return false;
+    }
+    let feats = read_slice(view.features_ptr, view.features_len);
+    if feats.len() != owned.font_features.len()
+        || !feats
+            .iter()
+            .zip(owned.font_features.iter())
+            .all(|(a, b)| a.value == b.value && read_bytes(a.name_ptr, a.name_len) == b.name.as_slice())
+    {
+        return false;
+    }
+    match (view.font_args.has_args, &f.font_arguments) {
+        (false, None) => true,
+        (true, Some(oa)) => with_font_args_slices(&view.font_args, |ci, c, pi, o| {
+            font_args_eq_slices(
+                ci,
+                c,
+                pi,
+                o,
+                oa.collection_index,
+                &oa.coordinates,
+                oa.palette_index,
+                &oa.palette_overrides,
+            )
+        }),
+        _ => false,
+    }
+}
+
+unsafe fn strut_view_eq(view: &SkiaRsParaStrutStyleView, owned: &StrutStyle) -> bool {
+    if view.enabled != owned.enabled
+        || view.height_override != owned.height_override
+        || view.force_height != owned.force_height
+        || view.half_leading != owned.half_leading
+        || !nearly_equal(view.font_size, owned.font_size, SCALAR_NEARLY_ZERO)
+        || !nearly_equal(view.height, owned.height, SCALAR_NEARLY_ZERO)
+        || !nearly_equal(view.leading, owned.leading, SCALAR_NEARLY_ZERO)
+        || FontStyle::from(view.font_style) != owned.font_style
+    {
+        return false;
+    }
+    let fams = read_slice(view.families_ptr, view.families_len);
+    fams.len() == owned.font_families.len()
+        && fams
+            .iter()
+            .zip(owned.font_families.iter())
+            .all(|(a, b)| read_bytes(a.ptr, a.len) == b.as_slice())
+}
+
+unsafe fn cache_key_view_eq(view: &SkiaRsParaCacheKeyView, owned: &ParagraphCacheKey) -> bool {
+    let text = read_bytes(view.text_ptr, view.text_len);
+    if text.len() != owned.text.len()
+        || view.placeholders_len != owned.placeholders.len()
+        || text != owned.text.as_slice()
+        || view.blocks_len != owned.text_styles.len()
+        || view.text_direction != owned.text_direction
+        || view.replace_tab_characters != owned.replace_tab_characters
+        || view.fake_missing_font_styles != owned.fake_missing_font_styles
+        || view.letter_spacing_by_css_spec != owned.letter_spacing_by_css_spec
+        || !strut_view_eq(&view.strut_style, &owned.strut_style)
+    {
+        return false;
+    }
+    let blocks = read_slice(view.blocks_ptr, view.blocks_len);
+    for (tsa, tsb) in blocks.iter().zip(owned.text_styles.iter()) {
+        if tsa.style.is_placeholder {
+            continue;
+        }
+        if !text_style_view_eq_by_fonts(&tsa.style, &tsb.style) {
+            return false;
+        }
+        if tsa.range_end.wrapping_sub(tsa.range_start)
+            != tsb.range_end.wrapping_sub(tsb.range_start)
+            || tsa.range_start != tsb.range_start
+        {
+            return false;
+        }
+    }
+    let phs = read_slice(view.placeholders_ptr, view.placeholders_len);
+    for (tsa, tsb) in phs.iter().zip(owned.placeholders.iter()) {
+        let wa = tsa.range_end.wrapping_sub(tsa.range_start);
+        let wb = tsb.range_end.wrapping_sub(tsb.range_start);
+        if wa == 0 && wb == 0 {
+            continue;
+        }
+        if !PlaceholderStyle::from(tsa.style).equals(&tsb.style)
+            || !text_style_view_eq_by_fonts(&tsa.text_style, &tsb.text_style)
+            || wa != wb
+            || tsa.range_start != tsb.range_start
+        {
+            return false;
+        }
+    }
+    true
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_para_core_cache_find(
     cache: *mut ParagraphCacheCore,
@@ -1238,8 +1481,9 @@ pub unsafe extern "C" fn skia_rs_para_core_cache_find(
     if cache.is_null() || key_view.is_null() || out_handle.is_null() {
         return false;
     }
-    let key = read_cache_key(&*key_view);
-    match (*cache).find(&key) {
+    let kv = &*key_view;
+    let hash = hash_cache_key_view(kv);
+    match (*cache).find_by(hash, |owned| cache_key_view_eq(kv, owned)) {
         Some(h) => {
             *out_handle = h;
             true
@@ -1257,8 +1501,10 @@ pub unsafe extern "C" fn skia_rs_para_core_cache_prepare_update(
     if cache.is_null() || key_view.is_null() {
         return 0;
     }
-    let key = read_cache_key(&*key_view);
-    match (*cache).prepare_update(&key) {
+    let kv = &*key_view;
+    let hash = hash_cache_key_view(kv);
+    let text = read_bytes(kv.text_ptr, kv.text_len);
+    match (*cache).prepare_update_by(hash, text, |owned| cache_key_view_eq(kv, owned)) {
         CacheUpdateDecision::Disabled => 0,
         CacheUpdateDecision::AlreadyCached => 1,
         CacheUpdateDecision::PossiblyTextEditing => 2,
@@ -1384,20 +1630,16 @@ pub unsafe extern "C" fn skia_rs_para_core_ols_clustered_text(
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_para_core_ols_sort_out_glyphs(
+pub unsafe extern "C" fn skia_rs_para_core_ols_sort_out_glyphs_cb(
     view: *const SkiaRsParaRunShapingView,
-    out_ranges: *mut SkiaRsParaRanges,
+    emit_cb: extern "C" fn(*mut c_void, usize, usize),
+    emit_ctx: *mut c_void,
 ) {
-    if view.is_null() || out_ranges.is_null() {
+    if view.is_null() {
         return;
     }
     let rv = to_run_view(&*view);
-    let ranges: Vec<SkiaRsParaRange> = rv
-        .sort_out_glyphs()
-        .into_iter()
-        .map(SkiaRsParaRange::from)
-        .collect();
-    *out_ranges = vec_into_ranges(ranges);
+    rv.sort_out_glyphs_cb(|r| emit_cb(emit_ctx, r.start, r.end));
 }
 
 /// Returns: 0 = PushNew, 1 = ExtendLastEnd, 2 = Ignore, 3 = UnionLast.
@@ -1802,84 +2044,73 @@ pub struct SkiaRsParaPlaceholderRegion {
     pub range: SkiaRsParaRange,
 }
 
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct SkiaRsParaShapingStep {
-    pub is_placeholder: bool,
-    pub start_or_ph_idx: usize,
-    pub end: usize,
-    pub bidi_level: u8,
-}
-
-#[repr(C)]
-pub struct SkiaRsParaShapingSteps {
-    pub ptr: *mut SkiaRsParaShapingStep,
-    pub len: usize,
-    pub cap: usize,
-}
-
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_para_core_ols_plan_shaping_regions(
+pub unsafe extern "C" fn skia_rs_para_core_ols_plan_shaping_regions_cb(
     ph_ptr: *const SkiaRsParaPlaceholderRegion,
     ph_len: usize,
     bidi_ptr: *const SkiaRsParaBidiRegion,
     bidi_len: usize,
-    out: *mut SkiaRsParaShapingSteps,
+    emit_cb: extern "C" fn(*mut c_void, bool, usize, usize, u8),
+    emit_ctx: *mut c_void,
 ) {
-    if out.is_null() {
-        return;
-    }
-    let phs: Vec<PlaceholderRegionInput> = read_slice(ph_ptr, ph_len)
-        .iter()
-        .map(|p| PlaceholderRegionInput {
-            text_before: p.text_before.into(),
-            range: p.range.into(),
-        })
-        .collect();
-    let bidis: Vec<BidiRegionInput> = read_slice(bidi_ptr, bidi_len)
-        .iter()
-        .map(|b| BidiRegionInput {
-            start: b.start,
-            end: b.end,
-            level: b.level,
-        })
-        .collect();
-    let mut steps: Vec<SkiaRsParaShapingStep> = plan_shaping_regions(&phs, &bidis)
-        .into_iter()
-        .map(|s| match s {
-            ShapingRegionStep::TextRegion {
-                start,
-                end,
-                bidi_level,
-            } => SkiaRsParaShapingStep {
-                is_placeholder: false,
-                start_or_ph_idx: start,
-                end,
-                bidi_level,
-            },
-            ShapingRegionStep::Placeholder {
-                placeholder_index,
-                bidi_level,
-            } => SkiaRsParaShapingStep {
-                is_placeholder: true,
-                start_or_ph_idx: placeholder_index,
-                end: 0,
-                bidi_level,
-            },
-        })
-        .collect();
-    *out = SkiaRsParaShapingSteps {
-        ptr: steps.as_mut_ptr(),
-        len: steps.len(),
-        cap: steps.capacity(),
+    let raw_ph = read_slice(ph_ptr, ph_len);
+    let raw_bidi = read_slice(bidi_ptr, bidi_len);
+    let emit = |s: ShapingRegionStep| match s {
+        ShapingRegionStep::TextRegion {
+            start,
+            end,
+            bidi_level,
+        } => emit_cb(emit_ctx, false, start, end, bidi_level),
+        ShapingRegionStep::Placeholder {
+            placeholder_index,
+            bidi_level,
+        } => emit_cb(emit_ctx, true, placeholder_index, 0, bidi_level),
     };
-    std::mem::forget(steps);
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn skia_rs_para_core_ols_free_shaping_steps(s: SkiaRsParaShapingSteps) {
-    if !s.ptr.is_null() && s.cap > 0 {
-        drop(Vec::from_raw_parts(s.ptr, s.len, s.cap));
+    if raw_ph.len() <= 8 && raw_bidi.len() <= 8 {
+        let mut ph_stack = [PlaceholderRegionInput {
+            text_before: IndexRange::default(),
+            range: IndexRange::default(),
+        }; 8];
+        for (i, p) in raw_ph.iter().enumerate() {
+            ph_stack[i] = PlaceholderRegionInput {
+                text_before: p.text_before.into(),
+                range: p.range.into(),
+            };
+        }
+        let mut bidi_stack = [BidiRegionInput {
+            start: 0,
+            end: 0,
+            level: 0,
+        }; 8];
+        for (i, b) in raw_bidi.iter().enumerate() {
+            bidi_stack[i] = BidiRegionInput {
+                start: b.start,
+                end: b.end,
+                level: b.level,
+            };
+        }
+        plan_shaping_regions_cb(
+            &ph_stack[..raw_ph.len()],
+            &bidi_stack[..raw_bidi.len()],
+            emit,
+        );
+    } else {
+        let phs: Vec<PlaceholderRegionInput> = raw_ph
+            .iter()
+            .map(|p| PlaceholderRegionInput {
+                text_before: p.text_before.into(),
+                range: p.range.into(),
+            })
+            .collect();
+        let bidis: Vec<BidiRegionInput> = raw_bidi
+            .iter()
+            .map(|b| BidiRegionInput {
+                start: b.start,
+                end: b.end,
+                level: b.level,
+            })
+            .collect();
+        plan_shaping_regions_cb(&phs, &bidis, emit);
     }
 }
 
@@ -1940,4 +2171,140 @@ pub unsafe extern "C" fn skia_rs_para_core_ols_scanner_mark_typeface(
         return false;
     }
     (*scanner).mark_typeface_tried(typeface_id)
+}
+
+#[cfg(test)]
+mod borrowed_cache_tests {
+    use super::*;
+
+    #[test]
+    fn borrowed_cache_key_hash_and_eq_match_owned_exactly() {
+        let fam_roboto = b"Roboto";
+        let fam_slice = [SkiaRsParaSlice {
+            ptr: fam_roboto.as_ptr(),
+            len: fam_roboto.len(),
+        }];
+        let locale = b"en-US";
+        let feat_name = b"liga";
+        let feats = [SkiaRsParaFontFeatureView {
+            name_ptr: feat_name.as_ptr(),
+            name_len: feat_name.len(),
+            value: 1,
+        }];
+        let coords = [SkiaRsParaVariationCoord {
+            axis: u32::from_be_bytes(*b"wght"),
+            value: f32::NAN,
+        }];
+        let font_args = SkiaRsParaFontArgsView {
+            has_args: true,
+            collection_index: 0,
+            coords_ptr: coords.as_ptr(),
+            coords_len: coords.len(),
+            palette_index: 0,
+            overrides_ptr: std::ptr::null(),
+            overrides_len: 0,
+        };
+        let ts_view = SkiaRsParaTextStyleView {
+            is_placeholder: false,
+            color: 0xFF00_0000,
+            decoration: SkiaRsParaDecoration {
+                dec_type: 0,
+                mode: 0,
+                color: 0,
+                style: 0,
+                thickness_multiplier: 1.0,
+            },
+            font_style: SkiaRsParaFontStyle {
+                weight: 400,
+                width: 5,
+                slant: 0,
+            },
+            families_ptr: fam_slice.as_ptr(),
+            families_len: fam_slice.len(),
+            letter_spacing: 0.5,
+            word_spacing: 1.0,
+            height: 1.2,
+            height_override: true,
+            half_leading: false,
+            baseline_shift: 0.0,
+            font_size: 16.0,
+            edging: 1,
+            hinting: 2,
+            subpixel: true,
+            locale_ptr: locale.as_ptr(),
+            locale_len: locale.len(),
+            has_foreground: false,
+            has_background: false,
+            shadows_ptr: std::ptr::null(),
+            shadows_len: 0,
+            features_ptr: feats.as_ptr(),
+            features_len: feats.len(),
+            font_args,
+        };
+        let blocks = [SkiaRsParaCacheBlockView {
+            range_start: 0,
+            range_end: 11,
+            style: ts_view,
+        }];
+        let phs = [SkiaRsParaCachePlaceholderView {
+            range_start: 5,
+            range_end: 6,
+            style: SkiaRsParaPlaceholderStyle {
+                width: 20.0,
+                height: 14.0,
+                alignment: 0,
+                baseline: 0,
+                baseline_offset: 2.0,
+            },
+            text_style: ts_view,
+        }];
+        let strut = SkiaRsParaStrutStyleView {
+            families_ptr: fam_slice.as_ptr(),
+            families_len: fam_slice.len(),
+            font_style: SkiaRsParaFontStyle {
+                weight: 400,
+                width: 5,
+                slant: 0,
+            },
+            font_size: 14.0,
+            height: 1.1,
+            leading: f32::NAN,
+            force_height: false,
+            enabled: true,
+            height_override: true,
+            half_leading: false,
+        };
+        let text = b"Hello world";
+        let view = SkiaRsParaCacheKeyView {
+            text_ptr: text.as_ptr(),
+            text_len: text.len(),
+            placeholders_ptr: phs.as_ptr(),
+            placeholders_len: phs.len(),
+            blocks_ptr: blocks.as_ptr(),
+            blocks_len: blocks.len(),
+            text_direction: 1,
+            replace_tab_characters: false,
+            fake_missing_font_styles: true,
+            letter_spacing_by_css_spec: false,
+            strut_style: strut,
+        };
+
+        unsafe {
+            let owned = read_cache_key(&view);
+            assert_eq!(hash_cache_key_view(&view), owned.hash);
+            assert!(cache_key_view_eq(&view, &owned));
+
+            let mut cache = ParagraphCacheCore::new();
+            assert_eq!(skia_rs_para_core_cache_prepare_update(&mut cache, &view), 3);
+            let mut has_evicted = false;
+            let mut evicted = 0u64;
+            skia_rs_para_core_cache_insert(&mut cache, &view, 0xCAFE, &mut has_evicted, &mut evicted);
+            assert!(!has_evicted);
+
+            let mut found = 0u64;
+            assert!(skia_rs_para_core_cache_find(&mut cache, &view, &mut found));
+            assert_eq!(found, 0xCAFE);
+            assert_eq!(skia_rs_para_core_cache_prepare_update(&mut cache, &view), 1);
+        }
+    }
 }

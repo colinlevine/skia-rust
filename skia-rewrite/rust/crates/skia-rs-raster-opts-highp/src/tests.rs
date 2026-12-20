@@ -1754,3 +1754,85 @@ fn test_flat_vm_inst_parity_and_large_program_fallback() {
     assert_eq!(build_and_run(false, false), build_and_run(true, false));
     assert_eq!(build_and_run(false, true), build_and_run(true, true));
 }
+
+#[test]
+fn test_compiled_highp_program_matches_uncompiled_for_grad_raster_and_vm() {
+    use crate::pipeline::compile_program;
+
+    // 1. Fused 2-stop gradient (Linear + Radial, Store8888 + SrcOverRgba8888)
+    let w = 35usize;
+    let h = 3usize;
+    let dst_init: Vec<u32> = (0..w * h)
+        .map(|i| {
+            let r = ((i * 13) & 0x7F) as u32;
+            let g = ((i * 29) & 0x7F) as u32;
+            let b = ((i * 41) & 0x7F) as u32;
+            r | (g << 8) | (b << 16) | (0xC0 << 24)
+        })
+        .collect();
+    let make_mem = || -> (SliceMemory, usize, usize, usize) {
+        let mut mem = SliceMemory::new();
+        let dst_id = mem.add_u32(dst_init.clone(), w);
+        let grad2_id = mem.gradients_2stop.len();
+        mem.gradients_2stop
+            .push(([0.4, -0.2, 0.3, 0.25], [0.1, 0.6, 0.2, 0.7]));
+        let mat_id = mem.add_matrix(&[0.04, -0.01, -0.5, 0.02, 0.05, -0.2]);
+        (mem, dst_id, grad2_id, mat_id)
+    };
+
+    let (_, dst_id, grad2_id, mat_id) = make_mem();
+
+    for stages in [
+        vec![
+            HighpStage::SeedShader,
+            HighpStage::MatrixScaleTranslate([0.03, 0.04, -0.2, -0.1]),
+            HighpStage::XyToRadius,
+            HighpStage::ClampX1,
+            HighpStage::EvenlySpaced2StopGradient { grad2_id },
+            HighpStage::Clamp01,
+            HighpStage::SrcOverRgba8888 { mem_id: dst_id },
+        ],
+        vec![
+            HighpStage::SeedShader,
+            HighpStage::Matrix2x3 { mat_id },
+            HighpStage::RepeatX1,
+            HighpStage::EvenlySpaced2StopGradient { grad2_id },
+            HighpStage::Store8888 { mem_id: dst_id },
+        ],
+    ] {
+        let compiled = compile_program(stages.clone());
+        let (mut m_uncomp, _, _, _) = make_mem();
+        let (mut m_comp, _, _, _) = make_mem();
+        run_pipeline(0, 0, w, h, &stages, &mut m_uncomp);
+        compiled.run(0, 0, w, h, &mut m_comp);
+        assert_eq!(m_comp.u32_slice(dst_id), m_uncomp.u32_slice(dst_id));
+    }
+
+    // 2. Dynamic Scale1Float mutation on CompiledHighpProgram via `stages_mut()`
+    let (mut mem_c, _, _, _) = make_mem();
+    let (mut mem_u, _, _, _) = make_mem();
+    let mut compiled = compile_program(vec![
+        HighpStage::UniformColor([0.8, 0.4, 0.2, 0.9]),
+        HighpStage::Scale1Float(0.25),
+        HighpStage::SrcOverRgba8888 { mem_id: dst_id },
+    ]);
+    for (row, cov) in [(0usize, 0.25f32), (1, 0.625), (2, 0.95)] {
+        if let HighpStage::Scale1Float(slot) = &mut compiled.stages_mut()[1] {
+            *slot = cov;
+        }
+        compiled.run(0, row, w, row + 1, &mut mem_c);
+        run_pipeline(
+            0,
+            row,
+            w,
+            row + 1,
+            &[
+                HighpStage::UniformColor([0.8, 0.4, 0.2, 0.9]),
+                HighpStage::Scale1Float(cov),
+                HighpStage::SrcOverRgba8888 { mem_id: dst_id },
+            ],
+            &mut mem_u,
+        );
+    }
+    assert_eq!(mem_c.u32_slice(dst_id), mem_u.u32_slice(dst_id));
+}

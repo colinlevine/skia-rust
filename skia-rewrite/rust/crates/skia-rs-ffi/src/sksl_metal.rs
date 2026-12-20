@@ -47,17 +47,18 @@ fn opt_id(v: u32) -> Option<u32> {
     if v == CG_INVALID_ID { None } else { Some(v) }
 }
 
-fn to_metal_ir(cg: &CodegenProgram) -> ProgramIr {
+fn to_metal_ir(cg: &mut CodegenProgram) -> ProgramIr {
     let mut ir = ProgramIr::new();
-    for t in &cg.types {
+    ir.types.reserve(cg.types.len());
+    for t in cg.types.drain(..) {
         let fields = t
             .fields
-            .iter()
+            .into_iter()
             .map(|f| FieldIr {
                 pos: cvt_pos(f.pos),
                 layout: cvt_layout(f.layout),
                 modifier_flags: f.modifier_flags,
-                name: f.name.clone(),
+                name: f.name,
                 type_id: f.type_id,
             })
             .collect();
@@ -68,8 +69,8 @@ fn to_metal_ir(cg: &CodegenProgram) -> ProgramIr {
             _ => BuiltinTypeTag::None,
         };
         ir.add_type(TypeIr {
-            name: t.name.clone(),
-            display_name: t.display_name.clone(),
+            name: t.name,
+            display_name: t.display_name,
             pos: cvt_pos(t.pos),
             type_kind: TypeKind::from_i8(t.type_kind),
             number_kind: NumberKind::from_i8(t.number_kind),
@@ -86,10 +87,11 @@ fn to_metal_ir(cg: &CodegenProgram) -> ProgramIr {
             fields,
         });
     }
-    for v in &cg.vars {
+    ir.vars.reserve(cg.vars.len());
+    for v in cg.vars.drain(..) {
         ir.add_var(VarIr {
-            name: v.name.clone(),
-            mangled_name: v.mangled_name.clone(),
+            name: v.name,
+            mangled_name: v.mangled_name,
             pos: cvt_pos(v.pos),
             type_id: v.type_id,
             layout: cvt_layout(v.layout),
@@ -98,19 +100,21 @@ fn to_metal_ir(cg: &CodegenProgram) -> ProgramIr {
             is_builtin: v.is_builtin,
         });
     }
-    for f in &cg.funcs {
+    ir.funcs.reserve(cg.funcs.len());
+    for f in cg.funcs.drain(..) {
         ir.add_func(FuncDeclIr {
-            name: f.name.clone(),
-            mangled_name: f.mangled_name.clone(),
+            name: f.name,
+            mangled_name: f.mangled_name,
             return_type: f.return_type,
             modifier_flags: f.modifier_flags,
             intrinsic_kind: IntrinsicKind::from_i8(f.intrinsic_kind),
             is_main: f.is_main,
-            params: f.params.clone(),
+            params: f.params,
             main_coords_param: opt_id(f.main_coords_param),
         });
     }
-    for e in &cg.exprs {
+    ir.exprs.reserve(cg.exprs.len());
+    for e in cg.exprs.drain(..) {
         let kind = match e.kind {
             0 => ExprIr::Binary {
                 op: OperatorKind::from_u8(e.op),
@@ -119,11 +123,11 @@ fn to_metal_ir(cg: &CodegenProgram) -> ProgramIr {
             },
             2 => ExprIr::ConstructorArray {
                 type_id: e.aux_type_or_func,
-                args: e.children.clone(),
+                args: e.children,
             },
             3 => ExprIr::ConstructorStruct {
                 type_id: e.aux_type_or_func,
-                args: e.children.clone(),
+                args: e.children,
             },
             4 => ExprIr::ConstructorArrayCast {
                 type_id: e.aux_type_or_func,
@@ -131,7 +135,7 @@ fn to_metal_ir(cg: &CodegenProgram) -> ProgramIr {
             },
             5 => ExprIr::ConstructorCompound {
                 type_id: e.aux_type_or_func,
-                args: e.children.clone(),
+                args: e.children,
             },
             6 => ExprIr::ConstructorDiagonalMatrix {
                 type_id: e.aux_type_or_func,
@@ -161,7 +165,7 @@ fn to_metal_ir(cg: &CodegenProgram) -> ProgramIr {
             },
             13 => ExprIr::FunctionCall {
                 func: e.aux_type_or_func,
-                args: e.children.clone(),
+                args: e.children,
                 const_int_arg: if e.has_const_int { Some(e.int_val) } else { None },
             },
             14 => ExprIr::Index {
@@ -185,9 +189,7 @@ fn to_metal_ir(cg: &CodegenProgram) -> ProgramIr {
                 op: OperatorKind::from_u8(e.op),
                 operand: e.a,
             },
-            20 => ExprIr::Setting {
-                name: e.text.clone(),
-            },
+            20 => ExprIr::Setting { name: e.text },
             21 => ExprIr::Swizzle {
                 base: e.a,
                 components: e.swizzle.iter().map(|&c| SwizzleComponent::from_i8(c)).collect(),
@@ -208,11 +210,12 @@ fn to_metal_ir(cg: &CodegenProgram) -> ProgramIr {
             kind,
         });
     }
-    for s in &cg.stmts {
+    ir.stmts.reserve(cg.stmts.len());
+    for s in cg.stmts.drain(..) {
         let kind = match s.kind {
             0 => StmtIr::Block {
                 is_scope: s.flag,
-                children: s.children.clone(),
+                children: s.children,
             },
             1 => StmtIr::Break,
             2 => StmtIr::Continue,
@@ -242,7 +245,7 @@ fn to_metal_ir(cg: &CodegenProgram) -> ProgramIr {
                 value: s.a,
                 cases: s
                     .cases
-                    .iter()
+                    .into_iter()
                     .map(|c| SwitchCaseIr {
                         is_default: c.is_default,
                         value: c.value,
@@ -263,11 +266,10 @@ fn to_metal_ir(cg: &CodegenProgram) -> ProgramIr {
             kind,
         });
     }
-    for el in &cg.elements {
+    ir.elements.reserve(cg.elements.len());
+    for el in cg.elements.drain(..) {
         let elem = match el.kind {
-            0 => ProgramElementIr::Extension {
-                name: el.name.clone(),
-            },
+            0 => ProgramElementIr::Extension { name: el.name },
             1 => ProgramElementIr::Function {
                 decl: el.a,
                 body: el.b,
@@ -279,9 +281,9 @@ fn to_metal_ir(cg: &CodegenProgram) -> ProgramIr {
             },
             4 => ProgramElementIr::InterfaceBlock {
                 var: el.a,
-                type_name: el.name.clone(),
+                type_name: el.name,
                 struct_type: el.b,
-                instance_name: el.instance_name.clone(),
+                instance_name: el.instance_name,
                 array_size: el.array_size,
             },
             5 => ProgramElementIr::Modifiers,
@@ -341,7 +343,7 @@ pub type FfiMetalErrorCallback = Option<
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_sksl_metal_generate(
-    prog: *const c_void,
+    prog: *mut c_void,
     caps: *const FfiMetalShaderCaps,
     settings: *const FfiMetalSettings,
     ctx: *mut c_void,
@@ -351,7 +353,7 @@ pub unsafe extern "C" fn skia_rs_sksl_metal_generate(
     if prog.is_null() || caps.is_null() || settings.is_null() {
         return false;
     }
-    let ir = to_metal_ir(&*(prog as *const CodegenProgram));
+    let ir = to_metal_ir(&mut *(prog as *mut CodegenProgram));
     let c = &*caps;
     let s = &*settings;
     let rust_caps = MetalShaderCaps {

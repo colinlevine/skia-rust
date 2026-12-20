@@ -43,7 +43,11 @@
 #include "src/core/SkRasterPipelineVizualizer.h"
 #include "src/effects/colorfilters/SkColorFilterBase.h"
 #include "src/rust_bridge/gen/skia_rs_raster.h"
+#include "src/rust_bridge/gen/skia_rs_raster_opts_highp.h"
+#include "src/rust_bridge/gen/skia_rs_raster_opts_lowp.h"
 #include "src/shaders/SkShaderBase.h"
+
+extern "C" const RasterOptsHighpTraceFns* skia_rs_bridge_highp_trace_fns();
 
 #include <algorithm>
 #include <cstddef>
@@ -402,17 +406,58 @@ void SkRasterPipeline::run(size_t x, size_t y, size_t w, size_t h) const {
     start(x, y, x + w, y + h, program.get(), SkSpan{patches.data(), numCtxs}, fTailPointer);
 }
 
+namespace {
+
+// Arena-owned RAII wrappers for pre-compiled Rust `lowp` / `highp` pipeline handles.
+// Because these types are non-trivially destructible, `SkArenaAlloc::make<T>()`
+// automatically registers a footer destructor that frees the boxed Rust handle when
+// the owning arena is torn down (zero leaks, even if the returned `std::function` is
+// copied or destroyed early).
+struct SkRasterPipelineCompiledLowpOwner {
+    RasterOptsLowpCompiled* handle;
+    explicit SkRasterPipelineCompiledLowpOwner(RasterOptsLowpCompiled* h) : handle(h) {}
+    ~SkRasterPipelineCompiledLowpOwner() {
+        if (handle) { skia_rs_raster_opts_lowp_destroy(handle); }
+    }
+    SkRasterPipelineCompiledLowpOwner(const SkRasterPipelineCompiledLowpOwner&) = delete;
+    SkRasterPipelineCompiledLowpOwner& operator=(const SkRasterPipelineCompiledLowpOwner&) = delete;
+};
+
+struct SkRasterPipelineCompiledHighpOwner {
+    RasterOptsHighpCompiled* handle;
+    explicit SkRasterPipelineCompiledHighpOwner(RasterOptsHighpCompiled* h) : handle(h) {}
+    ~SkRasterPipelineCompiledHighpOwner() {
+        if (handle) { skia_rs_raster_opts_highp_destroy(handle); }
+    }
+    SkRasterPipelineCompiledHighpOwner(const SkRasterPipelineCompiledHighpOwner&) = delete;
+    SkRasterPipelineCompiledHighpOwner& operator=(const SkRasterPipelineCompiledHighpOwner&) = delete;
+};
+
+}  // namespace
+
 std::function<void(size_t, size_t, size_t, size_t)> SkRasterPipeline::compile() const {
     if (this->empty()) { return [](size_t, size_t, size_t, size_t) {}; }
     int n = this->stagesNeeded();
-    auto* program = fAlloc->makeArray<SkRasterPipelineStage>(n);
-    size_t numCtxs = fMemoryCtxInfos.size();
-    auto* patches = fAlloc->makeArray<SkRasterPipelineContexts::MemoryCtxPatch>(numCtxs);
-    init_memory_patches(patches, fMemoryCtxInfos.data(), numCtxs);
+    AutoSTMalloc<32, SkRasterPipelineStage> program(n);
     uint8_t* tail = fTailPointer;
-    auto start = this->buildPipeline(program + n);
-    return [=](size_t x, size_t y, size_t w, size_t h) {
-        start(x, y, x + w, y + h, program, {patches, numCtxs}, tail);
+    if (this->buildLowpPipeline(program.get() + n)) {
+        RasterOptsLowpCompiled* compiled = skia_rs_raster_opts_lowp_compile(
+                reinterpret_cast<const RasterOptsLowpStage*>(program.get()), tail);
+        if (!compiled) { return [](size_t, size_t, size_t, size_t) {}; }
+        fAlloc->make<SkRasterPipelineCompiledLowpOwner>(compiled);
+        return [compiled](size_t x, size_t y, size_t w, size_t h) {
+            skia_rs_raster_opts_lowp_run_compiled(compiled, x, y, x + w, y + h);
+        };
+    }
+    this->buildHighpPipeline(program.get() + n);
+    RasterOptsHighpCompiled* compiled = skia_rs_raster_opts_highp_compile(
+            reinterpret_cast<const RasterOptsHighpStage*>(program.get()),
+            tail,
+            skia_rs_bridge_highp_trace_fns());
+    if (!compiled) { return [](size_t, size_t, size_t, size_t) {}; }
+    fAlloc->make<SkRasterPipelineCompiledHighpOwner>(compiled);
+    return [compiled](size_t x, size_t y, size_t w, size_t h) {
+        skia_rs_raster_opts_highp_run_compiled(compiled, x, y, x + w, y + h);
     };
 }
 

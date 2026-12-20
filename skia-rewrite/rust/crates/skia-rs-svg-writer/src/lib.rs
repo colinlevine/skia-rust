@@ -657,5 +657,290 @@ mod tests {
         );
         assert_eq!(tb.pos_x(), "1, 6, 11, 16, 21, ");
         assert_eq!(tb.pos_y(), "2, 5, 6, 7, 8, ");
+
+        // Verify reset() reuses buffers cleanly with identical output.
+        tb.reset(10.0, 20.0);
+        tb.append_unichar('A' as i32, 1.5, 2.5);
+        assert_eq!(tb.text_bytes(), b"A");
+        assert_eq!(tb.pos_x(), "11.5, ");
+        assert_eq!(tb.pos_y(), "22.5, ");
+    }
+
+    /// Reference (pre-optimization) implementation of `format_c99_g` for exhaustive parity testing.
+    fn reference_format_c99_g(val: f64, sig_digits: usize) -> String {
+        if val.is_nan() {
+            return if val.is_sign_negative() {
+                "-nan".to_string()
+            } else {
+                "nan".to_string()
+            };
+        }
+        if val.is_infinite() {
+            return if val.is_sign_negative() {
+                "-inf".to_string()
+            } else {
+                "inf".to_string()
+            };
+        }
+        let mut out = String::with_capacity(24);
+        if val.is_sign_negative() {
+            out.push('-');
+        }
+        let abs_val = val.abs();
+        if abs_val == 0.0 {
+            out.push('0');
+            return out;
+        }
+        let sci = format!("{:.*e}", sig_digits - 1, abs_val);
+        let (mantissa, exp_str) = sci.split_once('e').unwrap_or((&sci, "0"));
+        let exp: i32 = exp_str.parse().unwrap_or(0);
+        let mut digits = Vec::with_capacity(sig_digits);
+        for b in mantissa.bytes() {
+            if b.is_ascii_digit() {
+                digits.push(b);
+            }
+        }
+        if exp < -4 || exp >= sig_digits as i32 {
+            out.push(digits[0] as char);
+            let mut last = digits.len();
+            while last > 1 && digits[last - 1] == b'0' {
+                last -= 1;
+            }
+            if last > 1 {
+                out.push('.');
+                for &d in &digits[1..last] {
+                    out.push(d as char);
+                }
+            }
+            out.push('e');
+            out.push(if exp >= 0 { '+' } else { '-' });
+            let abs_exp = exp.unsigned_abs();
+            if abs_exp < 10 {
+                out.push('0');
+                out.push((b'0' + abs_exp as u8) as char);
+            } else {
+                out.push_str(&abs_exp.to_string());
+            }
+        } else if exp < 0 {
+            out.push_str("0.");
+            for _ in 0..((-exp - 1) as usize) {
+                out.push('0');
+            }
+            let mut last = digits.len();
+            while last > 0 && digits[last - 1] == b'0' {
+                last -= 1;
+            }
+            for &d in &digits[..last] {
+                out.push(d as char);
+            }
+        } else {
+            let int_len = (exp as usize) + 1;
+            if int_len <= digits.len() {
+                for &d in &digits[..int_len] {
+                    out.push(d as char);
+                }
+                let frac = &digits[int_len..];
+                let mut last = frac.len();
+                while last > 0 && frac[last - 1] == b'0' {
+                    last -= 1;
+                }
+                if last > 0 {
+                    out.push('.');
+                    for &d in &frac[..last] {
+                        out.push(d as char);
+                    }
+                }
+            } else {
+                for &d in &digits {
+                    out.push(d as char);
+                }
+                for _ in 0..(int_len - digits.len()) {
+                    out.push('0');
+                }
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn test_format_c99_g_exhaustive_byte_exact_parity() {
+        let mut edge_vals: Vec<f64> = vec![
+            0.0,
+            -0.0,
+            f64::NAN,
+            -f64::NAN,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::MIN_POSITIVE,
+            -f64::MIN_POSITIVE,
+            f64::from_bits(1),                  // smallest positive subnormal f64
+            f64::from_bits(1 | (1u64 << 63)),   // smallest negative subnormal f64
+            f32::MIN_POSITIVE as f64,
+            (f32::from_bits(1)) as f64,         // smallest positive subnormal f32
+            f32::MAX as f64,
+            -f32::MAX as f64,
+            f64::MAX,
+            f64::MIN,
+            1e-4,
+            1e-5,
+            1e-3,
+            1e-2,
+            1e-1,
+            1.0,
+            10.0,
+            1e4,
+            1e5,
+            1e6,
+            1e7,
+            1e8,
+            1e9,
+            1e10,
+            999999.0,
+            999999.4,
+            999999.49,
+            999999.499999,
+            999999.5,
+            999999.500001,
+            99999999.0,
+            99999999.499999,
+            99999999.5,
+            0.00009999999,
+            0.000099999995,
+            0.00009999999999999999,
+            0.0001_f32 as f64,
+            0.1_f32 as f64,
+            0.2_f32 as f64,
+            0.3_f32 as f64,
+            0.5,
+            1.5,
+            2.5,
+            3.5,
+            1.234565,
+            1.234575,
+            0.123456785,
+            0.123456795,
+            1.0 / 3.0,
+            2.0 / 3.0,
+            128.0 / 255.0,
+            (128.0_f32 / 255.0_f32) as f64,
+        ];
+
+        // Add ±16 ULPs around every power of 10 from 10^-6 to 10^10 (both f32 and f64).
+        for exp in -6..=10 {
+            let p64 = 10.0_f64.powi(exp);
+            let bits64 = p64.to_bits();
+            for d in -16i64..=16 {
+                let v = f64::from_bits(bits64.wrapping_add(d as u64));
+                edge_vals.push(v);
+                edge_vals.push(-v);
+            }
+            let p32 = 10.0_f32.powi(exp);
+            let bits32 = p32.to_bits();
+            for d in -8i32..=8 {
+                let v = f32::from_bits(bits32.wrapping_add(d as u32)) as f64;
+                edge_vals.push(v);
+                edge_vals.push(-v);
+            }
+        }
+
+        // Add 20,000 deterministic pseudo-random f32 and f64 values across full dynamic range.
+        let mut seed: u64 = 0x9E37_79B9_7F4A_7C15;
+        let mut next_u64 = || -> u64 {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        for _ in 0..10_000 {
+            let r = next_u64();
+            let f32_val = f32::from_bits(r as u32);
+            edge_vals.push(f32_val as f64);
+            let exp_sel = ((r >> 32) % 24) as i32 - 8; // 10^-8..10^15
+            let mant = ((r >> 40) as f64) / ((1u64 << 24) as f64);
+            let signed = if (r & 1) == 0 { 1.0 } else { -1.0 };
+            edge_vals.push(signed * (1.0 + mant * 9.0) * 10.0_f64.powi(exp_sel));
+        }
+
+        for &val in &edge_vals {
+            for sig in [1usize, 4, 6, 8, 9, 12] {
+                let expected = reference_format_c99_g(val, sig);
+                let got = format_c99_g(val, sig);
+                assert_eq!(
+                    got, expected,
+                    "format_c99_g mismatch for val={val:?} (bits={:#018x}) sig={sig}",
+                    val.to_bits()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn test_find_first_markup_byte_sse2_vs_scalar() {
+        use crate::xml_ops::{find_first_markup_byte, find_first_markup_byte_scalar};
+
+        for len in 0..=99 {
+            let clean = vec![b'a'; len];
+            assert_eq!(find_first_markup_byte(&clean), None);
+            assert_eq!(find_first_markup_byte_scalar(&clean), None);
+
+            for &ch in &[b'<', b'>', b'&'] {
+                for pos in 0..len {
+                    let mut buf = clean.clone();
+                    buf[pos] = ch;
+                    assert_eq!(find_first_markup_byte(&buf), Some(pos));
+                    assert_eq!(find_first_markup_byte_scalar(&buf), Some(pos));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn test_direct_xml_writer_matches_xml_op_list_pretty_and_compact() {
+        use crate::paint::{emit_leaf_oval_to, emit_leaf_path_to, emit_leaf_rect_to};
+        use crate::xml_ops::{DirectXmlWriter, XmlEmitter};
+
+        let paint = PaintDesc {
+            style: PAINT_STYLE_STROKE_AND_FILL,
+            color: 0x8012_3456,
+            stroke_width: 0.0,
+            stroke_cap: 1,
+            stroke_join: 0,
+            stroke_miter: 4.0,
+        };
+        let mx = MatrixDesc {
+            type_mask: MATRIX_TRANSLATE_MASK,
+            sx: 1.0,
+            ky: 0.0,
+            kx: 0.0,
+            sy: 1.0,
+            tx: 12.5,
+            ty: -4.25,
+        };
+
+        for (pretty, flags) in [(true, 0u32), (false, XML_WRITER_NO_PRETTY_FLAG)] {
+            let mut ops = XmlOpList::new();
+            let mut direct = DirectXmlWriter::new(flags);
+
+            fn emit_doc<E: XmlEmitter>(out: &mut E, paint: &PaintDesc, mx: &MatrixDesc) {
+                out.start_element("svg");
+                crate::paint::emit_root_svg_attrs_to(out, 200, 100);
+                emit_leaf_rect_to(out, paint, mx, 0.0, 5.5, 40.0, 20.0);
+                emit_leaf_oval_to(out, paint, &MatrixDesc::IDENTITY, 10.0, 20.0, 5.0, 7.5);
+                emit_leaf_path_to(out, paint, mx, "M0 0 L10 10 Z", true);
+                out.start_element("text");
+                out.attr_str("font-family", "A & B <C> \"Q\"");
+                out.text_bytes(b"Hello &amp; world");
+                out.end_element();
+                out.end_element();
+            }
+
+            emit_doc(&mut ops, &paint, &mx);
+            emit_doc(&mut direct, &paint, &mx);
+            assert_eq!(
+                std::str::from_utf8(direct.as_bytes()).unwrap(),
+                ops.render_xml(pretty),
+                "pretty={pretty}"
+            );
+        }
     }
 }

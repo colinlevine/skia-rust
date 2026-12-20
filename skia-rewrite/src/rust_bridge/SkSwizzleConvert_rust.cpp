@@ -29,6 +29,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <limits>
 
 static_assert(sizeof(XformStepsFlags) == sizeof(SkColorSpaceXformSteps::Flags));
 
@@ -159,10 +160,30 @@ static bool convert_pixels_common(const SkImageInfo& srcInfo,
                     SkOpts::rgbA_to_RGBA, SkOpts::rgbA_to_BGRA,
                 };
                 SkOpts::Swizzle_8888_u32 fn = kFns[kind - 2];
-                for (int y = 0; y < dstInfo.height(); ++y) {
+                const int w = dstInfo.width();
+                const int h = dstInfo.height();
+                if (w > 0 && h > 0 &&
+                    dstRB == dstInfo.minRowBytes() && srcRB == srcInfo.minRowBytes()) {
+                    const size_t total = static_cast<size_t>(w) * static_cast<size_t>(h);
+                    if (total <= static_cast<size_t>(std::numeric_limits<int>::max())) {
+                        const size_t totalBytes = total * sizeof(uint32_t);
+                        const auto* dBytes = static_cast<const uint8_t*>(dstPixels);
+                        const auto* sBytes = static_cast<const uint8_t*>(srcPixels);
+                        const bool safeContiguous = (dstPixels == srcPixels) ||
+                                                    (dBytes + totalBytes <= sBytes) ||
+                                                    (sBytes + totalBytes <= dBytes);
+                        if (safeContiguous) {
+                            fn(static_cast<uint32_t*>(dstPixels),
+                               static_cast<const uint32_t*>(srcPixels),
+                               static_cast<int>(total));
+                            return true;
+                        }
+                    }
+                }
+                for (int y = 0; y < h; ++y) {
                     fn(static_cast<uint32_t*>(dstPixels),
                        static_cast<const uint32_t*>(srcPixels),
-                       dstInfo.width());
+                       w);
                     dstPixels = SkTAddOffset<void>(dstPixels, dstRB);
                     srcPixels = SkTAddOffset<const void>(srcPixels, srcRB);
                 }
@@ -171,9 +192,23 @@ static bool convert_pixels_common(const SkImageInfo& srcInfo,
             case 7: {  // ConvertToAlpha8
                 const size_t srcMinRowBytes = srcInfo.minRowBytes();
                 const size_t width = static_cast<size_t>(srcInfo.width());
+                const int height = srcInfo.height();
                 auto* dst = static_cast<uint8_t*>(dstPixels);
                 const auto* src = static_cast<const uint8_t*>(srcPixels);
-                for (int y = 0; y < srcInfo.height(); ++y) {
+                if (width > 0 && height > 0 && dstRB == width && srcRB == srcMinRowBytes) {
+                    const size_t totalPixels = width * static_cast<size_t>(height);
+                    const size_t totalSrcBytes = srcMinRowBytes * static_cast<size_t>(height);
+                    const bool disjoint = (dst + totalPixels <= src) ||
+                                          (src + totalSrcBytes <= dst);
+                    if (disjoint) {
+                        if (!skia_rs_convert_row_to_alpha8(static_cast<int>(srcInfo.colorType()),
+                                                           src, totalSrcBytes, dst, totalPixels)) {
+                            goto pipeline_fallback;
+                        }
+                        return true;
+                    }
+                }
+                for (int y = 0; y < height; ++y) {
                     if (!skia_rs_convert_row_to_alpha8(static_cast<int>(srcInfo.colorType()),
                                                        src, srcMinRowBytes, dst, width)) {
                         goto pipeline_fallback;

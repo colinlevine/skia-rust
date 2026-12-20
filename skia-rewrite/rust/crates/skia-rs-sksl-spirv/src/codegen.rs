@@ -2,7 +2,8 @@
 //!
 //! Direct, word-for-word faithful port of `src/sksl/codegen/SkSLSPIRVCodeGenerator.cpp`.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
+use crate::FxHashMap;
 
 use crate::spirv_defs::{
     addressing_model, builtin_id, capability, control_mask, decoration, exec_mode, exec_model,
@@ -268,11 +269,53 @@ impl Word {
     }
 }
 
+/// Stack-inlined word buffer for cached SPIR-V instructions (avoids heap allocations
+/// on the 99.9% of instructions with <= 8 operand words).
+#[derive(Debug, Clone)]
+enum SmallWords {
+    Inline { buf: [i32; 8], len: u8 },
+    Heap(Vec<i32>),
+}
+
+impl SmallWords {
+    #[inline]
+    fn as_slice(&self) -> &[i32] {
+        match self {
+            SmallWords::Inline { buf, len } => &buf[..*len as usize],
+            SmallWords::Heap(v) => v.as_slice(),
+        }
+    }
+}
+
+impl std::ops::Deref for SmallWords {
+    type Target = [i32];
+    #[inline]
+    fn deref(&self) -> &[i32] {
+        self.as_slice()
+    }
+}
+
+impl PartialEq for SmallWords {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        self.as_slice() == other.as_slice()
+    }
+}
+
+impl Eq for SmallWords {}
+
+impl std::hash::Hash for SmallWords {
+    #[inline]
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.as_slice().hash(state);
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct Instruction {
     op: u32,
     result_kind: i32,
-    words: Vec<i32>,
+    words: SmallWords,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -666,12 +709,12 @@ struct SpirvGenerator<'p> {
     id_count: SpvId,
     glsl_extended_instructions: SpvId,
 
-    function_map: HashMap<(FuncId, i32), SpvId>,
+    function_map: FxHashMap<(FuncId, i32), SpvId>,
     active_specialization_index: i32,
-    active_specialization: Option<HashMap<VarId, ExprId>>,
+    active_specialization: Option<FxHashMap<VarId, ExprId>>,
 
-    variable_map: HashMap<VarId, SpvId>,
-    struct_map: HashMap<TypeId, SpvId>,
+    variable_map: FxHashMap<VarId, SpvId>,
+    struct_map: FxHashMap<TypeId, SpvId>,
 
     global_initializers_buffer: SpirvBlob,
     constant_buffer: SpirvBlob,
@@ -680,11 +723,11 @@ struct SpirvGenerator<'p> {
     decoration_buffer: SpirvBlob,
 
     use_texture_sampler_pairs: bool,
-    synthesized_sampler_map: HashMap<VarId, (VarId, VarId)>,
+    synthesized_sampler_map: FxHashMap<VarId, (VarId, VarId)>,
 
-    op_cache: HashMap<Instruction, SpvId>,
-    spv_id_cache: HashMap<SpvId, Instruction>,
-    store_cache: HashMap<SpvId, SpvId>,
+    op_cache: FxHashMap<Instruction, SpvId>,
+    spv_id_cache: FxHashMap<SpvId, Instruction>,
+    store_cache: FxHashMap<SpvId, SpvId>,
     reachable_ops: Vec<SpvId>,
     store_ops: Vec<SpvId>,
 
@@ -697,7 +740,7 @@ struct SpirvGenerator<'p> {
     device_clockwise_var: Option<VarId>,
 
     top_level_uniforms: Vec<VarId>,
-    top_level_uniform_map: HashMap<VarId, i32>,
+    top_level_uniform_map: FxHashMap<VarId, i32>,
     uniform_buffer_id: SpvId,
 
     errors: Vec<(Position, String)>,
@@ -712,21 +755,21 @@ impl<'p> SpirvGenerator<'p> {
             capabilities: SkiaTHashSetU32::default(),
             id_count: reserved_id::FIRST_UNRESERVED,
             glsl_extended_instructions: 0,
-            function_map: HashMap::new(),
+            function_map: FxHashMap::default(),
             active_specialization_index: UNSPECIALIZED,
             active_specialization: None,
-            variable_map: HashMap::new(),
-            struct_map: HashMap::new(),
+            variable_map: FxHashMap::default(),
+            struct_map: FxHashMap::default(),
             global_initializers_buffer: Vec::with_capacity(16),
             constant_buffer: Vec::with_capacity(256),
             variable_buffer: Vec::with_capacity(32),
             name_buffer: Vec::with_capacity(128),
             decoration_buffer: Vec::with_capacity(256),
             use_texture_sampler_pairs: false,
-            synthesized_sampler_map: HashMap::new(),
-            op_cache: HashMap::new(),
-            spv_id_cache: HashMap::new(),
-            store_cache: HashMap::new(),
+            synthesized_sampler_map: FxHashMap::default(),
+            op_cache: FxHashMap::default(),
+            spv_id_cache: FxHashMap::default(),
+            store_cache: FxHashMap::default(),
             reachable_ops: Vec::new(),
             store_ops: Vec::new(),
             current_block: 0,
@@ -737,7 +780,7 @@ impl<'p> SpirvGenerator<'p> {
             device_fragcoords_var: None,
             device_clockwise_var: None,
             top_level_uniforms: Vec::new(),
-            top_level_uniform_map: HashMap::new(),
+            top_level_uniform_map: FxHashMap::default(),
             uniform_buffer_id: SPV_ID_NA,
             errors: Vec::new(),
         }
@@ -1033,17 +1076,34 @@ impl<'p> SpirvGenerator<'p> {
         self.push_word(w7, target);
     }
 
+    #[inline]
     fn build_instruction_key(op_code: u32, words: &[Word]) -> (Instruction, SpvId) {
-        let mut key_words = Vec::with_capacity(words.len());
         let mut result_kind = WordKind::None as i32;
         let mut predefined_result_id = SPV_ID_NA;
-        for w in words {
-            key_words.push(w.value);
-            if w.is_result() {
-                result_kind = w.kind as i32;
-                predefined_result_id = w.value as SpvId;
+        let key_words = if words.len() <= 8 {
+            let mut buf = [0i32; 8];
+            for (i, w) in words.iter().enumerate() {
+                buf[i] = w.value;
+                if w.is_result() {
+                    result_kind = w.kind as i32;
+                    predefined_result_id = w.value as SpvId;
+                }
             }
-        }
+            SmallWords::Inline {
+                buf,
+                len: words.len() as u8,
+            }
+        } else {
+            let mut vec = Vec::with_capacity(words.len());
+            for w in words {
+                vec.push(w.value);
+                if w.is_result() {
+                    result_kind = w.kind as i32;
+                    predefined_result_id = w.value as SpvId;
+                }
+            }
+            SmallWords::Heap(vec)
+        };
         (
             Instruction {
                 op: op_code,
@@ -6001,7 +6061,7 @@ impl<'p> SpirvGenerator<'p> {
     fn write_function(&mut self, func_id: FuncId, body_stmt: StmtId, out: &mut SpirvBlob) {
         if let Some(specs) = self.prog.specialization_map.get(&func_id).cloned() {
             for (i, spec) in specs.into_iter().enumerate() {
-                let map: HashMap<VarId, ExprId> = spec
+                let map: FxHashMap<VarId, ExprId> = spec
                     .mappings
                     .into_iter()
                     .map(|m| (m.param_var, m.expr_id))
@@ -6018,7 +6078,7 @@ impl<'p> SpirvGenerator<'p> {
         func_id: FuncId,
         body_stmt: StmtId,
         spec_index: i32,
-        spec_params: Option<HashMap<VarId, ExprId>>,
+        spec_params: Option<FxHashMap<VarId, ExprId>>,
         out: &mut SpirvBlob,
     ) {
         let cond_ops = self.get_conditional_op_counts();

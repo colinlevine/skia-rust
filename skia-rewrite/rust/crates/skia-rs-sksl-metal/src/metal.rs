@@ -3,7 +3,7 @@
 //! Converts an SkSL `ProgramIr` into Metal Shading Language (`MSL`) source text,
 //! matching Google Skia's `SkSL::MetalCodeGenerator` byte-for-byte.
 
-use std::collections::{HashMap, HashSet};
+use crate::{FxHashMap, FxHashSet};
 
 use crate::types::{
     is_compute_builtin, is_subgroup_builtin, modifier_flag, swizzle_mask_string, to_string_f32,
@@ -259,7 +259,7 @@ fn is_reserved_word(name: &str) -> bool {
 // ============================================================================
 
 struct IndexSubstitutionData {
-    map: HashMap<ExprId, String>,
+    map: FxHashMap<ExprId, String>,
     main_stream: usize,
     prefix_stream: usize,
     create_substitutes: bool,
@@ -281,7 +281,7 @@ struct MetalCodeGenerator<'a> {
     streams: Vec<String>,
     current_stream: usize,
 
-    interface_block_name_map: HashMap<TypeId, String>,
+    interface_block_name_map: FxHashMap<TypeId, String>,
     anon_interface_count: i32,
     padding_count: i32,
     function_header: String,
@@ -290,8 +290,8 @@ struct MetalCodeGenerator<'a> {
     var_count: i32,
     indentation: i32,
     at_line_start: bool,
-    requirements_cache: HashMap<FuncDeclId, Requirements>,
-    helpers: HashSet<String>,
+    requirements_cache: FxHashMap<FuncDeclId, Requirements>,
+    helpers: FxHashSet<String>,
     uniform_buffer: i32,
     rt_flip_name: String,
     current_function: Option<FuncDeclId>,
@@ -317,7 +317,7 @@ impl<'a> MetalCodeGenerator<'a> {
             pretty_print: PrettyPrint::from_u8(settings.pretty_print),
             streams: vec![String::new()],
             current_stream: 0,
-            interface_block_name_map: HashMap::new(),
+            interface_block_name_map: FxHashMap::default(),
             anon_interface_count: 0,
             padding_count: 0,
             function_header: String::new(),
@@ -326,8 +326,8 @@ impl<'a> MetalCodeGenerator<'a> {
             var_count: 0,
             indentation: 0,
             at_line_start: false,
-            requirements_cache: HashMap::new(),
-            helpers: HashSet::new(),
+            requirements_cache: FxHashMap::default(),
+            helpers: FxHashSet::default(),
             uniform_buffer: -1,
             rt_flip_name: String::new(),
             current_function: None,
@@ -495,7 +495,7 @@ impl<'a> MetalCodeGenerator<'a> {
         let main_stream = self.alloc_stream();
         let prefix_stream = self.alloc_stream();
         self.index_substitution_stack.push(IndexSubstitutionData {
-            map: HashMap::new(),
+            map: FxHashMap::default(),
             main_stream,
             prefix_stream,
             create_substitutes: true,

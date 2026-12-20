@@ -214,9 +214,15 @@ pub fn format_glyph_width_and_bbox(
     out: &mut Vec<u8>,
 ) {
     utils::append_scalar(width, out);
-    let mut tmp = String::with_capacity(48);
-    let _ = write!(&mut tmp, " 0 {} {} {} {} d1\n", left, top, right, bottom);
-    out.extend_from_slice(tmp.as_bytes());
+    out.extend_from_slice(b" 0 ");
+    crate::types::write_int(out, left);
+    out.push(b' ');
+    crate::types::write_int(out, top);
+    out.push(b' ');
+    crate::types::write_int(out, right);
+    out.push(b' ');
+    crate::types::write_int(out, bottom);
+    out.extend_from_slice(b" d1\n");
 }
 
 /// Formats the Type3 CharProc stream for a drawable glyph.

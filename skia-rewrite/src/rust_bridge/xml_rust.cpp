@@ -195,9 +195,24 @@ SkXMLWriter::SkXMLWriter(bool doEscapeMarkup) : fDoEscapeMarkup(doEscapeMarkup) 
 SkXMLWriter::~SkXMLWriter() { SkASSERT(fElems.empty()); }
 void SkXMLWriter::flush() { while (!fElems.empty()) { this->endElement(); } }
 void SkXMLWriter::addAttribute(const char name[], const char value[]) { this->addAttributeLen(name, value, strlen(value)); }
-void SkXMLWriter::addS32Attribute(const char name[], int32_t v) { OwnedBytes b; skia_rs_xml_writer_format_s32(v, &b.buf); this->addAttribute(name, b.c_str()); }
-void SkXMLWriter::addHexAttribute(const char name[], uint32_t v, int minD) { OwnedBytes b; skia_rs_xml_writer_format_hex(v, minD, &b.buf); this->addAttribute(name, b.c_str()); }
-void SkXMLWriter::addScalarAttribute(const char name[], SkScalar v) { OwnedBytes b; skia_rs_xml_writer_format_scalar(v, &b.buf); this->addAttribute(name, b.c_str()); }
+void SkXMLWriter::addS32Attribute(const char name[], int32_t v) {
+    char buf[32];
+    size_t len = skia_rs_xml_writer_format_s32_buf(v, reinterpret_cast<uint8_t*>(buf), sizeof(buf) - 1);
+    buf[len] = '\0';
+    this->onAddAttributeLen(name, buf, len);
+}
+void SkXMLWriter::addHexAttribute(const char name[], uint32_t v, int minD) {
+    char buf[16];
+    size_t len = skia_rs_xml_writer_format_hex_buf(v, minD, reinterpret_cast<uint8_t*>(buf), sizeof(buf) - 1);
+    buf[len] = '\0';
+    this->onAddAttributeLen(name, buf, len);
+}
+void SkXMLWriter::addScalarAttribute(const char name[], SkScalar v) {
+    char buf[64];
+    size_t len = skia_rs_xml_writer_format_scalar_buf(v, reinterpret_cast<uint8_t*>(buf), sizeof(buf) - 1);
+    buf[len] = '\0';
+    this->onAddAttributeLen(name, buf, len);
+}
 void SkXMLWriter::addText(const char text[], size_t len) {
     if (!fElems.empty()) { this->onAddText(text, len); fElems.back()->fHasText = true; }
 }
@@ -216,9 +231,18 @@ void SkXMLWriter::startElementLen(const char elem[], size_t len) { this->onStart
 void SkXMLWriter::writeHeader() {}
 void SkXMLWriter::addAttributeLen(const char name[], const char value[], size_t len) {
     if (fDoEscapeMarkup) {
-        OwnedBytes esc;
-        if (skia_rs_xml_writer_escape_markup(u8_ptr(value), len, &esc.buf)) {
-            this->onAddAttributeLen(name, esc.c_str(), esc.buf.len);
+        char stackBuf[256];
+        size_t outLen = 0;
+        OwnedBytes heapEsc;
+        if (skia_rs_xml_writer_escape_markup_buf(
+                    u8_ptr(value), len, reinterpret_cast<uint8_t*>(stackBuf),
+                    sizeof(stackBuf) - 1, &outLen, &heapEsc.buf)) {
+            if (heapEsc.buf.ptr) {
+                this->onAddAttributeLen(name, heapEsc.c_str(), heapEsc.buf.len);
+            } else {
+                stackBuf[outLen] = '\0';
+                this->onAddAttributeLen(name, stackBuf, outLen);
+            }
             return;
         }
     }
@@ -252,34 +276,87 @@ SkXMLStreamWriter::~SkXMLStreamWriter() { this->flush(); }
 
 void SkXMLStreamWriter::onAddAttributeLen(const char name[], const char value[], size_t len) {
     SkASSERT(!fElems.back()->fHasChildren && !fElems.back()->fHasText);
-    OwnedBytes c;
-    skia_rs_xml_writer_format_attr(u8_ptr(name), strlen(name), u8_ptr(value), len, &c.buf);
-    c.writeTo(*fStream);
+    const size_t nameLen = strlen(name);
+    uint8_t stackBuf[256];
+    size_t n = skia_rs_xml_writer_format_attr_buf(
+            u8_ptr(name), nameLen, u8_ptr(value), len, stackBuf, sizeof(stackBuf));
+    if (n > 0) {
+        fStream->write(stackBuf, n);
+        return;
+    }
+    // Zero-copy streaming path for large attributes (e.g. long SVG `d` paths or base64 URIs).
+    if (nameLen + 3 <= sizeof(stackBuf)) {
+        stackBuf[0] = ' ';
+        memcpy(stackBuf + 1, name, nameLen);
+        stackBuf[1 + nameLen] = '=';
+        stackBuf[2 + nameLen] = '"';
+        fStream->write(stackBuf, nameLen + 3);
+    } else {
+        fStream->write(" ", 1);
+        fStream->write(name, nameLen);
+        fStream->write("=\"", 2);
+    }
+    fStream->write(value, len);
+    fStream->write("\"", 1);
 }
 void SkXMLStreamWriter::onAddText(const char text[], size_t len) {
     Elem* e = fElems.back();
+    const bool needsClose = !e->fHasChildren && !e->fHasText;
+    const size_t depth = static_cast<size_t>(fElems.size());
+    uint8_t stackBuf[256];
+    size_t n = skia_rs_xml_writer_format_text_buf(
+            u8_ptr(text), len, depth, needsClose, fFlags, stackBuf, sizeof(stackBuf));
+    if (n > 0) {
+        fStream->write(stackBuf, n);
+        return;
+    }
     OwnedBytes c;
-    skia_rs_xml_writer_format_text(u8_ptr(text), len, static_cast<size_t>(fElems.size()),
-                                   !e->fHasChildren && !e->fHasText, fFlags, &c.buf);
+    skia_rs_xml_writer_format_text(u8_ptr(text), len, depth, needsClose, fFlags, &c.buf);
     c.writeTo(*fStream);
 }
 void SkXMLStreamWriter::onEndElement() {
     Elem* e = this->getEnd();
-    OwnedBytes c;
-    skia_rs_xml_writer_format_end_elem(u8_ptr(e->fName.c_str()), e->fName.size(),
-                                       static_cast<size_t>(fElems.size()),
-                                       e->fHasChildren || e->fHasText, fFlags, &c.buf);
-    c.writeTo(*fStream);
+    const size_t remDepth = static_cast<size_t>(fElems.size());
+    const bool hasBody = e->fHasChildren || e->fHasText;
+    uint8_t stackBuf[256];
+    size_t n = skia_rs_xml_writer_format_end_elem_buf(
+            u8_ptr(e->fName.c_str()), e->fName.size(), remDepth, hasBody, fFlags,
+            stackBuf, sizeof(stackBuf));
+    if (n > 0) {
+        fStream->write(stackBuf, n);
+    } else {
+        OwnedBytes c;
+        skia_rs_xml_writer_format_end_elem(
+                u8_ptr(e->fName.c_str()), e->fName.size(), remDepth, hasBody, fFlags, &c.buf);
+        c.writeTo(*fStream);
+    }
     this->doEnd(e);
 }
 void SkXMLStreamWriter::onStartElementLen(const char name[], size_t len) {
     size_t lvl = static_cast<size_t>(fElems.size());
     bool first = this->doStart(name, len);
+    uint8_t stackBuf[256];
+    size_t n = skia_rs_xml_writer_format_start_elem_buf(
+            u8_ptr(name), len, lvl, first, fFlags, stackBuf, sizeof(stackBuf));
+    if (n > 0) {
+        fStream->write(stackBuf, n);
+        return;
+    }
     OwnedBytes c;
     skia_rs_xml_writer_format_start_elem(u8_ptr(name), len, lvl, first, fFlags, &c.buf);
     c.writeTo(*fStream);
 }
-void SkXMLStreamWriter::writeHeader() { OwnedBytes c; skia_rs_xml_writer_format_header(fFlags, &c.buf); c.writeTo(*fStream); }
+void SkXMLStreamWriter::writeHeader() {
+    uint8_t stackBuf[64];
+    size_t n = skia_rs_xml_writer_format_header_buf(fFlags, stackBuf, sizeof(stackBuf));
+    if (n > 0) {
+        fStream->write(stackBuf, n);
+        return;
+    }
+    OwnedBytes c;
+    skia_rs_xml_writer_format_header(fFlags, &c.buf);
+    c.writeTo(*fStream);
+}
 void SkXMLStreamWriter::newline() { if (!(fFlags & kNoPretty_Flag)) { fStream->newline(); } }
 void SkXMLStreamWriter::tab(int level) {
     if (!(fFlags & kNoPretty_Flag)) { for (int i = 0; i < level; i++) { fStream->writeText("\t"); } }

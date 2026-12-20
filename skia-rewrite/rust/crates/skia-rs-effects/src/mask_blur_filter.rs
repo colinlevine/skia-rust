@@ -5,6 +5,65 @@
 
 use skia_rs_core_types::gauss_filter::{GaussFilter, GAUSS_ARRAY_MAX};
 use skia_rs_geometry::IPoint;
+use std::cell::Cell;
+
+const MAX_MASK_TLS_BYTES: usize = 512 * 1024;
+
+#[derive(Default)]
+struct MaskBlurScratch {
+    buf_u32x8: Vec<[u32; 8]>,
+    buf_u32: Vec<u32>,
+    tmp: Vec<u8>,
+}
+
+impl MaskBlurScratch {
+    #[inline]
+    fn trim_to_cap(&mut self) {
+        if self.buf_u32x8.capacity() * 32 > MAX_MASK_TLS_BYTES {
+            self.buf_u32x8 = Vec::new();
+        }
+        if self.buf_u32.capacity() * 4 > MAX_MASK_TLS_BYTES {
+            self.buf_u32 = Vec::new();
+        }
+        if self.tmp.capacity() > MAX_MASK_TLS_BYTES {
+            self.tmp = Vec::new();
+        }
+    }
+}
+
+thread_local! {
+    static MASK_BLUR_SCRATCH: Cell<Option<MaskBlurScratch>> = const { Cell::new(None) };
+}
+
+struct MaskScratchGuard(Option<MaskBlurScratch>);
+
+impl MaskScratchGuard {
+    #[inline]
+    fn acquire() -> Self {
+        let s = MASK_BLUR_SCRATCH
+            .with(|cell| cell.take())
+            .unwrap_or_default();
+        Self(Some(s))
+    }
+
+    #[inline]
+    fn get_mut(&mut self) -> &mut MaskBlurScratch {
+        self.0.as_mut().unwrap()
+    }
+}
+
+impl Drop for MaskScratchGuard {
+    fn drop(&mut self) {
+        if let Some(mut s) = self.0.take() {
+            s.trim_to_cap();
+            MASK_BLUR_SCRATCH.with(|cell| {
+                if cell.take().is_none() {
+                    cell.set(Some(s));
+                }
+            });
+        }
+    }
+}
 
 /// Mask format matching `SkMask::Format`.
 #[repr(u8)]
@@ -121,6 +180,56 @@ impl MaskBlurFilter {
             )
         } else {
             plan_gauss_blur_pixels(
+                self.sigma_w,
+                self.sigma_h,
+                src_format,
+                src,
+                src_rb,
+                src_w,
+                src_h,
+                dst,
+                dst_rb,
+                dst_w,
+                dst_h,
+            )
+        }
+    }
+
+    /// Safe AVX2-accelerated `blur_pixels`, 100% bit-exact with scalar `blur_pixels`.
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2")]
+    #[allow(clippy::too_many_arguments)]
+    pub fn blur_pixels_avx2(
+        &self,
+        src_format: MaskFormat,
+        src: &[u8],
+        src_rb: usize,
+        src_w: usize,
+        src_h: usize,
+        dst: &mut [u8],
+        dst_rb: usize,
+        dst_w: usize,
+        dst_h: usize,
+    ) -> IPoint {
+        if src_w == 0 || src_h == 0 || dst_w == 0 || dst_h == 0 {
+            return IPoint { x: 0, y: 0 };
+        }
+        if self.sigma_w < 2.0 && self.sigma_h < 2.0 {
+            mask_blur_avx2::small_blur_pixels_avx2(
+                self.sigma_w,
+                self.sigma_h,
+                src_format,
+                src,
+                src_rb,
+                src_w,
+                src_h,
+                dst,
+                dst_rb,
+                dst_w,
+                dst_h,
+            )
+        } else {
+            mask_blur_avx2::plan_gauss_blur_pixels_avx2(
                 self.sigma_w,
                 self.sigma_h,
                 src_format,
@@ -775,8 +884,12 @@ fn plan_gauss_blur_pixels(
     }
 
     let buffer_size = plan_w.buffer_size().max(plan_h.buffer_size());
-    let mut buffer = vec![0u32; buffer_size];
-    let mut tmp = vec![0u8; tmp_w * tmp_h];
+    let mut guard = MaskScratchGuard::acquire();
+    let scratch = guard.get_mut();
+    scratch.buf_u32.resize(buffer_size, 0);
+    scratch.tmp.resize(tmp_w * tmp_h, 0);
+    let buffer = &mut scratch.buf_u32[..buffer_size];
+    let tmp = &mut scratch.tmp[..tmp_w * tmp_h];
 
     // Blur horizontally and transpose into tmp.
     for y in 0..src_h {
@@ -784,21 +897,1011 @@ fn plan_gauss_blur_pixels(
         plan_w.blur_line(
             src_w,
             |x| read_src_alpha(src_format, row, x),
-            &mut tmp,
+            tmp,
             y,
             tmp_w,
             tmp_h,
-            &mut buffer,
+            buffer,
         );
     }
 
     // Blur vertically and transpose back into dst.
     for y in 0..tmp_h {
         let row = &tmp[y * tmp_w..y * tmp_w + tmp_w];
-        plan_h.blur_line(tmp_w, |x| row[x], dst, y, dst_rb, dst_h, &mut buffer);
+        plan_h.blur_line(tmp_w, |x| row[x], dst, y, dst_rb, dst_h, buffer);
     }
 
     IPoint { x: border_w, y: border_h }
+}
+
+// ============================================================================
+// Safe AVX2 kernels for SkMaskBlurFilter (small_blur & PlanGauss)
+// ============================================================================
+
+#[cfg(target_arch = "x86_64")]
+mod mask_blur_avx2 {
+    use super::*;
+    use core::arch::x86_64::*;
+
+    #[inline]
+    #[target_feature(enable = "avx2")]
+    fn load_m128i(b: &[u8; 16]) -> __m128i {
+        let q0 = i64::from_ne_bytes([b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]]);
+        let q1 = i64::from_ne_bytes([b[8], b[9], b[10], b[11], b[12], b[13], b[14], b[15]]);
+        _mm_set_epi64x(q1, q0)
+    }
+
+    #[inline]
+    #[target_feature(enable = "avx2")]
+    fn store_m128i(v: __m128i, out: &mut [u8; 16]) {
+        let b0 = _mm_extract_epi64::<0>(v).to_ne_bytes();
+        let b1 = _mm_extract_epi64::<1>(v).to_ne_bytes();
+        *out = [
+            b0[0], b0[1], b0[2], b0[3], b0[4], b0[5], b0[6], b0[7],
+            b1[0], b1[1], b1[2], b1[3], b1[4], b1[5], b1[6], b1[7],
+        ];
+    }
+
+    #[inline]
+    #[target_feature(enable = "avx2")]
+    fn load_m256i_u32(s: &[u32; 8]) -> __m256i {
+        _mm256_setr_epi32(
+            s[0] as i32, s[1] as i32, s[2] as i32, s[3] as i32,
+            s[4] as i32, s[5] as i32, s[6] as i32, s[7] as i32,
+        )
+    }
+
+    #[inline]
+    #[target_feature(enable = "avx2")]
+    fn store_m256i_u32(v: __m256i, out: &mut [u32; 8]) {
+        let lo = _mm256_castsi256_si128(v);
+        let hi = _mm256_extracti128_si256::<1>(v);
+        let q0 = _mm_extract_epi64::<0>(lo) as u64;
+        let q1 = _mm_extract_epi64::<1>(lo) as u64;
+        let q2 = _mm_extract_epi64::<0>(hi) as u64;
+        let q3 = _mm_extract_epi64::<1>(hi) as u64;
+        out[0] = q0 as u32;
+        out[1] = (q0 >> 32) as u32;
+        out[2] = q1 as u32;
+        out[3] = (q1 >> 32) as u32;
+        out[4] = q2 as u32;
+        out[5] = (q2 >> 32) as u32;
+        out[6] = q3 as u32;
+        out[7] = (q3 >> 32) as u32;
+    }
+
+    #[inline]
+    #[target_feature(enable = "avx2")]
+    fn pack_u16_to_u8_16(v: __m256i) -> __m128i {
+        let p = _mm256_packus_epi16(v, v);
+        let lo = _mm256_castsi256_si128(p);
+        let hi = _mm256_extracti128_si256::<1>(p);
+        _mm_unpacklo_epi64(lo, hi)
+    }
+
+    // ------------------------------------------------------------------------
+    // Small-sigma (< 2.0) 8.8 fixed-point: 16-wide Y + 2-row 16-wide X
+    // ------------------------------------------------------------------------
+
+    #[inline]
+    #[target_feature(enable = "avx2")]
+    fn blur_y_step_16<const R: usize>(
+        s0: __m256i,
+        g: &[__m256i; 5],
+        half: __m256i,
+        d: &mut [__m256i; 8],
+    ) -> __m256i {
+        match R {
+            1 => {
+                let v0 = _mm256_mulhi_epu16(s0, g[0]);
+                let v1 = _mm256_mulhi_epu16(s0, g[1]);
+                let answer = _mm256_add_epi16(d[0], v1);
+                d[0] = _mm256_add_epi16(d[1], v0);
+                d[1] = _mm256_add_epi16(v1, half);
+                answer
+            }
+            2 => {
+                let v0 = _mm256_mulhi_epu16(s0, g[0]);
+                let v1 = _mm256_mulhi_epu16(s0, g[1]);
+                let v2 = _mm256_mulhi_epu16(s0, g[2]);
+                let answer = _mm256_add_epi16(d[0], v2);
+                d[0] = _mm256_add_epi16(d[1], v1);
+                d[1] = _mm256_add_epi16(d[2], v0);
+                d[2] = _mm256_add_epi16(d[3], v1);
+                d[3] = _mm256_add_epi16(v2, half);
+                answer
+            }
+            3 => {
+                let v0 = _mm256_mulhi_epu16(s0, g[0]);
+                let v1 = _mm256_mulhi_epu16(s0, g[1]);
+                let v2 = _mm256_mulhi_epu16(s0, g[2]);
+                let v3 = _mm256_mulhi_epu16(s0, g[3]);
+                let answer = _mm256_add_epi16(d[0], v3);
+                d[0] = _mm256_add_epi16(d[1], v2);
+                d[1] = _mm256_add_epi16(d[2], v1);
+                d[2] = _mm256_add_epi16(d[3], v0);
+                d[3] = _mm256_add_epi16(d[4], v1);
+                d[4] = _mm256_add_epi16(d[5], v2);
+                d[5] = _mm256_add_epi16(v3, half);
+                answer
+            }
+            4 => {
+                let v0 = _mm256_mulhi_epu16(s0, g[0]);
+                let v1 = _mm256_mulhi_epu16(s0, g[1]);
+                let v2 = _mm256_mulhi_epu16(s0, g[2]);
+                let v3 = _mm256_mulhi_epu16(s0, g[3]);
+                let v4 = _mm256_mulhi_epu16(s0, g[4]);
+                let answer = _mm256_add_epi16(d[0], v4);
+                d[0] = _mm256_add_epi16(d[1], v3);
+                d[1] = _mm256_add_epi16(d[2], v2);
+                d[2] = _mm256_add_epi16(d[3], v1);
+                d[3] = _mm256_add_epi16(d[4], v0);
+                d[4] = _mm256_add_epi16(d[5], v1);
+                d[5] = _mm256_add_epi16(d[6], v2);
+                d[6] = _mm256_add_epi16(d[7], v3);
+                d[7] = _mm256_add_epi16(v4, half);
+                answer
+            }
+            _ => unreachable!(),
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[target_feature(enable = "avx2")]
+    fn blur_column_a8_16_avx2<const R: usize>(
+        radius_x: usize,
+        x_col: usize,
+        g: &[__m256i; 5],
+        src: &[u8],
+        src_rb: usize,
+        src_h: usize,
+        dst: &mut [u8],
+        dst_rb: usize,
+    ) {
+        let half = _mm256_set1_epi16(K_HALF as i16);
+        let mut d = [half; 8];
+        let mut dst_y = 0usize;
+
+        for y in 0..src_h {
+            let off = y * src_rb + x_col;
+            let chunk: &[u8; 16] = src[off..off + 16].try_into().unwrap();
+            let s0 = _mm256_slli_epi16::<8>(_mm256_cvtepu8_epi16(load_m128i(chunk)));
+            let b = blur_y_step_16::<R>(s0, g, half, &mut d);
+            let doff = dst_y * dst_rb + radius_x + x_col;
+            let out: &mut [u8; 16] = (&mut dst[doff..doff + 16]).try_into().unwrap();
+            store_m128i(pack_u16_to_u8_16(_mm256_srli_epi16::<8>(b)), out);
+            dst_y += 1;
+        }
+
+        for pair in 0..R {
+            let off0 = dst_y * dst_rb + radius_x + x_col;
+            let out0: &mut [u8; 16] = (&mut dst[off0..off0 + 16]).try_into().unwrap();
+            store_m128i(pack_u16_to_u8_16(_mm256_srli_epi16::<8>(d[pair * 2])), out0);
+            dst_y += 1;
+
+            let off1 = dst_y * dst_rb + radius_x + x_col;
+            let out1: &mut [u8; 16] = (&mut dst[off1..off1 + 16]).try_into().unwrap();
+            store_m128i(pack_u16_to_u8_16(_mm256_srli_epi16::<8>(d[pair * 2 + 1])), out1);
+            dst_y += 1;
+        }
+    }
+
+    #[inline]
+    #[target_feature(enable = "avx2")]
+    fn blur_y_step_8<const R: usize>(
+        s0: __m128i,
+        g: &[__m128i; 5],
+        half: __m128i,
+        d: &mut [__m128i; 8],
+    ) -> __m128i {
+        match R {
+            1 => {
+                let v0 = _mm_mulhi_epu16(s0, g[0]);
+                let v1 = _mm_mulhi_epu16(s0, g[1]);
+                let answer = _mm_add_epi16(d[0], v1);
+                d[0] = _mm_add_epi16(d[1], v0);
+                d[1] = _mm_add_epi16(v1, half);
+                answer
+            }
+            2 => {
+                let v0 = _mm_mulhi_epu16(s0, g[0]);
+                let v1 = _mm_mulhi_epu16(s0, g[1]);
+                let v2 = _mm_mulhi_epu16(s0, g[2]);
+                let answer = _mm_add_epi16(d[0], v2);
+                d[0] = _mm_add_epi16(d[1], v1);
+                d[1] = _mm_add_epi16(d[2], v0);
+                d[2] = _mm_add_epi16(d[3], v1);
+                d[3] = _mm_add_epi16(v2, half);
+                answer
+            }
+            3 => {
+                let v0 = _mm_mulhi_epu16(s0, g[0]);
+                let v1 = _mm_mulhi_epu16(s0, g[1]);
+                let v2 = _mm_mulhi_epu16(s0, g[2]);
+                let v3 = _mm_mulhi_epu16(s0, g[3]);
+                let answer = _mm_add_epi16(d[0], v3);
+                d[0] = _mm_add_epi16(d[1], v2);
+                d[1] = _mm_add_epi16(d[2], v1);
+                d[2] = _mm_add_epi16(d[3], v0);
+                d[3] = _mm_add_epi16(d[4], v1);
+                d[4] = _mm_add_epi16(d[5], v2);
+                d[5] = _mm_add_epi16(v3, half);
+                answer
+            }
+            4 => {
+                let v0 = _mm_mulhi_epu16(s0, g[0]);
+                let v1 = _mm_mulhi_epu16(s0, g[1]);
+                let v2 = _mm_mulhi_epu16(s0, g[2]);
+                let v3 = _mm_mulhi_epu16(s0, g[3]);
+                let v4 = _mm_mulhi_epu16(s0, g[4]);
+                let answer = _mm_add_epi16(d[0], v4);
+                d[0] = _mm_add_epi16(d[1], v3);
+                d[1] = _mm_add_epi16(d[2], v2);
+                d[2] = _mm_add_epi16(d[3], v1);
+                d[3] = _mm_add_epi16(d[4], v0);
+                d[4] = _mm_add_epi16(d[5], v1);
+                d[5] = _mm_add_epi16(d[6], v2);
+                d[6] = _mm_add_epi16(d[7], v3);
+                d[7] = _mm_add_epi16(v4, half);
+                answer
+            }
+            _ => unreachable!(),
+        }
+    }
+
+    #[inline]
+    #[target_feature(enable = "avx2")]
+    fn store_fp88_m128i(dst: &mut [u8], v: __m128i, width: usize) {
+        let s = _mm_srli_epi16::<8>(v);
+        let p = _mm_packus_epi16(s, s);
+        let bytes = _mm_extract_epi64::<0>(p).to_ne_bytes();
+        dst[..width].copy_from_slice(&bytes[..width]);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[target_feature(enable = "avx2")]
+    fn blur_column_8_avx2<const R: usize>(
+        format: MaskFormat,
+        radius_x: usize,
+        x_col: usize,
+        width: usize,
+        g: &[__m128i; 5],
+        src: &[u8],
+        src_rb: usize,
+        src_h: usize,
+        dst: &mut [u8],
+        dst_rb: usize,
+    ) {
+        let half = _mm_set1_epi16(K_HALF as i16);
+        let mut d = [half; 8];
+        let mut dst_y = 0usize;
+
+        for y in 0..src_h {
+            let row = &src[y * src_rb..];
+            let s0 = if format == MaskFormat::A8 && width == 8 {
+                let chunk: &[u8; 8] = row[x_col..x_col + 8].try_into().unwrap();
+                _mm_slli_epi16::<8>(_mm_cvtepu8_epi16(_mm_cvtsi64_si128(i64::from_ne_bytes(*chunk))))
+            } else {
+                let mut tmp = [0u8; 8];
+                for i in 0..width {
+                    tmp[i] = read_src_alpha(format, row, x_col + i);
+                }
+                _mm_slli_epi16::<8>(_mm_cvtepu8_epi16(_mm_cvtsi64_si128(i64::from_ne_bytes(tmp))))
+            };
+            let b = blur_y_step_8::<R>(s0, g, half, &mut d);
+            let doff = dst_y * dst_rb + radius_x + x_col;
+            store_fp88_m128i(&mut dst[doff..doff + width], b, width);
+            dst_y += 1;
+        }
+
+        for pair in 0..R {
+            let off0 = dst_y * dst_rb + radius_x + x_col;
+            store_fp88_m128i(&mut dst[off0..off0 + width], d[pair * 2], width);
+            dst_y += 1;
+            let off1 = dst_y * dst_rb + radius_x + x_col;
+            store_fp88_m128i(&mut dst[off1..off1 + width], d[pair * 2 + 1], width);
+            dst_y += 1;
+        }
+    }
+
+    #[inline]
+    #[target_feature(enable = "avx2")]
+    fn blur_x_step_2rows<const R: usize>(
+        s0: __m256i,
+        g: &[__m256i; 5],
+        d0: &mut __m256i,
+        d8: &mut __m256i,
+    ) {
+        match R {
+            1 => {
+                let v0 = _mm256_mulhi_epu16(s0, g[0]);
+                let v1 = _mm256_mulhi_epu16(s0, g[1]);
+                *d0 = _mm256_add_epi16(*d0, v1);
+                *d0 = _mm256_add_epi16(*d0, _mm256_slli_si256::<2>(v0));
+                *d8 = _mm256_add_epi16(*d8, _mm256_srli_si256::<14>(v0));
+                *d0 = _mm256_add_epi16(*d0, _mm256_slli_si256::<4>(v1));
+                *d8 = _mm256_add_epi16(*d8, _mm256_srli_si256::<12>(v1));
+            }
+            2 => {
+                let v0 = _mm256_mulhi_epu16(s0, g[0]);
+                let v1 = _mm256_mulhi_epu16(s0, g[1]);
+                let v2 = _mm256_mulhi_epu16(s0, g[2]);
+                *d0 = _mm256_add_epi16(*d0, v2);
+                *d0 = _mm256_add_epi16(*d0, _mm256_slli_si256::<2>(v1));
+                *d8 = _mm256_add_epi16(*d8, _mm256_srli_si256::<14>(v1));
+                *d0 = _mm256_add_epi16(*d0, _mm256_slli_si256::<4>(v0));
+                *d8 = _mm256_add_epi16(*d8, _mm256_srli_si256::<12>(v0));
+                *d0 = _mm256_add_epi16(*d0, _mm256_slli_si256::<6>(v1));
+                *d8 = _mm256_add_epi16(*d8, _mm256_srli_si256::<10>(v1));
+                *d0 = _mm256_add_epi16(*d0, _mm256_slli_si256::<8>(v2));
+                *d8 = _mm256_add_epi16(*d8, _mm256_srli_si256::<8>(v2));
+            }
+            3 => {
+                let v0 = _mm256_mulhi_epu16(s0, g[0]);
+                let v1 = _mm256_mulhi_epu16(s0, g[1]);
+                let v2 = _mm256_mulhi_epu16(s0, g[2]);
+                let v3 = _mm256_mulhi_epu16(s0, g[3]);
+                *d0 = _mm256_add_epi16(*d0, v3);
+                *d0 = _mm256_add_epi16(*d0, _mm256_slli_si256::<2>(v2));
+                *d8 = _mm256_add_epi16(*d8, _mm256_srli_si256::<14>(v2));
+                *d0 = _mm256_add_epi16(*d0, _mm256_slli_si256::<4>(v1));
+                *d8 = _mm256_add_epi16(*d8, _mm256_srli_si256::<12>(v1));
+                *d0 = _mm256_add_epi16(*d0, _mm256_slli_si256::<6>(v0));
+                *d8 = _mm256_add_epi16(*d8, _mm256_srli_si256::<10>(v0));
+                *d0 = _mm256_add_epi16(*d0, _mm256_slli_si256::<8>(v1));
+                *d8 = _mm256_add_epi16(*d8, _mm256_srli_si256::<8>(v1));
+                *d0 = _mm256_add_epi16(*d0, _mm256_slli_si256::<10>(v2));
+                *d8 = _mm256_add_epi16(*d8, _mm256_srli_si256::<6>(v2));
+                *d0 = _mm256_add_epi16(*d0, _mm256_slli_si256::<12>(v3));
+                *d8 = _mm256_add_epi16(*d8, _mm256_srli_si256::<4>(v3));
+            }
+            4 => {
+                let v0 = _mm256_mulhi_epu16(s0, g[0]);
+                let v1 = _mm256_mulhi_epu16(s0, g[1]);
+                let v2 = _mm256_mulhi_epu16(s0, g[2]);
+                let v3 = _mm256_mulhi_epu16(s0, g[3]);
+                let v4 = _mm256_mulhi_epu16(s0, g[4]);
+                *d0 = _mm256_add_epi16(*d0, v4);
+                *d0 = _mm256_add_epi16(*d0, _mm256_slli_si256::<2>(v3));
+                *d8 = _mm256_add_epi16(*d8, _mm256_srli_si256::<14>(v3));
+                *d0 = _mm256_add_epi16(*d0, _mm256_slli_si256::<4>(v2));
+                *d8 = _mm256_add_epi16(*d8, _mm256_srli_si256::<12>(v2));
+                *d0 = _mm256_add_epi16(*d0, _mm256_slli_si256::<6>(v1));
+                *d8 = _mm256_add_epi16(*d8, _mm256_srli_si256::<10>(v1));
+                *d0 = _mm256_add_epi16(*d0, _mm256_slli_si256::<8>(v0));
+                *d8 = _mm256_add_epi16(*d8, _mm256_srli_si256::<8>(v0));
+                *d0 = _mm256_add_epi16(*d0, _mm256_slli_si256::<10>(v1));
+                *d8 = _mm256_add_epi16(*d8, _mm256_srli_si256::<6>(v1));
+                *d0 = _mm256_add_epi16(*d0, _mm256_slli_si256::<12>(v2));
+                *d8 = _mm256_add_epi16(*d8, _mm256_srli_si256::<4>(v2));
+                *d0 = _mm256_add_epi16(*d0, _mm256_slli_si256::<14>(v3));
+                *d8 = _mm256_add_epi16(*d8, _mm256_srli_si256::<2>(v3));
+                *d8 = _mm256_add_epi16(*d8, v4);
+            }
+            _ => unreachable!(),
+        }
+    }
+
+    #[inline]
+    #[target_feature(enable = "avx2")]
+    fn blur_x_step_1row<const R: usize>(
+        s0: __m128i,
+        g: &[__m128i; 5],
+        d0: &mut __m128i,
+        d8: &mut __m128i,
+    ) {
+        match R {
+            1 => {
+                let v0 = _mm_mulhi_epu16(s0, g[0]);
+                let v1 = _mm_mulhi_epu16(s0, g[1]);
+                *d0 = _mm_add_epi16(*d0, v1);
+                *d0 = _mm_add_epi16(*d0, _mm_slli_si128::<2>(v0));
+                *d8 = _mm_add_epi16(*d8, _mm_srli_si128::<14>(v0));
+                *d0 = _mm_add_epi16(*d0, _mm_slli_si128::<4>(v1));
+                *d8 = _mm_add_epi16(*d8, _mm_srli_si128::<12>(v1));
+            }
+            2 => {
+                let v0 = _mm_mulhi_epu16(s0, g[0]);
+                let v1 = _mm_mulhi_epu16(s0, g[1]);
+                let v2 = _mm_mulhi_epu16(s0, g[2]);
+                *d0 = _mm_add_epi16(*d0, v2);
+                *d0 = _mm_add_epi16(*d0, _mm_slli_si128::<2>(v1));
+                *d8 = _mm_add_epi16(*d8, _mm_srli_si128::<14>(v1));
+                *d0 = _mm_add_epi16(*d0, _mm_slli_si128::<4>(v0));
+                *d8 = _mm_add_epi16(*d8, _mm_srli_si128::<12>(v0));
+                *d0 = _mm_add_epi16(*d0, _mm_slli_si128::<6>(v1));
+                *d8 = _mm_add_epi16(*d8, _mm_srli_si128::<10>(v1));
+                *d0 = _mm_add_epi16(*d0, _mm_slli_si128::<8>(v2));
+                *d8 = _mm_add_epi16(*d8, _mm_srli_si128::<8>(v2));
+            }
+            3 => {
+                let v0 = _mm_mulhi_epu16(s0, g[0]);
+                let v1 = _mm_mulhi_epu16(s0, g[1]);
+                let v2 = _mm_mulhi_epu16(s0, g[2]);
+                let v3 = _mm_mulhi_epu16(s0, g[3]);
+                *d0 = _mm_add_epi16(*d0, v3);
+                *d0 = _mm_add_epi16(*d0, _mm_slli_si128::<2>(v2));
+                *d8 = _mm_add_epi16(*d8, _mm_srli_si128::<14>(v2));
+                *d0 = _mm_add_epi16(*d0, _mm_slli_si128::<4>(v1));
+                *d8 = _mm_add_epi16(*d8, _mm_srli_si128::<12>(v1));
+                *d0 = _mm_add_epi16(*d0, _mm_slli_si128::<6>(v0));
+                *d8 = _mm_add_epi16(*d8, _mm_srli_si128::<10>(v0));
+                *d0 = _mm_add_epi16(*d0, _mm_slli_si128::<8>(v1));
+                *d8 = _mm_add_epi16(*d8, _mm_srli_si128::<8>(v1));
+                *d0 = _mm_add_epi16(*d0, _mm_slli_si128::<10>(v2));
+                *d8 = _mm_add_epi16(*d8, _mm_srli_si128::<6>(v2));
+                *d0 = _mm_add_epi16(*d0, _mm_slli_si128::<12>(v3));
+                *d8 = _mm_add_epi16(*d8, _mm_srli_si128::<4>(v3));
+            }
+            4 => {
+                let v0 = _mm_mulhi_epu16(s0, g[0]);
+                let v1 = _mm_mulhi_epu16(s0, g[1]);
+                let v2 = _mm_mulhi_epu16(s0, g[2]);
+                let v3 = _mm_mulhi_epu16(s0, g[3]);
+                let v4 = _mm_mulhi_epu16(s0, g[4]);
+                *d0 = _mm_add_epi16(*d0, v4);
+                *d0 = _mm_add_epi16(*d0, _mm_slli_si128::<2>(v3));
+                *d8 = _mm_add_epi16(*d8, _mm_srli_si128::<14>(v3));
+                *d0 = _mm_add_epi16(*d0, _mm_slli_si128::<4>(v2));
+                *d8 = _mm_add_epi16(*d8, _mm_srli_si128::<12>(v2));
+                *d0 = _mm_add_epi16(*d0, _mm_slli_si128::<6>(v1));
+                *d8 = _mm_add_epi16(*d8, _mm_srli_si128::<10>(v1));
+                *d0 = _mm_add_epi16(*d0, _mm_slli_si128::<8>(v0));
+                *d8 = _mm_add_epi16(*d8, _mm_srli_si128::<8>(v0));
+                *d0 = _mm_add_epi16(*d0, _mm_slli_si128::<10>(v1));
+                *d8 = _mm_add_epi16(*d8, _mm_srli_si128::<6>(v1));
+                *d0 = _mm_add_epi16(*d0, _mm_slli_si128::<12>(v2));
+                *d8 = _mm_add_epi16(*d8, _mm_srli_si128::<4>(v2));
+                *d0 = _mm_add_epi16(*d0, _mm_slli_si128::<14>(v3));
+                *d8 = _mm_add_epi16(*d8, _mm_srli_si128::<2>(v3));
+                *d8 = _mm_add_epi16(*d8, v4);
+            }
+            _ => unreachable!(),
+        }
+    }
+
+    #[target_feature(enable = "avx2")]
+    fn blur_x_all_rows_avx2<const R: usize>(
+        gx: &[u16; GAUSS_ARRAY_MAX],
+        dst: &mut [u8],
+        dst_rb: usize,
+        src_w: usize,
+        dst_w: usize,
+        dst_h: usize,
+    ) {
+        let g256 = [
+            _mm256_set1_epi16(gx[0] as i16),
+            _mm256_set1_epi16(gx[1] as i16),
+            _mm256_set1_epi16(gx[2] as i16),
+            _mm256_set1_epi16(gx[3] as i16),
+            _mm256_set1_epi16(gx[4] as i16),
+        ];
+        let half256 = _mm256_set1_epi16(K_HALF as i16);
+
+        let mut y = 0usize;
+        while y + 2 <= dst_h {
+            let (first, rest) = dst[y * dst_rb..].split_at_mut(dst_rb);
+            let row0 = &mut first[..dst_w];
+            let row1 = &mut rest[..dst_w];
+
+            let mut d0 = half256;
+            let mut d8 = half256;
+            let mut x = 0usize;
+
+            while x + 8 <= src_w {
+                let c0: &[u8; 8] = row0[R + x..R + x + 8].try_into().unwrap();
+                let c1: &[u8; 8] = row1[R + x..R + x + 8].try_into().unwrap();
+                let s0 = _mm256_slli_epi16::<8>(_mm256_cvtepu8_epi16(_mm_set_epi64x(
+                    i64::from_ne_bytes(*c1),
+                    i64::from_ne_bytes(*c0),
+                )));
+                blur_x_step_2rows::<R>(s0, &g256, &mut d0, &mut d8);
+                let p = _mm256_packus_epi16(_mm256_srli_epi16::<8>(d0), _mm256_srli_epi16::<8>(d0));
+                let b0 = _mm_extract_epi64::<0>(_mm256_castsi256_si128(p)).to_ne_bytes();
+                let b1 = _mm_extract_epi64::<0>(_mm256_extracti128_si256::<1>(p)).to_ne_bytes();
+                row0[x..x + 8].copy_from_slice(&b0);
+                row1[x..x + 8].copy_from_slice(&b1);
+                d0 = d8;
+                d8 = half256;
+                x += 8;
+            }
+
+            let src_tail = src_w - x;
+            if src_tail > 0 {
+                let mut t0 = [0u8; 8];
+                let mut t1 = [0u8; 8];
+                t0[..src_tail].copy_from_slice(&row0[R + x..R + x + src_tail]);
+                t1[..src_tail].copy_from_slice(&row1[R + x..R + x + src_tail]);
+                let s0 = _mm256_slli_epi16::<8>(_mm256_cvtepu8_epi16(_mm_set_epi64x(
+                    i64::from_ne_bytes(t1),
+                    i64::from_ne_bytes(t0),
+                )));
+                blur_x_step_2rows::<R>(s0, &g256, &mut d0, &mut d8);
+                let dst_tail = (dst_w - x).min(8);
+                let p = _mm256_packus_epi16(_mm256_srli_epi16::<8>(d0), _mm256_srli_epi16::<8>(d0));
+                let b0 = _mm_extract_epi64::<0>(_mm256_castsi256_si128(p)).to_ne_bytes();
+                let b1 = _mm_extract_epi64::<0>(_mm256_extracti128_si256::<1>(p)).to_ne_bytes();
+                row0[x..x + dst_tail].copy_from_slice(&b0[..dst_tail]);
+                row1[x..x + dst_tail].copy_from_slice(&b1[..dst_tail]);
+                d0 = d8;
+                x += dst_tail;
+            }
+
+            let dst_tail = dst_w - x;
+            if dst_tail > 0 {
+                let p = _mm256_packus_epi16(_mm256_srli_epi16::<8>(d0), _mm256_srli_epi16::<8>(d0));
+                let b0 = _mm_extract_epi64::<0>(_mm256_castsi256_si128(p)).to_ne_bytes();
+                let b1 = _mm_extract_epi64::<0>(_mm256_extracti128_si256::<1>(p)).to_ne_bytes();
+                row0[x..x + dst_tail].copy_from_slice(&b0[..dst_tail]);
+                row1[x..x + dst_tail].copy_from_slice(&b1[..dst_tail]);
+            }
+
+            y += 2;
+        }
+
+        if y < dst_h {
+            let g128 = [
+                _mm_set1_epi16(gx[0] as i16),
+                _mm_set1_epi16(gx[1] as i16),
+                _mm_set1_epi16(gx[2] as i16),
+                _mm_set1_epi16(gx[3] as i16),
+                _mm_set1_epi16(gx[4] as i16),
+            ];
+            let half128 = _mm_set1_epi16(K_HALF as i16);
+            let row = &mut dst[y * dst_rb..y * dst_rb + dst_w];
+            let mut d0 = half128;
+            let mut d8 = half128;
+            let mut x = 0usize;
+
+            while x + 8 <= src_w {
+                let c0: &[u8; 8] = row[R + x..R + x + 8].try_into().unwrap();
+                let s0 = _mm_slli_epi16::<8>(_mm_cvtepu8_epi16(_mm_cvtsi64_si128(
+                    i64::from_ne_bytes(*c0),
+                )));
+                blur_x_step_1row::<R>(s0, &g128, &mut d0, &mut d8);
+                store_fp88_m128i(&mut row[x..x + 8], d0, 8);
+                d0 = d8;
+                d8 = half128;
+                x += 8;
+            }
+
+            let src_tail = src_w - x;
+            if src_tail > 0 {
+                let mut t0 = [0u8; 8];
+                t0[..src_tail].copy_from_slice(&row[R + x..R + x + src_tail]);
+                let s0 = _mm_slli_epi16::<8>(_mm_cvtepu8_epi16(_mm_cvtsi64_si128(
+                    i64::from_ne_bytes(t0),
+                )));
+                blur_x_step_1row::<R>(s0, &g128, &mut d0, &mut d8);
+                let dst_tail = (dst_w - x).min(8);
+                store_fp88_m128i(&mut row[x..x + dst_tail], d0, dst_tail);
+                d0 = d8;
+                x += dst_tail;
+            }
+
+            let dst_tail = dst_w - x;
+            if dst_tail > 0 {
+                store_fp88_m128i(&mut row[x..x + dst_tail], d0, dst_tail);
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[target_feature(enable = "avx2")]
+    fn blur_y_all_cols_avx2<const R: usize>(
+        src_format: MaskFormat,
+        radius_x: usize,
+        gy: &[u16; GAUSS_ARRAY_MAX],
+        src: &[u8],
+        src_rb: usize,
+        src_w: usize,
+        src_h: usize,
+        dst: &mut [u8],
+        dst_rb: usize,
+    ) {
+        let g256 = [
+            _mm256_set1_epi16(gy[0] as i16),
+            _mm256_set1_epi16(gy[1] as i16),
+            _mm256_set1_epi16(gy[2] as i16),
+            _mm256_set1_epi16(gy[3] as i16),
+            _mm256_set1_epi16(gy[4] as i16),
+        ];
+        let g128 = [
+            _mm_set1_epi16(gy[0] as i16),
+            _mm_set1_epi16(gy[1] as i16),
+            _mm_set1_epi16(gy[2] as i16),
+            _mm_set1_epi16(gy[3] as i16),
+            _mm_set1_epi16(gy[4] as i16),
+        ];
+
+        let mut x = 0usize;
+        if src_format == MaskFormat::A8 {
+            while x + 16 <= src_w {
+                blur_column_a8_16_avx2::<R>(radius_x, x, &g256, src, src_rb, src_h, dst, dst_rb);
+                x += 16;
+            }
+        }
+        while x + 8 <= src_w {
+            blur_column_8_avx2::<R>(
+                src_format, radius_x, x, 8, &g128, src, src_rb, src_h, dst, dst_rb,
+            );
+            x += 8;
+        }
+        let x_tail = src_w - x;
+        if x_tail > 0 {
+            blur_column_8_avx2::<R>(
+                src_format, radius_x, x, x_tail, &g128, src, src_rb, src_h, dst, dst_rb,
+            );
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[target_feature(enable = "avx2")]
+    pub(super) fn small_blur_pixels_avx2(
+        sigma_x: f64,
+        sigma_y: f64,
+        src_format: MaskFormat,
+        src: &[u8],
+        src_rb: usize,
+        src_w: usize,
+        src_h: usize,
+        dst: &mut [u8],
+        dst_rb: usize,
+        dst_w: usize,
+        dst_h: usize,
+    ) -> IPoint {
+        let filter_x = GaussFilter::new(sigma_x);
+        let filter_y = GaussFilter::new(sigma_y);
+        let radius_x = filter_x.radius();
+        let radius_y = filter_y.radius();
+
+        let mut gauss_x = [0u16; GAUSS_ARRAY_MAX];
+        for (i, &d) in filter_x.factors().iter().enumerate() {
+            gauss_x[i] = (d * ((1u32 << 16) as f64)).round() as u16;
+        }
+        let mut gauss_y = [0u16; GAUSS_ARRAY_MAX];
+        for (i, &d) in filter_y.factors().iter().enumerate() {
+            gauss_y[i] = (d * ((1u32 << 16) as f64)).round() as u16;
+        }
+
+        match radius_y {
+            0 => {
+                if src_format == MaskFormat::A8 {
+                    for y in 0..src_h {
+                        let s = &src[y * src_rb..y * src_rb + src_w];
+                        let d_off = y * dst_rb + radius_x;
+                        dst[d_off..d_off + src_w].copy_from_slice(s);
+                    }
+                } else {
+                    for y in 0..src_h {
+                        let src_row = &src[y * src_rb..];
+                        let dst_off = y * dst_rb + radius_x;
+                        for x in 0..src_w {
+                            dst[dst_off + x] = read_src_alpha(src_format, src_row, x);
+                        }
+                    }
+                }
+            }
+            1 => blur_y_all_cols_avx2::<1>(src_format, radius_x, &gauss_y, src, src_rb, src_w, src_h, dst, dst_rb),
+            2 => blur_y_all_cols_avx2::<2>(src_format, radius_x, &gauss_y, src, src_rb, src_w, src_h, dst, dst_rb),
+            3 => blur_y_all_cols_avx2::<3>(src_format, radius_x, &gauss_y, src, src_rb, src_w, src_h, dst, dst_rb),
+            4 => blur_y_all_cols_avx2::<4>(src_format, radius_x, &gauss_y, src, src_rb, src_w, src_h, dst, dst_rb),
+            _ => unreachable!(),
+        }
+
+        match radius_x {
+            0 => {}
+            1 => blur_x_all_rows_avx2::<1>(&gauss_x, dst, dst_rb, src_w, dst_w, dst_h),
+            2 => blur_x_all_rows_avx2::<2>(&gauss_x, dst, dst_rb, src_w, dst_w, dst_h),
+            3 => blur_x_all_rows_avx2::<3>(&gauss_x, dst, dst_rb, src_w, dst_w, dst_h),
+            4 => blur_x_all_rows_avx2::<4>(&gauss_x, dst, dst_rb, src_w, dst_w, dst_h),
+            _ => unreachable!(),
+        }
+
+        IPoint { x: radius_x as i32, y: radius_y as i32 }
+    }
+
+    // ------------------------------------------------------------------------
+    // Large-sigma (>= 2.0) PlanGauss: 8-line AVX2 with contiguous 8B writes!
+    // ------------------------------------------------------------------------
+
+    #[inline]
+    #[target_feature(enable = "avx2")]
+    fn final_scale_u32x8(sum: __m256i, weight_v: __m256i, k_half: __m256i, shuf: __m256i) -> [u8; 8] {
+        let even = _mm256_srli_epi64::<32>(_mm256_add_epi64(_mm256_mul_epu32(sum, weight_v), k_half));
+        let odd = _mm256_add_epi64(_mm256_mul_epu32(_mm256_srli_epi64::<32>(sum), weight_v), k_half);
+        let blended = _mm256_blend_epi32::<0b1010_1010>(even, odd);
+        let p8 = _mm256_shuffle_epi8(blended, shuf);
+        let lo = (_mm_cvtsi128_si32(_mm256_castsi256_si128(p8)) as u32).to_ne_bytes();
+        let hi = (_mm_cvtsi128_si32(_mm256_extracti128_si256::<1>(p8)) as u32).to_ne_bytes();
+        [lo[0], lo[1], lo[2], lo[3], hi[0], hi[1], hi[2], hi[3]]
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[target_feature(enable = "avx2")]
+    fn plan_gauss_8lines_avx2(
+        plan: &PlanGauss,
+        src_format: MaskFormat,
+        src: &[u8],
+        src_rb: usize,
+        y_start: usize,
+        src_len: usize,
+        dst: &mut [u8],
+        dst_stride: usize,
+        dst_count: usize,
+        buffer: &mut [[u32; 8]],
+    ) {
+        let total = plan.buffer_size();
+        if total == 0 {
+            let n = src_len.min(dst_count);
+            for i in 0..n {
+                let mut out = [0u8; 8];
+                if src_format == MaskFormat::A8 {
+                    for r in 0..8 {
+                        out[r] = src[(y_start + r) * src_rb + i];
+                    }
+                } else {
+                    for r in 0..8 {
+                        out[r] = read_src_alpha(src_format, &src[(y_start + r) * src_rb..], i);
+                    }
+                }
+                let doff = i * dst_stride + y_start;
+                dst[doff..doff + 8].copy_from_slice(&out);
+            }
+            return;
+        }
+
+        let p0 = plan.pass0_size;
+        let p1 = plan.pass1_size;
+        let p2 = plan.pass2_size;
+        assert!(p0 > 0 && p1 > 0 && p2 > 0);
+        assert!(y_start + 8 <= dst_stride);
+        assert!(dst.len() >= dst_count * dst_stride);
+
+        buffer[..total].fill([0; 8]);
+        let (b0, rest) = buffer[..total].split_at_mut(p0);
+        let (b1, b2) = rest.split_at_mut(p1);
+
+        let weight_v = _mm256_set1_epi32(plan.weight as i32);
+        let k_half = _mm256_set1_epi64x(1i64 << 31);
+        let shuf = _mm256_setr_epi8(
+            0, 4, 8, 12, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+            0, 4, 8, 12, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+        );
+        let vzero = _mm256_setzero_si256();
+
+        let mut c0 = 0usize;
+        let mut c1 = 0usize;
+        let mut c2 = 0usize;
+        let mut sum0 = vzero;
+        let mut sum1 = vzero;
+        let mut sum2 = vzero;
+
+        let r0 = y_start * src_rb;
+        let r1 = r0 + src_rb;
+        let r2 = r1 + src_rb;
+        let r3 = r2 + src_rb;
+        let r4 = r3 + src_rb;
+        let r5 = r4 + src_rb;
+        let r6 = r5 + src_rb;
+        let r7 = r6 + src_rb;
+
+        macro_rules! step_pg {
+            ($leading:expr, $dst_row:expr) => {{
+                let leading = $leading;
+                sum0 = _mm256_add_epi32(sum0, leading);
+                sum1 = _mm256_add_epi32(sum1, sum0);
+                sum2 = _mm256_add_epi32(sum2, sum1);
+
+                let out = final_scale_u32x8(sum2, weight_v, k_half, shuf);
+                $dst_row[y_start..y_start + 8].copy_from_slice(&out);
+
+                let slot2 = &mut b2[c2];
+                sum2 = _mm256_sub_epi32(sum2, load_m256i_u32(slot2));
+                store_m256i_u32(sum1, slot2);
+                c2 += 1;
+                if c2 >= b2.len() {
+                    c2 = 0;
+                }
+
+                let slot1 = &mut b1[c1];
+                sum1 = _mm256_sub_epi32(sum1, load_m256i_u32(slot1));
+                store_m256i_u32(sum0, slot1);
+                c1 += 1;
+                if c1 >= b1.len() {
+                    c1 = 0;
+                }
+
+                let slot0 = &mut b0[c0];
+                sum0 = _mm256_sub_epi32(sum0, load_m256i_u32(slot0));
+                store_m256i_u32(leading, slot0);
+                c0 += 1;
+                if c0 >= b0.len() {
+                    c0 = 0;
+                }
+            }};
+        }
+
+        let no_change_count = if plan.sliding_window > (src_len as i32) {
+            (plan.sliding_window - (src_len as i32)) as usize
+        } else {
+            0
+        };
+        let written = src_len + no_change_count;
+        let dst_active = &mut dst[..dst_count * dst_stride];
+
+        if src_format == MaskFormat::A8 {
+            let s0 = &src[r0..r0 + src_len];
+            let s1 = &src[r1..r1 + src_len];
+            let s2 = &src[r2..r2 + src_len];
+            let s3 = &src[r3..r3 + src_len];
+            let s4 = &src[r4..r4 + src_len];
+            let s5 = &src[r5..r5 + src_len];
+            let s6 = &src[r6..r6 + src_len];
+            let s7 = &src[r7..r7 + src_len];
+
+            let mut dst_iter = dst_active.chunks_exact_mut(dst_stride);
+            for i in 0..src_len {
+                let leading = _mm256_setr_epi32(
+                    s0[i] as i32, s1[i] as i32, s2[i] as i32, s3[i] as i32,
+                    s4[i] as i32, s5[i] as i32, s6[i] as i32, s7[i] as i32,
+                );
+                if let Some(drow) = dst_iter.next() {
+                    step_pg!(leading, drow);
+                }
+            }
+            for _ in 0..no_change_count {
+                if let Some(drow) = dst_iter.next() {
+                    step_pg!(vzero, drow);
+                }
+            }
+
+            // Backward pass from right edge.
+            b0.fill([0; 8]);
+            b1.fill([0; 8]);
+            b2.fill([0; 8]);
+            sum0 = vzero;
+            sum1 = vzero;
+            sum2 = vzero;
+
+            let tail_rows = dst_count.saturating_sub(written);
+            if tail_rows > 0 {
+                let mut src_idx = src_len;
+                for drow in dst_active[written * dst_stride..].chunks_exact_mut(dst_stride).rev() {
+                    src_idx -= 1;
+                    let leading = _mm256_setr_epi32(
+                        s0[src_idx] as i32, s1[src_idx] as i32, s2[src_idx] as i32, s3[src_idx] as i32,
+                        s4[src_idx] as i32, s5[src_idx] as i32, s6[src_idx] as i32, s7[src_idx] as i32,
+                    );
+                    step_pg!(leading, drow);
+                }
+            }
+        } else {
+            let mut dst_iter = dst_active.chunks_exact_mut(dst_stride);
+            for i in 0..src_len {
+                let leading = _mm256_setr_epi32(
+                    read_src_alpha(src_format, &src[r0..], i) as i32,
+                    read_src_alpha(src_format, &src[r1..], i) as i32,
+                    read_src_alpha(src_format, &src[r2..], i) as i32,
+                    read_src_alpha(src_format, &src[r3..], i) as i32,
+                    read_src_alpha(src_format, &src[r4..], i) as i32,
+                    read_src_alpha(src_format, &src[r5..], i) as i32,
+                    read_src_alpha(src_format, &src[r6..], i) as i32,
+                    read_src_alpha(src_format, &src[r7..], i) as i32,
+                );
+                if let Some(drow) = dst_iter.next() {
+                    step_pg!(leading, drow);
+                }
+            }
+            for _ in 0..no_change_count {
+                if let Some(drow) = dst_iter.next() {
+                    step_pg!(vzero, drow);
+                }
+            }
+
+            b0.fill([0; 8]);
+            b1.fill([0; 8]);
+            b2.fill([0; 8]);
+            sum0 = vzero;
+            sum1 = vzero;
+            sum2 = vzero;
+
+            let tail_rows = dst_count.saturating_sub(written);
+            if tail_rows > 0 {
+                let mut src_idx = src_len;
+                for drow in dst_active[written * dst_stride..].chunks_exact_mut(dst_stride).rev() {
+                    src_idx -= 1;
+                    let leading = _mm256_setr_epi32(
+                        read_src_alpha(src_format, &src[r0..], src_idx) as i32,
+                        read_src_alpha(src_format, &src[r1..], src_idx) as i32,
+                        read_src_alpha(src_format, &src[r2..], src_idx) as i32,
+                        read_src_alpha(src_format, &src[r3..], src_idx) as i32,
+                        read_src_alpha(src_format, &src[r4..], src_idx) as i32,
+                        read_src_alpha(src_format, &src[r5..], src_idx) as i32,
+                        read_src_alpha(src_format, &src[r6..], src_idx) as i32,
+                        read_src_alpha(src_format, &src[r7..], src_idx) as i32,
+                    );
+                    step_pg!(leading, drow);
+                }
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[target_feature(enable = "avx2")]
+    pub(super) fn plan_gauss_blur_pixels_avx2(
+        sigma_w: f64,
+        sigma_h: f64,
+        src_format: MaskFormat,
+        src: &[u8],
+        src_rb: usize,
+        src_w: usize,
+        src_h: usize,
+        dst: &mut [u8],
+        dst_rb: usize,
+        dst_w: usize,
+        dst_h: usize,
+    ) -> IPoint {
+        let plan_w = PlanGauss::new(sigma_w);
+        let plan_h = PlanGauss::new(sigma_h);
+        let border_w = plan_w.border();
+        let border_h = plan_h.border();
+
+        let tmp_w = src_h;
+        let tmp_h = dst_w;
+        if tmp_w == 0 || tmp_h > (i32::MAX as usize) / tmp_w {
+            return IPoint { x: 0, y: 0 };
+        }
+
+        let buffer_size = plan_w.buffer_size().max(plan_h.buffer_size());
+        let mut guard = MaskScratchGuard::acquire();
+        let scratch = guard.get_mut();
+        scratch.buf_u32x8.resize(buffer_size, [0; 8]);
+        scratch.buf_u32.resize(buffer_size, 0);
+        scratch.tmp.resize(tmp_w * tmp_h, 0);
+
+        let buf8 = &mut scratch.buf_u32x8[..buffer_size];
+        let buf1 = &mut scratch.buf_u32[..buffer_size];
+        let tmp = &mut scratch.tmp[..tmp_w * tmp_h];
+
+        // Pass 1: Blur horizontally and transpose into tmp (8 rows at a time -> 8B contiguous writes).
+        let mut y = 0usize;
+        while y + 8 <= src_h {
+            plan_gauss_8lines_avx2(
+                &plan_w, src_format, src, src_rb, y, src_w, tmp, tmp_w, tmp_h, buf8,
+            );
+            y += 8;
+        }
+        while y < src_h {
+            let row = &src[y * src_rb..];
+            plan_w.blur_line(
+                src_w,
+                |x| read_src_alpha(src_format, row, x),
+                tmp,
+                y,
+                tmp_w,
+                tmp_h,
+                buf1,
+            );
+            y += 1;
+        }
+
+        // Pass 2: Blur vertically from tmp and transpose into dst (8 cols at a time -> 8B contiguous writes).
+        let mut x = 0usize;
+        while x + 8 <= tmp_h {
+            plan_gauss_8lines_avx2(
+                &plan_h, MaskFormat::A8, tmp, tmp_w, x, tmp_w, dst, dst_rb, dst_h, buf8,
+            );
+            x += 8;
+        }
+        while x < tmp_h {
+            let row = &tmp[x * tmp_w..x * tmp_w + tmp_w];
+            plan_h.blur_line(tmp_w, |i| row[i], dst, x, dst_rb, dst_h, buf1);
+            x += 1;
+        }
+
+        IPoint { x: border_w, y: border_h }
+    }
 }
 
 #[cfg(test)]

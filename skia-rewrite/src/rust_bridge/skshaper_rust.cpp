@@ -163,6 +163,7 @@ public:
         SkASSERT(!fLanguage || this->endOfCurrentRun() <= fLanguage->endOfCurrentRun());
         SkiaRsFontFallbackCallbacks cbs{
                 this,
+                fFallbackMgr != nullptr,
                 [](void* c, int32_t u) -> bool {
                     return static_cast<RustFontMgrRunIterator*>(c)->fFont.unicharToGlyph(u) != 0;
                 },
@@ -188,6 +189,49 @@ public:
                 [](void* c, bool fb, int32_t u) -> bool {
                     auto* s = static_cast<RustFontMgrRunIterator*>(c);
                     return (fb ? s->fFallbackFont : s->fFont).unicharToGlyph(u) != 0;
+                },
+                [](void* c, bool fb, uint64_t* outLo, uint64_t* outHi) -> bool {
+                    auto* s = static_cast<RustFontMgrRunIterator*>(c);
+                    const SkFont& font = fb ? s->fFallbackFont : s->fFont;
+                    if (fb && !font.getTypeface()) {
+                        *outLo = 0;
+                        *outHi = 0;
+                        return true;
+                    }
+                    static const char kAscii128[128] = {
+                        0,  1,  2,  3,  4,  5,  6,  7,  8,  9,  10, 11, 12, 13, 14, 15,
+                        16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31,
+                        32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47,
+                        48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63,
+                        64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79,
+                        80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95,
+                        96, 97, 98, 99, 100,101,102,103,104,105,106,107,108,109,110,111,
+                        112,113,114,115,116,117,118,119,120,121,122,123,124,125,126,127,
+                    };
+                    SkGlyphID glyphs[128];
+                    font.textToGlyphs(kAscii128, 128, SkTextEncoding::kUTF8, {glyphs, 128});
+                    uint64_t lo = 0, hi = 0;
+                    for (int i = 0; i < 64; ++i) {
+                        if (glyphs[i] != 0) lo |= (uint64_t{1} << i);
+                    }
+                    for (int i = 0; i < 64; ++i) {
+                        if (glyphs[64 + i] != 0) hi |= (uint64_t{1} << i);
+                    }
+                    *outLo = lo;
+                    *outHi = hi;
+                    return true;
+                },
+                [](void* c, bool fb, const int32_t* cps, size_t n, bool* outHas) {
+                    auto* s = static_cast<RustFontMgrRunIterator*>(c);
+                    const SkFont& font = fb ? s->fFallbackFont : s->fFont;
+                    if (fb && !font.getTypeface()) {
+                        for (size_t i = 0; i < n; ++i) outHas[i] = false;
+                        return;
+                    }
+                    AutoSTMalloc<64, SkGlyphID> glyphs(n);
+                    font.textToGlyphs(cps, n * sizeof(SkUnichar), SkTextEncoding::kUTF32,
+                                      {glyphs.get(), n});
+                    for (size_t i = 0; i < n; ++i) outHas[i] = glyphs[i] != 0;
                 },
         };
         skia_rs_shaper_font_mgr_consume(
@@ -461,16 +505,17 @@ std::unique_ptr<SkShaper::BiDiRunIterator> BidiRunIterator(sk_sp<SkUnicode> unic
                                                            size_t utf8Bytes,
                                                            uint8_t bidiLevel) {
     if (!unicode || !SkTFitsIn<int32_t>(utf8Bytes)) return nullptr;
-    SkiaRsShaperU16s utf16{};
-    if (!skia_rs_shaper_utf8_to_utf16(reinterpret_cast<const uint8_t*>(utf8), utf8Bytes, &utf16)) {
-        skia_rs_shaper_free_u16s(utf16);
+    AutoSTMalloc<256, uint16_t> utf16(utf8Bytes > 0 ? utf8Bytes : 1);
+    size_t utf16Len = 0;
+    if (utf8Bytes > 0 && !skia_rs_shaper_utf8_to_utf16_into(
+                                 reinterpret_cast<const uint8_t*>(utf8), utf8Bytes, utf16.get(),
+                                 utf8Bytes, &utf16Len)) {
         return nullptr;
     }
-    struct Guard { SkiaRsShaperU16s b; ~Guard() { skia_rs_shaper_free_u16s(b); } } g{utf16};
-    if (!SkTFitsIn<int32_t>(utf16.len)) return nullptr;
+    if (!SkTFitsIn<int32_t>(utf16Len)) return nullptr;
     static const uint16_t kEmpty = 0;
     auto bidi = unicode->makeBidiIterator(
-            utf16.len ? utf16.ptr : &kEmpty, static_cast<int32_t>(utf16.len),
+            utf16Len ? utf16.get() : &kEmpty, static_cast<int32_t>(utf16Len),
             (bidiLevel % 2 == 0) ? SkBidiIterator::kLTR : SkBidiIterator::kRTL);
     return bidi ? std::make_unique<RustUnicodeBidiRunIterator>(utf8, utf8Bytes, std::move(bidi)) : nullptr;
 }

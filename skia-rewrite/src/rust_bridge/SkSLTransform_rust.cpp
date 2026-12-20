@@ -518,18 +518,29 @@ void Transform::EliminateEmptyStatements(Module& module) {
             if (stmt->is<Block>()) {
                 StatementArray& children = stmt->as<Block>().children();
                 const size_t n = static_cast<size_t>(children.size());
-                std::vector<bool> emptyFlags(n);
-                for (size_t i = 0; i < n; ++i) {
-                    emptyFlags[i] = children[i]->isEmpty();
+                if (n == 0) {
+                    return false;
                 }
-                // `std::vector<bool>` is bit-packed; copy to plain bool buffer for FFI.
-                std::vector<uint8_t> plainFlags(n);
+                constexpr size_t kSmallN = 64;
+                uint8_t stackFlags[kSmallN];
+                std::vector<uint8_t> heapFlags;
+                uint8_t* flagsPtr = stackFlags;
+                if (n > kSmallN) {
+                    heapFlags.resize(n);
+                    flagsPtr = heapFlags.data();
+                }
+                bool anyEmpty = false;
                 for (size_t i = 0; i < n; ++i) {
-                    plainFlags[i] = emptyFlags[i] ? 1 : 0;
+                    bool e = children[i]->isEmpty();
+                    flagsPtr[i] = e ? 1 : 0;
+                    anyEmpty |= e;
+                }
+                if (!anyEmpty) {
+                    return false;
                 }
                 std::vector<uint32_t> keptIndices;
                 skia_rs_sksl_transform_filter_non_empty_indices(
-                        reinterpret_cast<const bool*>(plainFlags.data()),
+                        reinterpret_cast<const bool*>(flagsPtr),
                         n,
                         copy_u32_vec_cb,
                         &keptIndices);
@@ -595,13 +606,20 @@ void Transform::EliminateUnnecessaryBraces(const Context& context, Module& modul
             }
             Block& block = stmt->as<Block>();
             const size_t n = static_cast<size_t>(block.children().size());
-            std::vector<uint8_t> emptyFlags(n);
+            constexpr size_t kSmallN = 64;
+            uint8_t stackFlags[kSmallN];
+            std::vector<uint8_t> heapFlags;
+            uint8_t* flagsPtr = stackFlags;
+            if (n > kSmallN) {
+                heapFlags.resize(n);
+                flagsPtr = heapFlags.data();
+            }
             for (size_t i = 0; i < n; ++i) {
-                emptyFlags[i] = block.children()[i]->isEmpty() ? 1 : 0;
+                flagsPtr[i] = block.children()[i]->isEmpty() ? 1 : 0;
             }
             SkiaRsBraceElimDecision decision =
                     skia_rs_sksl_transform_classify_unnecessary_braces(
-                            reinterpret_cast<const bool*>(emptyFlags.data()), n);
+                            reinterpret_cast<const bool*>(flagsPtr), n);
             if (decision.action == 1) {
                 stmt = Nop::Make();
             } else if (decision.action == 2) {

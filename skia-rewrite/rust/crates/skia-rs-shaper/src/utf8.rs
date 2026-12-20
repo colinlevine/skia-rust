@@ -65,12 +65,53 @@ pub fn next_utf8_with_replacement(bytes: &[u8]) -> (i32, usize) {
     (if val < 0 { REPLACEMENT_CHAR } else { val }, consumed)
 }
 
+/// Returns the length of the leading pure-ASCII prefix (`b < 0x80`) of `bytes`.
+#[inline]
+pub fn ascii_prefix_len(bytes: &[u8]) -> usize {
+    #[cfg(target_endian = "little")]
+    {
+        const HI_BITS: u64 = 0x8080_8080_8080_8080;
+        let mut pos = 0usize;
+        let (chunks, rem) = bytes.as_chunks::<8>();
+        for c in chunks {
+            let m = u64::from_ne_bytes(*c) & HI_BITS;
+            if m != 0 {
+                return pos + (m.trailing_zeros() as usize >> 3);
+            }
+            pos += 8;
+        }
+        for &b in rem {
+            if b >= 0x80 {
+                return pos;
+            }
+            pos += 1;
+        }
+        pos
+    }
+    #[cfg(not(target_endian = "little"))]
+    {
+        let mut i = 0;
+        while i < bytes.len() && bytes[i] < 0x80 {
+            i += 1;
+        }
+        i
+    }
+}
+
 /// Counts UTF-8 codepoints matching `SkUTF::CountUTF8`.
 /// Returns `-1` if `bytes` contains invalid UTF-8.
 pub fn count_utf8(bytes: &[u8]) -> i32 {
     let mut count = 0i32;
     let mut pos = 0usize;
     while pos < bytes.len() {
+        let ascii = ascii_prefix_len(&bytes[pos..]);
+        if ascii > 0 {
+            count += ascii as i32;
+            pos += ascii;
+            if pos >= bytes.len() {
+                break;
+            }
+        }
         let ty = utf8_byte_type(bytes[pos]);
         if ty <= 0 || pos + (ty as usize) > bytes.len() {
             return -1;
@@ -117,23 +158,161 @@ pub const fn to_utf16(uni: i32) -> ([u16; 2], usize) {
     }
 }
 
-/// Converts UTF-8 bytes to UTF-16 code units matching `SkUTF::UTF8ToUTF16`.
-/// Returns `None` on invalid UTF-8.
-pub fn utf8_to_utf16(bytes: &[u8]) -> Option<Vec<u16>> {
-    let mut out = Vec::with_capacity(bytes.len());
+/// Converts UTF-8 bytes into a caller-supplied UTF-16 slice, returning `Some(units_written)`
+/// or `None` on invalid UTF-8 / insufficient capacity.
+pub fn utf8_to_utf16_into(bytes: &[u8], dst: &mut [u16]) -> Option<usize> {
     let mut pos = 0usize;
+    let mut out_pos = 0usize;
     while pos < bytes.len() {
+        let b = bytes[pos];
+        if b < 0x80 {
+            if out_pos >= dst.len() {
+                return None;
+            }
+            dst[out_pos] = b as u16;
+            pos += 1;
+            out_pos += 1;
+            continue;
+        }
         let (uni, consumed) = next_utf8(&bytes[pos..]);
         if uni < 0 {
             return None;
         }
         let (units, len) = to_utf16(uni);
-        if len == 0 {
+        if len == 0 || out_pos + len > dst.len() {
             return None;
         }
-        out.extend_from_slice(&units[..len]);
+        dst[out_pos..out_pos + len].copy_from_slice(&units[..len]);
+        out_pos += len;
         pos += consumed;
     }
+    Some(out_pos)
+}
+
+/// Safe AVX2 (16–32 bytes/iter ASCII fast path) UTF-8 to UTF-16 conversion.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+pub fn utf8_to_utf16_into_avx2(src: &[u8], dst: &mut [u16]) -> Option<usize> {
+    use core::arch::x86_64::*;
+
+    #[inline]
+    #[target_feature(enable = "avx2")]
+    fn load_m256i(b: &[u8; 32]) -> __m256i {
+        let q0 = i64::from_ne_bytes([b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]]);
+        let q1 = i64::from_ne_bytes([b[8], b[9], b[10], b[11], b[12], b[13], b[14], b[15]]);
+        let q2 = i64::from_ne_bytes([b[16], b[17], b[18], b[19], b[20], b[21], b[22], b[23]]);
+        let q3 = i64::from_ne_bytes([b[24], b[25], b[26], b[27], b[28], b[29], b[30], b[31]]);
+        _mm256_setr_epi64x(q0, q1, q2, q3)
+    }
+
+    #[inline]
+    #[target_feature(enable = "avx2")]
+    fn load_m128i(b: &[u8; 16]) -> __m128i {
+        let q0 = i64::from_ne_bytes([b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]]);
+        let q1 = i64::from_ne_bytes([b[8], b[9], b[10], b[11], b[12], b[13], b[14], b[15]]);
+        _mm_set_epi64x(q1, q0)
+    }
+
+    #[inline]
+    #[target_feature(enable = "avx2")]
+    fn store_u16x16(v: __m256i, out: &mut [u16; 16]) {
+        let lo = _mm256_castsi256_si128(v);
+        let hi = _mm256_extracti128_si256::<1>(v);
+        let q0 = _mm_extract_epi64::<0>(lo) as u64;
+        let q1 = _mm_extract_epi64::<1>(lo) as u64;
+        let q2 = _mm_extract_epi64::<0>(hi) as u64;
+        let q3 = _mm_extract_epi64::<1>(hi) as u64;
+        *out = [
+            q0 as u16,
+            (q0 >> 16) as u16,
+            (q0 >> 32) as u16,
+            (q0 >> 48) as u16,
+            q1 as u16,
+            (q1 >> 16) as u16,
+            (q1 >> 32) as u16,
+            (q1 >> 48) as u16,
+            q2 as u16,
+            (q2 >> 16) as u16,
+            (q2 >> 32) as u16,
+            (q2 >> 48) as u16,
+            q3 as u16,
+            (q3 >> 16) as u16,
+            (q3 >> 32) as u16,
+            (q3 >> 48) as u16,
+        ];
+    }
+
+    let mut pos = 0usize;
+    let mut out_pos = 0usize;
+
+    while src.len() - pos >= 32 && dst.len() - out_pos >= 32 {
+        let (c32, _) = src[pos..].as_chunks::<32>();
+        let v = load_m256i(&c32[0]);
+        let mask = _mm256_movemask_epi8(v) as u32;
+        if mask == 0 {
+            let lo = _mm256_cvtepu8_epi16(_mm256_castsi256_si128(v));
+            let hi = _mm256_cvtepu8_epi16(_mm256_extracti128_si256::<1>(v));
+            let (d0, _) = dst[out_pos..].as_chunks_mut::<16>();
+            store_u16x16(lo, &mut d0[0]);
+            let (d1, _) = dst[out_pos + 16..].as_chunks_mut::<16>();
+            store_u16x16(hi, &mut d1[0]);
+            pos += 32;
+            out_pos += 32;
+            continue;
+        }
+        let mut ascii_run = mask.trailing_zeros() as usize;
+        if ascii_run >= 16 {
+            let lo = _mm256_cvtepu8_epi16(_mm256_castsi256_si128(v));
+            let (d0, _) = dst[out_pos..].as_chunks_mut::<16>();
+            store_u16x16(lo, &mut d0[0]);
+            pos += 16;
+            out_pos += 16;
+            ascii_run -= 16;
+        }
+        for i in 0..ascii_run {
+            dst[out_pos + i] = src[pos + i] as u16;
+        }
+        pos += ascii_run;
+        out_pos += ascii_run;
+
+        let (uni, consumed) = next_utf8(&src[pos..]);
+        if uni < 0 {
+            return None;
+        }
+        let (units, len) = to_utf16(uni);
+        if len == 0 || out_pos + len > dst.len() {
+            return None;
+        }
+        dst[out_pos..out_pos + len].copy_from_slice(&units[..len]);
+        out_pos += len;
+        pos += consumed;
+    }
+
+    if src.len() - pos >= 16 && dst.len() - out_pos >= 16 {
+        let (c16, _) = src[pos..].as_chunks::<16>();
+        let v16 = load_m128i(&c16[0]);
+        if _mm_movemask_epi8(v16) == 0 {
+            let wide = _mm256_cvtepu8_epi16(v16);
+            let (d0, _) = dst[out_pos..].as_chunks_mut::<16>();
+            store_u16x16(wide, &mut d0[0]);
+            pos += 16;
+            out_pos += 16;
+        }
+    }
+
+    let tail = utf8_to_utf16_into(&src[pos..], &mut dst[out_pos..])?;
+    Some(out_pos + tail)
+}
+
+/// Converts UTF-8 bytes to UTF-16 code units matching `SkUTF::UTF8ToUTF16`.
+/// Returns `None` on invalid UTF-8.
+pub fn utf8_to_utf16(bytes: &[u8]) -> Option<Vec<u16>> {
+    if bytes.is_empty() {
+        return Some(Vec::new());
+    }
+    let mut out = vec![0u16; bytes.len()];
+    let written = utf8_to_utf16_into(bytes, &mut out)?;
+    out.truncate(written);
     Some(out)
 }
 

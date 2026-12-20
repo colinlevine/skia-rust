@@ -66,7 +66,7 @@ struct FfiMetalShaderCaps {
 typedef void (*FfiMetalStringCallback)(void* ctx, const uint8_t* ptr, size_t len);
 #endif
 
-bool skia_rs_sksl_metal_generate(const void* prog, const FfiMetalShaderCaps* caps, const FfiMetalSettings* settings, void* ctx, FfiMetalStringCallback on_output, FfiMetalErrorCallback on_error);
+bool skia_rs_sksl_metal_generate(void* prog, const FfiMetalShaderCaps* caps, const FfiMetalSettings* settings, void* ctx, FfiMetalStringCallback on_output, FfiMetalErrorCallback on_error);
 
 #ifdef __cplusplus
 }  // extern "C"

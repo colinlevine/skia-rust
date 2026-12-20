@@ -1,7 +1,7 @@
 //! Shared SkSL IR types, enums, flags, layout structs, `MemoryLayout`, and
 //! `SkiaTHashSet` (matching `skia_private::THashSet<SpvCapability>` iteration order).
 
-use std::collections::HashMap;
+use crate::FxHashMap;
 
 use crate::spirv_defs::spv_dim;
 
@@ -1185,9 +1185,9 @@ pub struct ProgramIr {
     /// Specialization map: `FuncId -> Vec<FunctionSpecialization>`.
     /// Presence with an empty `Vec` means the function requires specialization but has 0 reachable
     /// call sites (so it must be omitted from codegen).
-    pub specialization_map: HashMap<FuncId, Vec<FunctionSpecialization>>,
+    pub specialization_map: FxHashMap<FuncId, Vec<FunctionSpecialization>>,
     /// Specialized call map: `(call_expr_id, parent_spec_index) -> target_spec_index`.
-    pub specialized_call_map: HashMap<(ExprId, i32), i32>,
+    pub specialized_call_map: FxHashMap<(ExprId, i32), i32>,
 }
 
 impl ProgramIr {

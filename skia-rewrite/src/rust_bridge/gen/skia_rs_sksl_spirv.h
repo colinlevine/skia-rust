@@ -61,7 +61,7 @@ struct FfiSpirvSettings {
 typedef void (*FfiWordsCallback)(void* ctx, const uint32_t* ptr, size_t word_count);
 #endif
 
-bool skia_rs_sksl_spirv_generate(const void* prog, const FfiSpirvCaps* caps, const FfiSpirvSettings* settings, void* ctx, FfiWordsCallback on_words, FfiErrorCallback on_error);
+bool skia_rs_sksl_spirv_generate(void* prog, const FfiSpirvCaps* caps, const FfiSpirvSettings* settings, void* ctx, FfiWordsCallback on_words, FfiErrorCallback on_error);
 
 #ifdef __cplusplus
 }  // extern "C"

@@ -69,15 +69,6 @@ fn matrix_scale(sx: f32, sy: f32) -> Matrix {
 
 /// Computes the 3x3 row-major matrix matching `TransformAdapter2D::totalMatrix()`.
 pub fn compute_transform_2d(params: &Transform2DParams) -> [f32; 9] {
-    let skew_matrix = if params.skew == 0.0 {
-        Matrix::identity()
-    } else {
-        let sk = -degrees_to_radians(pin_f32(params.skew, -MAX_SKEW_ANGLE, MAX_SKEW_ANGLE));
-        let sa = degrees_to_radians(params.skew_axis);
-        let a = matrix_concat(&matrix_rotate_rad(sa), &matrix_skew(sk.tan(), 0.0));
-        matrix_concat(&a, &matrix_rotate_rad(-sa))
-    };
-
     let t_pos = Matrix::translate(params.position[0], params.position[1]);
     let t_rot = matrix_rotate_deg(params.rotation + params.orientation);
     let t_scl = matrix_scale(params.scale[0] / 100.0, params.scale[1] / 100.0);
@@ -86,7 +77,15 @@ pub fn compute_transform_2d(params: &Transform2DParams) -> [f32; 9] {
     // Left-to-right multiplication order matching C++ operator*:
     // (((T_pos * T_rot) * T_skew) * T_scale) * T_anchor
     let m = matrix_concat(&t_pos, &t_rot);
-    let m = matrix_concat(&m, &skew_matrix);
+    let m = if params.skew == 0.0 {
+        m
+    } else {
+        let sk = -degrees_to_radians(pin_f32(params.skew, -MAX_SKEW_ANGLE, MAX_SKEW_ANGLE));
+        let sa = degrees_to_radians(params.skew_axis);
+        let a = matrix_concat(&matrix_rotate_rad(sa), &matrix_skew(sk.tan(), 0.0));
+        let skew_matrix = matrix_concat(&a, &matrix_rotate_rad(-sa));
+        matrix_concat(&m, &skew_matrix)
+    };
     let m = matrix_concat(&m, &t_scl);
     let m = matrix_concat(&m, &t_anc);
     m.mat

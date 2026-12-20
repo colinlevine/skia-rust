@@ -27,6 +27,7 @@
 #include "include/effects/SkRuntimeEffect.h"
 #include "include/private/SkDebug.h"
 #include "include/private/SkTArray.h"
+#include "include/private/SkTemplates.h"
 #include "include/private/SkTo.h"
 #include "modules/jsonreader/SkJSONReader.h"
 #include "modules/skottie/include/ExternalLayer.h"
@@ -72,6 +73,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <limits>
 #include <memory>
 #include <utility>
 #include <vector>
@@ -97,16 +99,30 @@ template <> bool Parse<bool>(const Value& v, bool* b) {
 }
 
 template <> bool Parse<int>(const Value& v, int* i) {
-    int32_t val = 0;
-    if (const NumberValue* n = v; n && skia_rs_skottie_core_parse_i32_from_f64(**n, &val)) {
-        *i = val; return true;
+    if (const NumberValue* n = v) {
+        const double dbl = **n;
+        if (dbl >= static_cast<double>(std::numeric_limits<int32_t>::min()) &&
+            dbl <= static_cast<double>(std::numeric_limits<int32_t>::max())) {
+            *i = static_cast<int>(static_cast<int32_t>(dbl));
+            return true;
+        }
     }
     return false;
 }
 
 template <> bool Parse<size_t>(const Value& v, size_t* sz) {
-    const NumberValue* n = v;
-    return n && skia_rs_skottie_core_parse_usize_from_f64(**n, sz);
+    if (const NumberValue* n = v) {
+        const double dbl = **n;
+        // 2^64 is exact in IEEE-754 double and equals (double)SIZE_MAX on 64-bit;
+        // strictly less avoids UB while matching all valid JSON indices inline.
+        constexpr double kMaxExact = static_cast<double>(std::numeric_limits<size_t>::max());
+        if (dbl >= 0.0 && dbl < kMaxExact) {
+            *sz = static_cast<size_t>(dbl);
+            return true;
+        }
+        return skia_rs_skottie_core_parse_usize_from_f64(dbl, sz);
+    }
+    return false;
 }
 
 template <> bool Parse<SkString>(const Value& v, SkString* s) {
@@ -481,10 +497,12 @@ class LayerController final : public Animator {
 public:
     LayerController(AnimatorScope&& anims, sk_sp<sksg::RenderNode> layer,
                     size_t tanims, float in, float out)
-        : fAnims(std::move(anims)), fLayer(std::move(layer)), fTCount(tanims), fIn(in), fOut(out) {}
+        : fAnims(std::move(anims)), fLayer(std::move(layer)), fTCount(tanims), fIn(in), fOut(out) {
+        fAnims.shrink_to_fit();
+    }
 protected:
     StateChanged onSeek(float t) override {
-        const bool active = skia_rs_skottie_core_is_layer_active(t, fIn, fOut);
+        const bool active = (t >= fIn && t < fOut) || (t > fOut && t <= fIn);
         bool changed = false;
         if (fLayer) { changed |= (fLayer->isVisible() != active); fLayer->setVisible(active); }
         const size_t n = active ? fAnims.size() : fTCount;
@@ -665,6 +683,7 @@ AnimationBuilder::AnimationInfo AnimationBuilder::parse(const skjson::ObjectValu
     fSlotsRoot = jroot["slots"];
     auto root = CompositionBuilder(*this, fCompSize, jroot).build(*this);
     auto anims = asc.release();
+    anims.shrink_to_fit();
     fStats->fAnimatorCount = anims.size();
     fRevalidator->setRoot(root);
     fRevalidator->revalidate();
@@ -1024,28 +1043,39 @@ SlotManager::SlotInfo SlotManager::getSlotInfo() const {
 // ============================================================================
 
 VectorValue::operator SkV3() const {
-    float o[3]; skia_rs_skottie_core_vector_to_v3(data(), size(), o);
-    return {o[0], o[1], o[2]};
+    return {size() > 0 ? (*this)[0] : 0.0f,
+            size() > 1 ? (*this)[1] : 0.0f,
+            size() > 2 ? (*this)[2] : 0.0f};
 }
 ColorValue::operator SkColor() const { return static_cast<SkColor4f>(*this).toSkColor(); }
 ColorValue::operator SkColor4f() const {
-    float o[4]; skia_rs_skottie_core_color_to_rgba4f(data(), size(), o);
-    return {o[0], o[1], o[2], o[3]};
+    auto pin01 = [](float x) -> float {
+        const float m = (1.0f < x) ? 1.0f : x;
+        return (0.0f < m) ? m : 0.0f;
+    };
+    return {size() > 0 ? pin01((*this)[0]) : 0.0f,
+            size() > 1 ? pin01((*this)[1]) : 0.0f,
+            size() > 2 ? pin01((*this)[2]) : 0.0f,
+            size() > 3 ? pin01((*this)[3]) : 1.0f};
 }
 
 ShapeValue::operator SkPath() const {
+    const size_t vc = size() / 6;
+    if (vc == 0) return SkPath();
     SkPathBuilder path;
-    if (size() >= 6) path.incReserve(1 + SkToInt((size() / 6) * 3));
-    auto emit = [](void* ctx, uint8_t kind, float c0x, float c0y, float c1x, float c1y, float p1x, float p1y) {
-        auto* pb = static_cast<SkPathBuilder*>(ctx);
-        switch (kind) {
-            case 0: pb->moveTo(p1x, p1y); break;
-            case 1: pb->lineTo(p1x, p1y); break;
-            case 2: pb->cubicTo({c0x, c0y}, {c1x, c1y}, {p1x, p1y}); break;
-            case 3: pb->close(); break;
+    path.incReserve(1 + SkToInt(vc * 3));
+    const size_t max_cmds = vc + 2;
+    skia_private::AutoSTMalloc<64, SkiaRsShapeCommand> cmds(max_cmds);
+    const size_t n = skia_rs_skottie_core_decode_shape_into(data(), size(), cmds.get(), max_cmds);
+    for (size_t i = 0; i < n; ++i) {
+        const auto& cmd = cmds[i];
+        switch (cmd.kind) {
+            case 0: path.moveTo(cmd.p1[0], cmd.p1[1]); break;
+            case 1: path.lineTo(cmd.p1[0], cmd.p1[1]); break;
+            case 2: path.cubicTo({cmd.c0[0], cmd.c0[1]}, {cmd.c1[0], cmd.c1[1]}, {cmd.p1[0], cmd.p1[1]}); break;
+            case 3: path.close(); break;
         }
-    };
-    skia_rs_skottie_core_decode_shape(data(), size(), emit, &path);
+    }
     return path.detach();
 }
 
@@ -1248,8 +1278,10 @@ public:
         fVals.shrink_to_fit();
         Vec2Value* vt = fVT; float* rt = fRT;
         return make_kf_anim(tr, [vals = std::move(fVals), vt, rt](SkiaRsKeyframeTrack* track, float t) {
-            const auto adj = skia_rs_skottie_core_vec2_adjust_for_rotation(
-                    skia_rs_skottie_core_kf_track_seek_lerp(track, t), vals.size(), rt != nullptr);
+            auto adj = skia_rs_skottie_core_kf_track_seek_lerp(track, t);
+            if (rt) {
+                adj = skia_rs_skottie_core_vec2_adjust_for_rotation(adj, vals.size(), true);
+            }
             auto apply = [&](const Vec2Value& nv, const Vec2Value& tan) {
                 bool ch = (nv != *vt); *vt = nv;
                 if (rt) {
@@ -1356,22 +1388,22 @@ sk_sp<KeyframeAnimator> VectorAnimatorBuilder::makeFromKeyframes(const Animation
         return nullptr;
     }
     auto* tr = skia_rs_skottie_core_kf_track_new(false, vlen, jkfs.size());
-    std::vector<float> tmp(vlen);
+    skia_private::AutoSTMalloc<64, float> tmp(vlen);
     for (size_t i = 0; i < jkfs.size(); ++i) {
         const skjson::ObjectValue* jkf = jkfs[i];
         float t = 0;
         bool ok = jkf && ::skottie::Parse<float>((*jkf)["t"], &t);
         if (ok) {
-            ok = fParseData((*jkf)["s"], vlen, tmp.data());
+            ok = fParseData((*jkf)["s"], vlen, tmp.get());
             if (!ok && i > 0 && i == jkfs.size() - 1) {
                 const skjson::ObjectValue* prev = jkfs[i - 1];
-                ok = prev && fParseData((*prev)["e"], vlen, tmp.data());
+                ok = prev && fParseData((*prev)["e"], vlen, tmp.get());
             }
         }
         bool hold = false, has_h = false; SkPoint c0, c1;
         if (ok) {
             read_kf_easing(*jkf, hold, has_h, c0, c1);
-            ok = skia_rs_skottie_core_kf_track_push_vec(tr, t, tmp.data(), vlen, hold, has_h, c0.fX, c0.fY, c1.fX, c1.fY);
+            ok = skia_rs_skottie_core_kf_track_push_vec(tr, t, tmp.get(), vlen, hold, has_h, c0.fX, c0.fY, c1.fX, c1.fY);
         }
         if (!ok) { skia_rs_skottie_core_kf_track_destroy(tr); return nullptr; }
     }
@@ -1440,14 +1472,14 @@ template <> bool AnimatablePropertyContainer::bind<ShapeValue>(const AnimationBu
         [](const skjson::Value& jv, size_t* len) {
             if (const auto* js = shape_root_obj(jv))
                 if (const skjson::ArrayValue* jvs = (*js)["v"]) {
-                    *len = skia_rs_skottie_core_shape_encoding_len(jvs->size()); return true;
+                    *len = jvs->size() * 6 + 1; return true;
                 }
             return false;
         },
         [](const skjson::Value& jv, size_t dlen, float* data) {
             const auto* js = shape_root_obj(jv);
             const skjson::ArrayValue* jvs = js ? static_cast<const skjson::ArrayValue*>((*js)["v"]) : nullptr;
-            if (!jvs || dlen != skia_rs_skottie_core_shape_encoding_len(jvs->size())) return false;
+            if (!jvs || dlen != jvs->size() * 6 + 1) return false;
             const skjson::ArrayValue* jis = (*js)["i"], *jos = (*js)["o"];
             auto pt = [](const skjson::ArrayValue* ja, size_t i, float* x, float* y, bool opt) {
                 if (!ja || i >= ja->size()) { if (!opt) return false; *x = *y = 0; return true; }

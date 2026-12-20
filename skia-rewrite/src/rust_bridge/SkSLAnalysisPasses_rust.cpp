@@ -251,6 +251,25 @@ struct StmtArena {
     std::vector<SkiaRsStmtNode> nodes;
     std::vector<uint32_t> children;
 
+    void clear() {
+        nodes.clear();
+        children.clear();
+    }
+
+    void trimToCap() {
+        constexpr size_t kMaxRetained = 4096;
+        if (nodes.capacity() > kMaxRetained) {
+            std::vector<SkiaRsStmtNode>().swap(nodes);
+        } else {
+            nodes.clear();
+        }
+        if (children.capacity() > kMaxRetained) {
+            std::vector<uint32_t>().swap(children);
+        } else {
+            children.clear();
+        }
+    }
+
     uint32_t serialize(const SkSL::Statement& s) {
         using SK = SkSL::StatementKind;
         SkiaRsStmtNode node{};
@@ -354,6 +373,46 @@ struct StmtArena {
         nodes.push_back(node);
         return idx;
     }
+};
+
+struct StmtArenaTlsSlot {
+    StmtArena arena;
+    bool inUse = false;
+};
+
+static StmtArenaTlsSlot& tls_stmt_arena_slot() {
+    thread_local StmtArenaTlsSlot slot;
+    return slot;
+}
+
+class ScopedStmtArena {
+public:
+    ScopedStmtArena() {
+        StmtArenaTlsSlot& slot = tls_stmt_arena_slot();
+        if (!slot.inUse) {
+            slot.inUse = true;
+            fArena = &slot.arena;
+            fFromTls = true;
+            fArena->clear();
+        } else {
+            fArena = &fFallback;
+            fFromTls = false;
+        }
+    }
+
+    ~ScopedStmtArena() {
+        if (fFromTls) {
+            fArena->trimToCap();
+            tls_stmt_arena_slot().inUse = false;
+        }
+    }
+
+    StmtArena* operator->() { return fArena; }
+
+private:
+    StmtArena* fArena = nullptr;
+    bool fFromTls = false;
+    StmtArena fFallback;
 };
 
 #ifndef SKIA_RS_U_anonymous_SkiaRsTypeKey_anonymous_make_type_key__0c3a56
@@ -712,49 +771,49 @@ bool Analysis::CanExitWithoutReturningValue(const FunctionDeclaration& funcDecl,
         return skia_rs_sksl_analysis_can_exit_without_returning_value(
             true, nullptr, 0, nullptr, 0, 0);
     }
-    StmtArena arena;
-    uint32_t root = arena.serialize(body);
+    ScopedStmtArena arena;
+    uint32_t root = arena->serialize(body);
     return skia_rs_sksl_analysis_can_exit_without_returning_value(
         false,
-        arena.nodes.data(), arena.nodes.size(),
-        arena.children.data(), arena.children.size(),
+        arena->nodes.data(), arena->nodes.size(),
+        arena->children.data(), arena->children.size(),
         root);
 }
 
 Analysis::LoopControlFlowInfo Analysis::GetLoopControlFlowInfo(const Statement& stmt) {
-    StmtArena arena;
-    uint32_t root = arena.serialize(stmt);
+    ScopedStmtArena arena;
+    uint32_t root = arena->serialize(stmt);
     return std::bit_cast<Analysis::LoopControlFlowInfo>(
         skia_rs_sksl_analysis_get_loop_control_flow_info(
-            arena.nodes.data(), arena.nodes.size(),
-            arena.children.data(), arena.children.size(),
+            arena->nodes.data(), arena->nodes.size(),
+            arena->children.data(), arena->children.size(),
             root));
 }
 
 bool Analysis::SwitchCaseContainsUnconditionalExit(const Statement& stmt) {
-    StmtArena arena;
-    uint32_t root = arena.serialize(stmt);
+    ScopedStmtArena arena;
+    uint32_t root = arena->serialize(stmt);
     return skia_rs_sksl_analysis_switch_case_contains_exit(
-        arena.nodes.data(), arena.nodes.size(),
-        arena.children.data(), arena.children.size(),
+        arena->nodes.data(), arena->nodes.size(),
+        arena->children.data(), arena->children.size(),
         root, /*conditional_exits=*/false);
 }
 
 bool Analysis::SwitchCaseContainsConditionalExit(const Statement& stmt) {
-    StmtArena arena;
-    uint32_t root = arena.serialize(stmt);
+    ScopedStmtArena arena;
+    uint32_t root = arena->serialize(stmt);
     return skia_rs_sksl_analysis_switch_case_contains_exit(
-        arena.nodes.data(), arena.nodes.size(),
-        arena.children.data(), arena.children.size(),
+        arena->nodes.data(), arena->nodes.size(),
+        arena->children.data(), arena->children.size(),
         root, /*conditional_exits=*/true);
 }
 
 Analysis::ReturnComplexity Analysis::GetReturnComplexity(const FunctionDefinition& funcDef) {
-    StmtArena arena;
-    uint32_t root = arena.serialize(*funcDef.body());
+    ScopedStmtArena arena;
+    uint32_t root = arena->serialize(*funcDef.body());
     int32_t raw = skia_rs_sksl_analysis_get_return_complexity(
-        arena.nodes.data(), arena.nodes.size(),
-        arena.children.data(), arena.children.size(),
+        arena->nodes.data(), arena->nodes.size(),
+        arena->children.data(), arena->children.size(),
         root);
     return static_cast<ReturnComplexity>(raw);
 }
@@ -1370,6 +1429,25 @@ namespace Analysis {
 void FindFunctionsToSpecialize(const Program& program,
                                SpecializationInfo* info,
                                const ParameterMatchesFn& parameterMatchesFn) {
+    bool anyMatchingParam = false;
+    for (const ProgramElement* elem : program.elements()) {
+        if (elem->is<FunctionDefinition>()) {
+            const FunctionDeclaration& decl = elem->as<FunctionDefinition>().declaration();
+            for (const Variable* param : decl.parameters()) {
+                if (parameterMatchesFn(*param)) {
+                    anyMatchingParam = true;
+                    break;
+                }
+            }
+            if (anyMatchingParam) {
+                break;
+            }
+        }
+    }
+    if (!anyMatchingParam) {
+        return;
+    }
+
     skia_private::THashMap<const FunctionDeclaration*, uint32_t> declToIdx;
     std::vector<const FunctionDefinition*> funcDefs;
 

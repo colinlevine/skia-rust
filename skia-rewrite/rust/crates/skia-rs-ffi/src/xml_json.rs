@@ -265,7 +265,9 @@ mod expat_runner {
 
     impl ExpatSink for DomSink {
         unsafe fn on_start(&mut self, tag: &[u8], atts: *const *const c_char) {
-            let mut pairs: Vec<(&[u8], &[u8])> = Vec::new();
+            let mut stack_pairs: [(&[u8], &[u8]); 16] = [(&[], &[]); 16];
+            let mut count = 0usize;
+            let mut heap_pairs: Vec<(&[u8], &[u8])> = Vec::new();
             if !atts.is_null() {
                 let mut i = 0usize;
                 while !(*atts.add(i)).is_null() {
@@ -276,11 +278,24 @@ mod expat_runner {
                     } else {
                         CStr::from_ptr(v_ptr).to_bytes()
                     };
-                    pairs.push((k, v));
+                    if heap_pairs.is_empty() && count < 16 {
+                        stack_pairs[count] = (k, v);
+                        count += 1;
+                    } else {
+                        if heap_pairs.is_empty() {
+                            heap_pairs.reserve(32);
+                            heap_pairs.extend_from_slice(&stack_pairs[..count]);
+                        }
+                        heap_pairs.push((k, v));
+                    }
                     i += 2;
                 }
             }
-            self.builder.start_element(tag, &pairs);
+            if heap_pairs.is_empty() {
+                self.builder.start_element(tag, &stack_pairs[..count]);
+            } else {
+                self.builder.start_element(tag, &heap_pairs);
+            }
         }
 
         unsafe fn on_end(&mut self, _tag: &[u8]) {
@@ -750,7 +765,22 @@ pub extern "C" fn skia_rs_xml_writer_header() -> *const c_char {
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_xml_writer_escape_markup(src: *const u8, len: usize, out: *mut SkiaRsXmlJsonBytes) -> bool {
     if out.is_null() { return false; }
-    match xml_writer::escape_markup(slice_from_raw(src, len)) {
+    let input = slice_from_raw(src, len);
+    let res = {
+        #[cfg(target_arch = "x86_64")]
+        {
+            if input.len() >= 32 && std::is_x86_feature_detected!("avx2") {
+                xml_writer::escape_markup_avx2(input)
+            } else {
+                xml_writer::escape_markup(input)
+            }
+        }
+        #[cfg(not(target_arch = "x86_64"))]
+        {
+            xml_writer::escape_markup(input)
+        }
+    };
+    match res {
         Some(v) => { *out = SkiaRsXmlJsonBytes::from_vec(v); true }
         None => { *out = SkiaRsXmlJsonBytes::empty(); false }
     }
@@ -795,6 +825,203 @@ pub unsafe extern "C" fn skia_rs_xml_writer_format_text(
     text: *const u8, text_len: usize, elem_depth: usize, needs_close_open_tag: bool, flags: u32, out: *mut SkiaRsXmlJsonBytes,
 ) {
     write_bytes(out, xml_writer::format_text_bytes(slice_from_raw(text, text_len), elem_depth, needs_close_open_tag, flags));
+}
+
+#[inline]
+unsafe fn copy_to_buf(src: &[u8], out: *mut u8, cap: usize) -> usize {
+    if out.is_null() || cap == 0 {
+        return 0;
+    }
+    let n = src.len().min(cap);
+    ptr::copy_nonoverlapping(src.as_ptr(), out, n);
+    n
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn skia_rs_xml_writer_escape_markup_buf(
+    src: *const u8,
+    len: usize,
+    stack_out: *mut u8,
+    stack_cap: usize,
+    out_len: *mut usize,
+    heap_out: *mut SkiaRsXmlJsonBytes,
+) -> bool {
+    if !heap_out.is_null() {
+        *heap_out = SkiaRsXmlJsonBytes::empty();
+    }
+    if !out_len.is_null() {
+        *out_len = 0;
+    }
+    let input = slice_from_raw(src, len);
+    let dst = if stack_out.is_null() || stack_cap == 0 {
+        &mut [][..]
+    } else {
+        slice::from_raw_parts_mut(stack_out, stack_cap)
+    };
+    let res = {
+        #[cfg(target_arch = "x86_64")]
+        {
+            if input.len() >= 32 && std::is_x86_feature_detected!("avx2") {
+                xml_writer::escape_markup_into_buf_avx2(input, dst)
+            } else {
+                xml_writer::escape_markup_into_buf(input, dst)
+            }
+        }
+        #[cfg(not(target_arch = "x86_64"))]
+        {
+            xml_writer::escape_markup_into_buf(input, dst)
+        }
+    };
+    match res {
+        Ok(None) => false,
+        Ok(Some(n)) => {
+            if !out_len.is_null() {
+                *out_len = n;
+            }
+            true
+        }
+        Err(v) => {
+            if !heap_out.is_null() {
+                *heap_out = SkiaRsXmlJsonBytes::from_vec(v);
+            }
+            true
+        }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn skia_rs_xml_writer_format_s32_buf(
+    value: i32,
+    out: *mut u8,
+    out_cap: usize,
+) -> usize {
+    let mut buf = [0u8; 16];
+    let n = xml_writer::format_s32_attr_buf(value, &mut buf);
+    copy_to_buf(&buf[..n], out, out_cap)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn skia_rs_xml_writer_format_hex_buf(
+    value: u32,
+    min_digits: i32,
+    out: *mut u8,
+    out_cap: usize,
+) -> usize {
+    let mut buf = [0u8; 12];
+    let n = xml_writer::format_hex_attr_buf(value, min_digits, &mut buf);
+    copy_to_buf(&buf[..n], out, out_cap)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn skia_rs_xml_writer_format_scalar_buf(
+    value: f32,
+    out: *mut u8,
+    out_cap: usize,
+) -> usize {
+    let mut buf = [0u8; 64];
+    let n = xml_writer::format_scalar_attr_buf(value, &mut buf);
+    copy_to_buf(&buf[..n], out, out_cap)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn skia_rs_xml_writer_format_header_buf(
+    flags: u32,
+    out: *mut u8,
+    out_cap: usize,
+) -> usize {
+    if out.is_null() || out_cap == 0 {
+        return 0;
+    }
+    xml_writer::format_header_buf(flags, slice::from_raw_parts_mut(out, out_cap))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn skia_rs_xml_writer_format_start_elem_buf(
+    name: *const u8,
+    name_len: usize,
+    level: usize,
+    is_first_child: bool,
+    flags: u32,
+    out: *mut u8,
+    out_cap: usize,
+) -> usize {
+    if out.is_null() || out_cap == 0 {
+        return 0;
+    }
+    xml_writer::format_start_element_buf(
+        slice_from_raw(name, name_len),
+        level,
+        is_first_child,
+        flags,
+        slice::from_raw_parts_mut(out, out_cap),
+    )
+    .unwrap_or(0)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn skia_rs_xml_writer_format_attr_buf(
+    name: *const u8,
+    name_len: usize,
+    val: *const u8,
+    val_len: usize,
+    out: *mut u8,
+    out_cap: usize,
+) -> usize {
+    if out.is_null() || out_cap == 0 {
+        return 0;
+    }
+    xml_writer::format_attribute_buf(
+        slice_from_raw(name, name_len),
+        slice_from_raw(val, val_len),
+        slice::from_raw_parts_mut(out, out_cap),
+    )
+    .unwrap_or(0)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn skia_rs_xml_writer_format_text_buf(
+    text: *const u8,
+    text_len: usize,
+    elem_depth: usize,
+    needs_close_open_tag: bool,
+    flags: u32,
+    out: *mut u8,
+    out_cap: usize,
+) -> usize {
+    if out.is_null() || out_cap == 0 {
+        return 0;
+    }
+    xml_writer::format_text_buf(
+        slice_from_raw(text, text_len),
+        elem_depth,
+        needs_close_open_tag,
+        flags,
+        slice::from_raw_parts_mut(out, out_cap),
+    )
+    .unwrap_or(0)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn skia_rs_xml_writer_format_end_elem_buf(
+    name: *const u8,
+    name_len: usize,
+    remaining_depth: usize,
+    has_children_or_text: bool,
+    flags: u32,
+    out: *mut u8,
+    out_cap: usize,
+) -> usize {
+    if out.is_null() || out_cap == 0 {
+        return 0;
+    }
+    xml_writer::format_end_element_buf(
+        slice_from_raw(name, name_len),
+        remaining_depth,
+        has_children_or_text,
+        flags,
+        slice::from_raw_parts_mut(out, out_cap),
+    )
+    .unwrap_or(0)
 }
 
 #[no_mangle]
@@ -969,7 +1196,22 @@ pub unsafe extern "C" fn skia_rs_json_parse_into_arena(
         alloc_cb,
         alloc_ctx,
     };
-    match json::parse_json_with_sink(slice_from_raw(data, len), &mut sink) {
+    let input = slice_from_raw(data, len);
+    let parsed = {
+        #[cfg(target_arch = "x86_64")]
+        {
+            if input.len() >= 32 && std::is_x86_feature_detected!("avx2") {
+                json::parse_json_with_sink_avx2(input, &mut sink)
+            } else {
+                json::parse_json_with_sink(input, &mut sink)
+            }
+        }
+        #[cfg(not(target_arch = "x86_64"))]
+        {
+            json::parse_json_with_sink(input, &mut sink)
+        }
+    };
+    match parsed {
         Ok(root) => {
             ptr::copy_nonoverlapping(root.as_ptr(), out_root8, 8);
             true
@@ -1065,4 +1307,120 @@ pub unsafe extern "C" fn skia_rs_json_serialize_value(
         }
     }
     *out = SkiaRsXmlJsonBytes::from_vec(w.into_bytes());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn xml_and_json_avx2_scanners_match_scalar_lengths_0_to_99() {
+        #[cfg(target_arch = "x86_64")]
+        {
+            if !std::is_x86_feature_detected!("avx2") {
+                return;
+            }
+            unsafe {
+                // Verify all 256 byte values individually across all AVX2 scanners.
+                for b in 0u8..=255 {
+                    let mut buf = [b'x'; 64];
+                    buf[37] = b;
+                    assert_eq!(
+                        xml_writer::find_first_markup_byte_avx2(&buf),
+                        xml_writer::find_first_markup_byte_scalar(&buf),
+                        "markup byte={b:#x}"
+                    );
+                    assert_eq!(
+                        json::find_first_string_special_avx2(&buf),
+                        json::find_first_string_special_scalar(&buf),
+                        "json special byte={b:#x}"
+                    );
+                    assert_eq!(
+                        json::find_first_backslash_avx2(&buf),
+                        json::find_first_backslash_scalar(&buf),
+                        "json backslash byte={b:#x}"
+                    );
+
+                    let mut ws_buf = [b' '; 64];
+                    ws_buf[37] = b;
+                    assert_eq!(
+                        json::skip_ws_slice_avx2(&ws_buf),
+                        json::skip_ws_slice_scalar(&ws_buf),
+                        "json ws byte={b:#x}"
+                    );
+                }
+
+                // Exhaustive lengths 0..=99 at every offset.
+                for len in 0..=99 {
+                    let clean = vec![b'Z'; len];
+                    assert_eq!(xml_writer::find_first_markup_byte_avx2(&clean), None);
+                    assert_eq!(json::find_first_string_special_avx2(&clean), None);
+                    assert_eq!(json::find_first_backslash_avx2(&clean), None);
+
+                    let all_ws: Vec<u8> = (0..len)
+                        .map(|i| match i % 4 {
+                            0 => b' ',
+                            1 => b'\t',
+                            2 => b'\n',
+                            _ => b'\r',
+                        })
+                        .collect();
+                    assert_eq!(json::skip_ws_slice_avx2(&all_ws), len);
+
+                    for pos in 0..len {
+                        for &ch in &[b'<', b'>', b'&'] {
+                            let mut buf = clean.clone();
+                            buf[pos] = ch;
+                            assert_eq!(xml_writer::find_first_markup_byte_avx2(&buf), Some(pos));
+                        }
+                        for &sp in &[0x00u8, 0x0A, 0x1F, b'"', b'\\'] {
+                            let mut buf = clean.clone();
+                            buf[pos] = sp;
+                            assert_eq!(json::find_first_string_special_avx2(&buf), Some(pos));
+                        }
+                        let mut bs = clean.clone();
+                        bs[pos] = b'\\';
+                        assert_eq!(json::find_first_backslash_avx2(&bs), Some(pos));
+
+                        let mut ws = all_ws.clone();
+                        ws[pos] = b'[';
+                        assert_eq!(json::skip_ws_slice_avx2(&ws), pos);
+                    }
+                }
+
+                // Verify full AVX2 JSON parser matches scalar parser on complex input.
+                let ws = " \t\r\n".repeat(20);
+                let sample = format!(
+                    "{ws}{{{ws}\"long_key_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"{ws}:{ws}[\"hello\\nworld\\uD83D\\uDE00\",123,45.5,true,false,null,{{\"nested\":\"{}\"}}]{ws}}}{ws}",
+                    "Q".repeat(80)
+                );
+                let scalar_dom = json::parse_json(sample.as_bytes()).unwrap();
+                struct VecArena(Vec<u8>);
+                extern "C" fn alloc_fn(ctx: *mut c_void, size: usize) -> *mut u8 {
+                    unsafe {
+                        let a = &mut *(ctx as *mut VecArena);
+                        let aligned = (a.0.len() + 7) & !7;
+                        let need = aligned + size;
+                        assert!(need <= a.0.capacity(), "test arena overflow");
+                        a.0.resize(need, 0);
+                        a.0.as_mut_ptr().add(aligned)
+                    }
+                }
+                let mut arena = VecArena(Vec::with_capacity(65536));
+                let mut root8 = [0u8; 8];
+                assert!(skia_rs_json_parse_into_arena(
+                    sample.as_ptr(),
+                    sample.len(),
+                    alloc_fn,
+                    (&mut arena as *mut VecArena) as *mut c_void,
+                    root8.as_mut_ptr(),
+                ));
+                let mut out_bytes = SkiaRsXmlJsonBytes::empty();
+                skia_rs_json_serialize_value(root8.as_ptr(), &mut out_bytes);
+                let got = slice::from_raw_parts(out_bytes.ptr, out_bytes.len).to_vec();
+                skia_rs_xml_json_free_bytes(out_bytes);
+                assert_eq!(got, scalar_dom.to_json_bytes());
+            }
+        }
+    }
 }

@@ -14,7 +14,7 @@ use skia_rs_paragraph_layout::paragraph::{self, SpacingBlockInput};
 use skia_rs_paragraph_layout::run::{self, PlaceholderRunMetrics};
 use skia_rs_paragraph_layout::state::{OwnedRun, ParagraphState};
 use skia_rs_paragraph_layout::text_line::{
-    self, ClipContextData, LineClusterView, LineMetricsSummary, TextBoxData,
+    self, ClipContextData, LineClusterView, LineMetricsSummary,
 };
 use skia_rs_paragraph_layout::text_wrapper::WrapConfig;
 use skia_rs_paragraph_layout::{
@@ -1566,110 +1566,103 @@ pub unsafe extern "C" fn skia_rs_para_state_set_max_width_with_trailing_spaces(
 // Build cluster table & spacing directly on `SkiaRsParagraphState`
 // ============================================================================
 
-#[repr(C)]
-pub struct SkiaRsParaLayoutBuildClustersResult {
-    pub clusters_ptr: *mut SkiaRsParaClusterSync,
-    pub clusters_len: usize,
-    pub clusters_cap: usize,
-    pub run_ranges_ptr: *mut SkiaRsParaLayoutRange,
-    pub run_ranges_len: usize,
-    pub run_ranges_cap: usize,
-    pub c_from_cu_ptr: *mut usize,
-    pub c_from_cu_len: usize,
-    pub c_from_cu_cap: usize,
-    pub max_intrinsic_width_delta: f32,
-}
-
 #[no_mangle]
+#[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn skia_rs_para_state_build_cluster_table(
     state: *mut SkiaRsParagraphState,
     runs_ptr: *const SkiaRsParaRunSync,
     runs_len: usize,
     code_unit_props_out: *mut u32,
     code_unit_props_len: usize,
+    run_ranges_out: *mut SkiaRsParaLayoutRange,
+    c_from_cu_out: *mut usize,
+    c_from_cu_cap: usize,
+    out_c_from_cu_len: *mut usize,
     is_default_ignorable_cb: extern "C" fn(*mut c_void, i32) -> bool,
     cb_ctx: *mut c_void,
-) -> SkiaRsParaLayoutBuildClustersResult {
+    clusters_reserve_cb: extern "C" fn(*mut c_void, usize),
+    clusters_push_cb: extern "C" fn(*mut c_void, *const SkiaRsParaClusterSync, usize),
+    clusters_ctx: *mut c_void,
+) -> f32 {
     let s = &mut (*state).inner;
     let owned_runs: Vec<OwnedRun> = slice_from_raw(runs_ptr, runs_len)
         .iter()
         .map(|r| owned_run_from_sync(r))
         .collect();
-    let res = s.build_cluster_table(owned_runs, |u| is_default_ignorable_cb(cb_ctx, u));
+    // No ASCII codepoint (< 0x80) is ever Default_Ignorable_Code_Point in Unicode (lowest is U+00AD).
+    let res = s.build_cluster_table(owned_runs, |u| {
+        if (u as u32) < 0x80 {
+            false
+        } else {
+            is_default_ignorable_cb(cb_ctx, u)
+        }
+    });
 
     // Mirror updated kGlyphClusterStart bits back into C++ fCodeUnitProperties.
     let props_dst = slice_from_raw_mut(code_unit_props_out, code_unit_props_len);
-    let n = props_dst.len().min(s.code_unit_props.len());
-    props_dst[..n].copy_from_slice(&s.code_unit_props[..n]);
+    let n_props = props_dst.len().min(s.code_unit_props.len());
+    props_dst[..n_props].copy_from_slice(&s.code_unit_props[..n_props]);
 
-    let mut clusters: Vec<SkiaRsParaClusterSync> = res
-        .clusters
-        .into_iter()
-        .map(|c| SkiaRsParaClusterSync {
-            run_index: c.run_index,
-            text_range: c.text_range.into(),
-            start_pos: c.start_pos,
-            end_pos: c.end_pos,
-            width: c.width,
-            half_letter_spacing: c.half_letter_spacing,
-            is_whitespace_break: c.classification.is_whitespace_break,
-            is_intra_word_break: c.classification.is_intra_word_break,
-            is_hard_break: c.classification.is_hard_break,
-            is_ideographic: c.classification.is_ideographic,
-            is_soft_hyphen: c.classification.is_soft_hyphen,
-            is_zero_width_default_ignorable: c.is_zero_width_default_ignorable,
-        })
-        .collect();
-    let mut run_ranges: Vec<SkiaRsParaLayoutRange> = res
-        .run_cluster_ranges
-        .into_iter()
-        .map(Into::into)
-        .collect();
-    let mut c_from_cu = res.clusters_index_from_code_unit;
+    // Write run cluster ranges directly into caller buffer.
+    if !run_ranges_out.is_null() {
+        let rr_dst = slice_from_raw_mut(run_ranges_out, runs_len);
+        let n_rr = rr_dst.len().min(res.run_cluster_ranges.len());
+        for i in 0..n_rr {
+            rr_dst[i] = res.run_cluster_ranges[i].into();
+        }
+    }
 
-    let out = SkiaRsParaLayoutBuildClustersResult {
-        clusters_ptr: clusters.as_mut_ptr(),
-        clusters_len: clusters.len(),
-        clusters_cap: clusters.capacity(),
-        run_ranges_ptr: run_ranges.as_mut_ptr(),
-        run_ranges_len: run_ranges.len(),
-        run_ranges_cap: run_ranges.capacity(),
-        c_from_cu_ptr: c_from_cu.as_mut_ptr(),
-        c_from_cu_len: c_from_cu.len(),
-        c_from_cu_cap: c_from_cu.capacity(),
-        max_intrinsic_width_delta: res.max_intrinsic_width_delta,
-    };
-    std::mem::forget(clusters);
-    std::mem::forget(run_ranges);
-    std::mem::forget(c_from_cu);
-    out
-}
+    // Copy clusters_index_from_code_unit directly into caller buffer.
+    let ccu_src = &res.clusters_index_from_code_unit;
+    if !c_from_cu_out.is_null() && c_from_cu_cap >= ccu_src.len() {
+        slice_from_raw_mut(c_from_cu_out, ccu_src.len()).copy_from_slice(ccu_src);
+    }
+    if !out_c_from_cu_len.is_null() {
+        *out_c_from_cu_len = ccu_src.len();
+    }
 
-#[no_mangle]
-pub unsafe extern "C" fn skia_rs_para_layout_free_build_clusters(
-    res: SkiaRsParaLayoutBuildClustersResult,
-) {
-    if !res.clusters_ptr.is_null() && res.clusters_cap > 0 {
-        drop(Vec::from_raw_parts(
-            res.clusters_ptr,
-            res.clusters_len,
-            res.clusters_cap,
-        ));
+    // Stream clusters in 64-entry stack chunks directly into C++ fClusters (zero extra heap alloc).
+    clusters_reserve_cb(clusters_ctx, res.clusters.len());
+    let mut chunk = [SkiaRsParaClusterSync {
+        run_index: 0,
+        text_range: SkiaRsParaLayoutRange { start: 0, end: 0 },
+        start_pos: 0,
+        end_pos: 0,
+        width: 0.0,
+        half_letter_spacing: 0.0,
+        is_whitespace_break: false,
+        is_intra_word_break: false,
+        is_hard_break: false,
+        is_ideographic: false,
+        is_soft_hyphen: false,
+        is_zero_width_default_ignorable: false,
+    }; 64];
+    let mut ci = 0usize;
+    let total = res.clusters.len();
+    while ci < total {
+        let n = (total - ci).min(chunk.len());
+        for k in 0..n {
+            let c = &res.clusters[ci + k];
+            chunk[k] = SkiaRsParaClusterSync {
+                run_index: c.run_index,
+                text_range: c.text_range.into(),
+                start_pos: c.start_pos,
+                end_pos: c.end_pos,
+                width: c.width,
+                half_letter_spacing: c.half_letter_spacing,
+                is_whitespace_break: c.classification.is_whitespace_break,
+                is_intra_word_break: c.classification.is_intra_word_break,
+                is_hard_break: c.classification.is_hard_break,
+                is_ideographic: c.classification.is_ideographic,
+                is_soft_hyphen: c.classification.is_soft_hyphen,
+                is_zero_width_default_ignorable: c.is_zero_width_default_ignorable,
+            };
+        }
+        clusters_push_cb(clusters_ctx, chunk.as_ptr(), n);
+        ci += n;
     }
-    if !res.run_ranges_ptr.is_null() && res.run_ranges_cap > 0 {
-        drop(Vec::from_raw_parts(
-            res.run_ranges_ptr,
-            res.run_ranges_len,
-            res.run_ranges_cap,
-        ));
-    }
-    if !res.c_from_cu_ptr.is_null() && res.c_from_cu_cap > 0 {
-        drop(Vec::from_raw_parts(
-            res.c_from_cu_ptr,
-            res.c_from_cu_len,
-            res.c_from_cu_cap,
-        ));
-    }
+
+    res.max_intrinsic_width_delta
 }
 
 #[repr(C)]
@@ -1697,22 +1690,47 @@ pub unsafe extern "C" fn skia_rs_para_layout_classify_spacing(
     letter_spacing_by_css_spec: bool,
     has_default_ignorables: bool,
 ) -> SkiaRsParaLayoutSpacingMode {
-    let blocks: Vec<SpacingBlockInput> = slice_from_raw(blocks_ptr, blocks_len)
-        .iter()
-        .map(|b| SpacingBlockInput {
-            range: b.range.into(),
-            letter_spacing: b.letter_spacing,
-            word_spacing: b.word_spacing,
-        })
-        .collect();
-    match paragraph::classify_spacing_mode(
-        &blocks,
-        text_len,
-        runs_len,
-        has_whitespaces_inside,
-        letter_spacing_by_css_spec,
-        has_default_ignorables,
-    ) {
+    let raw = slice_from_raw(blocks_ptr, blocks_len);
+    let mode = if raw.len() <= 8 {
+        let mut stack = [SpacingBlockInput {
+            range: IndexRange::default(),
+            letter_spacing: 0.0,
+            word_spacing: 0.0,
+        }; 8];
+        for (i, b) in raw.iter().enumerate() {
+            stack[i] = SpacingBlockInput {
+                range: b.range.into(),
+                letter_spacing: b.letter_spacing,
+                word_spacing: b.word_spacing,
+            };
+        }
+        paragraph::classify_spacing_mode(
+            &stack[..raw.len()],
+            text_len,
+            runs_len,
+            has_whitespaces_inside,
+            letter_spacing_by_css_spec,
+            has_default_ignorables,
+        )
+    } else {
+        let blocks: Vec<SpacingBlockInput> = raw
+            .iter()
+            .map(|b| SpacingBlockInput {
+                range: b.range.into(),
+                letter_spacing: b.letter_spacing,
+                word_spacing: b.word_spacing,
+            })
+            .collect();
+        paragraph::classify_spacing_mode(
+            &blocks,
+            text_len,
+            runs_len,
+            has_whitespaces_inside,
+            letter_spacing_by_css_spec,
+            has_default_ignorables,
+        )
+    };
+    match mode {
         paragraph::SpacingMode::None => SkiaRsParaLayoutSpacingMode {
             mode: 0,
             letter_spacing: 0.0,
@@ -1977,10 +1995,9 @@ pub unsafe extern "C" fn skia_rs_para_state_single_run_fast_path(
 // ============================================================================
 
 #[repr(C)]
+#[derive(Clone, Copy)]
 pub struct SkiaRsParaLayoutLineInitResult {
-    pub runs_visual_ptr: *mut usize,
     pub runs_visual_len: usize,
-    pub runs_visual_cap: usize,
     pub max_run_metrics: SkiaRsParaLayoutLineMetrics,
     pub shift: f32,
 }
@@ -2003,6 +2020,8 @@ pub unsafe extern "C" fn skia_rs_para_state_add_line(
     num_runs: usize,
     logical_order_ptr: *const i32,
     logical_order_len: usize,
+    out_runs_visual: *mut usize,
+    out_runs_visual_cap: usize,
 ) -> SkiaRsParaLayoutLineInitResult {
     let init = (*state).inner.add_line(
         offset.into(),
@@ -2019,26 +2038,15 @@ pub unsafe extern "C" fn skia_rs_para_state_add_line(
         num_runs,
         slice_from_raw(logical_order_ptr, logical_order_len),
     );
-    let mut vis = init.runs_in_visual_order;
-    let out = SkiaRsParaLayoutLineInitResult {
-        runs_visual_ptr: vis.as_mut_ptr(),
-        runs_visual_len: vis.len(),
-        runs_visual_cap: vis.capacity(),
+    let n = init.runs_in_visual_order.len().min(out_runs_visual_cap);
+    if !out_runs_visual.is_null() && n > 0 {
+        slice_from_raw_mut(out_runs_visual, n)
+            .copy_from_slice(&init.runs_in_visual_order[..n]);
+    }
+    SkiaRsParaLayoutLineInitResult {
+        runs_visual_len: n,
         max_run_metrics: init.max_run_metrics.into(),
         shift: init.shift,
-    };
-    std::mem::forget(vis);
-    out
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn skia_rs_para_layout_free_line_init(res: SkiaRsParaLayoutLineInitResult) {
-    if !res.runs_visual_ptr.is_null() && res.runs_visual_cap > 0 {
-        drop(Vec::from_raw_parts(
-            res.runs_visual_ptr,
-            res.runs_visual_len,
-            res.runs_visual_cap,
-        ));
     }
 }
 
@@ -2285,49 +2293,6 @@ impl From<ClipContextData> for SkiaRsParaLayoutClipContext {
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub struct SkiaRsParaLayoutTextBox {
-    pub rect: SkiaRsParaLayoutRect,
-    pub direction: u8,
-}
-
-impl From<TextBoxData> for SkiaRsParaLayoutTextBox {
-    fn from(b: TextBoxData) -> Self {
-        Self {
-            rect: b.rect.into(),
-            direction: b.direction as u8,
-        }
-    }
-}
-
-#[repr(C)]
-pub struct SkiaRsParaLayoutTextBoxBuf {
-    pub ptr: *mut SkiaRsParaLayoutTextBox,
-    pub len: usize,
-    pub cap: usize,
-}
-
-impl SkiaRsParaLayoutTextBoxBuf {
-    fn from_boxes(boxes: Vec<TextBoxData>) -> Self {
-        let mut out_v: Vec<SkiaRsParaLayoutTextBox> = boxes.into_iter().map(Into::into).collect();
-        let out = Self {
-            ptr: out_v.as_mut_ptr(),
-            len: out_v.len(),
-            cap: out_v.capacity(),
-        };
-        std::mem::forget(out_v);
-        out
-    }
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn skia_rs_para_layout_free_text_box_buf(buf: SkiaRsParaLayoutTextBoxBuf) {
-    if !buf.ptr.is_null() && buf.cap > 0 {
-        drop(Vec::from_raw_parts(buf.ptr, buf.len, buf.cap));
-    }
-}
-
-#[repr(C)]
-#[derive(Clone, Copy)]
 pub struct SkiaRsParaLayoutPosAffinity {
     pub position: i32,
     pub affinity: u8,
@@ -2496,7 +2461,7 @@ pub unsafe extern "C" fn skia_rs_para_state_line_iterate_visual_runs(
 
 #[no_mangle]
 #[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn skia_rs_para_state_line_get_rects_for_range(
+pub unsafe extern "C" fn skia_rs_para_state_line_get_rects_for_range_cb(
     state: *const SkiaRsParagraphState,
     line_idx: usize,
     text_range: SkiaRsParaLayoutRange,
@@ -2506,7 +2471,9 @@ pub unsafe extern "C" fn skia_rs_para_state_line_get_rects_for_range(
     measure_ctx: *mut c_void,
     same_font_cb: extern "C" fn(*mut c_void, usize, bool, usize, bool) -> bool,
     same_font_ctx: *mut c_void,
-) -> SkiaRsParaLayoutTextBoxBuf {
+    emit_cb: extern "C" fn(*mut c_void, SkiaRsParaLayoutRect, u8),
+    emit_ctx: *mut c_void,
+) {
     let boxes = (*state).inner.line_get_rects_for_range(
         line_idx,
         text_range.into(),
@@ -2515,12 +2482,14 @@ pub unsafe extern "C" fn skia_rs_para_state_line_get_rects_for_range(
         &|r, s, l| measure_cb(measure_ctx, r, s, l),
         |ra, a_aff, rb, b_aff| same_font_cb(same_font_ctx, ra, a_aff, rb, b_aff),
     );
-    SkiaRsParaLayoutTextBoxBuf::from_boxes(boxes)
+    for b in boxes {
+        emit_cb(emit_ctx, b.rect.into(), b.direction as u8);
+    }
 }
 
 #[no_mangle]
 #[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn skia_rs_para_state_get_rects_for_range(
+pub unsafe extern "C" fn skia_rs_para_state_get_rects_for_range_cb(
     state: *const SkiaRsParagraphState,
     start: u32,
     end: u32,
@@ -2530,7 +2499,9 @@ pub unsafe extern "C" fn skia_rs_para_state_get_rects_for_range(
     measure_ctx: *mut c_void,
     same_font_cb: extern "C" fn(*mut c_void, usize, usize, bool, usize, bool) -> bool,
     same_font_ctx: *mut c_void,
-) -> SkiaRsParaLayoutTextBoxBuf {
+    emit_cb: extern "C" fn(*mut c_void, SkiaRsParaLayoutRect, u8),
+    emit_ctx: *mut c_void,
+) {
     let boxes = (*state).inner.para_get_rects_for_range(
         start,
         end,
@@ -2539,7 +2510,9 @@ pub unsafe extern "C" fn skia_rs_para_state_get_rects_for_range(
         &|r, s, l| measure_cb(measure_ctx, r, s, l),
         |li, ra, a_aff, rb, b_aff| same_font_cb(same_font_ctx, li, ra, a_aff, rb, b_aff),
     );
-    SkiaRsParaLayoutTextBoxBuf::from_boxes(boxes)
+    for b in boxes {
+        emit_cb(emit_ctx, b.rect.into(), b.direction as u8);
+    }
 }
 
 #[no_mangle]
@@ -2577,28 +2550,36 @@ pub unsafe extern "C" fn skia_rs_para_state_get_glyph_pos_at_coord(
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_para_state_line_get_rects_for_placeholders(
+pub unsafe extern "C" fn skia_rs_para_state_line_get_rects_for_placeholders_cb(
     state: *const SkiaRsParagraphState,
     line_idx: usize,
     measure_cb: SkiaRsParaLayoutMeasureUtf8Cb,
     measure_ctx: *mut c_void,
-) -> SkiaRsParaLayoutTextBoxBuf {
+    emit_cb: extern "C" fn(*mut c_void, SkiaRsParaLayoutRect, u8),
+    emit_ctx: *mut c_void,
+) {
     let boxes = (*state)
         .inner
         .line_get_rects_for_placeholders(line_idx, &|r, s, l| measure_cb(measure_ctx, r, s, l));
-    SkiaRsParaLayoutTextBoxBuf::from_boxes(boxes)
+    for b in boxes {
+        emit_cb(emit_ctx, b.rect.into(), b.direction as u8);
+    }
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn skia_rs_para_state_get_rects_for_placeholders(
+pub unsafe extern "C" fn skia_rs_para_state_get_rects_for_placeholders_cb(
     state: *const SkiaRsParagraphState,
     measure_cb: SkiaRsParaLayoutMeasureUtf8Cb,
     measure_ctx: *mut c_void,
-) -> SkiaRsParaLayoutTextBoxBuf {
+    emit_cb: extern "C" fn(*mut c_void, SkiaRsParaLayoutRect, u8),
+    emit_ctx: *mut c_void,
+) {
     let boxes = (*state)
         .inner
         .para_get_rects_for_placeholders(&|r, s, l| measure_cb(measure_ctx, r, s, l));
-    SkiaRsParaLayoutTextBoxBuf::from_boxes(boxes)
+    for b in boxes {
+        emit_cb(emit_ctx, b.rect.into(), b.direction as u8);
+    }
 }
 
 #[no_mangle]

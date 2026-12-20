@@ -4,7 +4,7 @@
 //! function declarations, mangling, function specialization for child effects,
 //! main-parameter substitution, and sRGB conversion callbacks.
 
-use std::collections::HashMap;
+use crate::FxHashMap;
 
 use crate::types::{
     modifier_flag, swizzle_mask_string, to_string_f32, ElementId, ExprId, ExprIr,
@@ -56,9 +56,9 @@ pub fn convert_program(
         callbacks,
         active_spec_func: None,
         active_spec_index: UNSPECIALIZED,
-        variable_names: HashMap::new(),
-        struct_names: HashMap::new(),
-        function_names: HashMap::new(),
+        variable_names: FxHashMap::default(),
+        struct_names: FxHashMap::default(),
+        function_names: FxHashMap::default(),
         buffer: String::new(),
         cast_returns_to_half: false,
         current_function: None,
@@ -74,9 +74,9 @@ struct PipelineStageCodeGenerator<'a, 'b> {
     active_spec_func: Option<FuncDeclId>,
     active_spec_index: i32,
 
-    variable_names: HashMap<VarId, String>,
-    struct_names: HashMap<TypeId, String>,
-    function_names: HashMap<(FuncDeclId, i32), String>,
+    variable_names: FxHashMap<VarId, String>,
+    struct_names: FxHashMap<TypeId, String>,
+    function_names: FxHashMap<(FuncDeclId, i32), String>,
 
     buffer: String,
     cast_returns_to_half: bool,

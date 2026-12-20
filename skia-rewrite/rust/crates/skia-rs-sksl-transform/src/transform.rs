@@ -1,7 +1,7 @@
 //! Complete safe Rust implementations of all 16 SkSL IR transform passes
 //! (`src/sksl/transform/*.cpp`).
 
-use std::collections::HashSet;
+use crate::FxHashSet;
 
 use crate::types::{
     is_subgroup_intrinsic, ExpressionKind, ProgramElementKind, ProgramInterface, ProgramKind,
@@ -122,7 +122,7 @@ pub enum DeadLocalVarDeclAction {
 /// Stateful controller for `DeadLocalVariableEliminator`.
 #[derive(Debug, Default)]
 pub struct DeadLocalElimState {
-    dead_vars: HashSet<usize>,
+    dead_vars: FxHashSet<usize>,
     assignment_was_eliminated: bool,
     made_changes: bool,
 }

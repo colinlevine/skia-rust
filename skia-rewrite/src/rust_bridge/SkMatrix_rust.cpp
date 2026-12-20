@@ -15,6 +15,7 @@
 #include "src/core/SkMatrixPriv.h"
 #include "src/core/SkMatrixUtils.h"
 #include "src/core/SkSamplingPriv.h"
+#include "src/rust_bridge/gen/skia_rs_geometry.h"
 #include "src/rust_bridge/gen/skia_rs_matrix_rrect.h"
 
 #include <algorithm>
@@ -115,7 +116,28 @@ SkMatrix& SkMatrix::postConcat(const SkMatrix& mat) { skia_rs_matrix_post_concat
 void SkMatrix::SetAffineIdentity(SkScalar affine[6]) { skia_rs_matrix_set_affine_identity(affine); }
 bool SkMatrix::asAffine(SkScalar affine[6]) const { return skia_rs_matrix_as_affine(rs(this), affine); }
 void SkMatrix::mapPoints(SkSpan<SkPoint> dst, SkSpan<const SkPoint> src) const {
-    this->getMapPtsProc()(*this, dst.data(), src.data(), min_count(dst, src));
+    const int count = min_count(dst, src);
+    if (count <= 0) {
+        return;
+    }
+    const TypeMask mask = this->getType();
+    if (mask == kIdentity_Mask) {
+        if (dst.data() != src.data()) {
+            memcpy(dst.data(), src.data(), static_cast<size_t>(count) * sizeof(SkPoint));
+        }
+        return;
+    }
+    int proc_kind;
+    if (mask & kPerspective_Mask) {
+        proc_kind = 4;
+    } else if (mask & kAffine_Mask) {
+        proc_kind = 3;
+    } else if (mask & kScale_Mask) {
+        proc_kind = 2;
+    } else {
+        proc_kind = 1;
+    }
+    skia_rs_geometry_map_pts_proc(proc_kind, rs(this), rs(dst.data()), rs(src.data()), count);
 }
 void SkMatrix::ComputeInv(SkScalar dst[9], const SkScalar src[9], double invDet, bool isPersp) {
     skia_rs_matrix_compute_inv(dst, src, invDet, isPersp);
@@ -129,11 +151,15 @@ SkPoint SkMatrix::mapPointPerspective(SkPoint p) const {
     return std::bit_cast<SkPoint>(skia_rs_matrix_map_point_perspective(rs(this), rs(p)));
 }
 
-void SkMatrix::Identity_pts(const SkMatrix& m, SkPoint dst[], const SkPoint src[], int c) { skia_rs_matrix_map_pts_proc(0, rs(&m), rs(dst), rs(src), c); }
-void SkMatrix::Trans_pts(const SkMatrix& m, SkPoint dst[], const SkPoint src[], int c) { skia_rs_matrix_map_pts_proc(1, rs(&m), rs(dst), rs(src), c); }
-void SkMatrix::Scale_pts(const SkMatrix& m, SkPoint dst[], const SkPoint src[], int c) { skia_rs_matrix_map_pts_proc(2, rs(&m), rs(dst), rs(src), c); }
-void SkMatrix::Affine_vpts(const SkMatrix& m, SkPoint dst[], const SkPoint src[], int c) { skia_rs_matrix_map_pts_proc(3, rs(&m), rs(dst), rs(src), c); }
-void SkMatrix::Persp_pts(const SkMatrix& m, SkPoint dst[], const SkPoint src[], int c) { skia_rs_matrix_map_pts_proc(4, rs(&m), rs(dst), rs(src), c); }
+void SkMatrix::Identity_pts(const SkMatrix&, SkPoint dst[], const SkPoint src[], int c) {
+    if (dst != src && c > 0) {
+        memcpy(dst, src, static_cast<size_t>(c) * sizeof(SkPoint));
+    }
+}
+void SkMatrix::Trans_pts(const SkMatrix& m, SkPoint dst[], const SkPoint src[], int c) { skia_rs_geometry_map_pts_proc(1, rs(&m), rs(dst), rs(src), c); }
+void SkMatrix::Scale_pts(const SkMatrix& m, SkPoint dst[], const SkPoint src[], int c) { skia_rs_geometry_map_pts_proc(2, rs(&m), rs(dst), rs(src), c); }
+void SkMatrix::Affine_vpts(const SkMatrix& m, SkPoint dst[], const SkPoint src[], int c) { skia_rs_geometry_map_pts_proc(3, rs(&m), rs(dst), rs(src), c); }
+void SkMatrix::Persp_pts(const SkMatrix& m, SkPoint dst[], const SkPoint src[], int c) { skia_rs_geometry_map_pts_proc(4, rs(&m), rs(dst), rs(src), c); }
 
 const SkMatrix::MapPtsProc SkMatrix::gMapPtsProcs[] = {
     SkMatrix::Identity_pts, SkMatrix::Trans_pts, SkMatrix::Scale_pts, SkMatrix::Scale_pts,
@@ -153,21 +179,21 @@ void SkMatrix::mapHomogeneousPoints(SkSpan<SkPoint3> dst, SkSpan<const SkPoint3>
             src.data(), sizeof(SkPoint3), min_count(dst, src));
 }
 void SkMatrix::mapPointsToHomogeneous(SkSpan<SkPoint3> dst, SkSpan<const SkPoint> src) const {
-    skia_rs_matrix_map_points_to_homogeneous(rs(this), rs(dst.data()), rs(src.data()),
+    skia_rs_geometry_map_points_to_homogeneous(rs(this), rs(dst.data()), rs(src.data()),
             std::min(dst.size(), src.size()));
 }
 void SkMatrix::mapVectors(SkSpan<SkPoint> dst, SkSpan<const SkPoint> src) const {
-    skia_rs_matrix_map_vectors(rs(this), rs(dst.data()), rs(src.data()),
+    skia_rs_geometry_map_vectors(rs(this), rs(dst.data()), rs(src.data()),
             std::min(dst.size(), src.size()));
 }
 void SkMatrix::mapRectScaleTranslate(SkRect* dst, const SkRect& src) const {
     SkASSERT(dst); SkASSERT(this->isScaleTranslate());
-    skia_rs_matrix_map_rect_scale_translate(rs(this), rs(dst), rs(&src));
+    skia_rs_geometry_map_rect_scale_translate(rs(this), rs(dst), rs(&src));
 }
 bool SkMatrix::mapRect(SkRect* dst, const SkRect& src) const {
     SkASSERT(dst);
     bool staysRect = false;
-    if (skia_rs_matrix_map_rect_non_perspective(rs(this), rs(dst), rs(&src), &staysRect)) {
+    if (skia_rs_geometry_map_rect_non_perspective(rs(this), rs(dst), rs(&src), &staysRect)) {
         return staysRect;
     }
     SkPathBuilder builder;

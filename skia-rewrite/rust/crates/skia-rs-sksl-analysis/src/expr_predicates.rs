@@ -11,7 +11,7 @@
 //!   `ContainsRTAdjust`, `StatementWritesToVariable`, `ReferencesBuiltin`,
 //!   `CallsColorTransformIntrinsics` (`SkSLAnalysis.cpp`)
 
-use std::collections::HashSet;
+use crate::FxHashSet;
 
 use crate::types::{
     intrinsic_kind, modifier_flag, ExpressionKind, OperatorKind, SampleUsageKind, StatementKind,
@@ -135,7 +135,7 @@ pub fn is_constant_expression(
     nodes: &[ExprNode],
     child_indices: &[u32],
     root: u32,
-    loop_indices: Option<&HashSet<usize>>,
+    loop_indices: Option<&FxHashSet<usize>>,
 ) -> bool {
     let Some(node) = nodes.get(root as usize) else {
         return false;
@@ -215,7 +215,7 @@ pub fn validate_indexing_for_es2(
     nodes: &[ExprNode],
     child_indices: &[u32],
 ) -> Option<u32> {
-    let mut loop_indices: HashSet<usize> = HashSet::new();
+    let mut loop_indices: FxHashSet<usize> = FxHashSet::default();
     for ev in events {
         match ev.kind {
             x if x == Es2IndexEventKind::PushLoopVar as i32 => {

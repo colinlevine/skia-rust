@@ -3,10 +3,8 @@
 //! Generates PDF ToUnicode CMap streams (`bfchar` and `bfrange` sections,
 //! including multi-codepoint ligature mappings from `glyphToUnicodeEx`).
 
-use std::collections::HashSet;
-use std::fmt::Write as _;
-
-use crate::types::{next_utf8, write_uint16_be_hex, write_uint8_hex, write_utf16be_hex};
+use crate::fxhash::FxHashSet;
+use crate::types::{next_utf8, write_uint16_be_hex, write_uint8_hex, write_usize, write_utf16be_hex};
 
 /// Appends the standard ToUnicode CMap header.
 pub fn append_tounicode_header(out: &mut Vec<u8>, multibyte: bool) {
@@ -65,9 +63,7 @@ fn write_glyph(out: &mut Vec<u8>, multi_byte: bool, gid: u16) {
 
 #[inline]
 fn write_usize_dec(out: &mut Vec<u8>, n: usize) {
-    let mut tmp = String::with_capacity(12);
-    let _ = write!(&mut tmp, "{}", n);
-    out.extend_from_slice(tmp.as_bytes());
+    write_usize(out, n);
 }
 
 fn append_bfchar_section(entries: &[BfChar], multi_byte: bool, out: &mut Vec<u8>) {
@@ -177,7 +173,11 @@ pub fn append_cmap_sections<F>(
         0
     };
 
-    let ex_set: HashSet<u16> = ex_entries.iter().map(|&(gid, _)| gid).collect();
+    let ex_set: Option<FxHashSet<u16>> = if ex_entries.is_empty() {
+        None
+    } else {
+        Some(ex_entries.iter().map(|&(gid, _)| gid).collect())
+    };
 
     let mut bfchar_entries: Vec<BfChar> = Vec::new();
     let mut bfrange_entries: Vec<BfRange> = Vec::new();
@@ -197,7 +197,7 @@ pub fn append_cmap_sections<F>(
                 Some(f) => f(gid),
                 None => true,
             }
-            && !ex_set.contains(&gid);
+            && !ex_set.as_ref().is_some_and(|s| s.contains(&gid));
 
         if !range_empty {
             let in_range = i == (current_range.end as i32) + 1
@@ -270,6 +270,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashSet;
 
     #[test]
     fn test_tounicode_sections_matching_skia_test() {

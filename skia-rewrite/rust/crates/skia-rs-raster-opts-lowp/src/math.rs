@@ -89,6 +89,191 @@ pub fn scaled_mult_16_avx2(a: &[i16; LOWP_N], b: &[i16; LOWP_N]) -> [i16; LOWP_N
     ]
 }
 
+/// 32-lane Q15 rounded multiply using safe AVX-512BW `_mm512_mulhrs_epi16` (`VPMULHRSW`),
+/// bit-exact with [`scaled_mult`] across all 32 `i16` lane pairs.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx512f,avx512bw,avx512vl,avx2")]
+#[inline]
+pub fn scaled_mult_32_avx512(
+    a0: &[i16; LOWP_N],
+    a1: &[i16; LOWP_N],
+    b0: &[i16; LOWP_N],
+    b1: &[i16; LOWP_N],
+) -> ([i16; LOWP_N], [i16; LOWP_N]) {
+    use core::arch::x86_64::{
+        _mm256_extract_epi16, _mm256_setr_epi16, _mm512_castsi256_si512, _mm512_castsi512_si256,
+        _mm512_extracti64x4_epi64, _mm512_inserti64x4, _mm512_mulhrs_epi16,
+    };
+    let va_lo = _mm256_setr_epi16(
+        a0[0], a0[1], a0[2], a0[3], a0[4], a0[5], a0[6], a0[7], a0[8], a0[9], a0[10], a0[11],
+        a0[12], a0[13], a0[14], a0[15],
+    );
+    let va_hi = _mm256_setr_epi16(
+        a1[0], a1[1], a1[2], a1[3], a1[4], a1[5], a1[6], a1[7], a1[8], a1[9], a1[10], a1[11],
+        a1[12], a1[13], a1[14], a1[15],
+    );
+    let vb_lo = _mm256_setr_epi16(
+        b0[0], b0[1], b0[2], b0[3], b0[4], b0[5], b0[6], b0[7], b0[8], b0[9], b0[10], b0[11],
+        b0[12], b0[13], b0[14], b0[15],
+    );
+    let vb_hi = _mm256_setr_epi16(
+        b1[0], b1[1], b1[2], b1[3], b1[4], b1[5], b1[6], b1[7], b1[8], b1[9], b1[10], b1[11],
+        b1[12], b1[13], b1[14], b1[15],
+    );
+    let va = _mm512_inserti64x4::<1>(_mm512_castsi256_si512(va_lo), va_hi);
+    let vb = _mm512_inserti64x4::<1>(_mm512_castsi256_si512(vb_lo), vb_hi);
+    let vr = _mm512_mulhrs_epi16(va, vb);
+    let r_lo = _mm512_castsi512_si256(vr);
+    let r_hi = _mm512_extracti64x4_epi64::<1>(vr);
+    let out0 = [
+        _mm256_extract_epi16::<0>(r_lo) as i16,
+        _mm256_extract_epi16::<1>(r_lo) as i16,
+        _mm256_extract_epi16::<2>(r_lo) as i16,
+        _mm256_extract_epi16::<3>(r_lo) as i16,
+        _mm256_extract_epi16::<4>(r_lo) as i16,
+        _mm256_extract_epi16::<5>(r_lo) as i16,
+        _mm256_extract_epi16::<6>(r_lo) as i16,
+        _mm256_extract_epi16::<7>(r_lo) as i16,
+        _mm256_extract_epi16::<8>(r_lo) as i16,
+        _mm256_extract_epi16::<9>(r_lo) as i16,
+        _mm256_extract_epi16::<10>(r_lo) as i16,
+        _mm256_extract_epi16::<11>(r_lo) as i16,
+        _mm256_extract_epi16::<12>(r_lo) as i16,
+        _mm256_extract_epi16::<13>(r_lo) as i16,
+        _mm256_extract_epi16::<14>(r_lo) as i16,
+        _mm256_extract_epi16::<15>(r_lo) as i16,
+    ];
+    let out1 = [
+        _mm256_extract_epi16::<0>(r_hi) as i16,
+        _mm256_extract_epi16::<1>(r_hi) as i16,
+        _mm256_extract_epi16::<2>(r_hi) as i16,
+        _mm256_extract_epi16::<3>(r_hi) as i16,
+        _mm256_extract_epi16::<4>(r_hi) as i16,
+        _mm256_extract_epi16::<5>(r_hi) as i16,
+        _mm256_extract_epi16::<6>(r_hi) as i16,
+        _mm256_extract_epi16::<7>(r_hi) as i16,
+        _mm256_extract_epi16::<8>(r_hi) as i16,
+        _mm256_extract_epi16::<9>(r_hi) as i16,
+        _mm256_extract_epi16::<10>(r_hi) as i16,
+        _mm256_extract_epi16::<11>(r_hi) as i16,
+        _mm256_extract_epi16::<12>(r_hi) as i16,
+        _mm256_extract_epi16::<13>(r_hi) as i16,
+        _mm256_extract_epi16::<14>(r_hi) as i16,
+        _mm256_extract_epi16::<15>(r_hi) as i16,
+    ];
+    (out0, out1)
+}
+
+/// 16-lane Q15 rounded multiply using safe AArch64 NEON `vqrdmulhq_s16`,
+/// matching upstream `SkRasterPipeline_opts.h` NEON `scaled_mult`.
+#[cfg(target_arch = "aarch64")]
+#[inline]
+pub fn scaled_mult_16_neon(a: &[i16; LOWP_N], b: &[i16; LOWP_N]) -> [i16; LOWP_N] {
+    use core::arch::aarch64::{
+        int16x8_t, vdupq_n_s16, vgetq_lane_s16, vqrdmulhq_s16, vsetq_lane_s16,
+    };
+    #[inline(always)]
+    fn load_s16x8(s: &[i16]) -> int16x8_t {
+        let v = vdupq_n_s16(s[0]);
+        let v = vsetq_lane_s16::<1>(s[1], v);
+        let v = vsetq_lane_s16::<2>(s[2], v);
+        let v = vsetq_lane_s16::<3>(s[3], v);
+        let v = vsetq_lane_s16::<4>(s[4], v);
+        let v = vsetq_lane_s16::<5>(s[5], v);
+        let v = vsetq_lane_s16::<6>(s[6], v);
+        vsetq_lane_s16::<7>(s[7], v)
+    }
+    let r0 = vqrdmulhq_s16(load_s16x8(&a[0..8]), load_s16x8(&b[0..8]));
+    let r1 = vqrdmulhq_s16(load_s16x8(&a[8..16]), load_s16x8(&b[8..16]));
+    [
+        vgetq_lane_s16::<0>(r0),
+        vgetq_lane_s16::<1>(r0),
+        vgetq_lane_s16::<2>(r0),
+        vgetq_lane_s16::<3>(r0),
+        vgetq_lane_s16::<4>(r0),
+        vgetq_lane_s16::<5>(r0),
+        vgetq_lane_s16::<6>(r0),
+        vgetq_lane_s16::<7>(r0),
+        vgetq_lane_s16::<0>(r1),
+        vgetq_lane_s16::<1>(r1),
+        vgetq_lane_s16::<2>(r1),
+        vgetq_lane_s16::<3>(r1),
+        vgetq_lane_s16::<4>(r1),
+        vgetq_lane_s16::<5>(r1),
+        vgetq_lane_s16::<6>(r1),
+        vgetq_lane_s16::<7>(r1),
+    ]
+}
+
+/// 16-lane exact `div255` using safe AArch64 NEON `vrshrq_n_u16(vrsraq_n_u16(v, v, 8), 8)`,
+/// bit-exact with upstream NEON `lowp::div255` and `div255_accurate`.
+#[cfg(target_arch = "aarch64")]
+#[inline]
+pub fn div255_16_neon(v: &[u16; LOWP_N]) -> [u16; LOWP_N] {
+    use core::arch::aarch64::{
+        uint16x8_t, vdupq_n_u16, vgetq_lane_u16, vrshrq_n_u16, vrsraq_n_u16, vsetq_lane_u16,
+    };
+    #[inline(always)]
+    fn load_u16x8(s: &[u16]) -> uint16x8_t {
+        let v = vdupq_n_u16(s[0]);
+        let v = vsetq_lane_u16::<1>(s[1], v);
+        let v = vsetq_lane_u16::<2>(s[2], v);
+        let v = vsetq_lane_u16::<3>(s[3], v);
+        let v = vsetq_lane_u16::<4>(s[4], v);
+        let v = vsetq_lane_u16::<5>(s[5], v);
+        let v = vsetq_lane_u16::<6>(s[6], v);
+        vsetq_lane_u16::<7>(s[7], v)
+    }
+    let v0 = load_u16x8(&v[0..8]);
+    let v1 = load_u16x8(&v[8..16]);
+    let r0 = vrshrq_n_u16::<8>(vrsraq_n_u16::<8>(v0, v0));
+    let r1 = vrshrq_n_u16::<8>(vrsraq_n_u16::<8>(v1, v1));
+    [
+        vgetq_lane_u16::<0>(r0),
+        vgetq_lane_u16::<1>(r0),
+        vgetq_lane_u16::<2>(r0),
+        vgetq_lane_u16::<3>(r0),
+        vgetq_lane_u16::<4>(r0),
+        vgetq_lane_u16::<5>(r0),
+        vgetq_lane_u16::<6>(r0),
+        vgetq_lane_u16::<7>(r0),
+        vgetq_lane_u16::<0>(r1),
+        vgetq_lane_u16::<1>(r1),
+        vgetq_lane_u16::<2>(r1),
+        vgetq_lane_u16::<3>(r1),
+        vgetq_lane_u16::<4>(r1),
+        vgetq_lane_u16::<5>(r1),
+        vgetq_lane_u16::<6>(r1),
+        vgetq_lane_u16::<7>(r1),
+    ]
+}
+
+/// 16-lane precise reciprocal using safe AArch64 NEON `vrecpeq_f32` + 2 Newton-Raphson
+/// `vrecpsq_f32` steps, matching upstream NEON `rcp_precise` bit-for-bit.
+#[cfg(target_arch = "aarch64")]
+#[inline]
+pub fn rcp_precise_16_neon(z: &[f32; LOWP_N]) -> [f32; LOWP_N] {
+    use core::arch::aarch64::{
+        vdupq_n_f32, vgetq_lane_f32, vmulq_f32, vrecpeq_f32, vrecpsq_f32, vsetq_lane_f32,
+    };
+    let mut out = [0.0f32; LOWP_N];
+    for c in 0..4 {
+        let base = c * 4;
+        let v = vdupq_n_f32(z[base]);
+        let v = vsetq_lane_f32::<1>(z[base + 1], v);
+        let v = vsetq_lane_f32::<2>(z[base + 2], v);
+        let v = vsetq_lane_f32::<3>(z[base + 3], v);
+        let e0 = vrecpeq_f32(v);
+        let e1 = vmulq_f32(vrecpsq_f32(v, e0), e0);
+        let r = vmulq_f32(vrecpsq_f32(v, e1), e1);
+        out[base] = vgetq_lane_f32::<0>(r);
+        out[base + 1] = vgetq_lane_f32::<1>(r);
+        out[base + 2] = vgetq_lane_f32::<2>(r);
+        out[base + 3] = vgetq_lane_f32::<3>(r);
+    }
+    out
+}
+
 /// Signed-to-unsigned wrapping addition matching `lowp::constrained_add`.
 #[inline(always)]
 pub const fn constrained_add(a: i16, b: u16) -> u16 {

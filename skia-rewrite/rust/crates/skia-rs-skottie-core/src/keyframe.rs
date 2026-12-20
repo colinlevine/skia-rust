@@ -131,6 +131,7 @@ pub fn get_lerp_info(
 
     let seg_lo = match cached_seg {
         Some(idx) if idx + 1 < kfs.len() && kfs[idx].t <= t && t < kfs[idx + 1].t => idx,
+        Some(idx) if idx + 2 < kfs.len() && kfs[idx + 1].t <= t && t < kfs[idx + 2].t => idx + 1,
         _ => find_segment(kfs, t).0,
     };
 
@@ -174,8 +175,9 @@ pub fn lerp_scalar(v0: f32, v1: f32, weight: f32, target: &mut f32) -> bool {
     new_val != old
 }
 
-/// Interpolates a float vector keyframe matching `VectorKeyframeAnimator::onSeek`.
-pub fn lerp_vector(
+/// Scalar reference implementation of [`lerp_vector`] matching
+/// `VectorKeyframeAnimator::onSeek` bit-for-bit.
+pub fn lerp_vector_scalar(
     v0: &[f32],
     v1: &[f32],
     weight: f32,
@@ -208,6 +210,235 @@ pub fn lerp_vector(
         dst[i] = new_val;
     }
     changed
+}
+
+#[cfg(target_arch = "x86_64")]
+mod simd_x86 {
+    use core::arch::x86_64::*;
+
+    #[inline]
+    #[target_feature(enable = "sse2")]
+    fn load_f32x4(a: &[f32; 4]) -> __m128 {
+        _mm_setr_ps(a[0], a[1], a[2], a[3])
+    }
+
+    #[inline]
+    #[target_feature(enable = "sse2")]
+    fn store_f32x4(v: __m128, out: &mut [f32; 4]) {
+        let vi = _mm_castps_si128(v);
+        let lo = _mm_cvtsi128_si64(vi) as u64;
+        let hi = _mm_cvtsi128_si64(_mm_srli_si128::<8>(vi)) as u64;
+        out[0] = f32::from_bits(lo as u32);
+        out[1] = f32::from_bits((lo >> 32) as u32);
+        out[2] = f32::from_bits(hi as u32);
+        out[3] = f32::from_bits((hi >> 32) as u32);
+    }
+
+    #[inline]
+    #[target_feature(enable = "avx2")]
+    fn load_f32x8(a: &[f32; 8]) -> __m256 {
+        _mm256_setr_ps(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7])
+    }
+
+    #[inline]
+    #[target_feature(enable = "avx2")]
+    fn store_f32x8(v: __m256, out: &mut [f32; 8]) {
+        let vi = _mm256_castps_si256(v);
+        let lo = _mm256_castsi256_si128(vi);
+        let hi = _mm256_extracti128_si256::<1>(vi);
+        out[0] = f32::from_bits(_mm_extract_epi32::<0>(lo) as u32);
+        out[1] = f32::from_bits(_mm_extract_epi32::<1>(lo) as u32);
+        out[2] = f32::from_bits(_mm_extract_epi32::<2>(lo) as u32);
+        out[3] = f32::from_bits(_mm_extract_epi32::<3>(lo) as u32);
+        out[4] = f32::from_bits(_mm_extract_epi32::<0>(hi) as u32);
+        out[5] = f32::from_bits(_mm_extract_epi32::<1>(hi) as u32);
+        out[6] = f32::from_bits(_mm_extract_epi32::<2>(hi) as u32);
+        out[7] = f32::from_bits(_mm_extract_epi32::<3>(hi) as u32);
+    }
+
+    /// Safe 4-wide SSE2 vector lerp (baseline on `x86_64`), 100% bit-exact with scalar.
+    #[target_feature(enable = "sse2")]
+    pub fn lerp_vector_sse2(
+        v0: &[f32],
+        v1: &[f32],
+        weight: f32,
+        is_constant: bool,
+        dst: &mut [f32],
+    ) -> bool {
+        let len = dst.len();
+        debug_assert_eq!(v0.len(), len);
+        debug_assert_eq!(v1.len(), len);
+
+        if is_constant {
+            let (c0, r0) = v0.as_chunks::<4>();
+            let (cd, rd) = dst.as_chunks::<4>();
+            let mut differs = false;
+            for (a, d) in c0.iter().zip(cd.iter()) {
+                let ai = _mm_castps_si128(load_f32x4(a));
+                let di = _mm_castps_si128(load_f32x4(d));
+                if _mm_movemask_epi8(_mm_cmpeq_epi32(ai, di)) != 0xFFFF {
+                    differs = true;
+                    break;
+                }
+            }
+            if !differs {
+                for (&a, &d) in r0.iter().zip(rd.iter()) {
+                    if d.to_bits() != a.to_bits() {
+                        differs = true;
+                        break;
+                    }
+                }
+            }
+            if differs {
+                dst.copy_from_slice(v0);
+                return true;
+            }
+            return false;
+        }
+
+        let (c0, r0) = v0.as_chunks::<4>();
+        let (c1, r1) = v1.as_chunks::<4>();
+        let (cd, rd) = dst.as_chunks_mut::<4>();
+
+        let vt = _mm_set1_ps(weight);
+        let mut v_diff = _mm_setzero_ps();
+
+        for ((a, b), d) in c0.iter().zip(c1.iter()).zip(cd.iter_mut()) {
+            let va = load_f32x4(a);
+            let vb = load_f32x4(b);
+            let vd = load_f32x4(d);
+            // Exact IEEE-754 order: a + (b - a) * t (no FMA)
+            let v_new = _mm_add_ps(va, _mm_mul_ps(_mm_sub_ps(vb, va), vt));
+            v_diff = _mm_or_ps(v_diff, _mm_cmpneq_ps(v_new, vd));
+            store_f32x4(v_new, d);
+        }
+
+        let mut changed = _mm_movemask_ps(v_diff) != 0;
+        for ((&a, &b), d) in r0.iter().zip(r1.iter()).zip(rd.iter_mut()) {
+            let new_val = super::lerp_f32(a, b, weight);
+            changed |= new_val != *d;
+            *d = new_val;
+        }
+        changed
+    }
+
+    /// Safe 8-wide AVX2 vector lerp (`#![forbid(unsafe_code)]`), 100% bit-exact with scalar.
+    #[target_feature(enable = "avx2")]
+    pub fn lerp_vector_avx2(
+        v0: &[f32],
+        v1: &[f32],
+        weight: f32,
+        is_constant: bool,
+        dst: &mut [f32],
+    ) -> bool {
+        let len = dst.len();
+        debug_assert_eq!(v0.len(), len);
+        debug_assert_eq!(v1.len(), len);
+
+        if is_constant {
+            let (c0, r0) = v0.as_chunks::<8>();
+            let (cd, rd) = dst.as_chunks::<8>();
+            let mut differs = false;
+            for (a, d) in c0.iter().zip(cd.iter()) {
+                let ai = _mm256_castps_si256(load_f32x8(a));
+                let di = _mm256_castps_si256(load_f32x8(d));
+                let xor = _mm256_xor_si256(ai, di);
+                if _mm256_testz_si256(xor, xor) == 0 {
+                    differs = true;
+                    break;
+                }
+            }
+            if !differs {
+                for (&a, &d) in r0.iter().zip(rd.iter()) {
+                    if d.to_bits() != a.to_bits() {
+                        differs = true;
+                        break;
+                    }
+                }
+            }
+            if differs {
+                dst.copy_from_slice(v0);
+                return true;
+            }
+            return false;
+        }
+
+        let (c0, r0) = v0.as_chunks::<8>();
+        let (c1, r1) = v1.as_chunks::<8>();
+        let (cd, rd) = dst.as_chunks_mut::<8>();
+
+        let vt = _mm256_set1_ps(weight);
+        let mut v_diff = _mm256_setzero_ps();
+
+        for ((a, b), d) in c0.iter().zip(c1.iter()).zip(cd.iter_mut()) {
+            let va = load_f32x8(a);
+            let vb = load_f32x8(b);
+            let vd = load_f32x8(d);
+            // Exact IEEE-754 order: a + (b - a) * t (no FMA -> 100% bit-exact with scalar)
+            let v_new = _mm256_add_ps(va, _mm256_mul_ps(_mm256_sub_ps(vb, va), vt));
+            v_diff = _mm256_or_ps(v_diff, _mm256_cmp_ps::<_CMP_NEQ_UQ>(v_new, vd));
+            store_f32x8(v_new, d);
+        }
+
+        let mut changed = _mm256_movemask_ps(v_diff) != 0;
+
+        // 4-wide SSE2 tail for remaining 4..7 floats, then scalar for 0..3 floats.
+        let (t0, s0) = r0.as_chunks::<4>();
+        let (t1, s1) = r1.as_chunks::<4>();
+        let (td, sd) = rd.as_chunks_mut::<4>();
+        if !t0.is_empty() {
+            let vt4 = _mm_set1_ps(weight);
+            let va = load_f32x4(&t0[0]);
+            let vb = load_f32x4(&t1[0]);
+            let vd = load_f32x4(&td[0]);
+            let v_new = _mm_add_ps(va, _mm_mul_ps(_mm_sub_ps(vb, va), vt4));
+            changed |= _mm_movemask_ps(_mm_cmpneq_ps(v_new, vd)) != 0;
+            store_f32x4(v_new, &mut td[0]);
+        }
+        for ((&a, &b), d) in s0.iter().zip(s1.iter()).zip(sd.iter_mut()) {
+            let new_val = super::lerp_f32(a, b, weight);
+            changed |= new_val != *d;
+            *d = new_val;
+        }
+        changed
+    }
+}
+
+/// Safe SSE2 4-wide vector keyframe interpolation, 100% bit-exact with [`lerp_vector_scalar`].
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "sse2")]
+pub fn lerp_vector_sse2(
+    v0: &[f32],
+    v1: &[f32],
+    weight: f32,
+    is_constant: bool,
+    dst: &mut [f32],
+) -> bool {
+    simd_x86::lerp_vector_sse2(v0, v1, weight, is_constant, dst)
+}
+
+/// Safe AVX2 8-wide vector keyframe interpolation, 100% bit-exact with [`lerp_vector_scalar`].
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+pub fn lerp_vector_avx2(
+    v0: &[f32],
+    v1: &[f32],
+    weight: f32,
+    is_constant: bool,
+    dst: &mut [f32],
+) -> bool {
+    simd_x86::lerp_vector_avx2(v0, v1, weight, is_constant, dst)
+}
+
+/// Interpolates a float vector keyframe matching `VectorKeyframeAnimator::onSeek`.
+pub fn lerp_vector(
+    v0: &[f32],
+    v1: &[f32],
+    weight: f32,
+    is_constant: bool,
+    dst: &mut [f32],
+) -> bool {
+    lerp_vector_scalar(v0, v1, weight, is_constant, dst)
 }
 
 /// Applies an expression-evaluated float slice to `dst` matching
@@ -345,33 +576,55 @@ pub fn color_value_to_rgba4f(vec: &[f32]) -> [f32; 4] {
     ]
 }
 
-/// Rust-owned keyframe track replacing C++ `KeyframeAnimator`'s `fKFs`/`fCMs`/`fCurrentSegment`
-/// and `VectorKeyframeAnimator`'s flat `fStorage`.
+/// Temporary builder state dropped on [`KeyframeTrack::finish`].
 #[derive(Debug, Clone)]
-pub struct KeyframeTrack {
+struct KeyframeTrackBuilder {
     kfs: Vec<KeyframeRec>,
     cms: Vec<CubicMapRaw>,
-    cached_seg: Option<usize>,
-    is_scalar: bool,
-    constant_value: bool,
+    vec_storage: Vec<f32>,
     prev_c0: [f32; 2],
     prev_c1: [f32; 2],
-    vec_len: usize,
-    vec_storage: Vec<f32>,
+    is_scalar: bool,
+    constant_value: bool,
 }
+
+const NO_CACHED_SEG: u32 = u32::MAX;
+
+/// Rust-owned keyframe track replacing C++ `KeyframeAnimator`'s `fKFs`/`fCMs`/`fCurrentSegment`
+/// and `VectorKeyframeAnimator`'s flat `fStorage`.
+///
+/// Once finalized via [`Self::finish`], the temporary builder is dropped and the entire
+/// struct fits in a single 64-byte L1 cache line (on 64-bit targets).
+#[derive(Debug, Clone)]
+pub struct KeyframeTrack {
+    kfs: Box<[KeyframeRec]>,
+    cms: Box<[CubicMapRaw]>,
+    vec_storage: Box<[f32]>,
+    build: Option<Box<KeyframeTrackBuilder>>,
+    cached_seg: u32,
+    vec_len: u32,
+}
+
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(core::mem::size_of::<KeyframeTrack>() == 64);
 
 impl KeyframeTrack {
     pub fn new(is_scalar: bool, vec_len: usize, kf_cap: usize) -> Self {
         Self {
-            kfs: Vec::with_capacity(kf_cap),
-            cms: Vec::new(),
-            cached_seg: None,
-            is_scalar,
-            constant_value: true,
-            prev_c0: [0.0, 0.0],
-            prev_c1: [0.0, 0.0],
-            vec_len,
-            vec_storage: Vec::new(),
+            kfs: Box::default(),
+            cms: Box::default(),
+            vec_storage: Box::default(),
+            build: Some(Box::new(KeyframeTrackBuilder {
+                kfs: Vec::with_capacity(kf_cap),
+                cms: Vec::new(),
+                vec_storage: Vec::new(),
+                prev_c0: [0.0, 0.0],
+                prev_c1: [0.0, 0.0],
+                is_scalar,
+                constant_value: true,
+            })),
+            cached_seg: NO_CACHED_SEG,
+            vec_len: vec_len as u32,
         }
     }
 
@@ -384,11 +637,14 @@ impl KeyframeTrack {
         c0: [f32; 2],
         c1: [f32; 2],
     ) -> bool {
-        if let Some(prev) = self.kfs.last_mut() {
+        let Some(b) = self.build.as_deref_mut() else {
+            return false;
+        };
+        if let Some(prev) = b.kfs.last_mut() {
             if t < prev.t {
                 return false;
             }
-            if keyframe_value_equals(val_bits, prev.val_bits, self.is_scalar) {
+            if keyframe_value_equals(val_bits, prev.val_bits, b.is_scalar) {
                 prev.mapping = CONSTANT_MAPPING;
             }
         }
@@ -397,23 +653,23 @@ impl KeyframeTrack {
             has_handles,
             c0,
             c1,
-            self.prev_c0,
-            self.prev_c1,
-            self.cms.len(),
+            b.prev_c0,
+            b.prev_c1,
+            b.cms.len(),
         );
         if dec.append_cubic {
-            self.cms.push(dec.cubic_map);
-            self.prev_c0 = c0;
-            self.prev_c1 = c1;
+            b.cms.push(dec.cubic_map);
+            b.prev_c0 = c0;
+            b.prev_c1 = c1;
         }
-        self.kfs.push(KeyframeRec {
+        b.kfs.push(KeyframeRec {
             t,
             val_bits,
             mapping: dec.mapping,
         });
-        let first_bits = self.kfs[0].val_bits;
-        self.constant_value =
-            self.constant_value && keyframe_value_equals(val_bits, first_bits, self.is_scalar);
+        let first_bits = b.kfs[0].val_bits;
+        b.constant_value =
+            b.constant_value && keyframe_value_equals(val_bits, first_bits, b.is_scalar);
         true
     }
 
@@ -426,66 +682,89 @@ impl KeyframeTrack {
         c0: [f32; 2],
         c1: [f32; 2],
     ) -> bool {
-        if data.len() != self.vec_len {
+        let vec_len = self.vec_len as usize;
+        if data.len() != vec_len {
             return false;
         }
-        let offset = if self.vec_storage.len() >= self.vec_len && self.vec_len > 0 {
-            let prev_start = self.vec_storage.len() - self.vec_len;
-            let same = self.vec_storage[prev_start..]
-                .iter()
-                .zip(data.iter())
-                .all(|(a, b)| a.to_bits() == b.to_bits());
-            if same {
-                prev_start
+        let offset = {
+            let Some(b) = self.build.as_deref_mut() else {
+                return false;
+            };
+            if b.vec_storage.len() >= vec_len && vec_len > 0 {
+                let prev_start = b.vec_storage.len() - vec_len;
+                let same = b.vec_storage[prev_start..]
+                    .iter()
+                    .zip(data.iter())
+                    .all(|(a, b)| a.to_bits() == b.to_bits());
+                if same {
+                    prev_start
+                } else {
+                    let off = b.vec_storage.len();
+                    b.vec_storage.extend_from_slice(data);
+                    off
+                }
+            } else if vec_len == 0 {
+                0
             } else {
-                let off = self.vec_storage.len();
-                self.vec_storage.extend_from_slice(data);
+                let off = b.vec_storage.len();
+                b.vec_storage.extend_from_slice(data);
                 off
             }
-        } else if self.vec_len == 0 {
-            0
-        } else {
-            let off = self.vec_storage.len();
-            self.vec_storage.extend_from_slice(data);
-            off
         };
         self.push_keyframe(t, offset as u32, is_hold, has_handles, c0, c1)
     }
 
     pub fn finish(&mut self) -> bool {
-        if self.kfs.is_empty() {
+        let Some(mut b) = self.build.take() else {
+            return !self.kfs.is_empty();
+        };
+        if b.kfs.is_empty() {
             return false;
         }
-        self.cms.shrink_to_fit();
-        if self.constant_value {
-            self.kfs.truncate(1);
+        if b.constant_value {
+            b.kfs.truncate(1);
+            b.cms.clear();
         }
-        self.kfs.shrink_to_fit();
-        self.vec_storage.shrink_to_fit();
+        self.kfs = b.kfs.into_boxed_slice();
+        self.cms = b.cms.into_boxed_slice();
+        self.vec_storage = b.vec_storage.into_boxed_slice();
         true
     }
 
     #[inline]
     pub fn is_constant(&self) -> bool {
-        self.kfs.len() == 1
+        let len = match self.build.as_deref() {
+            Some(b) => b.kfs.len(),
+            None => self.kfs.len(),
+        };
+        len == 1
     }
 
     #[inline]
     pub fn vec_len(&self) -> usize {
-        self.vec_len
+        self.vec_len as usize
     }
 
     #[inline]
     pub fn seek_lerp(&mut self, t: f32) -> LerpInfo {
-        if self.kfs.is_empty() {
+        let (kfs, cms): (&[KeyframeRec], &[CubicMapRaw]) = match self.build.as_deref() {
+            Some(b) => (&b.kfs, &b.cms),
+            None => (&self.kfs, &self.cms),
+        };
+        if kfs.is_empty() {
             return LerpInfo {
                 weight: 0.0,
                 v0_bits: 0,
                 v1_bits: 0,
             };
         }
-        let (info, next) = get_lerp_info(&self.kfs, &self.cms, self.cached_seg, t);
-        self.cached_seg = next;
+        let cached = if self.cached_seg == NO_CACHED_SEG {
+            None
+        } else {
+            Some(self.cached_seg as usize)
+        };
+        let (info, next) = get_lerp_info(kfs, cms, cached, t);
+        self.cached_seg = next.map_or(NO_CACHED_SEG, |i| i as u32);
         info
     }
 
@@ -497,18 +776,77 @@ impl KeyframeTrack {
 
     #[inline]
     pub fn seek_vector(&mut self, t: f32, dst: &mut [f32]) -> bool {
-        if self.vec_len == 0 || dst.len() != self.vec_len {
+        let vec_len = self.vec_len as usize;
+        if vec_len == 0 || dst.len() != vec_len {
             return false;
         }
         let li = self.seek_lerp(t);
         let i0 = li.v0_bits as usize;
         let i1 = li.v1_bits as usize;
-        if i0 + self.vec_len > self.vec_storage.len() || i1 + self.vec_len > self.vec_storage.len() {
+        let storage: &[f32] = match self.build.as_deref() {
+            Some(b) => &b.vec_storage,
+            None => &self.vec_storage,
+        };
+        if i0 + vec_len > storage.len() || i1 + vec_len > storage.len() {
             return false;
         }
         lerp_vector(
-            &self.vec_storage[i0..i0 + self.vec_len],
-            &self.vec_storage[i1..i1 + self.vec_len],
+            &storage[i0..i0 + vec_len],
+            &storage[i1..i1 + vec_len],
+            li.weight,
+            i0 == i1,
+            dst,
+        )
+    }
+
+    /// Safe SSE2 4-wide accelerated [`Self::seek_vector`], 100% bit-exact with scalar.
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "sse2")]
+    pub fn seek_vector_sse2(&mut self, t: f32, dst: &mut [f32]) -> bool {
+        let vec_len = self.vec_len as usize;
+        if vec_len == 0 || dst.len() != vec_len {
+            return false;
+        }
+        let li = self.seek_lerp(t);
+        let i0 = li.v0_bits as usize;
+        let i1 = li.v1_bits as usize;
+        let storage: &[f32] = match self.build.as_deref() {
+            Some(b) => &b.vec_storage,
+            None => &self.vec_storage,
+        };
+        if i0 + vec_len > storage.len() || i1 + vec_len > storage.len() {
+            return false;
+        }
+        lerp_vector_sse2(
+            &storage[i0..i0 + vec_len],
+            &storage[i1..i1 + vec_len],
+            li.weight,
+            i0 == i1,
+            dst,
+        )
+    }
+
+    /// Safe AVX2 8-wide accelerated [`Self::seek_vector`], 100% bit-exact with scalar.
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2")]
+    pub fn seek_vector_avx2(&mut self, t: f32, dst: &mut [f32]) -> bool {
+        let vec_len = self.vec_len as usize;
+        if vec_len == 0 || dst.len() != vec_len {
+            return false;
+        }
+        let li = self.seek_lerp(t);
+        let i0 = li.v0_bits as usize;
+        let i1 = li.v1_bits as usize;
+        let storage: &[f32] = match self.build.as_deref() {
+            Some(b) => &b.vec_storage,
+            None => &self.vec_storage,
+        };
+        if i0 + vec_len > storage.len() || i1 + vec_len > storage.len() {
+            return false;
+        }
+        lerp_vector_avx2(
+            &storage[i0..i0 + vec_len],
+            &storage[i1..i1 + vec_len],
             li.weight,
             i0 == i1,
             dst,
@@ -659,5 +997,104 @@ mod tests {
         let mut dst = [0.0f32; 2];
         assert!(vtr.seek_vector(0.5, &mut dst));
         assert_eq!(dst, [20.0, 40.0]);
+    }
+
+    #[test]
+    fn test_lerp_vector_simd_bit_exact_lengths_0_to_67() {
+        let weights = [-0.37_f32, 0.0, 0.1234567, 0.5, 0.9999999, 1.0, 1.42];
+        for len in 0..=67 {
+            let v0: Vec<f32> = (0..len)
+                .map(|i| match i % 11 {
+                    0 => -0.0_f32,
+                    1 => 0.0_f32,
+                    2 => f32::from_bits(0x0000_0001), // smallest subnormal
+                    3 => -1.0e-38_f32,
+                    4 => 1.0e20_f32,
+                    5 => -3.1415927_f32,
+                    _ => (i as f32) * 1.37 - 17.25,
+                })
+                .collect();
+            let v1: Vec<f32> = (0..len)
+                .map(|i| match i % 13 {
+                    0 => 0.0_f32,
+                    1 => -0.0_f32,
+                    2 => 1.0e-38_f32,
+                    3 => -1.0e20_f32,
+                    _ => (i as f32) * -2.71 + 42.125,
+                })
+                .collect();
+
+            for &w in &weights {
+                for &is_const in &[false, true] {
+                    // Initial dst differs from result
+                    let mut dst_scalar: Vec<f32> = (0..len).map(|i| (i as f32) * 0.5 + 99.0).collect();
+                    let mut dst_simd = dst_scalar.clone();
+
+                    let ch_s = lerp_vector_scalar(&v0, &v1, w, is_const, &mut dst_scalar);
+                    let ch_v = lerp_vector(&v0, &v1, w, is_const, &mut dst_simd);
+                    assert_eq!(ch_s, ch_v, "changed mismatch len={len} w={w} const={is_const}");
+                    for i in 0..len {
+                        assert_eq!(
+                            dst_scalar[i].to_bits(),
+                            dst_simd[i].to_bits(),
+                            "bit mismatch at i={i} len={len} w={w} const={is_const}"
+                        );
+                    }
+
+                    // Second pass: dst already matches result -> changed must match (false)
+                    let ch_s2 = lerp_vector_scalar(&v0, &v1, w, is_const, &mut dst_scalar);
+                    let ch_v2 = lerp_vector(&v0, &v1, w, is_const, &mut dst_simd);
+                    assert_eq!(ch_s2, ch_v2, "repeat changed mismatch len={len} w={w} const={is_const}");
+
+                    // Flip last element's sign bit (-0.0 vs +0.0) to verify constant-mode bitwise diff
+                    if len > 0 {
+                        let last = len - 1;
+                        let flipped = f32::from_bits(dst_scalar[last].to_bits() ^ 0x8000_0000);
+                        dst_scalar[last] = flipped;
+                        dst_simd[last] = flipped;
+                        let ch_s3 = lerp_vector_scalar(&v0, &v1, w, is_const, &mut dst_scalar);
+                        let ch_v3 = lerp_vector(&v0, &v1, w, is_const, &mut dst_simd);
+                        assert_eq!(ch_s3, ch_v3, "sign-flip changed mismatch len={len} w={w} const={is_const}");
+                        for i in 0..len {
+                            assert_eq!(dst_scalar[i].to_bits(), dst_simd[i].to_bits());
+                        }
+                    }
+                }
+            }
+
+            // NaN handling parity
+            if len > 0 {
+                let mut v0_nan = v0.clone();
+                v0_nan[len / 2] = f32::NAN;
+                let mut dst_s = v0_nan.clone();
+                let mut dst_v = v0_nan.clone();
+                let ch_s = lerp_vector_scalar(&v0_nan, &v1, 0.5, false, &mut dst_s);
+                let ch_v = lerp_vector(&v0_nan, &v1, 0.5, false, &mut dst_v);
+                assert_eq!(ch_s, ch_v);
+                let ch_cs = lerp_vector_scalar(&v0_nan, &v1, 0.0, true, &mut dst_s);
+                let ch_cv = lerp_vector(&v0_nan, &v1, 0.0, true, &mut dst_v);
+                assert_eq!(ch_cs, ch_cv);
+            }
+        }
+    }
+
+    #[test]
+    fn test_sequential_next_segment_cache_with_coincident_keyframes() {
+        let kfs = [
+            KeyframeRec::from_scalar(0.0, 10.0, LINEAR_MAPPING),
+            KeyframeRec::from_scalar(1.0, 20.0, LINEAR_MAPPING),
+            KeyframeRec::from_scalar(1.0, 999.0, LINEAR_MAPPING),
+            KeyframeRec::from_scalar(1.0, 30.0, LINEAR_MAPPING),
+            KeyframeRec::from_scalar(2.0, 40.0, LINEAR_MAPPING),
+            KeyframeRec::from_scalar(3.0, 60.0, LINEAR_MAPPING),
+        ];
+        let mut cached = None;
+        for step in 0..=35 {
+            let t = (step as f32) * 0.1 - 0.2;
+            let (fresh, _) = get_lerp_info(&kfs, &[], None, t);
+            let (with_cache, next) = get_lerp_info(&kfs, &[], cached, t);
+            cached = next;
+            assert_eq!(fresh, with_cache, "mismatch at t={t}");
+        }
     }
 }

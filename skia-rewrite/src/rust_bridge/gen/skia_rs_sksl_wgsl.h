@@ -65,7 +65,7 @@ typedef void (*WgslErrorCallback)(void* ctx, int32_t start_offset, int32_t end_o
 typedef void (*WgslStringCallback)(void* ctx, const uint8_t* ptr, size_t len);
 #endif
 
-bool skia_rs_sksl_wgsl_generate(const void* prog, const FfiWgslShaderCaps* caps, const FfiWgslSettings* settings, void* ctx, WgslStringCallback on_output, WgslErrorCallback on_error);
+bool skia_rs_sksl_wgsl_generate(void* prog, const FfiWgslShaderCaps* caps, const FfiWgslSettings* settings, void* ctx, WgslStringCallback on_output, WgslErrorCallback on_error);
 
 #ifdef __cplusplus
 }  // extern "C"

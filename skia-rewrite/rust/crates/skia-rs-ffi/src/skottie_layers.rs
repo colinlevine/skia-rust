@@ -14,13 +14,13 @@ use skia_rs_skottie_layers::{
     shapes::{
         centered_rect_bounds, compute_radial_gradient_geom, compute_repeater_instance_matrix,
         compute_repeater_render_step, compute_trim_params, find_shape_info,
-        generate_polystar_points, opacity_percent_to_unit, pucker_bloat_amount,
-        pucker_bloat_is_noop, pucker_bloat_transform, resolve_fill_type, resolve_gradient_stops,
-        resolve_merge_mode, resolve_offset_join, resolve_polystar_type,
-        resolve_repeater_composite_mode, resolve_shape_direction, resolve_stroke_cap,
-        resolve_stroke_join, resolve_trim_mode, sync_repeater_params, GradientColorStop,
-        PolystarType, PuckerOutCmd, PuckerPathVerb, RadialGradientGeom, RepeaterRenderStep,
-        RepeaterSyncedParams, ShapeDispatchInfo, TrimParams,
+        generate_polystar_points_with, opacity_percent_to_unit, pucker_bloat_amount,
+        pucker_bloat_is_noop, pucker_bloat_transform, resolve_fill_type,
+        resolve_gradient_stops_with, resolve_merge_mode, resolve_offset_join,
+        resolve_polystar_type, resolve_repeater_composite_mode, resolve_shape_direction,
+        resolve_stroke_cap, resolve_stroke_join, resolve_trim_mode, sync_repeater_params,
+        GradientColorStop, PolystarType, PuckerOutCmd, PuckerPathVerb, RadialGradientGeom,
+        RepeaterRenderStep, RepeaterSyncedParams, ShapeDispatchInfo, TrimParams,
     },
     text::{
         build_domain_maps, clamp_ae_text_size, compose_fragment_m44, compute_finalize_vertical,
@@ -34,8 +34,8 @@ use skia_rs_skottie_layers::{
         resolve_text_direction, resolve_text_h_align, resolve_text_linebreak, resolve_text_resize,
         resolve_text_valign, scale_color_alpha, shaper_h_align_factor, shaper_result_fits,
         shaper_tracking_advance, shaper_tracking_em, should_clip_top_line, shuffle_domain_spans,
-        split_explicit_lines, text_adapter_align_factor, text_blur_to_sigma, AnimatedTextProps,
-        DomainSpan, FinalizeVerticalResult, FragmentMeta, IntersectBreakAction,
+        split_explicit_lines_with, text_adapter_align_factor, text_blur_to_sigma,
+        AnimatedTextProps, DomainSpan, FinalizeVerticalResult, FragmentMeta, IntersectBreakAction,
         IntersectingBreakState, RangeSelectorParams, ResolvedTextProps, ShapeToFitState,
         TextModulator, TextVAlignResolution,
     },
@@ -333,15 +333,11 @@ pub unsafe extern "C" fn skia_rs_skottie_layers_resolve_gradient_stops(
     cb: Option<GradientStopsCb>, ctx: *mut c_void,
 ) -> bool {
     let s = if stops.is_null() || stops_len == 0 { &[] } else { slice::from_raw_parts(stops, stops_len) };
-    match resolve_gradient_stops(s, color_stop_count) {
-        Some(resolved) => {
-            if let Some(f) = cb {
-                f(ctx, resolved.as_ptr() as *const FfiGradientColorStop, resolved.len());
-            }
-            true
+    resolve_gradient_stops_with(s, color_stop_count, |resolved| {
+        if let Some(f) = cb {
+            f(ctx, resolved.as_ptr() as *const FfiGradientColorStop, resolved.len());
         }
-        None => false,
-    }
+    })
 }
 
 #[no_mangle]
@@ -371,10 +367,19 @@ pub unsafe extern "C" fn skia_rs_skottie_layers_generate_polystar(
     cb: Option<PolystarPtsCb>, ctx: *mut c_void,
 ) {
     let st = if star_type == 0 { PolystarType::Star } else { PolystarType::Poly };
-    let pts = generate_polystar_points(st, point_count, [pos_x, pos_y], rotation, inner_radius, outer_radius);
-    if let Some(f) = cb {
-        f(ctx, pts.as_ptr() as *const f32, pts.len());
-    }
+    generate_polystar_points_with(
+        st,
+        point_count,
+        [pos_x, pos_y],
+        rotation,
+        inner_radius,
+        outer_radius,
+        |pts| {
+            if let Some(f) = cb {
+                f(ctx, pts.as_ptr() as *const f32, pts.len());
+            }
+        },
+    );
 }
 
 #[no_mangle]
@@ -775,9 +780,9 @@ pub unsafe extern "C" fn skia_rs_skottie_layers_split_explicit_lines(
     utf8: *const u8, utf8_len: usize, cb: Option<LineRangeCb>, ctx: *mut c_void,
 ) {
     if let Some(f) = cb {
-        for (s, e) in split_explicit_lines(bytes_or_empty(utf8, utf8_len)) {
+        split_explicit_lines_with(bytes_or_empty(utf8, utf8_len), |s, e| {
             f(ctx, s, e);
-        }
+        });
     }
 }
 

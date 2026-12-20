@@ -1,8 +1,10 @@
 //! Safe Rust port of `src/pdf/SkPDFDocument.cpp`.
 
-use std::fmt::Write as _;
-
-use skia_rs_pdf_core::{metadata::DateTime, types};
+use skia_rs_pdf_core::{
+    fxhash::FxHashMap,
+    metadata::DateTime,
+    types::{self, ByteSink},
+};
 
 /// Annotation key used by `SkPDF::SetNodeId` / `SkPDFGetElemIdKey`.
 pub const ELEM_ID_KEY: &str = "PDF_Node_Key";
@@ -96,31 +98,38 @@ pub fn format_cross_reference_table(
     debug_assert!(current_bytes_written >= base_offset);
     let xref_file_offset = (current_bytes_written - base_offset) as i32;
     let obj_count = offsets.len() + 1;
-    let mut header = String::with_capacity(48);
-    let _ = write!(&mut header, "xref\n0 {}\n0000000000 65535 f \n", obj_count);
-    out.extend_from_slice(header.as_bytes());
-    let mut line = String::with_capacity(24);
+    out.extend_from_slice(b"xref\n0 ");
+    types::write_usize(out, obj_count);
+    out.extend_from_slice(b"\n0000000000 65535 f \n");
+    let mut line = *b"0000000000 00000 n \n";
     for &offset in offsets {
         debug_assert!(offset > 0);
-        line.clear();
-        let _ = write!(&mut line, "{:010} 00000 n \n", offset);
-        out.extend_from_slice(line.as_bytes());
+        let mut n = offset as u32;
+        for slot in line[..10].iter_mut().rev() {
+            *slot = b'0' + (n % 10) as u8;
+            n /= 10;
+        }
+        out.extend_from_slice(&line);
     }
     xref_file_offset
 }
 
+/// Formats `<ref_num> 0 obj\n` into any `ByteSink`.
+#[inline]
+pub fn format_begin_indirect_object_into<S: ByteSink + ?Sized>(ref_num: i32, out: &mut S) {
+    types::write_int_into(out, ref_num);
+    out.push_slice(b" 0 obj\n");
+}
+
 /// Formats `<ref_num> 0 obj\n`.
 pub fn format_begin_indirect_object(ref_num: i32, out: &mut Vec<u8>) {
-    types::write_int(out, ref_num);
-    out.extend_from_slice(b" 0 obj\n");
+    format_begin_indirect_object_into(ref_num, out);
 }
 
 /// Formats `\nstartxref\n<xref_file_offset>\n%%EOF\n`.
 pub fn format_startxref_eof(xref_file_offset: i32, out: &mut Vec<u8>) {
     out.extend_from_slice(b"\nstartxref\n");
-    let mut s = String::with_capacity(16);
-    let _ = write!(&mut s, "{}", xref_file_offset);
-    out.extend_from_slice(s.as_bytes());
+    types::write_int(out, xref_file_offset);
     out.extend_from_slice(b"\n%%EOF\n");
 }
 
@@ -363,11 +372,11 @@ pub struct PdfNamedDest {
 pub struct PdfDocumentState {
     pub offset_map: OffsetMap,
     pub next_font_subset_tag: u32,
-    pub fill_gs_map: std::collections::HashMap<crate::graphic_state::FillGraphicState, i32>,
-    pub stroke_gs_map: std::collections::HashMap<crate::graphic_state::StrokeGraphicState, i32>,
+    pub fill_gs_map: FxHashMap<crate::graphic_state::FillGraphicState, i32>,
+    pub stroke_gs_map: FxHashMap<crate::graphic_state::StrokeGraphicState, i32>,
     pub invert_function_ref: i32,
     pub no_smask_gs_ref: i32,
-    pub gradient_pattern_map: std::collections::HashMap<crate::gradient::GradientKey, i32>,
+    pub gradient_pattern_map: FxHashMap<crate::gradient::GradientKey, i32>,
     pub pages: Vec<skia_rs_pdf_core::pdf_obj::PdfDict>,
     pub page_refs: Vec<i32>,
     pub current_page_links: Vec<PdfLink>,
@@ -379,11 +388,11 @@ impl PdfDocumentState {
         Self {
             offset_map: OffsetMap::new(),
             next_font_subset_tag: 0,
-            fill_gs_map: std::collections::HashMap::new(),
-            stroke_gs_map: std::collections::HashMap::new(),
+            fill_gs_map: FxHashMap::default(),
+            stroke_gs_map: FxHashMap::default(),
             invert_function_ref: -1,
             no_smask_gs_ref: -1,
-            gradient_pattern_map: std::collections::HashMap::new(),
+            gradient_pattern_map: FxHashMap::default(),
             pages: Vec::new(),
             page_refs: Vec::new(),
             current_page_links: Vec::new(),

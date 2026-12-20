@@ -267,12 +267,18 @@ void append_clip_path(const SkPath& clipPath, SkWStream* w) {
     SkPathFillType fill = clipPath.getFillType();
     NOT_IMPLEMENTED(fill == SkPathFillType::kInverseEvenOdd, false);
     NOT_IMPLEMENTED(fill == SkPathFillType::kInverseWinding, false);
-    write_and_free(w, skia_rs_pdf_dev_append_clip_op_for_fill_type(static_cast<uint32_t>(fill)));
+    uint8_t buf[8];
+    size_t n = skia_rs_pdf_dev_append_clip_op_for_fill_type_buf(static_cast<uint32_t>(fill), buf, sizeof(buf));
+    if (w && n > 0) w->write(buf, n);
 }
 
 void append_clip(const SkClipStack& cs, const SkIRect& bounds, SkWStream* w) {
     SkRect outset = SkRect::Make(bounds.makeOutset(1, 1));
-    std::vector<SkiaRsPdfDevClipRectElement> elems;
+    constexpr size_t kStackElems = 16;
+    SkiaRsPdfDevClipRectElement stackElems[kStackElems];
+    size_t elemCount = 0;
+    std::vector<SkiaRsPdfDevClipRectElement> heapElems;
+    bool useHeap = false;
     bool hasReplace = false;
     SkClipStack::Iter iter(cs, SkClipStack::Iter::kBottom_IterStart);
     while (const SkClipStack::Element* el = iter.next()) {
@@ -286,11 +292,25 @@ void append_clip(const SkClipStack& cs, const SkIRect& bounds, SkWStream* w) {
         out.is_replace_op = el->isReplaceOp();
         out.is_intersect_op = (el->getOp() == SkClipOp::kIntersect);
         hasReplace |= out.is_replace_op;
-        elems.push_back(out);
+        if (!useHeap) {
+            if (elemCount < kStackElems) {
+                stackElems[elemCount++] = out;
+            } else {
+                heapElems.assign(stackElems, stackElems + elemCount);
+                heapElems.push_back(out);
+                useHeap = true;
+            }
+        } else {
+            heapElems.push_back(out);
+        }
     }
+    const SkiaRsPdfDevClipRectElement* elemPtr = useHeap ? heapElems.data() : stackElems;
+    const size_t totalElems = useHeap ? heapElems.size() : elemCount;
     Rect clipRect{};
-    if (skia_rs_pdf_dev_is_simple_rect_clip(elems.data(), elems.size(), to_dev_rect(outset), &clipRect)) {
-        write_and_free(w, skia_rs_pdf_dev_append_rect_clip(clipRect));
+    if (skia_rs_pdf_dev_is_simple_rect_clip(elemPtr, totalElems, to_dev_rect(outset), &clipRect)) {
+        uint8_t buf[256];
+        size_t n = skia_rs_pdf_dev_append_rect_clip_buf(clipRect, buf, sizeof(buf));
+        if (w && n > 0) w->write(buf, n);
         return;
     }
     if (hasReplace) {
@@ -321,16 +341,28 @@ void SkPDFGraphicStackState::reset(SkDynamicMemoryWStream* s) {
 }
 void SkPDFGraphicStackState::update(const SkClipStack* cs, const SkIRect& bounds, const Entry& e) {
     uint32_t genID = cs ? cs->getTopmostGenID() : SkClipStack::kWideOpenGenID;
-    bool needsEmit = false;
-    write_and_free(fContentStream, skia_rs_pdf_dev_stack_update_clip_begin(fRust, genID, &needsEmit));
-    if (needsEmit) { SkASSERT(cs); append_clip(*cs, bounds, fContentStream); }
     float m9[9]; e.fMatrix.get9(m9);
-    write_and_free(fContentStream, skia_rs_pdf_dev_stack_update_matrix_and_state(
-            fRust, m9, e.fClipStackGenID, e.fColor.fR, e.fColor.fG, e.fColor.fB, e.fColor.fA,
-            e.fTextScaleX, e.fShaderIndex, e.fGraphicStateIndex));
+    uint8_t buf[512];
+    bool needsEmit = false;
+    size_t n = skia_rs_pdf_dev_stack_update(
+            fRust, genID, m9, e.fColor.fR, e.fColor.fG, e.fColor.fB, e.fColor.fA,
+            e.fTextScaleX, e.fShaderIndex, e.fGraphicStateIndex, buf, sizeof(buf), &needsEmit);
+    if (fContentStream && n > 0) fContentStream->write(buf, n);
+    if (needsEmit) {
+        SkASSERT(cs);
+        append_clip(*cs, bounds, fContentStream);
+        size_t n2 = skia_rs_pdf_dev_stack_update_matrix_and_state_buf(
+                fRust, m9, e.fClipStackGenID, e.fColor.fR, e.fColor.fG, e.fColor.fB, e.fColor.fA,
+                e.fTextScaleX, e.fShaderIndex, e.fGraphicStateIndex, buf, sizeof(buf));
+        if (fContentStream && n2 > 0) fContentStream->write(buf, n2);
+    }
 }
 void SkPDFGraphicStackState::drainStack() {
-    if (fContentStream) write_and_free(fContentStream, skia_rs_pdf_dev_stack_drain(fRust));
+    if (fContentStream) {
+        uint8_t buf[8];
+        size_t n = skia_rs_pdf_dev_stack_drain_buf(fRust, buf, sizeof(buf));
+        if (n > 0) fContentStream->write(buf, n);
+    }
 }
 
 // ============================================================================
@@ -399,8 +431,11 @@ size_t serialize_image(const SkImage* img, int q, SkPDFDocument* doc, SkPDFIndir
     if (auto data = img->refEncodedData()) { if (size_t sz = do_jpeg(std::move(data), img->colorSpace(), doc, dims, ref)) return sz; }
     SkBitmap bm;
     SkPixmap pm;
+    bool opaque = false;
+    bool opaqueKnown = false;
     {
         const int w = img->width(), h = img->height();
+        const size_t nPx = static_cast<size_t>(std::max(0, w)) * static_cast<size_t>(std::max(0, h));
         SkImageInfo targetInfo;
         switch (img->colorType()) {
             case kAlpha_8_SkColorType: targetInfo = SkImageInfo::MakeA8(w, h); break;
@@ -408,31 +443,82 @@ size_t serialize_image(const SkImage* img, int q, SkPDFDocument* doc, SkPDFIndir
             default: targetInfo = SkImageInfo::Make(w, h, kBGRA_8888_SkColorType, kUnpremul_SkAlphaType, img->refColorSpace()); break;
         }
         SkPixmap peeked;
-        if (img->peekPixels(&peeked) && peeked.info() == targetInfo &&
-            peeked.rowBytes() == targetInfo.minRowBytes() && peeked.addr() != nullptr) {
-            pm = peeked;
-        } else {
+        bool usedPeek = false;
+        if (img->peekPixels(&peeked) && peeked.addr() != nullptr &&
+            peeked.width() == w && peeked.height() == h &&
+            peeked.rowBytes() == peeked.info().minRowBytes()) {
+            const SkColorType pct = peeked.colorType();
+            const SkAlphaType pat = peeked.alphaType();
+            if (peeked.info() == targetInfo) {
+                pm = peeked;
+                usedPeek = true;
+            } else if (pct == kBGRA_8888_SkColorType || pct == kRGBA_8888_SkColorType ||
+                       pct == kRGB_888x_SkColorType || pct == kBGR_888x_SkColorType) {
+                if (pat == kOpaque_SkAlphaType) {
+                    pm = peeked;
+                    opaque = true;
+                    opaqueKnown = true;
+                    usedPeek = true;
+                } else if (pat == kUnpremul_SkAlphaType) {
+                    pm = peeked;
+                    opaque = skia_rs_pdf_dev_bitmap_is_all_opaque_u32(
+                            static_cast<const uint8_t*>(peeked.addr()), nPx);
+                    opaqueKnown = true;
+                    usedPeek = true;
+                } else if (pat == kPremul_SkAlphaType) {
+                    if (skia_rs_pdf_dev_bitmap_is_all_opaque_u32(
+                                static_cast<const uint8_t*>(peeked.addr()), nPx)) {
+                        pm = peeked;
+                        opaque = true;
+                        opaqueKnown = true;
+                        usedPeek = true;
+                    } else {
+                        bm.allocPixels(targetInfo);
+                        bool readOk = img->readPixels(nullptr, bm.pixmap(), 0, 0);
+                        if (!readOk) bm.eraseColor(SkColorSetARGB(0xFF, 0, 0, 0));
+                        pm = bm.pixmap();
+                        opaque = !readOk;
+                        opaqueKnown = true;
+                        usedPeek = true;
+                    }
+                }
+            }
+        }
+        if (!usedPeek) {
             bm.allocPixels(targetInfo);
             if (!img->readPixels(nullptr, bm.pixmap(), 0, 0)) bm.eraseColor(SkColorSetARGB(0xFF, 0, 0, 0));
             pm = bm.pixmap();
         }
     }
-    bool opaque = pm.isOpaque() || pm.computeIsOpaque();
+    const int w = pm.width(), h = pm.height();
+    const int32_t ck = (pm.colorType() == kAlpha_8_SkColorType) ? 0
+                     : (pm.colorType() == kGray_8_SkColorType)  ? 1
+                     : (pm.colorType() == kRGBA_8888_SkColorType || pm.colorType() == kRGB_888x_SkColorType) ? 3
+                     : 2;
+    if (!opaqueKnown) {
+        if (pm.isOpaque()) {
+            opaque = true;
+        } else if (ck == 2 || ck == 3) {
+            opaque = skia_rs_pdf_dev_bitmap_is_all_opaque_u32(
+                    static_cast<const uint8_t*>(pm.addr()),
+                    static_cast<size_t>(std::max(0, w)) * static_cast<size_t>(std::max(0, h)));
+        } else {
+            opaque = pm.computeIsOpaque();
+        }
+    }
     if (doc->metadata().jpegEncoder && q <= 100 && opaque) {
         SkDynamicMemoryWStream s;
         if (doc->metadata().jpegEncoder(&s, pm, q)) {
             if (size_t sz = do_jpeg(s.detachAsData(), pm.colorSpace(), doc, dims, ref)) return sz;
         }
     }
-    const int32_t ck = (pm.colorType() == kAlpha_8_SkColorType) ? 0 : (pm.colorType() == kGray_8_SkColorType ? 1 : 2);
-    const int ch = (ck == 2) ? 3 : 1;
+    const int ch = (ck == 2 || ck == 3) ? 3 : 1;
     int iccRef = -1;
     if (pm.colorSpace()) {
         skcms_ICCProfile icc; pm.colorSpace()->toProfile(&icc);
         if (!icc_mismatch(&icc, ch)) iccRef = write_icc_profile_ref(doc, SkWriteICCProfile(&icc, ""), ch);
     }
     const int compLevel = SkToInt(doc->metadata().fCompressionLevel);
-    const int w = pm.width(), h = pm.height();
     const uint8_t* px = static_cast<const uint8_t*>(pm.addr());
     const SkPDFIndirectReference smaskRef = (!opaque && ref) ? doc->reserveRef() : SkPDFIndirectReference();
 
@@ -699,18 +785,17 @@ class RustGlyphPositioner {
     SK_ONLY_STACK_ALLOCATABLE;
 public:
     RustGlyphPositioner(SkDynamicMemoryWStream* out, SkScalar skewX, SkPoint origin)
-            : fOut(out), fH(skia_rs_pdf_dev_glyph_positioner_new(skewX, origin.x(), origin.y())) {}
+            : fH(skia_rs_pdf_dev_glyph_positioner_new(skewX, origin.x(), origin.y(), &dev_wstream_write_cb, out)) {}
     ~RustGlyphPositioner() { flush(); skia_rs_pdf_dev_glyph_positioner_free(fH); }
-    void flush() { write_and_free(fOut, skia_rs_pdf_dev_glyph_positioner_flush(fH)); }
+    void flush() { skia_rs_pdf_dev_glyph_positioner_flush(fH); }
     void setFont(SkPDFFont* f) {
-        write_and_free(fOut, skia_rs_pdf_dev_glyph_positioner_set_font(
-                fH, f->multiByteGlyphs(), f->getType() == SkAdvancedTypefaceMetrics::kOther_Font, f->strike().fPath.fUnitsPerEM));
+        skia_rs_pdf_dev_glyph_positioner_set_font(
+                fH, f->multiByteGlyphs(), f->getType() == SkAdvancedTypefaceMetrics::kOther_Font, f->strike().fPath.fUnitsPerEM);
     }
     void writeGlyph(SkGlyphID g, SkScalar adv, SkPoint xy) {
-        write_and_free(fOut, skia_rs_pdf_dev_glyph_positioner_write_glyph(fH, g, adv, xy.x(), xy.y()));
+        skia_rs_pdf_dev_glyph_positioner_write_glyph(fH, g, adv, xy.x(), xy.y());
     }
 private:
-    SkDynamicMemoryWStream* fOut;
     SkiaRsPdfDevGlyphPositioner* fH;
 };
 
@@ -997,7 +1082,10 @@ void SkPDFDevice::internalDrawGlyphRun(const sktext::GlyphRun& run, SkPoint offs
                                                font ? (font->getType() == SkAdvancedTypefaceMetrics::kOther_Font) : false)) {
                 font = ps->getFontResource(glyph);
                 gp.setFont(font);
-                write_and_free(out, skia_rs_pdf_dev_emit_font_select(add_resource(fFontResources, font->indirectReference()), tSz));
+                uint8_t fsBuf[96];
+                size_t fsLen = skia_rs_pdf_dev_emit_font_select_buf(
+                        add_resource(fFontResources, font->indirectReference()), tSz, fsBuf, sizeof(fsBuf));
+                if (fsLen > 0) out->write(fsBuf, fsLen);
             }
             font->noteGlyphUsage(gid);
             if (fMarkManager.hasActiveMark()) { SkRect pgb = px.mapRect(gb); fMarkManager.accumulate({pgb.fLeft, pgb.fBottom}); }
@@ -1019,7 +1107,9 @@ void SkPDFDevice::drawFormXObject(SkPDFIndirectReference xo, SkDynamicMemoryWStr
         SkRect sb = shape->computeTightBounds(); px.mapRect(&sb);
         fMarkManager.accumulate({sb.fLeft, sb.fBottom});
     }
-    write_and_free(c, skia_rs_pdf_dev_emit_draw_xobject(add_resource(fXObjectResources, xo)));
+    uint8_t xoBuf[32];
+    size_t xoLen = skia_rs_pdf_dev_emit_draw_xobject_buf(add_resource(fXObjectResources, xo), xoBuf, sizeof(xoBuf));
+    if (c && xoLen > 0) c->write(xoBuf, xoLen);
 }
 
 static std::vector<SkPDFIndirectReference> sort_refs(const THashSet<SkPDFIndirectReference>& src) {
@@ -1312,7 +1402,9 @@ SkPDFDocument::~SkPDFDocument() { this->close(); skia_rs_pdf_doc_state_free(fRus
 SkWStream* SkPDFDocument::beginObject(SkPDFIndirectReference ref) SK_REQUIRES(fMutex) {
     SkWStream* s = this->getStream();
     skia_rs_pdf_doc_mark_start_of_object(fRustDoc, ref.fValue, s->bytesWritten());
-    write_and_free(s, skia_rs_pdf_dev_format_begin_obj(ref.fValue));
+    uint8_t buf[24];
+    size_t n = skia_rs_pdf_dev_format_begin_obj_buf(ref.fValue, buf, sizeof(buf));
+    if (s && n > 0) s->write(buf, n);
     return s;
 }
 void SkPDFDocument::endObject() SK_REQUIRES(fMutex) {

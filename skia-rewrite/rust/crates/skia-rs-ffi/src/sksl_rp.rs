@@ -3,13 +3,13 @@
 //! Thin `extern "C"` wrappers delegating all Raster Pipeline builder, disassembler,
 //! and AST-to-RP codegen logic to `#![forbid(unsafe_code)]` crate `skia_rs_sksl_rp`.
 
+use std::cell::RefCell;
 use std::ffi::c_void;
 use std::slice;
 
 use skia_rs_sksl_rp::builder::{
     compute_slot_layout, dump_program, make_stages, resolve_branch_offsets, temp_stack_max_depths,
-    DumpDebugTrace, DumpSlotDebugInfo, InstructionList, MakeStagesConfig, RpBuilder, SlotLayout,
-    StageContext,
+    DumpDebugTrace, DumpSlotDebugInfo, MakeStagesConfig, RpBuilder, SlotLayout, StageContext,
 };
 use skia_rs_sksl_rp::codegen::{
     generate_raster_pipeline_program, IrExpr, IrExprKind, IrField, IrFunction, IrGlobalVarDecl,
@@ -58,82 +58,56 @@ unsafe fn str_from_raw<'a>(ptr: *const u8, len: usize) -> &'a str {
 #[repr(C)]
 pub struct FfiBuilderView {
     pub list_ctx: *mut c_void,
-    pub len_fn: unsafe extern "C" fn(*mut c_void) -> usize,
-    pub get_fn: unsafe extern "C" fn(*mut c_void, usize) -> Instruction,
-    pub set_fn: unsafe extern "C" fn(*mut c_void, usize, Instruction),
-    pub push_fn: unsafe extern "C" fn(*mut c_void, Instruction),
-    pub pop_fn: unsafe extern "C" fn(*mut c_void) -> bool,
+    pub data: *const Instruction,
+    pub len: usize,
+    pub flush_fn: unsafe extern "C" fn(*mut c_void, *const Instruction, usize),
     pub num_labels: i32,
     pub execution_mask_writes_enabled: i32,
     pub current_stack_id: i32,
     pub pad: i32,
 }
 
-struct CppInstructionList {
-    ctx: *mut c_void,
-    len_fn: unsafe extern "C" fn(*mut c_void) -> usize,
-    get_fn: unsafe extern "C" fn(*mut c_void, usize) -> Instruction,
-    set_fn: unsafe extern "C" fn(*mut c_void, usize, Instruction),
-    push_fn: unsafe extern "C" fn(*mut c_void, Instruction),
-    pop_fn: unsafe extern "C" fn(*mut c_void) -> bool,
-}
-
-impl InstructionList for CppInstructionList {
-    #[inline]
-    fn len(&self) -> usize {
-        unsafe { (self.len_fn)(self.ctx) }
-    }
-    #[inline]
-    fn get(&self, index: usize) -> Instruction {
-        unsafe { (self.get_fn)(self.ctx, index) }
-    }
-    #[inline]
-    fn set(&mut self, index: usize, inst: Instruction) {
-        unsafe { (self.set_fn)(self.ctx, index, inst) }
-    }
-    #[inline]
-    fn push(&mut self, inst: Instruction) {
-        unsafe { (self.push_fn)(self.ctx, inst) }
-    }
-    #[inline]
-    fn pop(&mut self) -> Option<Instruction> {
-        let len = self.len();
-        if len == 0 {
-            return None;
-        }
-        let last = self.get(len - 1);
-        if unsafe { (self.pop_fn)(self.ctx) } {
-            Some(last)
-        } else {
-            None
-        }
-    }
+thread_local! {
+    static TLS_BUILDER_INSTRS: RefCell<Vec<Instruction>> = const { RefCell::new(Vec::new()) };
 }
 
 #[inline]
-unsafe fn with_builder<R>(
-    view: *mut FfiBuilderView,
-    f: impl FnOnce(&mut RpBuilder<CppInstructionList>) -> R,
-) -> R {
+unsafe fn with_builder<R>(view: *mut FfiBuilderView, f: impl FnOnce(&mut RpBuilder) -> R) -> R {
     let v = &mut *view;
-    let list = CppInstructionList {
-        ctx: v.list_ctx,
-        len_fn: v.len_fn,
-        get_fn: v.get_fn,
-        set_fn: v.set_fn,
-        push_fn: v.push_fn,
-        pop_fn: v.pop_fn,
-    };
+    let src = slice_from_raw(v.data, v.len);
+    let mut instrs = TLS_BUILDER_INSTRS
+        .try_with(|cell| {
+            cell.try_borrow_mut()
+                .map(|mut slot| std::mem::take(&mut *slot))
+                .unwrap_or_default()
+        })
+        .unwrap_or_default();
+    instrs.clear();
+    instrs.extend_from_slice(src);
+
     let mut builder = RpBuilder::with_list(
-        list,
+        instrs,
         v.num_labels,
         v.execution_mask_writes_enabled,
         v.current_stack_id,
     );
     let r = f(&mut builder);
+    (v.flush_fn)(v.list_ctx, builder.instrs.as_ptr(), builder.instrs.len());
     v.num_labels = builder.num_labels;
     v.execution_mask_writes_enabled = builder.execution_mask_writes_enabled;
     v.current_stack_id = builder.current_stack_id;
+
+    let mut returned = builder.instrs;
+    returned.clear();
+    if returned.capacity() <= 4096 {
+        let _ = TLS_BUILDER_INSTRS.try_with(|cell| {
+            if let Ok(mut slot) = cell.try_borrow_mut() {
+                if slot.capacity() < returned.capacity() {
+                    *slot = returned;
+                }
+            }
+        });
+    }
     r
 }
 

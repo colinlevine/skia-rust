@@ -177,50 +177,165 @@ fn apply_hot_i32_binop(d: &mut [u32; HIGHP_N], s: &[u32; HIGHP_N], op: HotIntBin
     }
 }
 
+/// Safe AArch64 NEON 8-wide approximate reciprocal matching upstream `SkRasterPipeline_opts.h`:
+/// `e = vrecpeq_f32(v); vrecpsq_f32(v, e) * e`.
+#[cfg(target_arch = "aarch64")]
+#[inline]
+pub fn rcp_fast_8_neon(v: [f32; HIGHP_N]) -> [f32; HIGHP_N] {
+    use core::arch::aarch64::{
+        vdupq_n_f32, vgetq_lane_f32, vmulq_f32, vrecpeq_f32, vrecpsq_f32, vsetq_lane_f32,
+    };
+    let mut out = [0.0f32; HIGHP_N];
+    for half in [0usize, 4usize] {
+        let x = vdupq_n_f32(v[half]);
+        let x = vsetq_lane_f32::<1>(v[half + 1], x);
+        let x = vsetq_lane_f32::<2>(v[half + 2], x);
+        let x = vsetq_lane_f32::<3>(v[half + 3], x);
+        let e = vrecpeq_f32(x);
+        let r = vmulq_f32(vrecpsq_f32(x, e), e);
+        out[half] = vgetq_lane_f32::<0>(r);
+        out[half + 1] = vgetq_lane_f32::<1>(r);
+        out[half + 2] = vgetq_lane_f32::<2>(r);
+        out[half + 3] = vgetq_lane_f32::<3>(r);
+    }
+    out
+}
+
+/// Safe AArch64 NEON 8-wide precise reciprocal matching upstream `SkRasterPipeline_opts.h`:
+/// two `vrecpsq_f32` Newton-Raphson refinement steps.
+#[cfg(target_arch = "aarch64")]
+#[inline]
+pub fn rcp_precise_8_neon(v: [f32; HIGHP_N]) -> [f32; HIGHP_N] {
+    use core::arch::aarch64::{
+        vdupq_n_f32, vgetq_lane_f32, vmulq_f32, vrecpeq_f32, vrecpsq_f32, vsetq_lane_f32,
+    };
+    let mut out = [0.0f32; HIGHP_N];
+    for half in [0usize, 4usize] {
+        let x = vdupq_n_f32(v[half]);
+        let x = vsetq_lane_f32::<1>(v[half + 1], x);
+        let x = vsetq_lane_f32::<2>(v[half + 2], x);
+        let x = vsetq_lane_f32::<3>(v[half + 3], x);
+        let e0 = vrecpeq_f32(x);
+        let e1 = vmulq_f32(vrecpsq_f32(x, e0), e0);
+        let r = vmulq_f32(vrecpsq_f32(x, e1), e1);
+        out[half] = vgetq_lane_f32::<0>(r);
+        out[half + 1] = vgetq_lane_f32::<1>(r);
+        out[half + 2] = vgetq_lane_f32::<2>(r);
+        out[half + 3] = vgetq_lane_f32::<3>(r);
+    }
+    out
+}
+
+/// Safe AArch64 NEON 8-wide approximate inverse square root matching upstream `SkRasterPipeline_opts.h`:
+/// `e = vrsqrteq_f32(v); vrsqrtsq_f32(v, e * e) * e`.
+#[cfg(target_arch = "aarch64")]
+#[inline]
+pub fn rsqrt_8_neon(v: [f32; HIGHP_N]) -> [f32; HIGHP_N] {
+    use core::arch::aarch64::{
+        vdupq_n_f32, vgetq_lane_f32, vmulq_f32, vrsqrteq_f32, vrsqrtsq_f32, vsetq_lane_f32,
+    };
+    let mut out = [0.0f32; HIGHP_N];
+    for half in [0usize, 4usize] {
+        let x = vdupq_n_f32(v[half]);
+        let x = vsetq_lane_f32::<1>(v[half + 1], x);
+        let x = vsetq_lane_f32::<2>(v[half + 2], x);
+        let x = vsetq_lane_f32::<3>(v[half + 3], x);
+        let e = vrsqrteq_f32(x);
+        let r = vmulq_f32(vrsqrtsq_f32(x, vmulq_f32(e, e)), e);
+        out[half] = vgetq_lane_f32::<0>(r);
+        out[half + 1] = vgetq_lane_f32::<1>(r);
+        out[half + 2] = vgetq_lane_f32::<2>(r);
+        out[half + 3] = vgetq_lane_f32::<3>(r);
+    }
+    out
+}
+
 /// Complete memory, context, hardware-reciprocal, callback, and trace interface for `highp`.
 pub trait HighpMemory {
     // ---- Hardware reciprocal / rsqrt hooks (overridden in FFI on x86_64 for ml3 parity) ----
 
     #[inline(always)]
     fn rcp_fast(&self, v: f32) -> f32 {
-        1.0 / v
+        #[cfg(target_arch = "aarch64")]
+        {
+            rcp_fast_8_neon([v; HIGHP_N])[0]
+        }
+        #[cfg(not(target_arch = "aarch64"))]
+        {
+            1.0 / v
+        }
     }
 
     #[inline(always)]
     fn rcp_precise(&self, v: f32) -> f32 {
-        1.0 / v
+        #[cfg(target_arch = "aarch64")]
+        {
+            rcp_precise_8_neon([v; HIGHP_N])[0]
+        }
+        #[cfg(not(target_arch = "aarch64"))]
+        {
+            1.0 / v
+        }
     }
 
     #[inline(always)]
     fn rsqrt(&self, v: f32) -> f32 {
-        1.0 / v.sqrt()
+        #[cfg(target_arch = "aarch64")]
+        {
+            rsqrt_8_neon([v; HIGHP_N])[0]
+        }
+        #[cfg(not(target_arch = "aarch64"))]
+        {
+            1.0 / v.sqrt()
+        }
     }
 
     #[inline(always)]
     fn rcp_fast_8(&self, v: [f32; HIGHP_N]) -> [f32; HIGHP_N] {
-        let mut out = [0.0f32; HIGHP_N];
-        for i in 0..HIGHP_N {
-            out[i] = self.rcp_fast(v[i]);
+        #[cfg(target_arch = "aarch64")]
+        {
+            rcp_fast_8_neon(v)
         }
-        out
+        #[cfg(not(target_arch = "aarch64"))]
+        {
+            let mut out = [0.0f32; HIGHP_N];
+            for i in 0..HIGHP_N {
+                out[i] = self.rcp_fast(v[i]);
+            }
+            out
+        }
     }
 
     #[inline(always)]
     fn rcp_precise_8(&self, v: [f32; HIGHP_N]) -> [f32; HIGHP_N] {
-        let mut out = [0.0f32; HIGHP_N];
-        for i in 0..HIGHP_N {
-            out[i] = self.rcp_precise(v[i]);
+        #[cfg(target_arch = "aarch64")]
+        {
+            rcp_precise_8_neon(v)
         }
-        out
+        #[cfg(not(target_arch = "aarch64"))]
+        {
+            let mut out = [0.0f32; HIGHP_N];
+            for i in 0..HIGHP_N {
+                out[i] = self.rcp_precise(v[i]);
+            }
+            out
+        }
     }
 
     #[inline(always)]
     fn rsqrt_8(&self, v: [f32; HIGHP_N]) -> [f32; HIGHP_N] {
-        let mut out = [0.0f32; HIGHP_N];
-        for i in 0..HIGHP_N {
-            out[i] = self.rsqrt(v[i]);
+        #[cfg(target_arch = "aarch64")]
+        {
+            rsqrt_8_neon(v)
         }
-        out
+        #[cfg(not(target_arch = "aarch64"))]
+        {
+            let mut out = [0.0f32; HIGHP_N];
+            for i in 0..HIGHP_N {
+                out[i] = self.rsqrt(v[i]);
+            }
+            out
+        }
     }
 
     // ---- Contiguous pixel buffer loads & stores (`count` in `1..=HIGHP_N`) ----

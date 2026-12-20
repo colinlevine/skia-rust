@@ -120,14 +120,6 @@ typedef struct SkiaRsParaShaperFeature SkiaRsParaShaperFeature;
 #define SKIA_RS_FWD_SkiaRsParaShaperFeatures_DEFINED
 typedef struct SkiaRsParaShaperFeatures SkiaRsParaShaperFeatures;
 #endif
-#ifndef SKIA_RS_FWD_SkiaRsParaShapingStep_DEFINED
-#define SKIA_RS_FWD_SkiaRsParaShapingStep_DEFINED
-typedef struct SkiaRsParaShapingStep SkiaRsParaShapingStep;
-#endif
-#ifndef SKIA_RS_FWD_SkiaRsParaShapingSteps_DEFINED
-#define SKIA_RS_FWD_SkiaRsParaShapingSteps_DEFINED
-typedef struct SkiaRsParaShapingSteps SkiaRsParaShapingSteps;
-#endif
 #ifndef SKIA_RS_FWD_SkiaRsParaSlice_DEFINED
 #define SKIA_RS_FWD_SkiaRsParaSlice_DEFINED
 typedef struct SkiaRsParaSlice SkiaRsParaSlice;
@@ -457,25 +449,6 @@ struct SkiaRsParaShaperFeatures {
 };
 #endif
 
-#ifndef SKIA_RS_TYPE_SkiaRsParaShapingStep_DEFINED
-#define SKIA_RS_TYPE_SkiaRsParaShapingStep_DEFINED
-struct SkiaRsParaShapingStep {
-    bool is_placeholder;
-    size_t start_or_ph_idx;
-    size_t end;
-    uint8_t bidi_level;
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_SkiaRsParaShapingSteps_DEFINED
-#define SKIA_RS_TYPE_SkiaRsParaShapingSteps_DEFINED
-struct SkiaRsParaShapingSteps {
-    SkiaRsParaShapingStep* ptr;
-    size_t len;
-    size_t cap;
-};
-#endif
-
 #ifndef SKIA_RS_TYPE_SkiaRsParaSlice_DEFINED
 #define SKIA_RS_TYPE_SkiaRsParaSlice_DEFINED
 struct SkiaRsParaSlice {
@@ -566,8 +539,8 @@ size_t skia_rs_para_core_font_args_hash(const SkiaRsParaFontArgsView* a);
 size_t skia_rs_para_core_font_manager_order(bool has_dynamic, bool has_asset, bool has_test, bool has_default, bool enable_font_fallback, uint8_t* out_slots);
 FaceCacheCore* skia_rs_para_core_face_cache_new(void);
 void skia_rs_para_core_face_cache_free(FaceCacheCore* cache);
-bool skia_rs_para_core_face_cache_find(const FaceCacheCore* cache, const SkiaRsParaSlice* families_ptr, size_t families_len, SkiaRsParaFontStyle font_style, const SkiaRsParaFontArgsView* font_args, SkiaRsParaU64s* out_handles);
-bool skia_rs_para_core_face_cache_insert_if_absent(FaceCacheCore* cache, const SkiaRsParaSlice* families_ptr, size_t families_len, SkiaRsParaFontStyle font_style, const SkiaRsParaFontArgsView* font_args, const uint64_t* handles_ptr, size_t handles_len, SkiaRsParaU64s* out_canonical);
+bool skia_rs_para_core_face_cache_find_cb(const FaceCacheCore* cache, const SkiaRsParaSlice* families_ptr, size_t families_len, SkiaRsParaFontStyle font_style, const SkiaRsParaFontArgsView* font_args, void (*emit_cb)(void*, const uint64_t*, size_t), void* emit_ctx);
+bool skia_rs_para_core_face_cache_insert_if_absent_cb(FaceCacheCore* cache, const SkiaRsParaSlice* families_ptr, size_t families_len, SkiaRsParaFontStyle font_style, const SkiaRsParaFontArgsView* font_args, const uint64_t* handles_ptr, size_t handles_len, void (*emit_cb)(void*, const uint64_t*, size_t), void* emit_ctx);
 void skia_rs_para_core_face_cache_reset(FaceCacheCore* cache, SkiaRsParaU64s* out_drained);
 VariationCacheCore* skia_rs_para_core_variation_cache_new(void);
 void skia_rs_para_core_variation_cache_free(VariationCacheCore* cache);
@@ -595,7 +568,7 @@ void skia_rs_para_core_cache_insert(ParagraphCacheCore* cache, const SkiaRsParaC
 int32_t skia_rs_para_core_ols_get_emoji_sequence_start(const uint8_t* bytes_ptr, size_t bytes_len, SkiaRsParaEmojiCallbacks cbs, size_t* out_consumed);
 SkiaRsParaRange skia_rs_para_core_ols_normalize_text_range(const SkiaRsParaRunShapingView* view, SkiaRsParaRange glyph_range);
 SkiaRsParaRange skia_rs_para_core_ols_clustered_text(const SkiaRsParaRunShapingView* view, SkiaRsParaRange* glyphs_io);
-void skia_rs_para_core_ols_sort_out_glyphs(const SkiaRsParaRunShapingView* view, SkiaRsParaRanges* out_ranges);
+void skia_rs_para_core_ols_sort_out_glyphs_cb(const SkiaRsParaRunShapingView* view, void (*emit_cb)(void*, size_t, size_t), void* emit_ctx);
 uint8_t skia_rs_para_core_ols_merge_or_append_unresolved(const SkiaRsParaRunShapingView* view, SkiaRsParaRange glyph_range, size_t current_run_index, bool last_has_same_run, SkiaRsParaRange last_text, SkiaRsParaRange last_glyphs, SkiaRsParaRange* out_text, SkiaRsParaRange* out_glyphs);
 uint8_t skia_rs_para_core_ols_commit_decision(size_t old_unresolved_count, size_t new_unresolved_count, SkiaRsParaRange run_text_range, bool has_last, SkiaRsParaRange last_unresolved_text);
 void skia_rs_para_core_ols_fill_gaps(SkiaRsParaRange run_text_range, size_t run_size, bool left_to_right, const SkiaRsParaUnresolvedPair* pairs_ptr, size_t pairs_len, SkiaRsParaFillGapsOut* out);
@@ -606,8 +579,7 @@ void skia_rs_para_core_ols_compute_fake_font_style(bool fake_missing_font_styles
 void skia_rs_para_core_ols_free_features(SkiaRsParaShaperFeatures f);
 void skia_rs_para_core_ols_build_block_features(SkiaRsParaRange block_range, const SkiaRsParaFontFeatureView* feats_ptr, size_t feats_len, float letter_spacing, SkiaRsParaShaperFeatures* out);
 void skia_rs_para_core_ols_adjust_features(const SkiaRsParaShaperFeature* feats_ptr, size_t feats_len, SkiaRsParaRange unresolved_range, SkiaRsParaShaperFeatures* out);
-void skia_rs_para_core_ols_plan_shaping_regions(const SkiaRsParaPlaceholderRegion* ph_ptr, size_t ph_len, const SkiaRsParaBidiRegion* bidi_ptr, size_t bidi_len, SkiaRsParaShapingSteps* out);
-void skia_rs_para_core_ols_free_shaping_steps(SkiaRsParaShapingSteps s);
+void skia_rs_para_core_ols_plan_shaping_regions_cb(const SkiaRsParaPlaceholderRegion* ph_ptr, size_t ph_len, const SkiaRsParaBidiRegion* bidi_ptr, size_t bidi_len, void (*emit_cb)(void*, bool, size_t, size_t, uint8_t), void* emit_ctx);
 FallbackBlockScanner* skia_rs_para_core_ols_scanner_new(void);
 void skia_rs_para_core_ols_scanner_free(FallbackBlockScanner* s);
 uint8_t skia_rs_para_core_ols_scanner_next(FallbackBlockScanner* scanner, const uint8_t* bytes_ptr, size_t bytes_len, SkiaRsParaEmojiCallbacks cbs, int32_t* out_cp);

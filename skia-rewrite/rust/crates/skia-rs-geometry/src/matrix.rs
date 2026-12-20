@@ -1024,39 +1024,145 @@ impl Matrix {
     pub fn map_points_in_place(&self, pts: &mut [Point]) {
         let mask = self.get_type_cached();
         if (mask & PERSPECTIVE_MASK) != 0 {
-            for p in pts.iter_mut() {
-                *p = self.map_point_perspective(*p);
-            }
+            self.persp_pts_in_place(pts);
         } else if (mask & AFFINE_MASK) != 0 {
-            let tx = self.mat[MTRANS_X];
-            let ty = self.mat[MTRANS_Y];
-            let sx = self.mat[MSCALE_X];
-            let sy = self.mat[MSCALE_Y];
-            let kx = self.mat[MSKEW_X];
-            let ky = self.mat[MSKEW_Y];
-            for p in pts.iter_mut() {
-                let x = p.x;
-                let y = p.y;
-                p.x = x * sx + y * kx + tx;
-                p.y = y * sy + x * ky + ty;
-            }
+            self.affine_vpts_in_place(pts);
         } else if (mask & SCALE_MASK) != 0 {
-            let tx = self.mat[MTRANS_X];
-            let ty = self.mat[MTRANS_Y];
-            let sx = self.mat[MSCALE_X];
-            let sy = self.mat[MSCALE_Y];
-            for p in pts.iter_mut() {
-                p.x = p.x * sx + tx;
-                p.y = p.y * sy + ty;
-            }
+            self.scale_pts_in_place(pts);
         } else if (mask & TRANSLATE_MASK) != 0 {
-            let tx = self.mat[MTRANS_X];
-            let ty = self.mat[MTRANS_Y];
-            for p in pts.iter_mut() {
-                p.x += tx;
-                p.y += ty;
-            }
+            self.trans_pts_in_place(pts);
         }
+    }
+
+    pub fn trans_pts_in_place(&self, pts: &mut [Point]) {
+        let tx = self.mat[MTRANS_X];
+        let ty = self.mat[MTRANS_Y];
+        for p in pts.iter_mut() {
+            p.x += tx;
+            p.y += ty;
+        }
+    }
+
+    pub fn scale_pts_in_place(&self, pts: &mut [Point]) {
+        let tx = self.mat[MTRANS_X];
+        let ty = self.mat[MTRANS_Y];
+        let sx = self.mat[MSCALE_X];
+        let sy = self.mat[MSCALE_Y];
+        for p in pts.iter_mut() {
+            p.x = p.x * sx + tx;
+            p.y = p.y * sy + ty;
+        }
+    }
+
+    pub fn affine_vpts_in_place(&self, pts: &mut [Point]) {
+        let tx = self.mat[MTRANS_X];
+        let ty = self.mat[MTRANS_Y];
+        let sx = self.mat[MSCALE_X];
+        let sy = self.mat[MSCALE_Y];
+        let kx = self.mat[MSKEW_X];
+        let ky = self.mat[MSKEW_Y];
+        for p in pts.iter_mut() {
+            let x = p.x;
+            let y = p.y;
+            p.x = x * sx + y * kx + tx;
+            p.y = y * sy + x * ky + ty;
+        }
+    }
+
+    pub fn persp_pts_in_place(&self, pts: &mut [Point]) {
+        for p in pts.iter_mut() {
+            *p = self.map_point_perspective(*p);
+        }
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2")]
+    pub fn trans_pts_avx2(&self, dst: &mut [Point], src: &[Point]) {
+        crate::simd_avx2::trans_pts_avx2(self, dst, src);
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2")]
+    pub fn trans_pts_in_place_avx2(&self, pts: &mut [Point]) {
+        crate::simd_avx2::trans_pts_in_place_avx2(self, pts);
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2")]
+    pub fn scale_pts_avx2(&self, dst: &mut [Point], src: &[Point]) {
+        crate::simd_avx2::scale_pts_avx2(self, dst, src);
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2")]
+    pub fn scale_pts_in_place_avx2(&self, pts: &mut [Point]) {
+        crate::simd_avx2::scale_pts_in_place_avx2(self, pts);
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2")]
+    pub fn affine_vpts_avx2(&self, dst: &mut [Point], src: &[Point]) {
+        crate::simd_avx2::affine_vpts_avx2(self, dst, src);
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2")]
+    pub fn affine_vpts_in_place_avx2(&self, pts: &mut [Point]) {
+        crate::simd_avx2::affine_vpts_in_place_avx2(self, pts);
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2")]
+    pub fn persp_pts_avx2(&self, dst: &mut [Point], src: &[Point]) {
+        crate::simd_avx2::persp_pts_avx2(self, dst, src);
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2")]
+    pub fn persp_pts_in_place_avx2(&self, pts: &mut [Point]) {
+        crate::simd_avx2::persp_pts_in_place_avx2(self, pts);
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2")]
+    pub fn map_points_avx2(&self, dst: &mut [Point], src: &[Point]) {
+        crate::simd_avx2::map_points_avx2(self, dst, src);
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2")]
+    pub fn map_points_in_place_avx2(&self, pts: &mut [Point]) {
+        crate::simd_avx2::map_points_in_place_avx2(self, pts);
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2")]
+    pub fn map_vectors_avx2(&self, dst: &mut [Point], src: &[Point]) {
+        crate::simd_avx2::map_vectors_avx2(self, dst, src);
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2")]
+    pub fn map_vectors_in_place_avx2(&self, vecs: &mut [Point]) {
+        crate::simd_avx2::map_vectors_in_place_avx2(self, vecs);
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2")]
+    pub fn map_points_to_homogeneous_avx2(&self, dst: &mut [Point3], src: &[Point]) {
+        crate::simd_avx2::map_points_to_homogeneous_avx2(self, dst, src);
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2")]
+    pub fn map_rect_scale_translate_avx2(&self, src: Rect) -> Rect {
+        crate::simd_avx2::map_rect_scale_translate_avx2(self, src)
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2")]
+    pub fn map_rect_non_perspective_avx2(&self, src: Rect) -> Option<(Rect, bool)> {
+        crate::simd_avx2::map_rect_non_perspective_avx2(self, src)
     }
 
     pub fn map_homogeneous_point(&self, src: Point3) -> Point3 {
@@ -1150,28 +1256,34 @@ impl Matrix {
     /// Maps `src` rect for non-perspective matrices; returns `None` if perspective
     /// (caller handles perspective via path builder).
     pub fn map_rect_non_perspective(&self, src: Rect) -> Option<(Rect, bool)> {
-        if self.get_type_cached() <= TRANSLATE_MASK {
+        let full_mask = if (self.type_mask & UNKNOWN_MASK) != 0 {
+            self.compute_type_mask() as i32
+        } else {
+            self.type_mask
+        };
+        let ty = full_mask & 0xF;
+        if ty <= TRANSLATE_MASK {
             let tx = self.mat[MTRANS_X];
-            let ty = self.mat[MTRANS_Y];
+            let ty_m = self.mat[MTRANS_Y];
             let dst = sort_as_rect([
                 src.left + tx,
-                src.top + ty,
+                src.top + ty_m,
                 src.right + tx,
-                src.bottom + ty,
+                src.bottom + ty_m,
             ]);
             return Some((dst, true));
         }
-        if self.is_scale_translate() {
+        if (ty & !(SCALE_MASK | TRANSLATE_MASK)) == 0 {
             return Some((self.map_rect_scale_translate(src), true));
         }
-        if self.has_perspective() {
+        if (ty & PERSPECTIVE_MASK) != 0 {
             return None;
         }
         let mut quad = src.to_quad();
-        self.map_points_in_place(&mut quad);
+        self.affine_vpts_in_place(&mut quad);
         let mut dst = Rect::make_empty();
         dst.set_bounds_no_check(&quad);
-        Some((dst, self.rect_stays_rect()))
+        Some((dst, (full_mask & RECT_STAYS_RECT_MASK) != 0))
     }
 
     pub fn map_radius(&self, radius: f32) -> f32 {

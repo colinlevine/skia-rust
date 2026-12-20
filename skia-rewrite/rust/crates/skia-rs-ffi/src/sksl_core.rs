@@ -49,6 +49,13 @@ pub unsafe extern "C" fn skia_rs_sksl_lexer_next(
     };
     let cur = (*offset).max(0) as usize;
     let mut lexer = Lexer::with_offset(bytes, cur);
+    #[cfg(target_arch = "x86_64")]
+    let tok = if std::is_x86_feature_detected!("avx2") {
+        lexer.next_token_avx2()
+    } else {
+        lexer.next_token()
+    };
+    #[cfg(not(target_arch = "x86_64"))]
     let tok = lexer.next_token();
     *offset = lexer.offset() as i32;
     *out_kind = tok.kind;
@@ -1367,21 +1374,67 @@ pub(crate) struct CodegenProgram {
     pub builtins: CgBuiltinIds,
 }
 
+thread_local! {
+    static TLS_CODEGEN_PROGRAM: std::cell::RefCell<Option<Box<CodegenProgram>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+impl CodegenProgram {
+    fn reset_for_reuse(&mut self) {
+        self.types.clear();
+        self.vars.clear();
+        self.funcs.clear();
+        self.exprs.clear();
+        self.stmts.clear();
+        self.elements.clear();
+        self.usage_var_names.clear();
+        self.spec_funcs.clear();
+        self.spec_calls.clear();
+        self.builtins = CgBuiltinIds::default();
+        self.builtins.frag_color_var = CG_INVALID_ID;
+        self.builtins.frag_coord_var = CG_INVALID_ID;
+        self.builtins.clockwise_var = CG_INVALID_ID;
+        self.builtins.secondary_frag_color_var = CG_INVALID_ID;
+        self.builtins.clockwise_decl = CG_INVALID_ID;
+    }
+
+    fn within_pool_cap(&self) -> bool {
+        self.exprs.capacity() <= 4096
+            && self.stmts.capacity() <= 2048
+            && self.types.capacity() <= 512
+            && self.vars.capacity() <= 1024
+    }
+}
+
 #[no_mangle]
 pub extern "C" fn skia_rs_sksl_cg_program_new() -> *mut c_void {
-    let mut p = CodegenProgram::default();
-    p.builtins.frag_color_var = CG_INVALID_ID;
-    p.builtins.frag_coord_var = CG_INVALID_ID;
-    p.builtins.clockwise_var = CG_INVALID_ID;
-    p.builtins.secondary_frag_color_var = CG_INVALID_ID;
-    p.builtins.clockwise_decl = CG_INVALID_ID;
-    Box::into_raw(Box::new(p)) as *mut c_void
+    let mut p = TLS_CODEGEN_PROGRAM
+        .try_with(|cell| {
+            cell.try_borrow_mut()
+                .ok()
+                .and_then(|mut slot| slot.take())
+        })
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| Box::new(CodegenProgram::default()));
+    p.reset_for_reuse();
+    Box::into_raw(p) as *mut c_void
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_sksl_cg_program_free(prog: *mut c_void) {
     if !prog.is_null() {
-        drop(Box::from_raw(prog as *mut CodegenProgram));
+        let mut p = Box::from_raw(prog as *mut CodegenProgram);
+        p.reset_for_reuse();
+        if p.within_pool_cap() {
+            let _ = TLS_CODEGEN_PROGRAM.try_with(|cell| {
+                if let Ok(mut slot) = cell.try_borrow_mut() {
+                    if slot.is_none() {
+                        *slot = Some(p);
+                    }
+                }
+            });
+        }
     }
 }
 
@@ -1705,5 +1758,67 @@ pub unsafe extern "C" fn skia_rs_sksl_cg_set_builtins(
 ) {
     if !prog.is_null() && !builtins.is_null() {
         (*(prog as *mut CodegenProgram)).builtins = *builtins;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use skia_rs_sksl_core::lexer::{Lexer, TokenKind};
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn test_lexer_avx2_exact_parity_all_256_bytes() {
+        if !std::is_x86_feature_detected!("avx2") {
+            return;
+        }
+        for b in 0u8..=255 {
+            // 1. Whitespace run with every possible byte at offset 19 (inside a 40-byte chunk)
+            let mut ws = [b' '; 40];
+            ws[19] = b;
+            let mut s1 = Lexer::new(&ws);
+            let mut s2 = Lexer::new(&ws);
+            assert_eq!(s1.next_token(), unsafe { s2.next_token_avx2() }, "ws byte {b}");
+            assert_eq!(s1.offset(), s2.offset());
+
+            // 2. Identifier run with every possible byte at offset 23
+            let mut id = [b'a'; 40];
+            id[23] = b;
+            let mut s1 = Lexer::new(&id);
+            let mut s2 = Lexer::new(&id);
+            assert_eq!(s1.next_token(), unsafe { s2.next_token_avx2() }, "id byte {b}");
+            assert_eq!(s1.offset(), s2.offset());
+
+            // 3. Line comment with every possible byte at offset 27
+            let mut lc = [b'x'; 42];
+            lc[0] = b'/';
+            lc[1] = b'/';
+            lc[27] = b;
+            let mut s1 = Lexer::new(&lc);
+            let mut s2 = Lexer::new(&lc);
+            assert_eq!(s1.next_token(), unsafe { s2.next_token_avx2() }, "lc byte {b}");
+            assert_eq!(s1.offset(), s2.offset());
+        }
+
+        // 4. Multi-token shaders with long comments, identifiers, and edge cases
+        let samples: &[&[u8]] = &[
+            b"                                        float very_long_graphite_identifier_name_over_32_bytes = 1.0;",
+            b"// a very long line comment that exceeds thirty-two bytes easily\n/* a very long block comment * with stars *** and more text over 32 bytes */ half4 main(float2 p) { return half4(1); }",
+            b"/*/***/ int x;",
+            b"/* unterminated block comment longer than thirty-two bytes without closing",
+            b"1e+x 0xG $pure $es3 $export $foo sampler2D texture2D sampler2DShadow image2D gl_Position float4",
+        ];
+        for &src in samples {
+            let mut l1 = Lexer::new(src);
+            let mut l2 = Lexer::new(src);
+            loop {
+                let t1 = l1.next_non_whitespace_token();
+                let t2 = unsafe { l2.next_non_whitespace_token_avx2() };
+                assert_eq!(t1, t2);
+                assert_eq!(l1.offset(), l2.offset());
+                if t1.kind == TokenKind::EndOfFile as u8 {
+                    break;
+                }
+            }
+        }
     }
 }

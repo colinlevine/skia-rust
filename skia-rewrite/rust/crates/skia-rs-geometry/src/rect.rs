@@ -444,6 +444,34 @@ impl Rect {
         }
     }
 
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2")]
+    pub fn bounds_avx2(points: &[Point]) -> Option<Self> {
+        crate::simd_avx2::rect_bounds_avx2(points)
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2")]
+    pub fn set_bounds_check_avx2(&mut self, pts: &[Point]) -> bool {
+        if let Some(b) = crate::simd_avx2::rect_bounds_avx2(pts) {
+            *self = b;
+            true
+        } else {
+            *self = Self::make_empty();
+            false
+        }
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2")]
+    pub fn set_bounds_no_check_avx2(&mut self, pts: &[Point]) {
+        if let Some(b) = crate::simd_avx2::rect_bounds_avx2(pts) {
+            *self = b;
+        } else {
+            self.set_ltrb(f32::NAN, f32::NAN, f32::NAN, f32::NAN);
+        }
+    }
+
     pub fn intersect(&mut self, r: Self) -> bool {
         let l = cpp_max_f32(r.left, self.left);
         let rr = cpp_min_f32(r.right, self.right);

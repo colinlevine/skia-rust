@@ -264,7 +264,12 @@ void SkPDFUnion::emitObject(SkWStream* s) const {
         case Type::kByteStringSkS: SkPDFWriteByteString(s, fSkString.c_str(), fSkString.size()); return;
         case Type::kTextStringSkS: SkPDFWriteTextString(s, fSkString.c_str(), fSkString.size()); return;
         case Type::kObject:        fObject->emitObject(s); return;
-        case Type::kRef:           write_and_free(s, skia_rs_pdf_write_indirect_ref(fIntValue)); return;
+        case Type::kRef: {
+            uint8_t buf[24];
+            size_t n = skia_rs_pdf_write_indirect_ref_buf(fIntValue, buf, sizeof(buf));
+            if (n > 0) s->write(buf, n);
+            return;
+        }
         default:                   SkDEBUGFAIL("SkPDFUnion::emitObject with bad type");
     }
 }
@@ -511,16 +516,24 @@ SkPDFIndirectReference SkPDFStreamOut(std::unique_ptr<SkPDFDict> dict, std::uniq
 // ============================================================================
 
 void SkPDFUtils::AppendRectangle(const SkRect& r, SkWStream* c) {
-    write_and_free(c, skia_rs_pdf_append_rectangle(r.fLeft, r.fTop, r.fRight, r.fBottom));
+    uint8_t buf[256];
+    size_t n = skia_rs_pdf_append_rectangle_buf(r.fLeft, r.fTop, r.fRight, r.fBottom, buf, sizeof(buf));
+    if (c && n > 0) c->write(buf, n);
 }
 void SkPDFUtils::PaintPath(SkPaint::Style style, SkPathFillType fill, SkWStream* c) {
     if (style != SkPaint::kStroke_Style) {
         NOT_IMPLEMENTED(fill == SkPathFillType::kInverseEvenOdd, false);
         NOT_IMPLEMENTED(fill == SkPathFillType::kInverseWinding, false);
     }
-    write_and_free(c, skia_rs_pdf_paint_path(static_cast<uint32_t>(style), static_cast<uint32_t>(fill)));
+    uint8_t buf[8];
+    size_t n = skia_rs_pdf_paint_path_buf(static_cast<uint32_t>(style), static_cast<uint32_t>(fill), buf, sizeof(buf));
+    if (c && n > 0) c->write(buf, n);
 }
-void SkPDFUtils::ApplyGraphicState(int idx, SkWStream* c) { write_and_free(c, skia_rs_pdf_apply_graphic_state(idx)); }
+void SkPDFUtils::ApplyGraphicState(int idx, SkWStream* c) {
+    uint8_t buf[32];
+    size_t n = skia_rs_pdf_apply_graphic_state_buf(idx, buf, sizeof(buf));
+    if (c && n > 0) c->write(buf, n);
+}
 size_t SkPDFUtils::ColorToDecimalF(float v, char (&r)[kFloatColorDecimalCount + 2]) {
     return skia_rs_pdf_color_to_decimal_f(v, reinterpret_cast<uint8_t*>(r));
 }
@@ -534,7 +547,9 @@ bool SkPDFUtils::InverseTransformBBox(const SkMatrix& m, SkRect* bbox) {
 void SkPDFUtils::AppendTransform(const SkMatrix& m, SkWStream* c) {
     SkScalar v[6];
     if (!m.asAffine(v)) SkMatrix::SetAffineIdentity(v);
-    write_and_free(c, skia_rs_pdf_append_transform(v));
+    uint8_t buf[320];
+    size_t n = skia_rs_pdf_append_transform_buf(v, buf, sizeof(buf));
+    if (c && n > 0) c->write(buf, n);
 }
 
 bool SkPDFUtils::EmitPath(const SkPath& path, EmptyPath emptyPath, EmptyVerb emptyVerb,
@@ -550,31 +565,60 @@ bool SkPDFUtils::EmitPath(const SkPath& path, EmptyPath emptyPath, EmptyVerb emp
         return true;
     }
     const bool keepEmpty = emptyVerb == EmptyVerb::Preserve;
-    std::vector<uint8_t> verbs;
-    std::vector<float> pts;
-    verbs.reserve(path.countVerbs());
-    pts.reserve(static_cast<size_t>(path.countPoints()) * 2);
-    auto pushPts = [&](const SkPoint* p, int n) { for (int i = 0; i < n; ++i) { pts.push_back(p[i].fX); pts.push_back(p[i].fY); } };
+    constexpr size_t kStackVerbs = 64;
+    constexpr size_t kStackPts = 256;
+    uint8_t stackVerbs[kStackVerbs];
+    float stackPts[kStackPts];
+    size_t vLen = 0, pLen = 0;
+    std::vector<uint8_t> heapVerbs;
+    std::vector<float> heapPts;
+    bool useHeapV = false, useHeapP = false;
+    auto pushVerb = [&](uint8_t v) {
+        if (!useHeapV) {
+            if (vLen < kStackVerbs) { stackVerbs[vLen++] = v; return; }
+            heapVerbs.reserve(std::max<size_t>(static_cast<size_t>(path.countVerbs()) + 16, vLen * 2));
+            heapVerbs.assign(stackVerbs, stackVerbs + vLen);
+            useHeapV = true;
+        }
+        heapVerbs.push_back(v);
+    };
+    auto pushPts = [&](const SkPoint* p, int n) {
+        const size_t need = static_cast<size_t>(n) * 2;
+        if (!useHeapP) {
+            if (pLen + need <= kStackPts) {
+                for (int i = 0; i < n; ++i) { stackPts[pLen++] = p[i].fX; stackPts[pLen++] = p[i].fY; }
+                return;
+            }
+            heapPts.reserve(std::max<size_t>(static_cast<size_t>(path.countPoints()) * 2 + 32, pLen + need));
+            heapPts.assign(stackPts, stackPts + pLen);
+            useHeapP = true;
+        }
+        for (int i = 0; i < n; ++i) { heapPts.push_back(p[i].fX); heapPts.push_back(p[i].fY); }
+    };
     SkPath::Iter iter(path, false);
     while (auto rec = iter.next()) {
         SkSpan<const SkPoint> a = rec->fPoints;
         switch (rec->fVerb) {
-            case SkPathVerb::kMove:  verbs.push_back(0); pushPts(a.data(), 1); break;
-            case SkPathVerb::kLine:  verbs.push_back(1); pushPts(a.data(), 2); break;
-            case SkPathVerb::kQuad:  verbs.push_back(2); pushPts(a.data(), 3); break;
+            case SkPathVerb::kMove:  pushVerb(0); pushPts(a.data(), 1); break;
+            case SkPathVerb::kLine:  pushVerb(1); pushPts(a.data(), 2); break;
+            case SkPathVerb::kQuad:  pushVerb(2); pushPts(a.data(), 3); break;
             case SkPathVerb::kConic:
                 if (keepEmpty || !SkPathPriv::AllPointsEq(a)) {
                     SkAutoConicToQuads conv;
                     const SkPoint* qs = conv.computeQuads(a, rec->conicWeight(), tolerance);
-                    for (int i = 0; i < conv.countQuads(); ++i) { verbs.push_back(3); pushPts(&qs[i * 2], 3); }
+                    for (int i = 0; i < conv.countQuads(); ++i) { pushVerb(3); pushPts(&qs[i * 2], 3); }
                 }
                 break;
-            case SkPathVerb::kCubic: verbs.push_back(4); pushPts(a.data(), 4); break;
-            case SkPathVerb::kClose: verbs.push_back(5); break;
+            case SkPathVerb::kCubic: pushVerb(4); pushPts(a.data(), 4); break;
+            case SkPathVerb::kClose: pushVerb(5); break;
         }
     }
+    const uint8_t* vPtr = useHeapV ? heapVerbs.data() : stackVerbs;
+    const size_t vCount = useHeapV ? heapVerbs.size() : vLen;
+    const float* pPtr = useHeapP ? heapPts.data() : stackPts;
+    const size_t pCount = useHeapP ? heapPts.size() : pLen;
     return skia_rs_pdf_emit_path_verbs(
-            verbs.data(), verbs.size(), pts.data(), pts.size(), keepEmpty, emptyArea == EmptyArea::Discard,
+            vPtr, vCount, pPtr, pCount, keepEmpty, emptyArea == EmptyArea::Discard,
             &wstream_write_cb, content);
 }
 

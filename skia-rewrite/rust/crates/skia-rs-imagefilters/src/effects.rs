@@ -1063,17 +1063,16 @@ pub struct MorphPassStep {
     pub step_desired_output: IRect,
 }
 
-/// Exact port of the multi-pass linear + sparse doubling schedule in `morphology_pass`.
-/// Since `K_MAX_MORPH_RADII == 256` and `K_MAX_LINEAR_MORPH_RADIUS == 14`, at most 6 passes
-/// are ever needed (`14 -> 28 -> 56 -> 112 -> 224 -> 256`).
-pub fn plan_morphology_passes(
+/// Zero-allocation version of `plan_morphology_passes` writing up to `out.len()` steps
+/// and returning the total step count (at most 6 for `radius <= K_MAX_MORPH_RADII`).
+pub fn plan_morphology_passes_into(
     dir: MorphDirection,
     radius: i32,
     desired_output: IRect,
-) -> Vec<MorphPassStep> {
-    let mut steps = Vec::new();
+    out: &mut [MorphPassStep],
+) -> usize {
     if radius <= 0 {
-        return steps;
+        return 0;
     }
 
     let axis_delta = |step: i32| -> (i32, i32) {
@@ -1087,6 +1086,7 @@ pub fn plan_morphology_passes(
     let (dx0, dy0) = axis_delta(radius);
     let mut sample_bounds = irect_outset(desired_output, dx0, dy0);
     let mut applied_radius = 0;
+    let mut count = 0usize;
 
     while radius > applied_radius {
         let is_linear = applied_radius == 0;
@@ -1103,18 +1103,45 @@ pub fn plan_morphology_passes(
             desired_output
         };
 
-        steps.push(MorphPassStep {
-            is_linear,
-            step_radius,
-            sample_bounds,
-            step_desired_output,
-        });
+        if count < out.len() {
+            out[count] = MorphPassStep {
+                is_linear,
+                step_radius,
+                sample_bounds,
+                step_desired_output,
+            };
+        }
+        count += 1;
 
         sample_bounds = step_desired_output;
         applied_radius += step_radius;
     }
 
-    steps
+    count
+}
+
+/// Exact port of the multi-pass linear + sparse doubling schedule in `morphology_pass`.
+/// Since `K_MAX_MORPH_RADII == 256` and `K_MAX_LINEAR_MORPH_RADIUS == 14`, at most 6 passes
+/// are ever needed (`14 -> 28 -> 56 -> 112 -> 224 -> 256`).
+pub fn plan_morphology_passes(
+    dir: MorphDirection,
+    radius: i32,
+    desired_output: IRect,
+) -> Vec<MorphPassStep> {
+    let mut buf = [MorphPassStep {
+        is_linear: false,
+        step_radius: 0,
+        sample_bounds: IRect::make_empty(),
+        step_desired_output: IRect::make_empty(),
+    }; 8];
+    let n = plan_morphology_passes_into(dir, radius, desired_output, &mut buf);
+    if n <= buf.len() {
+        buf[..n].to_vec()
+    } else {
+        let mut steps = vec![buf[0]; n];
+        plan_morphology_passes_into(dir, radius, desired_output, &mut steps);
+        steps
+    }
 }
 
 // ============================================================================

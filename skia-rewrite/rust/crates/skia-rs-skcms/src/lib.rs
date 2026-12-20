@@ -19,6 +19,8 @@ pub mod transfer;
 pub mod transform;
 #[cfg(target_arch = "x86_64")]
 pub mod transform_avx2;
+#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+pub mod transform_neon;
 
 pub use math::powf_;
 pub use matrix::{
@@ -43,6 +45,8 @@ pub use transform::{
 };
 #[cfg(target_arch = "x86_64")]
 pub use transform_avx2::transform_avx2;
+#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+pub use transform_neon::transform_neon;
 
 #[cfg(test)]
 mod tests {

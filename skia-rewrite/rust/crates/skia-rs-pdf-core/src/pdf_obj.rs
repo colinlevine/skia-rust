@@ -171,7 +171,7 @@ impl PdfArray {
     }
 
     pub fn to_bytes(&self) -> Vec<u8> {
-        let mut out = Vec::new();
+        let mut out = Vec::with_capacity(self.values.len() * 8 + 2);
         self.emit(&mut out);
         out
     }
@@ -284,7 +284,7 @@ impl PdfDict {
     }
 
     pub fn to_bytes(&self) -> Vec<u8> {
-        let mut out = Vec::new();
+        let mut out = Vec::with_capacity(self.records.len() * 16 + 4);
         self.emit(&mut out);
         out
     }

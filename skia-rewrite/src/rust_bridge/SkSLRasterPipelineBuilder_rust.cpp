@@ -71,29 +71,13 @@ inline const ::Instruction* rs_instrs(const SkSL::RP::Instruction* p) {
     return reinterpret_cast<const ::Instruction*>(p);
 }
 
-size_t instr_vec_len(void* ctx) {
-    return static_cast<const TArray<SkSL::RP::Instruction>*>(ctx)->size();
-}
-::Instruction instr_vec_get(void* ctx, size_t idx) {
-    return sk_bit_cast<::Instruction>(
-            (*static_cast<const TArray<SkSL::RP::Instruction>*>(ctx))[SkToInt(idx)]);
-}
-void instr_vec_set(void* ctx, size_t idx, ::Instruction inst) {
-    (*static_cast<TArray<SkSL::RP::Instruction>*>(ctx))[SkToInt(idx)] =
-            sk_bit_cast<SkSL::RP::Instruction>(inst);
-}
-void instr_vec_push(void* ctx, ::Instruction inst) {
-    static_cast<TArray<SkSL::RP::Instruction>*>(ctx)->push_back(
-            sk_bit_cast<SkSL::RP::Instruction>(inst));
-}
-
-bool instr_vec_pop(void* ctx) {
+void instr_vec_flush(void* ctx, const ::Instruction* ptr, size_t len) {
     auto* vec = static_cast<TArray<SkSL::RP::Instruction>*>(ctx);
-    if (vec->empty()) {
-        return false;
+    vec->clear();
+    if (len > 0) {
+        SkSL::RP::Instruction* dst = vec->push_back_n(SkToInt(len));
+        std::memcpy(static_cast<void*>(dst), ptr, len * sizeof(SkSL::RP::Instruction));
     }
-    vec->pop_back();
-    return true;
 }
 
 static void* context_bit_pun(intptr_t val) {
@@ -116,9 +100,9 @@ namespace SkSL::RP {
 #define SKIA_RS_BUILDER_CALL(fn, ...)                                                            \
     do {                                                                                         \
         SkiaRsBuilderView view{                                                                  \
-                &fInstructions, instr_vec_len, instr_vec_get, instr_vec_set,                     \
-                instr_vec_push, instr_vec_pop, fNumLabels, fExecutionMaskWritesEnabled,          \
-                fCurrentStackID, 0};                                                             \
+                &fInstructions, rs_instrs(fInstructions.data()),                                 \
+                static_cast<size_t>(fInstructions.size()), instr_vec_flush,                      \
+                fNumLabels, fExecutionMaskWritesEnabled, fCurrentStackID, 0};                    \
         fn(&view, ##__VA_ARGS__);                                                                \
         fNumLabels = view.num_labels;                                                            \
         fExecutionMaskWritesEnabled = view.execution_mask_writes_enabled;                        \
@@ -180,9 +164,9 @@ void Builder::pad_stack(int32_t count) {
 
 bool Builder::simplifyImmediateUnmaskedOp() {
     SkiaRsBuilderView view{
-            &fInstructions, instr_vec_len, instr_vec_get, instr_vec_set,
-            instr_vec_push, instr_vec_pop, fNumLabels, fExecutionMaskWritesEnabled,
-            fCurrentStackID, 0};
+            &fInstructions, rs_instrs(fInstructions.data()),
+            static_cast<size_t>(fInstructions.size()), instr_vec_flush,
+            fNumLabels, fExecutionMaskWritesEnabled, fCurrentStackID, 0};
     bool result = skia_rs_sksl_rp_builder_simplify_immediate_unmasked_op(&view);
     fNumLabels = view.num_labels;
     fExecutionMaskWritesEnabled = view.execution_mask_writes_enabled;

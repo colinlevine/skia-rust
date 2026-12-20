@@ -2,7 +2,8 @@
 
 use skia_rs_pdf_core::{
     resource_dict::{self, ResourceType},
-    types, utils,
+    types::{self, ByteSink, SliceSink},
+    utils,
 };
 
 /// Reserved `SkPDF::NodeID` values from `include/docs/SkPDFDocument.h`.
@@ -126,11 +127,30 @@ impl GlyphPositioner {
         }
     }
 
-    pub fn flush(&mut self, out: &mut Vec<u8>) {
+    #[inline]
+    pub fn flush_into<S: ByteSink + ?Sized>(&mut self, out: &mut S) {
         if self.in_text {
-            out.extend_from_slice(b"> Tj\n");
+            out.push_slice(b"> Tj\n");
             self.in_text = false;
         }
+    }
+
+    pub fn flush(&mut self, out: &mut Vec<u8>) {
+        self.flush_into(out);
+    }
+
+    #[inline]
+    pub fn set_font_into<S: ByteSink + ?Sized>(
+        &mut self,
+        multi_byte_glyphs: bool,
+        converted_to_type3: bool,
+        units_per_em: i32,
+        out: &mut S,
+    ) {
+        self.flush_into(out);
+        self.multi_byte_glyphs = multi_byte_glyphs;
+        let thousand_em = units_per_em == 1000;
+        self.viewers_agree_on_advances_in_font = thousand_em || !converted_to_type3;
     }
 
     pub fn set_font(
@@ -140,28 +160,26 @@ impl GlyphPositioner {
         units_per_em: i32,
         out: &mut Vec<u8>,
     ) {
-        self.flush(out);
-        self.multi_byte_glyphs = multi_byte_glyphs;
-        let thousand_em = units_per_em == 1000;
-        self.viewers_agree_on_advances_in_font = thousand_em || !converted_to_type3;
+        self.set_font_into(multi_byte_glyphs, converted_to_type3, units_per_em, out);
     }
 
-    pub fn write_glyph(
+    #[inline]
+    pub fn write_glyph_into<S: ByteSink + ?Sized>(
         &mut self,
         glyph: u16,
         advance_width: f32,
         xy_x: f32,
         xy_y: f32,
-        out: &mut Vec<u8>,
+        out: &mut S,
     ) {
         if !self.initialized {
-            out.extend_from_slice(b"1 0 ");
-            utils::append_scalar(-self.text_skew_x, out);
-            out.extend_from_slice(b" -1 ");
-            utils::append_scalar(self.current_matrix_origin_x, out);
-            out.push(b' ');
-            utils::append_scalar(self.current_matrix_origin_y, out);
-            out.extend_from_slice(b" Tm\n");
+            out.push_slice(b"1 0 ");
+            utils::append_scalar_into(-self.text_skew_x, out);
+            out.push_slice(b" -1 ");
+            utils::append_scalar_into(self.current_matrix_origin_x, out);
+            out.push_byte(b' ');
+            utils::append_scalar_into(self.current_matrix_origin_y, out);
+            out.push_slice(b" Tm\n");
             self.current_matrix_origin_x = 0.0;
             self.current_matrix_origin_y = 0.0;
             self.initialized = true;
@@ -169,11 +187,11 @@ impl GlyphPositioner {
         let pos_x = xy_x - self.current_matrix_origin_x;
         let pos_y = xy_y - self.current_matrix_origin_y;
         if !self.viewers_agree_on_x_advance || pos_x != self.x_advance || pos_y != 0.0 {
-            self.flush(out);
-            utils::append_scalar(pos_x - pos_y * self.text_skew_x, out);
-            out.push(b' ');
-            utils::append_scalar(-pos_y, out);
-            out.extend_from_slice(b" Td ");
+            self.flush_into(out);
+            utils::append_scalar_into(pos_x - pos_y * self.text_skew_x, out);
+            out.push_byte(b' ');
+            utils::append_scalar_into(-pos_y, out);
+            out.push_slice(b" Td ");
             self.current_matrix_origin_x = xy_x;
             self.current_matrix_origin_y = xy_y;
             self.x_advance = 0.0;
@@ -184,15 +202,26 @@ impl GlyphPositioner {
             self.viewers_agree_on_x_advance = false;
         }
         if !self.in_text {
-            out.push(b'<');
+            out.push_byte(b'<');
             self.in_text = true;
         }
         if self.multi_byte_glyphs {
-            types::write_uint16_be_hex(out, glyph);
+            types::write_uint16_be_hex_into(out, glyph);
         } else {
             debug_assert_eq!(glyph >> 8, 0);
-            types::write_uint8_hex(out, glyph as u8);
+            types::write_uint8_hex_into(out, glyph as u8);
         }
+    }
+
+    pub fn write_glyph(
+        &mut self,
+        glyph: u16,
+        advance_width: f32,
+        xy_x: f32,
+        xy_y: f32,
+        out: &mut Vec<u8>,
+    ) {
+        self.write_glyph_into(glyph, advance_width, xy_x, xy_y, out);
     }
 }
 
@@ -283,49 +312,52 @@ pub fn emit_points_content(mode: i32, points: &[[f32; 2]], out: &mut Vec<u8>) {
     }
 }
 
-/// Streams PDF content stream operators for `SkPDFDevice::drawPoints` in ~4 KB chunks
-/// directly to `on_chunk`, avoiding multi-MB contiguous allocations for large point clouds.
+/// Streams PDF content stream operators for `SkPDFDevice::drawPoints` in ~4 KB stack
+/// chunks directly to `on_chunk`, avoiding all heap allocations even for large point clouds.
 pub fn emit_points_content_streaming(
     mode: i32,
     points: &[[f32; 2]],
     mut on_chunk: impl FnMut(&[u8]),
 ) {
-    const FLUSH_THRESHOLD: usize = 4096;
+    // Each point/line operator emits at most 2 * (2 * 48 + 4) + 2 = 202 bytes;
+    // flushing at >= 3840 guarantees every operator fits in the 4096-byte stack buffer.
+    const FLUSH_THRESHOLD: usize = 3840;
     let count = points.len();
     if count == 0 {
         return;
     }
-    let mut buf = Vec::with_capacity(FLUSH_THRESHOLD.min(count.saturating_mul(24).max(64)));
+    let mut raw_buf = [0u8; 4096];
+    let mut buf = SliceSink::new(&mut raw_buf);
     match mode {
         2 => {
-            utils::move_to(points[0][0], points[0][1], &mut buf);
+            utils::move_to_into(points[0][0], points[0][1], &mut buf);
             for pt in &points[1..] {
-                utils::append_line(pt[0], pt[1], &mut buf);
+                utils::append_line_into(pt[0], pt[1], &mut buf);
                 if buf.len() >= FLUSH_THRESHOLD {
-                    on_chunk(&buf);
+                    on_chunk(buf.as_slice());
                     buf.clear();
                 }
             }
-            buf.extend_from_slice(b"S\n");
+            buf.push_slice(b"S\n");
         }
         1 => {
             for i in 0..(count / 2) {
-                utils::move_to(points[i * 2][0], points[i * 2][1], &mut buf);
-                utils::append_line(points[i * 2 + 1][0], points[i * 2 + 1][1], &mut buf);
-                buf.extend_from_slice(b"S\n");
+                utils::move_to_into(points[i * 2][0], points[i * 2][1], &mut buf);
+                utils::append_line_into(points[i * 2 + 1][0], points[i * 2 + 1][1], &mut buf);
+                buf.push_slice(b"S\n");
                 if buf.len() >= FLUSH_THRESHOLD {
-                    on_chunk(&buf);
+                    on_chunk(buf.as_slice());
                     buf.clear();
                 }
             }
         }
         0 => {
             for pt in points {
-                utils::move_to(pt[0], pt[1], &mut buf);
-                utils::close_path(&mut buf);
-                buf.extend_from_slice(b"S\n");
+                utils::move_to_into(pt[0], pt[1], &mut buf);
+                utils::close_path_into(&mut buf);
+                buf.push_slice(b"S\n");
                 if buf.len() >= FLUSH_THRESHOLD {
-                    on_chunk(&buf);
+                    on_chunk(buf.as_slice());
                     buf.clear();
                 }
             }
@@ -333,7 +365,7 @@ pub fn emit_points_content_streaming(
         _ => {}
     }
     if !buf.is_empty() {
-        on_chunk(&buf);
+        on_chunk(buf.as_slice());
     }
 }
 
@@ -344,18 +376,34 @@ pub fn emit_actual_text_begin(utf8_bytes: &[u8], out: &mut Vec<u8>) {
     out.extend_from_slice(b" >> BDC\n");
 }
 
+/// Emits `/F<id> <size> Tf\n` into any `ByteSink`.
+#[inline]
+pub fn emit_font_select_into<S: ByteSink + ?Sized>(
+    resource_index: i32,
+    text_size: f32,
+    out: &mut S,
+) {
+    resource_dict::write_resource_name_into(out, ResourceType::Font, resource_index);
+    out.push_byte(b' ');
+    utils::append_scalar_into(text_size, out);
+    out.push_slice(b" Tf\n");
+}
+
 /// Emits `/F<id> <size> Tf\n`.
 pub fn emit_font_select(resource_index: i32, text_size: f32, out: &mut Vec<u8>) {
-    resource_dict::write_resource_name(out, ResourceType::Font, resource_index);
-    out.push(b' ');
-    utils::append_scalar(text_size, out);
-    out.extend_from_slice(b" Tf\n");
+    emit_font_select_into(resource_index, text_size, out);
+}
+
+/// Emits `/X<id> Do\n` into any `ByteSink`.
+#[inline]
+pub fn emit_draw_xobject_into<S: ByteSink + ?Sized>(resource_index: i32, out: &mut S) {
+    resource_dict::write_resource_name_into(out, ResourceType::XObject, resource_index);
+    out.push_slice(b" Do\n");
 }
 
 /// Emits `/X<id> Do\n`.
 pub fn emit_draw_xobject(resource_index: i32, out: &mut Vec<u8>) {
-    resource_dict::write_resource_name(out, ResourceType::XObject, resource_index);
-    out.extend_from_slice(b" Do\n");
+    emit_draw_xobject_into(resource_index, out);
 }
 
 /// Computes conic-to-quad tolerance matching `internalDrawPath`.

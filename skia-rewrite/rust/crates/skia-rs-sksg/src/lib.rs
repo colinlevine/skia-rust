@@ -643,4 +643,64 @@ mod tests {
             Point::new(48.0, 98.0)
         );
     }
+
+    #[test]
+    fn test_zero_alloc_gradient_stops_and_dash_intervals() {
+        let stops = [
+            ColorStop { position: -0.2, color: Color4f { r: 1.0, g: 0.0, b: 0.0, a: 1.0 } },
+            ColorStop { position: 0.6, color: Color4f { r: 0.0, g: 1.0, b: 0.0, a: 0.5 } },
+            ColorStop { position: 0.3, color: Color4f { r: 0.0, g: 0.0, b: 1.0, a: 0.25 } },
+            ColorStop { position: 1.5, color: Color4f { r: 1.0, g: 1.0, b: 1.0, a: 1.0 } },
+        ];
+        let expected = normalize_gradient_stops(&stops).unwrap();
+        let flat: Vec<[f32; 5]> = stops
+            .iter()
+            .map(|s| [s.position, s.color.r, s.color.g, s.color.b, s.color.a])
+            .collect();
+        let mut out_cols = vec![0.0_f32; stops.len() * 4];
+        let mut out_pos = vec![0.0_f32; stops.len()];
+        let n = normalize_gradient_stops_into(&flat, Some(&mut out_cols), Some(&mut out_pos));
+        assert_eq!(n, expected.positions.len());
+        assert_eq!(out_pos, expected.positions);
+        for (i, c) in expected.colors.iter().enumerate() {
+            assert_eq!(&out_cols[i * 4..i * 4 + 4], &[c.r, c.g, c.b, c.a]);
+        }
+
+        // Dash intervals: odd & even
+        let mut dash_out = [0.0_f32; 6];
+        assert_eq!(normalize_dash_intervals_into(&[], Some(&mut dash_out)), 0);
+        assert_eq!(normalize_dash_intervals_into(&[4.0, 2.0, 1.0], Some(&mut dash_out)), 6);
+        assert_eq!(dash_out, [4.0, 2.0, 1.0, 4.0, 2.0, 1.0]);
+        assert_eq!(normalize_dash_intervals_into(&[5.0, 3.0], Some(&mut dash_out)), 2);
+        assert_eq!(&dash_out[..2], &[5.0, 3.0]);
+    }
+
+    #[test]
+    fn test_render_context_and_revalidation_fast_paths() {
+        // Default context requires no isolation and preserves paint alpha.
+        assert!(!requires_isolation(1.0, false, false, false));
+        assert!(requires_isolation(0.5, false, false, false));
+        assert!(requires_isolation(1.0, true, false, false));
+        assert!(requires_isolation(1.0, false, true, false));
+        assert!(requires_isolation(1.0, false, false, true));
+        assert_eq!(compute_paint_alpha(200, 1.0), 200);
+        assert_eq!(compute_paint_alpha(200, 1.5), 200);
+        assert_eq!(compute_paint_alpha(200, 0.5), 100);
+        assert_eq!(compute_paint_alpha(200, f32::NAN), 0);
+
+        // Group revalidation isolation detection.
+        let (b, iso) = revalidate_group_bounds(&[
+            Rect::from_ltrb(0.0, 0.0, 10.0, 10.0),
+            Rect::from_ltrb(20.0, 0.0, 30.0, 10.0),
+        ]);
+        assert_eq!(b, Rect::from_ltrb(0.0, 0.0, 30.0, 10.0));
+        assert!(!iso);
+
+        let (b2, iso2) = revalidate_group_bounds(&[
+            Rect::from_ltrb(0.0, 0.0, 15.0, 10.0),
+            Rect::from_ltrb(10.0, 0.0, 30.0, 10.0),
+        ]);
+        assert_eq!(b2, Rect::from_ltrb(0.0, 0.0, 30.0, 10.0));
+        assert!(iso2);
+    }
 }

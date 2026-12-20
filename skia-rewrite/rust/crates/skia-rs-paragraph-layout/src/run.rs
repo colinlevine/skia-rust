@@ -511,9 +511,9 @@ pub fn cluster_size_from_char(
         )
 }
 
-/// Matches `Run::iterateThroughClustersInTextOrder`.
+/// Streaming zero-allocation port of `Run::iterateThroughClustersInTextOrder`.
 #[allow(clippy::too_many_arguments)]
-pub fn iterate_clusters_in_text_order(
+pub fn for_each_cluster_in_text_order(
     run_size: usize,
     left_to_right: bool,
     text_range: IndexRange,
@@ -523,17 +523,17 @@ pub fn iterate_clusters_in_text_order(
     cluster_indexes: &[u32],
     positions: &[Point],
     just_shifts: Option<&[Point]>,
-) -> Vec<RawClusterSpan> {
-    let mut out = Vec::new();
+    mut emit: impl FnMut(RawClusterSpan),
+) {
     if run_size == 0 {
-        out.push(RawClusterSpan {
+        emit(RawClusterSpan {
             glyph_start: 0,
             glyph_end: 0,
             char_start: text_range.start,
             char_end: text_range.end,
             width: 0.0_f32,
         });
-        return out;
+        return;
     }
 
     if left_to_right {
@@ -544,7 +544,7 @@ pub fn iterate_clusters_in_text_order(
             if next_cluster <= cluster {
                 continue;
             }
-            out.push(RawClusterSpan {
+            emit(RawClusterSpan {
                 glyph_start: start,
                 glyph_end: glyph,
                 char_start: cluster_start + cluster,
@@ -566,7 +566,7 @@ pub fn iterate_clusters_in_text_order(
                 cluster_indexes[start_u - 1] as usize
             };
             if next_cluster > cluster {
-                out.push(RawClusterSpan {
+                emit(RawClusterSpan {
                     glyph_start: start_u,
                     glyph_end: glyph,
                     char_start: cluster_start + cluster,
@@ -579,6 +579,34 @@ pub fn iterate_clusters_in_text_order(
             start -= 1;
         }
     }
+}
+
+/// Matches `Run::iterateThroughClustersInTextOrder`.
+#[allow(clippy::too_many_arguments)]
+pub fn iterate_clusters_in_text_order(
+    run_size: usize,
+    left_to_right: bool,
+    text_range: IndexRange,
+    utf8_begin: usize,
+    utf8_end: usize,
+    cluster_start: usize,
+    cluster_indexes: &[u32],
+    positions: &[Point],
+    just_shifts: Option<&[Point]>,
+) -> Vec<RawClusterSpan> {
+    let mut out = Vec::new();
+    for_each_cluster_in_text_order(
+        run_size,
+        left_to_right,
+        text_range,
+        utf8_begin,
+        utf8_end,
+        cluster_start,
+        cluster_indexes,
+        positions,
+        just_shifts,
+        |span| out.push(span),
+    );
     out
 }
 

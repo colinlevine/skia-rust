@@ -32,34 +32,30 @@ pub const fn direction_to_para_level(dir: TextDirection) -> u8 {
     }
 }
 
-/// Extracts UTF-8 `BidiRegion` spans from ICU's UTF-16 bidi levels, matching
-/// `SkBidiFactory::ExtractBidi`.
+/// Streaming zero-allocation version of `extract_bidi_regions`.
 ///
-/// - `utf8`: original UTF-8 input bytes
-/// - `utf16_len`: length returned by `ubidi_getLength(bidi)`
-/// - `is_mixed`: true iff `ubidi_getDirection(bidi) == UBIDI_MIXED`
-/// - `get_level_at`: queries `ubidi_getLevelAt(bidi, pos16)`
-pub fn extract_bidi_regions<F>(
+/// Calls `emit(BidiRegion { start, end, level })` in order for each contiguous bidi region.
+pub fn extract_bidi_regions_cb<F, E>(
     utf8: &[u8],
     utf16_len: usize,
     is_mixed: bool,
     mut get_level_at: F,
-) -> Vec<BidiRegion>
-where
+    mut emit: E,
+) where
     F: FnMut(usize) -> u8,
+    E: FnMut(BidiRegion),
 {
-    let mut regions = Vec::new();
     if utf16_len == 0 {
-        return regions;
+        return;
     }
     if !is_mixed {
         // The entire paragraph is unidirectional.
-        regions.push(BidiRegion {
+        emit(BidiRegion {
             start: 0,
             end: utf8.len(),
             level: get_level_at(0),
         });
-        return regions;
+        return;
     }
 
     let mut start8 = 0usize;
@@ -72,7 +68,7 @@ where
         if pos16 == 0 {
             current_level = level;
         } else if level != current_level {
-            regions.push(BidiRegion {
+            emit(BidiRegion {
                 start: pos8,
                 end: start8,
                 level: current_level,
@@ -80,20 +76,44 @@ where
             current_level = level;
             pos8 = start8;
         }
-        let (u, consumed) = next_utf8_with_replacement(&utf8[start8..]);
-        start8 += consumed;
-        let step16 = utf16_len_for_unichar(u);
-        pos16 += if step16 == 0 { 1 } else { step16 };
+        if start8 < utf8.len() && utf8[start8] < 0x80 {
+            start8 += 1;
+            pos16 += 1;
+        } else {
+            let (u, consumed) = next_utf8_with_replacement(&utf8[start8..]);
+            start8 += consumed;
+            let step16 = utf16_len_for_unichar(u);
+            pos16 += if step16 == 0 { 1 } else { step16 };
+        }
     }
 
     if start8 != pos8 {
-        regions.push(BidiRegion {
+        emit(BidiRegion {
             start: pos8,
             end: start8,
             level: current_level,
         });
     }
+}
 
+/// Extracts UTF-8 `BidiRegion` spans from ICU's UTF-16 bidi levels, matching
+/// `SkBidiFactory::ExtractBidi`.
+///
+/// - `utf8`: original UTF-8 input bytes
+/// - `utf16_len`: length returned by `ubidi_getLength(bidi)`
+/// - `is_mixed`: true iff `ubidi_getDirection(bidi) == UBIDI_MIXED`
+/// - `get_level_at`: queries `ubidi_getLevelAt(bidi, pos16)`
+pub fn extract_bidi_regions<F>(
+    utf8: &[u8],
+    utf16_len: usize,
+    is_mixed: bool,
+    get_level_at: F,
+) -> Vec<BidiRegion>
+where
+    F: FnMut(usize) -> u8,
+{
+    let mut regions = Vec::new();
+    extract_bidi_regions_cb(utf8, utf16_len, is_mixed, get_level_at, |r| regions.push(r));
     regions
 }
 

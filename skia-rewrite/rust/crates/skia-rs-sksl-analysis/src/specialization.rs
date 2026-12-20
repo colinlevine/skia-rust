@@ -1,6 +1,6 @@
 //! Function specialization analysis (`SkSLSpecialization.cpp`).
 
-use std::collections::{HashMap, HashSet};
+use crate::{FxHashMap, FxHashSet};
 
 use crate::types::{TypeKey, VariableStorage, UNSPECIALIZED};
 
@@ -116,7 +116,7 @@ pub struct SpecializationOutput {
     pub call_map_entries: Vec<SpecCallMapEntry>,
 }
 
-type SpecializedParams = HashMap<usize, SpecializedExpr>;
+type SpecializedParams = FxHashMap<usize, SpecializedExpr>;
 
 fn parameter_mappings_are_equal(left: &SpecializedParams, right: &SpecializedParams) -> bool {
     if left.len() != right.len() {
@@ -144,9 +144,9 @@ pub fn find_functions_to_specialize(
         functions: &'a [SpecFunction],
         call_sites: &'a [SpecCallSite],
         call_args: &'a [SpecCallArg],
-        spec_map: HashMap<usize, Vec<SpecializedParams>>,
-        call_map: HashMap<(usize, i32), i32>,
-        visited_functions: HashSet<usize>,
+        spec_map: FxHashMap<usize, Vec<SpecializedParams>>,
+        call_map: FxHashMap<(usize, i32), i32>,
+        visited_functions: FxHashSet<usize>,
         inherited_specs: SpecializedParams,
         inherited_spec_index: i32,
     }
@@ -177,7 +177,7 @@ pub fn find_functions_to_specialize(
                     .saturating_add(call.arg_count as usize)
                     .min(self.call_args.len());
 
-                let mut specialization: SpecializedParams = HashMap::new();
+                let mut specialization: SpecializedParams = FxHashMap::default();
                 if arg_start <= arg_end {
                     for arg in &self.call_args[arg_start..arg_end] {
                         if !arg.is_eligible_arg || !arg.param_matches {
@@ -245,8 +245,8 @@ pub fn find_functions_to_specialize(
         }
     }
 
-    let mut spec_map: HashMap<usize, Vec<SpecializedParams>> = HashMap::new();
-    let mut call_map: HashMap<(usize, i32), i32> = HashMap::new();
+    let mut spec_map: FxHashMap<usize, Vec<SpecializedParams>> = FxHashMap::default();
+    let mut call_map: FxHashMap<(usize, i32), i32> = FxHashMap::default();
 
     for (idx, func) in functions.iter().enumerate() {
         if func.is_main {
@@ -256,8 +256,8 @@ pub fn find_functions_to_specialize(
                 call_args,
                 spec_map: std::mem::take(&mut spec_map),
                 call_map: std::mem::take(&mut call_map),
-                visited_functions: HashSet::new(),
-                inherited_specs: HashMap::new(),
+                visited_functions: FxHashSet::default(),
+                inherited_specs: FxHashMap::default(),
                 inherited_spec_index: UNSPECIALIZED,
             };
             let res = searcher.visit_function(idx as u32);

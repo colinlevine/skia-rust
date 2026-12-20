@@ -3,7 +3,7 @@
 //! Converts a lowered SkSL `ProgramIr` into WebGPU Shading Language (`WGSL`) source
 //! matching Skia's C++ `SkSL::ToWGSL` byte-for-byte.
 
-use std::collections::{HashMap, HashSet};
+use crate::{FxHashMap, FxHashSet};
 
 use crate::types::{
     is_subgroup_builtin, layout_flag, modifier_flag, to_string_f32, BuiltinTypeTag, Diagnostic,
@@ -78,7 +78,7 @@ enum AssembleMode {
 
 #[derive(Default)]
 struct ProgramRequirements {
-    dependencies: HashMap<FuncDeclId, u8>,
+    dependencies: FxHashMap<FuncDeclId, u8>,
     pixel_local_extension: bool,
 }
 
@@ -742,7 +742,7 @@ struct WgslGenerator {
     out: String,
     errors: Vec<Diagnostic>,
 
-    interface_block_name_map: HashMap<TypeId, String>,
+    interface_block_name_map: FxHashMap<TypeId, String>,
     requirements: ProgramRequirements,
     pipeline_inputs: Vec<VarId>,
     pipeline_outputs: Vec<VarId>,
@@ -750,7 +750,7 @@ struct WgslGenerator {
     f32_polyfills: WrittenPolyfills,
     f16_polyfills: WrittenPolyfills,
 
-    field_polyfill_map: HashMap<(TypeId, usize), FieldPolyfillInfo>,
+    field_polyfill_map: FxHashMap<(TypeId, usize), FieldPolyfillInfo>,
     synthetic_global_uniforms_struct: Option<TypeId>,
 
     indentation: i32,
@@ -777,13 +777,13 @@ impl WgslGenerator {
             header: String::new(),
             out: String::new(),
             errors: Vec::new(),
-            interface_block_name_map: HashMap::new(),
+            interface_block_name_map: FxHashMap::default(),
             requirements: ProgramRequirements::default(),
             pipeline_inputs: Vec::new(),
             pipeline_outputs: Vec::new(),
             f32_polyfills: WrittenPolyfills::default(),
             f16_polyfills: WrittenPolyfills::default(),
-            field_polyfill_map: HashMap::new(),
+            field_polyfill_map: FxHashMap::default(),
             synthetic_global_uniforms_struct: None,
             indentation: 0,
             at_line_start: false,
@@ -1026,7 +1026,7 @@ impl WgslGenerator {
         self.collect_pipeline_io_vars(modifier_flag::OUT, false);
     }
 
-    fn resolve_func_deps(&self, func_id: FuncDeclId, dep_map: &mut HashMap<FuncDeclId, u8>) -> u8 {
+    fn resolve_func_deps(&self, func_id: FuncDeclId, dep_map: &mut FxHashMap<FuncDeclId, u8>) -> u8 {
         let mut deps = DEP_NONE;
         for eid in self.prog.all_elements() {
             if let ProgramElementIr::Function { decl, body, .. } = self.prog.element(eid) {
@@ -1042,7 +1042,7 @@ impl WgslGenerator {
         &self,
         func_id: FuncDeclId,
         stmt_id: StmtId,
-        dep_map: &mut HashMap<FuncDeclId, u8>,
+        dep_map: &mut FxHashMap<FuncDeclId, u8>,
         deps: &mut u8,
     ) {
         match &self.prog.stmt(stmt_id).kind {
@@ -1111,7 +1111,7 @@ impl WgslGenerator {
         &self,
         func_id: FuncDeclId,
         expr_id: ExprId,
-        dep_map: &mut HashMap<FuncDeclId, u8>,
+        dep_map: &mut FxHashMap<FuncDeclId, u8>,
         deps: &mut u8,
     ) {
         match &self.prog.expr(expr_id).kind {
@@ -1787,7 +1787,7 @@ impl WgslGenerator {
             .collect();
         ordered.sort_by(|a, b| a.1.replacement_name.cmp(&b.1.replacement_name));
 
-        let mut written_array_elem: HashSet<TypeId> = HashSet::new();
+        let mut written_array_elem: FxHashSet<TypeId> = FxHashSet::default();
         let mut written_matrix = [[[false; 5]; 5]; 2];
         let mut written_row = [[false; 5]; 2];
         let mut any_field_accessed = false;

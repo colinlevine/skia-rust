@@ -1,7 +1,7 @@
 //! Shared enums, bitflags, capability mirrors, formatting helpers, and safe IR types
 //! for SkSL GLSL and PipelineStage code generators.
 
-use std::collections::HashMap;
+use crate::FxHashMap;
 
 // ============================================================================
 // Constants (matching SkSLCompiler.h, SkSLProgram.h, SkSLType.h, SkSLCodeGenerator.h)
@@ -1600,9 +1600,9 @@ pub struct SpecializationEntry {
 pub struct SpecializationTable {
     /// Key present with empty Vec -> function has specialized params but 0 instantiations (discard).
     /// Key absent -> function is unspecialized (emit once with index `-1`).
-    pub func_specializations: HashMap<FuncDeclId, Vec<SpecializationEntry>>,
+    pub func_specializations: FxHashMap<FuncDeclId, Vec<SpecializationEntry>>,
     /// Maps `(call_site_id, parent_specialization_index)` -> `target_specialization_index`.
-    pub call_map: HashMap<(u32, i32), i32>,
+    pub call_map: FxHashMap<(u32, i32), i32>,
 }
 
 /// Complete lowered IR for a `SkSL::Program`.

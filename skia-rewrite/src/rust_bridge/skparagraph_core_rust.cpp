@@ -558,21 +558,23 @@ struct FontCollection::FaceCache {
         STArray<4, SkiaRsParaSlice, true> slices;
         fillFamilySlices(familyNames, slices);
         auto argsView = extractOptFontArgsView(fontArgs);
-        SkiaRsParaU64s out{};
         std::vector<sk_sp<SkTypeface>> result;
         {
             SkAutoMutexExclusive lock(fMutex);
-            if (!skia_rs_para_core_face_cache_find(
+            if (!skia_rs_para_core_face_cache_find_cb(
                         fRust, slices.data(), static_cast<size_t>(slices.size()),
-                        toRsFontStyle(fontStyle), &argsView, &out)) {
+                        toRsFontStyle(fontStyle), &argsView,
+                        [](void* ctx, const uint64_t* ptr, size_t len) {
+                            auto* dst = static_cast<std::vector<sk_sp<SkTypeface>>*>(ctx);
+                            dst->reserve(len);
+                            for (size_t i = 0; i < len; ++i) {
+                                dst->emplace_back(sk_ref_sp(handleToTypeface(ptr[i])));
+                            }
+                        },
+                        &result)) {
                 return std::nullopt;
             }
-            result.reserve(out.len);
-            for (size_t i = 0; i < out.len; ++i) {
-                result.emplace_back(sk_ref_sp(handleToTypeface(out.ptr[i])));
-            }
         }
-        skia_rs_para_core_free_u64s(out);
         return result;
     }
 
@@ -587,25 +589,26 @@ struct FontCollection::FaceCache {
         STArray<4, uint64_t, true> handles;
         handles.reserve_exact(SkToInt(typefaces.size()));
         for (const auto& tf : typefaces) handles.push_back(typefaceToHandle(tf));
-        SkiaRsParaU64s canonical{};
         std::vector<sk_sp<SkTypeface>> result;
         {
             SkAutoMutexExclusive lock(fMutex);
-            bool inserted = skia_rs_para_core_face_cache_insert_if_absent(
+            bool inserted = skia_rs_para_core_face_cache_insert_if_absent_cb(
                     fRust, slices.data(), static_cast<size_t>(slices.size()),
                     toRsFontStyle(fontStyle), &argsView, handles.data(),
-                    static_cast<size_t>(handles.size()), &canonical);
+                    static_cast<size_t>(handles.size()),
+                    [](void* ctx, const uint64_t* ptr, size_t len) {
+                        auto* dst = static_cast<std::vector<sk_sp<SkTypeface>>*>(ctx);
+                        dst->reserve(len);
+                        for (size_t i = 0; i < len; ++i) {
+                            dst->emplace_back(sk_ref_sp(handleToTypeface(ptr[i])));
+                        }
+                    },
+                    &result);
             if (inserted) {
                 for (const auto& tf : typefaces) SkSafeRef(tf.get());
                 result = typefaces;
-            } else {
-                result.reserve(canonical.len);
-                for (size_t i = 0; i < canonical.len; ++i) {
-                    result.emplace_back(sk_ref_sp(handleToTypeface(canonical.ptr[i])));
-                }
             }
         }
-        skia_rs_para_core_free_u64s(canonical);
         return result;
     }
 
@@ -987,9 +990,9 @@ struct ParagraphCache::Cache {
 namespace {
 
 struct CacheKeyBuilder {
-    std::vector<TextStyleViewStorage> placeholderStyleStorage;
+    STArray<4, TextStyleViewStorage> placeholderStyleStorage;
     STArray<4, SkiaRsParaCachePlaceholderView, true> placeholders;
-    std::vector<TextStyleViewStorage> blockStyleStorage;
+    STArray<4, TextStyleViewStorage> blockStyleStorage;
     STArray<4, SkiaRsParaCacheBlockView, true> blocks;
     STArray<4, SkiaRsParaSlice, true> strutFamilies;
     SkiaRsParaCacheKeyView view{};
@@ -998,7 +1001,7 @@ struct CacheKeyBuilder {
                const TArray<Placeholder>& phs,
                const TArray<Block>& textStyles,
                const ParagraphStyle& paraStyle) {
-        placeholderStyleStorage.resize(phs.size());
+        placeholderStyleStorage.reset(phs.size());
         placeholders.reserve_exact(phs.size());
         for (int i = 0; i < phs.size(); ++i) {
             const auto& ph = phs[i];
@@ -1007,7 +1010,7 @@ struct CacheKeyBuilder {
             placeholders.push_back({ph.fRange.start, ph.fRange.end,
                                     toRsPlaceholderStyle(ph.fStyle), placeholderStyleStorage[i].view});
         }
-        blockStyleStorage.resize(textStyles.size());
+        blockStyleStorage.reset(textStyles.size());
         blocks.reserve_exact(textStyles.size());
         for (int i = 0; i < textStyles.size(); ++i) {
             const auto& blk = textStyles[i];
@@ -1334,12 +1337,12 @@ void OneLineShaper::addUnresolvedWithRun(GlyphRange glyphRange) {
 
 void OneLineShaper::sortOutGlyphs(std::function<void(GlyphRange)>&& sortOutUnresolvedBlock) {
     auto view = makeRunShapingView(*fCurrentRun, fCurrentText.start, fParagraph->fCodeUnitProperties);
-    SkiaRsParaRanges out{};
-    skia_rs_para_core_ols_sort_out_glyphs(&view, &out);
-    for (size_t i = 0; i < out.len; ++i) {
-        sortOutUnresolvedBlock(GlyphRange(out.ptr[i].start, out.ptr[i].end));
-    }
-    skia_rs_para_core_free_ranges(out);
+    skia_rs_para_core_ols_sort_out_glyphs_cb(
+            &view,
+            [](void* ctx, size_t start, size_t end) {
+                (*static_cast<std::function<void(GlyphRange)>*>(ctx))(GlyphRange(start, end));
+            },
+            &sortOutUnresolvedBlock);
 }
 
 void OneLineShaper::iterateThroughFontStyles(TextRange textRange,
@@ -1448,53 +1451,56 @@ bool OneLineShaper::iterateThroughShapingRegions(const ShapeVisitor& shape) {
         phInputs.push_back({{ph.fTextBefore.start, ph.fTextBefore.end},
                             {ph.fRange.start, ph.fRange.end}});
     }
-    SkiaRsParaShapingSteps steps{};
-    skia_rs_para_core_ols_plan_shaping_regions(
+    struct RegionStepCtx {
+        OneLineShaper* self;
+        const ShapeVisitor* shape;
+        SkScalar advanceX;
+        bool ok;
+    } ctx{this, &shape, 0, true};
+
+    skia_rs_para_core_ols_plan_shaping_regions_cb(
             phInputs.data(), static_cast<size_t>(phInputs.size()),
             reinterpret_cast<const SkiaRsParaBidiRegion*>(fParagraph->fBidiRegions.data()),
-            fParagraph->fBidiRegions.size(), &steps);
-
-    SkScalar advanceX = 0;
-    bool ok = true;
-    for (size_t i = 0; i < steps.len; ++i) {
-        const auto& step = steps.ptr[i];
-        if (!step.is_placeholder) {
-            TextRange textRange(step.start_or_ph_idx, step.end);
-            auto blockRange = fParagraph->findAllBlocks(textRange);
-            if (!blockRange.empty() &&
-                !shape(textRange, fParagraph->blocks(blockRange), advanceX, step.start_or_ph_idx,
-                       step.bidi_level)) {
-                ok = false;
-                break;
-            }
-        } else {
-            auto& placeholder = fParagraph->fPlaceholders[step.start_or_ph_idx];
-            auto typefaces = fParagraph->fFontCollection->findTypefaces(
-                    placeholder.fTextStyle.getFontFamilies(),
-                    placeholder.fTextStyle.getFontStyle(),
-                    placeholder.fTextStyle.getFontArguments());
-            SkFont font(typefaces.empty() ? nullptr : typefaces.front(),
-                        placeholder.fTextStyle.getFontSize());
-            font.setEdging(placeholder.fTextStyle.getFontEdging());
-            font.setHinting(placeholder.fTextStyle.getFontHinting());
-            font.setSubpixel(placeholder.fTextStyle.getSubpixel());
-            const SkShaper::RunHandler::RunInfo runInfo = {
-                    font, step.bidi_level, 0, "",
-                    SkPoint::Make(placeholder.fStyle.fWidth, placeholder.fStyle.fHeight), 1,
-                    SkShaper::RunHandler::Range(0, placeholder.fRange.width())};
-            auto& run = fParagraph->fRuns.emplace_back(
-                    fParagraph, runInfo, placeholder.fRange.start, 0.0f, 0.0f, false,
-                    fParagraph->fRuns.size(), advanceX);
-            run.allocateGlyphData(1, false);
-            run.fGlyphData->glyphs()[0] = 0;
-            run.fGlyphData->positions()[0] = {advanceX, 0};
-            run.fGlyphData->clusterIndexes()[0] = 0;
-            run.fPlaceholderIndex = step.start_or_ph_idx;
-            advanceX += placeholder.fStyle.fWidth;
-        }
-    }
-    skia_rs_para_core_ols_free_shaping_steps(steps);
-    return ok;
+            fParagraph->fBidiRegions.size(),
+            [](void* raw, bool isPlaceholder, size_t startOrPhIdx, size_t end, uint8_t bidiLevel) {
+                auto* c = static_cast<RegionStepCtx*>(raw);
+                if (!c->ok) return;
+                if (!isPlaceholder) {
+                    TextRange textRange(startOrPhIdx, end);
+                    auto blockRange = c->self->fParagraph->findAllBlocks(textRange);
+                    if (!blockRange.empty() &&
+                        !(*c->shape)(textRange, c->self->fParagraph->blocks(blockRange),
+                                     c->advanceX, startOrPhIdx, bidiLevel)) {
+                        c->ok = false;
+                    }
+                } else {
+                    auto& placeholder = c->self->fParagraph->fPlaceholders[startOrPhIdx];
+                    auto typefaces = c->self->fParagraph->fFontCollection->findTypefaces(
+                            placeholder.fTextStyle.getFontFamilies(),
+                            placeholder.fTextStyle.getFontStyle(),
+                            placeholder.fTextStyle.getFontArguments());
+                    SkFont font(typefaces.empty() ? nullptr : typefaces.front(),
+                                placeholder.fTextStyle.getFontSize());
+                    font.setEdging(placeholder.fTextStyle.getFontEdging());
+                    font.setHinting(placeholder.fTextStyle.getFontHinting());
+                    font.setSubpixel(placeholder.fTextStyle.getSubpixel());
+                    const SkShaper::RunHandler::RunInfo runInfo = {
+                            font, bidiLevel, 0, "",
+                            SkPoint::Make(placeholder.fStyle.fWidth, placeholder.fStyle.fHeight), 1,
+                            SkShaper::RunHandler::Range(0, placeholder.fRange.width())};
+                    auto& run = c->self->fParagraph->fRuns.emplace_back(
+                            c->self->fParagraph, runInfo, placeholder.fRange.start, 0.0f, 0.0f,
+                            false, c->self->fParagraph->fRuns.size(), c->advanceX);
+                    run.allocateGlyphData(1, false);
+                    run.fGlyphData->glyphs()[0] = 0;
+                    run.fGlyphData->positions()[0] = {c->advanceX, 0};
+                    run.fGlyphData->clusterIndexes()[0] = 0;
+                    run.fPlaceholderIndex = startOrPhIdx;
+                    c->advanceX += placeholder.fStyle.fWidth;
+                }
+            },
+            &ctx);
+    return ctx.ok;
 }
 
 bool OneLineShaper::shape() {

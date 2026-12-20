@@ -159,6 +159,43 @@ where
     lines
 }
 
+/// Zero-allocation variant of [`fill_primitive_line_buffer`] writing directly into a flat
+/// `[x0, y0, x1, y1, ...]` `f32` position slice (matching `SkPoint*`).
+#[allow(clippy::too_many_arguments)]
+pub fn fill_primitive_line_buffer_xy(
+    utf8: &[u8],
+    line: &PrimitiveLine,
+    all_glyphs: &[GlyphId],
+    all_advances: &[f32],
+    buffer_point: Point,
+    out_glyphs: &mut [GlyphId],
+    out_positions_xy: &mut [f32],
+    mut out_clusters: Option<&mut [u32]>,
+) {
+    let n = line.num_glyphs;
+    out_glyphs[..n].copy_from_slice(&all_glyphs[line.glyph_offset..line.glyph_offset + n]);
+
+    let mut pos = buffer_point;
+    for i in 0..n {
+        out_positions_xy[i * 2] = pos.x;
+        out_positions_xy[i * 2 + 1] = pos.y;
+        pos.x += all_advances[line.glyph_offset + i];
+    }
+
+    if let Some(clusters) = out_clusters.as_deref_mut() {
+        let mut cursor = line.utf8_range.begin;
+        for c in clusters.iter_mut().take(n) {
+            *c = cursor as u32;
+            if cursor < utf8.len() && utf8[cursor] < 0x80 {
+                cursor += 1;
+            } else {
+                let (_, consumed) = next_utf8(&utf8[cursor..]);
+                cursor += consumed;
+            }
+        }
+    }
+}
+
 /// Populates glyph IDs, positions, and optional cluster offsets for one primitive line.
 pub fn fill_primitive_line_buffer(
     utf8: &[u8],

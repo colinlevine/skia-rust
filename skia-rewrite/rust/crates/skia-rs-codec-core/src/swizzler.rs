@@ -761,6 +761,29 @@ pub fn swizzle_row(
 
         // kBit
         SwizzleProcId::BitToGrayscale => {
+            if delta_src == 1 && (offset & 7) == 0 {
+                let start_byte = offset >> 3;
+                let full_bytes = dst_width >> 3;
+                let (dst_blocks, dst_tail) = dst[..dst_width].as_chunks_mut::<8>();
+                for (block, &b) in dst_blocks.iter_mut().zip(&src[start_byte..start_byte + full_bytes])
+                {
+                    block[0] = if (b & 0x80) != 0 { 0xFF } else { 0x00 };
+                    block[1] = if (b & 0x40) != 0 { 0xFF } else { 0x00 };
+                    block[2] = if (b & 0x20) != 0 { 0xFF } else { 0x00 };
+                    block[3] = if (b & 0x10) != 0 { 0xFF } else { 0x00 };
+                    block[4] = if (b & 0x08) != 0 { 0xFF } else { 0x00 };
+                    block[5] = if (b & 0x04) != 0 { 0xFF } else { 0x00 };
+                    block[6] = if (b & 0x02) != 0 { 0xFF } else { 0x00 };
+                    block[7] = if (b & 0x01) != 0 { 0xFF } else { 0x00 };
+                }
+                if !dst_tail.is_empty() {
+                    let b = src[start_byte + full_bytes];
+                    for (i, d) in dst_tail.iter_mut().enumerate() {
+                        *d = if ((b >> (7 - i)) & 1) != 0 { 0xFF } else { 0x00 };
+                    }
+                }
+                return;
+            }
             let mut byte_idx = offset / 8;
             let mut bit_idx = offset % 8;
             let mut curr_byte = src[byte_idx];
@@ -784,6 +807,34 @@ pub fn swizzle_row(
         SwizzleProcId::BitToN32 => {
             let white = 0xFFFF_FFFFu32.to_ne_bytes();
             let black = 0xFF00_0000u32.to_ne_bytes();
+            if delta_src == 1 && (offset & 7) == 0 {
+                let start_byte = offset >> 3;
+                let full_bytes = dst_width >> 3;
+                let (dst_blocks, dst_tail) = dst[..dst_width * 4].as_chunks_mut::<32>();
+                for (block, &b) in dst_blocks.iter_mut().zip(&src[start_byte..start_byte + full_bytes])
+                {
+                    let (px, _) = block.as_chunks_mut::<4>();
+                    px[0] = if (b & 0x80) != 0 { white } else { black };
+                    px[1] = if (b & 0x40) != 0 { white } else { black };
+                    px[2] = if (b & 0x20) != 0 { white } else { black };
+                    px[3] = if (b & 0x10) != 0 { white } else { black };
+                    px[4] = if (b & 0x08) != 0 { white } else { black };
+                    px[5] = if (b & 0x04) != 0 { white } else { black };
+                    px[6] = if (b & 0x02) != 0 { white } else { black };
+                    px[7] = if (b & 0x01) != 0 { white } else { black };
+                }
+                if !dst_tail.is_empty() {
+                    let b = src[start_byte + full_bytes];
+                    for (i, out) in dst_tail.chunks_exact_mut(4).enumerate() {
+                        out.copy_from_slice(if ((b >> (7 - i)) & 1) != 0 {
+                            &white
+                        } else {
+                            &black
+                        });
+                    }
+                }
+                return;
+            }
             let mut byte_idx = offset / 8;
             let mut bit_idx = offset % 8;
             let mut curr_byte = src[byte_idx];
@@ -891,29 +942,63 @@ pub fn swizzle_row(
 
         // kIndex8
         SwizzleProcId::IndexToN32 => {
-            let mut pos = offset;
-            for out in dst[..dst_width * 4].chunks_exact_mut(4) {
-                let c = ctable[src[pos] as usize];
-                out.copy_from_slice(&c.to_ne_bytes());
-                pos += delta_src;
+            if delta_src == 1 && ctable.len() >= 256 {
+                let table: &[u32; 256] = ctable[..256].try_into().unwrap();
+                for (out, &idx) in dst[..dst_width * 4]
+                    .chunks_exact_mut(4)
+                    .zip(&src[offset..offset + dst_width])
+                {
+                    out.copy_from_slice(&table[idx as usize].to_ne_bytes());
+                }
+            } else {
+                let mut pos = offset;
+                for out in dst[..dst_width * 4].chunks_exact_mut(4) {
+                    let c = ctable[src[pos] as usize];
+                    out.copy_from_slice(&c.to_ne_bytes());
+                    pos += delta_src;
+                }
             }
         }
         SwizzleProcId::IndexToN32SkipZ => {
-            let mut pos = offset;
-            for out in dst[..dst_width * 4].chunks_exact_mut(4) {
-                let c = ctable[src[pos] as usize];
-                if c != 0 {
-                    out.copy_from_slice(&c.to_ne_bytes());
+            if delta_src == 1 && ctable.len() >= 256 {
+                let table: &[u32; 256] = ctable[..256].try_into().unwrap();
+                for (out, &idx) in dst[..dst_width * 4]
+                    .chunks_exact_mut(4)
+                    .zip(&src[offset..offset + dst_width])
+                {
+                    let c = table[idx as usize];
+                    if c != 0 {
+                        out.copy_from_slice(&c.to_ne_bytes());
+                    }
                 }
-                pos += delta_src;
+            } else {
+                let mut pos = offset;
+                for out in dst[..dst_width * 4].chunks_exact_mut(4) {
+                    let c = ctable[src[pos] as usize];
+                    if c != 0 {
+                        out.copy_from_slice(&c.to_ne_bytes());
+                    }
+                    pos += delta_src;
+                }
             }
         }
         SwizzleProcId::IndexTo565 => {
-            let mut pos = offset;
-            for out in dst[..dst_width * 2].chunks_exact_mut(2) {
-                let c = pixel32_to_pixel16(ctable[src[pos] as usize], pmcolor_is_bgra);
-                out.copy_from_slice(&c.to_ne_bytes());
-                pos += delta_src;
+            if delta_src == 1 && ctable.len() >= 256 {
+                let table: &[u32; 256] = ctable[..256].try_into().unwrap();
+                for (out, &idx) in dst[..dst_width * 2]
+                    .chunks_exact_mut(2)
+                    .zip(&src[offset..offset + dst_width])
+                {
+                    let c = pixel32_to_pixel16(table[idx as usize], pmcolor_is_bgra);
+                    out.copy_from_slice(&c.to_ne_bytes());
+                }
+            } else {
+                let mut pos = offset;
+                for out in dst[..dst_width * 2].chunks_exact_mut(2) {
+                    let c = pixel32_to_pixel16(ctable[src[pos] as usize], pmcolor_is_bgra);
+                    out.copy_from_slice(&c.to_ne_bytes());
+                    pos += delta_src;
+                }
             }
         }
 
@@ -1393,4 +1478,757 @@ pub fn swizzle_row(
             }
         }
     }
+}
+
+// ============================================================================
+// Safe AVX2 row swizzle execution (`#![forbid(unsafe_code)]`)
+// ============================================================================
+
+#[cfg(target_arch = "x86_64")]
+mod avx2_impl {
+    use core::arch::x86_64::*;
+
+    use skia_rs_color::color::mul_div_255_round;
+    use skia_rs_color::swizzle::avx2 as swz;
+
+    use super::{
+        pack_888_to_rgb16, pack_bgra, pack_rgba, premul_bgra, premul_rgba,
+        skip_leading_8888_zeros, skip_leading_gray_alpha_zeros, swizzle_row, SwizzleProcId,
+    };
+
+    #[inline]
+    #[target_feature(enable = "avx2")]
+    fn skip_leading_8888_zeros_avx2(
+        src: &[u8],
+        offset: usize,
+        delta_src: usize,
+        width: usize,
+    ) -> (usize, usize, usize) {
+        if delta_src != 4 {
+            return skip_leading_8888_zeros(src, offset, delta_src, width);
+        }
+        let s = &src[offset..offset + width * 4];
+        let zero = _mm256_setzero_si256();
+        let (chunks, rem) = s.as_chunks::<32>();
+        let mut skipped = 0usize;
+        for c in chunks {
+            let eq = _mm256_cmpeq_epi32(swz::load_bytes32(c), zero);
+            let mask = _mm256_movemask_epi8(eq) as u32;
+            if mask == 0xFFFF_FFFF {
+                skipped += 8;
+            } else {
+                skipped += ((!mask).trailing_zeros() / 4) as usize;
+                return (skipped * 4, offset + skipped * 4, width - skipped);
+            }
+        }
+        for px in rem.chunks_exact(4) {
+            if px == [0, 0, 0, 0] {
+                skipped += 1;
+            } else {
+                break;
+            }
+        }
+        (skipped * 4, offset + skipped * 4, width - skipped)
+    }
+
+    #[inline]
+    #[target_feature(enable = "avx2")]
+    fn skip_leading_gray_alpha_zeros_avx2(
+        src: &[u8],
+        offset: usize,
+        delta_src: usize,
+        width: usize,
+    ) -> (usize, usize, usize) {
+        if delta_src != 2 {
+            return skip_leading_gray_alpha_zeros(src, offset, delta_src, width);
+        }
+        let s = &src[offset..offset + width * 2];
+        let zero = _mm256_setzero_si256();
+        let (chunks, rem) = s.as_chunks::<32>();
+        let mut skipped = 0usize;
+        for c in chunks {
+            let eq = _mm256_cmpeq_epi16(swz::load_bytes32(c), zero);
+            let mask = _mm256_movemask_epi8(eq) as u32;
+            if mask == 0xFFFF_FFFF {
+                skipped += 16;
+            } else {
+                skipped += ((!mask).trailing_zeros() / 2) as usize;
+                return (skipped * 4, offset + skipped * 2, width - skipped);
+            }
+        }
+        for px in rem.chunks_exact(2) {
+            if px == [0, 0] {
+                skipped += 1;
+            } else {
+                break;
+            }
+        }
+        (skipped * 4, offset + skipped * 2, width - skipped)
+    }
+
+    /// Pack 16 `[r, g, b, _]` 32-bit pixels (`p0` = px 0..8, `p1` = px 8..16) into 16 RGB565 u16s.
+    #[inline]
+    #[target_feature(enable = "avx2")]
+    fn pack_rgba_16px_to_565(p0: __m256i, p1: __m256i) -> __m256i {
+        let mr = _mm256_set1_epi32(0xF800);
+        let mg = _mm256_set1_epi32(0x07E0);
+        let mb = _mm256_set1_epi32(0x001F);
+
+        let r0 = _mm256_and_si256(_mm256_slli_epi32::<8>(p0), mr);
+        let g0 = _mm256_and_si256(_mm256_srli_epi32::<5>(p0), mg);
+        let b0 = _mm256_and_si256(_mm256_srli_epi32::<19>(p0), mb);
+        let v0 = _mm256_or_si256(_mm256_or_si256(r0, g0), b0);
+
+        let r1 = _mm256_and_si256(_mm256_slli_epi32::<8>(p1), mr);
+        let g1 = _mm256_and_si256(_mm256_srli_epi32::<5>(p1), mg);
+        let b1 = _mm256_and_si256(_mm256_srli_epi32::<19>(p1), mb);
+        let v1 = _mm256_or_si256(_mm256_or_si256(r1, g1), b1);
+
+        _mm256_permute4x64_epi64::<0b11_01_10_00>(_mm256_packus_epi32(v0, v1))
+    }
+
+    /// BGRX (4 bpp, alpha ignored) -> BGRA (`SWAP_RB = false`) or RGBA (`SWAP_RB = true`), 8 px/iter.
+    #[target_feature(enable = "avx2")]
+    fn rgbx_to_opaque_avx2<const SWAP_RB: bool>(dst: &mut [u8], src: &[u8]) {
+        let alpha = _mm256_set1_epi32(0xFF00_0000u32 as i32);
+        let swap = swz::swap_rb_mask_256();
+        let (dst32, dst_rem) = dst.as_chunks_mut::<32>();
+        let (src32, src_rem) = src.as_chunks::<32>();
+        for (d, s) in dst32.iter_mut().zip(src32.iter()) {
+            let v = swz::load_bytes32(s);
+            let v = if SWAP_RB {
+                _mm256_shuffle_epi8(v, swap)
+            } else {
+                v
+            };
+            swz::store_bytes32(_mm256_or_si256(v, alpha), d);
+        }
+        for (out, chunk) in dst_rem.chunks_exact_mut(4).zip(src_rem.chunks_exact(4)) {
+            let c = if SWAP_RB {
+                pack_bgra(0xFF, chunk[0], chunk[1], chunk[2])
+            } else {
+                pack_rgba(0xFF, chunk[0], chunk[1], chunk[2])
+            };
+            out.copy_from_slice(&c.to_ne_bytes());
+        }
+    }
+
+    /// GrayAlpha (2 bpp) -> A8 (1 bpp), 32 px/iter.
+    #[target_feature(enable = "avx2")]
+    fn gray_alpha_to_a8_avx2(dst: &mut [u8], src: &[u8]) {
+        let (dst32, dst_rem) = dst.as_chunks_mut::<32>();
+        let (src64, src_rem) = src.as_chunks::<64>();
+        for (d, s) in dst32.iter_mut().zip(src64.iter()) {
+            let (s32, _) = s.as_chunks::<32>();
+            let a0 = _mm256_srli_epi16::<8>(swz::load_bytes32(&s32[0]));
+            let a1 = _mm256_srli_epi16::<8>(swz::load_bytes32(&s32[1]));
+            let packed = _mm256_permute4x64_epi64::<0b11_01_10_00>(_mm256_packus_epi16(a0, a1));
+            swz::store_bytes32(packed, d);
+        }
+        for (d, chunk) in dst_rem.iter_mut().zip(src_rem.chunks_exact(2)) {
+            *d = chunk[1];
+        }
+    }
+
+    /// Gray8 (1 bpp) -> RGB565 (2 bpp), 16 px/iter.
+    #[target_feature(enable = "avx2")]
+    fn gray_to_565_avx2(dst: &mut [u8], src: &[u8]) {
+        let mg = _mm256_set1_epi16(0x07E0);
+        let (dst32, dst_rem) = dst.as_chunks_mut::<32>();
+        let (src16, src_rem) = src.as_chunks::<16>();
+        for (d, s) in dst32.iter_mut().zip(src16.iter()) {
+            let g16 = _mm256_cvtepu8_epi16(swz::load_bytes16(s));
+            let rb = _mm256_srli_epi16::<3>(g16);
+            let g6 = _mm256_and_si256(_mm256_slli_epi16::<3>(g16), mg);
+            let out = _mm256_or_si256(_mm256_or_si256(_mm256_slli_epi16::<11>(rb), g6), rb);
+            swz::store_bytes32(out, d);
+        }
+        for (out, &g) in dst_rem.chunks_exact_mut(2).zip(src_rem.iter()) {
+            out.copy_from_slice(&pack_888_to_rgb16(g, g, g).to_ne_bytes());
+        }
+    }
+
+    /// RGB24 / BGR24 (3 bpp) -> RGB565 (2 bpp), 16 px/iter.
+    #[target_feature(enable = "avx2")]
+    fn rgb24_to_565_avx2<const IS_BGR: bool>(dst: &mut [u8], src: &[u8]) {
+        let (m0, m1) = swz::rgb24_expand_masks::<IS_BGR>();
+        let (dst32, dst_rem) = dst.as_chunks_mut::<32>();
+        let (src48, src_rem) = src.as_chunks::<48>();
+        for (d, s) in dst32.iter_mut().zip(src48.iter()) {
+            let (p0, p1) = swz::rgb24_expand_16px_zero_alpha(s, m0, m1);
+            swz::store_bytes32(pack_rgba_16px_to_565(p0, p1), d);
+        }
+        for (out, chunk) in dst_rem.chunks_exact_mut(2).zip(src_rem.chunks_exact(3)) {
+            let c = if IS_BGR {
+                pack_888_to_rgb16(chunk[2], chunk[1], chunk[0])
+            } else {
+                pack_888_to_rgb16(chunk[0], chunk[1], chunk[2])
+            };
+            out.copy_from_slice(&c.to_ne_bytes());
+        }
+    }
+
+    /// BGRX (4 bpp) -> RGB565 (2 bpp), 16 px/iter.
+    #[target_feature(enable = "avx2")]
+    fn bgrx_to_565_avx2(dst: &mut [u8], src: &[u8]) {
+        let swap = swz::swap_rb_mask_256();
+        let (dst32, dst_rem) = dst.as_chunks_mut::<32>();
+        let (src64, src_rem) = src.as_chunks::<64>();
+        for (d, s) in dst32.iter_mut().zip(src64.iter()) {
+            let (s32, _) = s.as_chunks::<32>();
+            let p0 = _mm256_shuffle_epi8(swz::load_bytes32(&s32[0]), swap);
+            let p1 = _mm256_shuffle_epi8(swz::load_bytes32(&s32[1]), swap);
+            swz::store_bytes32(pack_rgba_16px_to_565(p0, p1), d);
+        }
+        for (out, chunk) in dst_rem.chunks_exact_mut(2).zip(src_rem.chunks_exact(4)) {
+            let c = pack_888_to_rgb16(chunk[2], chunk[1], chunk[0]);
+            out.copy_from_slice(&c.to_ne_bytes());
+        }
+    }
+
+    /// Inverted CMYK (4 bpp) -> RGB565 (2 bpp), 16 px/iter.
+    #[target_feature(enable = "avx2")]
+    fn cmyk_to_565_avx2(dst: &mut [u8], src: &[u8]) {
+        let (m_lo, m_hi, a_lo, a_hi) = swz::premul_masks_256::<false>();
+        let c128 = _mm256_set1_epi16(128);
+        let c257 = _mm256_set1_epi16(257);
+        let alpha_mask = _mm256_set1_epi32(0xFF00_0000u32 as i32);
+        let (dst32, dst_rem) = dst.as_chunks_mut::<32>();
+        let (src64, src_rem) = src.as_chunks::<64>();
+        for (d, s) in dst32.iter_mut().zip(src64.iter()) {
+            let (s32, _) = s.as_chunks::<32>();
+            let p0 = swz::premul_8px::<true>(
+                swz::load_bytes32(&s32[0]),
+                m_lo,
+                m_hi,
+                a_lo,
+                a_hi,
+                c128,
+                c257,
+                alpha_mask,
+            );
+            let p1 = swz::premul_8px::<true>(
+                swz::load_bytes32(&s32[1]),
+                m_lo,
+                m_hi,
+                a_lo,
+                a_hi,
+                c128,
+                c257,
+                alpha_mask,
+            );
+            swz::store_bytes32(pack_rgba_16px_to_565(p0, p1), d);
+        }
+        for (out, chunk) in dst_rem.chunks_exact_mut(2).zip(src_rem.chunks_exact(4)) {
+            let k = chunk[3] as u32;
+            let r = mul_div_255_round(chunk[0] as u32, k) as u8;
+            let g = mul_div_255_round(chunk[1] as u32, k) as u8;
+            let b = mul_div_255_round(chunk[2] as u32, k) as u8;
+            out.copy_from_slice(&pack_888_to_rgb16(r, g, b).to_ne_bytes());
+        }
+    }
+
+    /// 16-bit BE RGB (6 bpp) -> RGBA / BGRA (4 bpp), 8 px/iter.
+    #[target_feature(enable = "avx2")]
+    fn rgb16_to_n32_avx2<const SWAP_RB: bool>(dst: &mut [u8], src: &[u8]) {
+        let alpha = _mm256_set1_epi32(0xFF00_0000u32 as i32);
+        let (shuf0, shuf1) = if SWAP_RB {
+            (
+                _mm256_setr_epi8(
+                    4, 2, 0, -1, 10, 8, 6, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+                    4, 2, 0, -1, 10, 8, 6, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+                ),
+                _mm256_setr_epi8(
+                    4, 2, 0, -1, 10, 8, 6, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+                    8, 6, 4, -1, 14, 12, 10, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+                ),
+            )
+        } else {
+            (
+                _mm256_setr_epi8(
+                    0, 2, 4, -1, 6, 8, 10, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+                    0, 2, 4, -1, 6, 8, 10, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+                ),
+                _mm256_setr_epi8(
+                    0, 2, 4, -1, 6, 8, 10, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+                    4, 6, 8, -1, 10, 12, 14, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+                ),
+            )
+        };
+        let (dst32, dst_rem) = dst.as_chunks_mut::<32>();
+        let (src48, src_rem) = src.as_chunks::<48>();
+        for (d, s) in dst32.iter_mut().zip(src48.iter()) {
+            let (c, _) = s.as_chunks::<16>();
+            let c0 = swz::load_bytes16(&c[0]);
+            let c1 = swz::load_bytes16(&c[1]);
+            let c2 = swz::load_bytes16(&c[2]);
+            let l1 = _mm_alignr_epi8::<12>(c1, c0);
+            let l2 = _mm_alignr_epi8::<8>(c2, c1);
+            let s0 = _mm256_shuffle_epi8(_mm256_set_m128i(l1, c0), shuf0);
+            let s1 = _mm256_shuffle_epi8(_mm256_set_m128i(c2, l2), shuf1);
+            let packed = _mm256_permute4x64_epi64::<0b11_01_10_00>(_mm256_unpacklo_epi64(s0, s1));
+            swz::store_bytes32(_mm256_or_si256(packed, alpha), d);
+        }
+        for (out, chunk) in dst_rem.chunks_exact_mut(4).zip(src_rem.chunks_exact(6)) {
+            let c = if SWAP_RB {
+                pack_bgra(0xFF, chunk[0], chunk[2], chunk[4])
+            } else {
+                pack_rgba(0xFF, chunk[0], chunk[2], chunk[4])
+            };
+            out.copy_from_slice(&c.to_ne_bytes());
+        }
+    }
+
+    /// 16-bit BE RGBA (8 bpp) -> RGBA / BGRA (4 bpp, unpremul or premul), 8 px/iter.
+    #[target_feature(enable = "avx2")]
+    fn rgba16_to_n32_avx2<const SWAP_RB: bool, const PREMUL: bool>(dst: &mut [u8], src: &[u8]) {
+        let shuf = if SWAP_RB {
+            _mm256_setr_epi8(
+                4, 2, 0, 6, 12, 10, 8, 14, -1, -1, -1, -1, -1, -1, -1, -1,
+                4, 2, 0, 6, 12, 10, 8, 14, -1, -1, -1, -1, -1, -1, -1, -1,
+            )
+        } else {
+            _mm256_setr_epi8(
+                0, 2, 4, 6, 8, 10, 12, 14, -1, -1, -1, -1, -1, -1, -1, -1,
+                0, 2, 4, 6, 8, 10, 12, 14, -1, -1, -1, -1, -1, -1, -1, -1,
+            )
+        };
+        let (m_lo, m_hi, a_lo, a_hi) = swz::premul_masks_256::<false>();
+        let c128 = _mm256_set1_epi16(128);
+        let c257 = _mm256_set1_epi16(257);
+        let alpha_mask = _mm256_set1_epi32(0xFF00_0000u32 as i32);
+
+        let (dst32, dst_rem) = dst.as_chunks_mut::<32>();
+        let (src64, src_rem) = src.as_chunks::<64>();
+        for (d, s) in dst32.iter_mut().zip(src64.iter()) {
+            let (s32, _) = s.as_chunks::<32>();
+            let s0 = _mm256_shuffle_epi8(swz::load_bytes32(&s32[0]), shuf);
+            let s1 = _mm256_shuffle_epi8(swz::load_bytes32(&s32[1]), shuf);
+            let mut px8 =
+                _mm256_permute4x64_epi64::<0b11_01_10_00>(_mm256_unpacklo_epi64(s0, s1));
+            if PREMUL {
+                px8 = swz::premul_8px::<false>(
+                    px8, m_lo, m_hi, a_lo, a_hi, c128, c257, alpha_mask,
+                );
+            }
+            swz::store_bytes32(px8, d);
+        }
+        for (out, chunk) in dst_rem.chunks_exact_mut(4).zip(src_rem.chunks_exact(8)) {
+            let c = match (SWAP_RB, PREMUL) {
+                (false, false) => pack_rgba(chunk[6], chunk[0], chunk[2], chunk[4]),
+                (true, false) => pack_bgra(chunk[6], chunk[0], chunk[2], chunk[4]),
+                (false, true) => premul_rgba(chunk[6], chunk[0], chunk[2], chunk[4]),
+                (true, true) => premul_bgra(chunk[6], chunk[0], chunk[2], chunk[4]),
+            };
+            out.copy_from_slice(&c.to_ne_bytes());
+        }
+    }
+
+    #[target_feature(enable = "avx2")]
+    #[allow(clippy::too_many_arguments)]
+    pub fn swizzle_row_avx2(
+        proc: SwizzleProcId,
+        dst: &mut [u8],
+        src: &[u8],
+        dst_width: usize,
+        bpp: usize,
+        delta_src: usize,
+        offset: usize,
+        ctable: &[u32],
+        pmcolor_is_bgra: bool,
+    ) {
+        if dst_width == 0 {
+            return;
+        }
+
+        match proc {
+            // Fast 1x-sampled procs (directly dispatched to safe AVX2 kernels)
+            SwizzleProcId::FastGrayToN32 => {
+                swz::gray_to_rgb1_bytes(
+                    &mut dst[..dst_width * 4],
+                    &src[offset..offset + dst_width],
+                );
+            }
+            SwizzleProcId::FastGrayAlphaToN32Unpremul => {
+                swz::graya_to_rgba_bytes(
+                    &mut dst[..dst_width * 4],
+                    &src[offset..offset + dst_width * 2],
+                );
+            }
+            SwizzleProcId::FastGrayAlphaToN32Premul => {
+                swz::graya_to_rgba_premul_bytes(
+                    &mut dst[..dst_width * 4],
+                    &src[offset..offset + dst_width * 2],
+                );
+            }
+            SwizzleProcId::FastRgbToRgba => {
+                swz::rgb_to_rgb1_bytes(
+                    &mut dst[..dst_width * 4],
+                    &src[offset..offset + dst_width * 3],
+                );
+            }
+            SwizzleProcId::FastRgbToBgra => {
+                swz::rgb_to_bgr1_bytes(
+                    &mut dst[..dst_width * 4],
+                    &src[offset..offset + dst_width * 3],
+                );
+            }
+            SwizzleProcId::FastRgbaToRgbaPremul => {
+                swz::rgba_to_rgba_premul_bytes(
+                    &mut dst[..dst_width * 4],
+                    &src[offset..offset + dst_width * 4],
+                );
+            }
+            SwizzleProcId::FastRgbaToBgraPremul => {
+                swz::rgba_to_bgra_premul_bytes(
+                    &mut dst[..dst_width * 4],
+                    &src[offset..offset + dst_width * 4],
+                );
+            }
+            SwizzleProcId::FastRgbaToBgraUnpremul => {
+                swz::rgba_to_bgra_bytes(
+                    &mut dst[..dst_width * 4],
+                    &src[offset..offset + dst_width * 4],
+                );
+            }
+            SwizzleProcId::FastCmykToRgba => {
+                swz::inverted_cmyk_to_rgb1_bytes(
+                    &mut dst[..dst_width * 4],
+                    &src[offset..offset + dst_width * 4],
+                );
+            }
+            SwizzleProcId::FastCmykToBgra => {
+                swz::inverted_cmyk_to_bgr1_bytes(
+                    &mut dst[..dst_width * 4],
+                    &src[offset..offset + dst_width * 4],
+                );
+            }
+
+            // SkipZ variants with AVX2 leading-zero scan + AVX2 row swizzle
+            SwizzleProcId::GrayAlphaToN32UnpremulSkipZ => {
+                let (dst_off, src_off, rem) =
+                    skip_leading_gray_alpha_zeros_avx2(src, offset, delta_src, dst_width);
+                swizzle_row_avx2(
+                    SwizzleProcId::GrayAlphaToN32Unpremul,
+                    &mut dst[dst_off..],
+                    &src[src_off..],
+                    rem,
+                    bpp,
+                    delta_src,
+                    0,
+                    ctable,
+                    pmcolor_is_bgra,
+                );
+            }
+            SwizzleProcId::FastGrayAlphaToN32UnpremulSkipZ => {
+                let (dst_off, src_off, rem) =
+                    skip_leading_gray_alpha_zeros_avx2(src, offset, delta_src, dst_width);
+                if rem > 0 {
+                    swz::graya_to_rgba_bytes(
+                        &mut dst[dst_off..dst_off + rem * 4],
+                        &src[src_off..src_off + rem * 2],
+                    );
+                }
+            }
+            SwizzleProcId::GrayAlphaToN32PremulSkipZ => {
+                let (dst_off, src_off, rem) =
+                    skip_leading_gray_alpha_zeros_avx2(src, offset, delta_src, dst_width);
+                swizzle_row_avx2(
+                    SwizzleProcId::GrayAlphaToN32Premul,
+                    &mut dst[dst_off..],
+                    &src[src_off..],
+                    rem,
+                    bpp,
+                    delta_src,
+                    0,
+                    ctable,
+                    pmcolor_is_bgra,
+                );
+            }
+            SwizzleProcId::FastGrayAlphaToN32PremulSkipZ => {
+                let (dst_off, src_off, rem) =
+                    skip_leading_gray_alpha_zeros_avx2(src, offset, delta_src, dst_width);
+                if rem > 0 {
+                    swz::graya_to_rgba_premul_bytes(
+                        &mut dst[dst_off..dst_off + rem * 4],
+                        &src[src_off..src_off + rem * 2],
+                    );
+                }
+            }
+            SwizzleProcId::RgbaToRgbaPremulSkipZ => {
+                let (dst_off, src_off, rem) =
+                    skip_leading_8888_zeros_avx2(src, offset, delta_src, dst_width);
+                swizzle_row_avx2(
+                    SwizzleProcId::RgbaToRgbaPremul,
+                    &mut dst[dst_off..],
+                    &src[src_off..],
+                    rem,
+                    bpp,
+                    delta_src,
+                    0,
+                    ctable,
+                    pmcolor_is_bgra,
+                );
+            }
+            SwizzleProcId::FastRgbaToRgbaPremulSkipZ => {
+                let (dst_off, src_off, rem) =
+                    skip_leading_8888_zeros_avx2(src, offset, delta_src, dst_width);
+                if rem > 0 {
+                    swz::rgba_to_rgba_premul_bytes(
+                        &mut dst[dst_off..dst_off + rem * 4],
+                        &src[src_off..src_off + rem * 4],
+                    );
+                }
+            }
+            SwizzleProcId::RgbaToBgraPremulSkipZ => {
+                let (dst_off, src_off, rem) =
+                    skip_leading_8888_zeros_avx2(src, offset, delta_src, dst_width);
+                swizzle_row_avx2(
+                    SwizzleProcId::RgbaToBgraPremul,
+                    &mut dst[dst_off..],
+                    &src[src_off..],
+                    rem,
+                    bpp,
+                    delta_src,
+                    0,
+                    ctable,
+                    pmcolor_is_bgra,
+                );
+            }
+            SwizzleProcId::FastRgbaToBgraPremulSkipZ => {
+                let (dst_off, src_off, rem) =
+                    skip_leading_8888_zeros_avx2(src, offset, delta_src, dst_width);
+                if rem > 0 {
+                    swz::rgba_to_bgra_premul_bytes(
+                        &mut dst[dst_off..dst_off + rem * 4],
+                        &src[src_off..src_off + rem * 4],
+                    );
+                }
+            }
+            SwizzleProcId::RgbaToBgraUnpremulSkipZ => {
+                let (dst_off, src_off, rem) =
+                    skip_leading_8888_zeros_avx2(src, offset, delta_src, dst_width);
+                swizzle_row_avx2(
+                    SwizzleProcId::RgbaToBgraUnpremul,
+                    &mut dst[dst_off..],
+                    &src[src_off..],
+                    rem,
+                    bpp,
+                    delta_src,
+                    0,
+                    ctable,
+                    pmcolor_is_bgra,
+                );
+            }
+            SwizzleProcId::FastRgbaToBgraUnpremulSkipZ => {
+                let (dst_off, src_off, rem) =
+                    skip_leading_8888_zeros_avx2(src, offset, delta_src, dst_width);
+                if rem > 0 {
+                    swz::rgba_to_bgra_bytes(
+                        &mut dst[dst_off..dst_off + rem * 4],
+                        &src[src_off..src_off + rem * 4],
+                    );
+                }
+            }
+            SwizzleProcId::Sample4SkipZ => {
+                let (dst_off, src_off, rem) =
+                    skip_leading_8888_zeros_avx2(src, offset, delta_src, dst_width);
+                swizzle_row(
+                    SwizzleProcId::Sample4,
+                    &mut dst[dst_off..],
+                    &src[src_off..],
+                    rem,
+                    bpp,
+                    delta_src,
+                    0,
+                    ctable,
+                    pmcolor_is_bgra,
+                );
+            }
+            SwizzleProcId::CopySkipZ => {
+                let (dst_off, src_off, rem) =
+                    skip_leading_8888_zeros_avx2(src, offset, delta_src, dst_width);
+                if rem > 0 {
+                    let len = rem * bpp;
+                    dst[dst_off..dst_off + len].copy_from_slice(&src[src_off..src_off + len]);
+                }
+            }
+
+            // SampleX == 1 AVX2 fast paths for procs that upstream C++ leaves scalar!
+            SwizzleProcId::GrayToN32 if delta_src == 1 => {
+                swz::gray_to_rgb1_bytes(
+                    &mut dst[..dst_width * 4],
+                    &src[offset..offset + dst_width],
+                );
+            }
+            SwizzleProcId::GrayTo565 if delta_src == 1 => {
+                gray_to_565_avx2(&mut dst[..dst_width * 2], &src[offset..offset + dst_width]);
+            }
+            SwizzleProcId::GrayAlphaToN32Unpremul if delta_src == 2 => {
+                swz::graya_to_rgba_bytes(
+                    &mut dst[..dst_width * 4],
+                    &src[offset..offset + dst_width * 2],
+                );
+            }
+            SwizzleProcId::GrayAlphaToN32Premul if delta_src == 2 => {
+                swz::graya_to_rgba_premul_bytes(
+                    &mut dst[..dst_width * 4],
+                    &src[offset..offset + dst_width * 2],
+                );
+            }
+            SwizzleProcId::GrayAlphaToA8 if delta_src == 2 => {
+                gray_alpha_to_a8_avx2(&mut dst[..dst_width], &src[offset..offset + dst_width * 2]);
+            }
+            SwizzleProcId::RgbToRgba if delta_src == 3 => {
+                swz::rgb_to_rgb1_bytes(
+                    &mut dst[..dst_width * 4],
+                    &src[offset..offset + dst_width * 3],
+                );
+            }
+            SwizzleProcId::RgbToRgba if delta_src == 4 => {
+                rgbx_to_opaque_avx2::<false>(
+                    &mut dst[..dst_width * 4],
+                    &src[offset..offset + dst_width * 4],
+                );
+            }
+            SwizzleProcId::RgbToBgra if delta_src == 3 => {
+                swz::rgb_to_bgr1_bytes(
+                    &mut dst[..dst_width * 4],
+                    &src[offset..offset + dst_width * 3],
+                );
+            }
+            SwizzleProcId::RgbToBgra if delta_src == 4 => {
+                rgbx_to_opaque_avx2::<true>(
+                    &mut dst[..dst_width * 4],
+                    &src[offset..offset + dst_width * 4],
+                );
+            }
+            SwizzleProcId::RgbTo565 if delta_src == 3 => {
+                rgb24_to_565_avx2::<false>(
+                    &mut dst[..dst_width * 2],
+                    &src[offset..offset + dst_width * 3],
+                );
+            }
+            SwizzleProcId::BgrTo565 if delta_src == 3 => {
+                rgb24_to_565_avx2::<true>(
+                    &mut dst[..dst_width * 2],
+                    &src[offset..offset + dst_width * 3],
+                );
+            }
+            SwizzleProcId::BgrTo565 if delta_src == 4 => {
+                bgrx_to_565_avx2(&mut dst[..dst_width * 2], &src[offset..offset + dst_width * 4]);
+            }
+            SwizzleProcId::RgbaToRgbaPremul if delta_src == 4 => {
+                swz::rgba_to_rgba_premul_bytes(
+                    &mut dst[..dst_width * 4],
+                    &src[offset..offset + dst_width * 4],
+                );
+            }
+            SwizzleProcId::RgbaToBgraPremul if delta_src == 4 => {
+                swz::rgba_to_bgra_premul_bytes(
+                    &mut dst[..dst_width * 4],
+                    &src[offset..offset + dst_width * 4],
+                );
+            }
+            SwizzleProcId::RgbaToBgraUnpremul if delta_src == 4 => {
+                swz::rgba_to_bgra_bytes(
+                    &mut dst[..dst_width * 4],
+                    &src[offset..offset + dst_width * 4],
+                );
+            }
+            SwizzleProcId::Rgb16ToRgba if delta_src == 6 => {
+                rgb16_to_n32_avx2::<false>(
+                    &mut dst[..dst_width * 4],
+                    &src[offset..offset + dst_width * 6],
+                );
+            }
+            SwizzleProcId::Rgb16ToBgra if delta_src == 6 => {
+                rgb16_to_n32_avx2::<true>(
+                    &mut dst[..dst_width * 4],
+                    &src[offset..offset + dst_width * 6],
+                );
+            }
+            SwizzleProcId::Rgba16ToRgbaUnpremul if delta_src == 8 => {
+                rgba16_to_n32_avx2::<false, false>(
+                    &mut dst[..dst_width * 4],
+                    &src[offset..offset + dst_width * 8],
+                );
+            }
+            SwizzleProcId::Rgba16ToBgraUnpremul if delta_src == 8 => {
+                rgba16_to_n32_avx2::<true, false>(
+                    &mut dst[..dst_width * 4],
+                    &src[offset..offset + dst_width * 8],
+                );
+            }
+            SwizzleProcId::Rgba16ToRgbaPremul if delta_src == 8 => {
+                rgba16_to_n32_avx2::<false, true>(
+                    &mut dst[..dst_width * 4],
+                    &src[offset..offset + dst_width * 8],
+                );
+            }
+            SwizzleProcId::Rgba16ToBgraPremul if delta_src == 8 => {
+                rgba16_to_n32_avx2::<true, true>(
+                    &mut dst[..dst_width * 4],
+                    &src[offset..offset + dst_width * 8],
+                );
+            }
+            SwizzleProcId::CmykToRgba if delta_src == 4 => {
+                swz::inverted_cmyk_to_rgb1_bytes(
+                    &mut dst[..dst_width * 4],
+                    &src[offset..offset + dst_width * 4],
+                );
+            }
+            SwizzleProcId::CmykToBgra if delta_src == 4 => {
+                swz::inverted_cmyk_to_bgr1_bytes(
+                    &mut dst[..dst_width * 4],
+                    &src[offset..offset + dst_width * 4],
+                );
+            }
+            SwizzleProcId::CmykTo565 if delta_src == 4 => {
+                cmyk_to_565_avx2(&mut dst[..dst_width * 2], &src[offset..offset + dst_width * 4]);
+            }
+
+            _ => {
+                swizzle_row(
+                    proc,
+                    dst,
+                    src,
+                    dst_width,
+                    bpp,
+                    delta_src,
+                    offset,
+                    ctable,
+                    pmcolor_is_bgra,
+                );
+            }
+        }
+    }
+}
+
+/// Safe AVX2-accelerated row swizzle entry point (`#![forbid(unsafe_code)]`).
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+#[allow(clippy::too_many_arguments)]
+pub fn swizzle_row_avx2(
+    proc: SwizzleProcId,
+    dst: &mut [u8],
+    src: &[u8],
+    dst_width: usize,
+    bpp: usize,
+    delta_src: usize,
+    offset: usize,
+    ctable: &[u32],
+    pmcolor_is_bgra: bool,
+) {
+    avx2_impl::swizzle_row_avx2(
+        proc,
+        dst,
+        src,
+        dst_width,
+        bpp,
+        delta_src,
+        offset,
+        ctable,
+        pmcolor_is_bgra,
+    );
 }

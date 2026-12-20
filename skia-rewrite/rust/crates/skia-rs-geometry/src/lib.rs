@@ -14,6 +14,8 @@ pub mod quad_clipper;
 pub mod rect;
 pub mod rrect;
 pub mod rsxform;
+#[cfg(target_arch = "x86_64")]
+pub mod simd_avx2;
 pub mod vert_state;
 pub mod vertices;
 
@@ -24,6 +26,8 @@ pub use point3::Point3;
 pub use rect::{IRect, Rect};
 pub use rrect::RRect;
 pub use rsxform::RSXform;
+#[cfg(target_arch = "x86_64")]
+pub use simd_avx2::all_finite_avx2;
 
 pub const SK_SCALAR_NEARLY_ZERO: f32 = 1.0 / (1 << 12) as f32;
 pub const SK_SCALAR_ROOT_2_OVER_2: f32 = 0.707106781;

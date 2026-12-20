@@ -203,18 +203,63 @@ struct ExprArena {
     std::vector<uint32_t> children;
     std::vector<const SkSL::Expression*> exprPtrs;
 
-    uint32_t serialize(const SkSL::Expression& e, bool trackPtrs = false) {
+    void clear() {
+        nodes.clear();
+        children.clear();
+        exprPtrs.clear();
+    }
+
+    void trimToCap() {
+        constexpr size_t kMaxRetainedNodes = 4096;
+        constexpr size_t kMaxRetainedChildren = 4096;
+        if (nodes.capacity() > kMaxRetainedNodes) {
+            std::vector<SkiaRsExprNode>().swap(nodes);
+        } else {
+            nodes.clear();
+        }
+        if (children.capacity() > kMaxRetainedChildren) {
+            std::vector<uint32_t>().swap(children);
+        } else {
+            children.clear();
+        }
+        if (exprPtrs.capacity() > kMaxRetainedNodes) {
+            std::vector<const SkSL::Expression*>().swap(exprPtrs);
+        } else {
+            exprPtrs.clear();
+        }
+    }
+
+    template <bool NeedTypeKey = false,
+              bool NeedSlotCount = false,
+              bool NeedFloatComp = false,
+              bool TrackPtrs = false>
+    uint32_t serialize(const SkSL::Expression& e) {
         using EK = SkSL::ExpressionKind;
         SkiaRsExprNode node{};
         node.kind = static_cast<int32_t>(e.kind());
-        node.type_key = make_type_key(e.type());
-        size_t slots = e.type().slotCount();
-        node.type_slot_count = slots > std::numeric_limits<uint32_t>::max()
-                                   ? std::numeric_limits<uint32_t>::max()
-                                   : static_cast<uint32_t>(slots);
-        node.type_is_float_comp = e.type().componentType().isFloat();
+        if constexpr (NeedTypeKey) {
+            node.type_key = make_type_key(e.type());
+        }
+        if constexpr (NeedFloatComp) {
+            node.type_is_float_comp = e.type().componentType().isFloat();
+        }
 
-        std::vector<uint32_t> childList;
+        constexpr size_t kSmallKids = 8;
+        uint32_t smallKids[kSmallKids];
+        size_t smallCount = 0;
+        std::vector<uint32_t> largeKids;
+        auto pushKid = [&](uint32_t childIdx) {
+            if (!largeKids.empty()) {
+                largeKids.push_back(childIdx);
+            } else if (smallCount < kSmallKids) {
+                smallKids[smallCount++] = childIdx;
+            } else {
+                largeKids.reserve(kSmallKids * 2);
+                largeKids.insert(largeKids.end(), smallKids, smallKids + smallCount);
+                largeKids.push_back(childIdx);
+            }
+        };
+
         switch (e.kind()) {
             case EK::kEmpty:
             case EK::kFunctionReference:
@@ -244,10 +289,12 @@ struct ExprArena {
                 const auto& b = e.as<SkSL::BinaryExpression>();
                 node.op = static_cast<uint8_t>(b.getOperator().kind());
                 if (b.left()) {
-                    childList.push_back(this->serialize(*b.left(), trackPtrs));
+                    pushKid(this->serialize<NeedTypeKey, NeedSlotCount, NeedFloatComp, TrackPtrs>(
+                            *b.left()));
                 }
                 if (b.right()) {
-                    childList.push_back(this->serialize(*b.right(), trackPtrs));
+                    pushKid(this->serialize<NeedTypeKey, NeedSlotCount, NeedFloatComp, TrackPtrs>(
+                            *b.right()));
                 }
                 break;
             }
@@ -256,24 +303,41 @@ struct ExprArena {
                 node.var_id = reinterpret_cast<uintptr_t>(&cc.child());
                 for (const auto& arg : cc.arguments()) {
                     if (arg) {
-                        childList.push_back(this->serialize(*arg, trackPtrs));
+                        pushKid(this->serialize<NeedTypeKey, NeedSlotCount, NeedFloatComp,
+                                                TrackPtrs>(*arg));
                     }
                 }
                 break;
             }
             case EK::kConstructorArray:
+            case EK::kConstructorStruct: {
+                if constexpr (NeedSlotCount) {
+                    size_t slots = e.type().slotCount();
+                    node.type_slot_count = slots > std::numeric_limits<uint32_t>::max()
+                                               ? std::numeric_limits<uint32_t>::max()
+                                               : static_cast<uint32_t>(slots);
+                }
+                const auto& ctor = e.asAnyConstructor();
+                for (const auto& arg : ctor.argumentSpan()) {
+                    if (arg) {
+                        pushKid(this->serialize<NeedTypeKey, NeedSlotCount, NeedFloatComp,
+                                                TrackPtrs>(*arg));
+                    }
+                }
+                break;
+            }
             case EK::kConstructorArrayCast:
             case EK::kConstructorCompound:
             case EK::kConstructorCompoundCast:
             case EK::kConstructorDiagonalMatrix:
             case EK::kConstructorMatrixResize:
             case EK::kConstructorScalarCast:
-            case EK::kConstructorSplat:
-            case EK::kConstructorStruct: {
+            case EK::kConstructorSplat: {
                 const auto& ctor = e.asAnyConstructor();
                 for (const auto& arg : ctor.argumentSpan()) {
                     if (arg) {
-                        childList.push_back(this->serialize(*arg, trackPtrs));
+                        pushKid(this->serialize<NeedTypeKey, NeedSlotCount, NeedFloatComp,
+                                                TrackPtrs>(*arg));
                     }
                 }
                 break;
@@ -282,7 +346,8 @@ struct ExprArena {
                 const auto& f = e.as<SkSL::FieldAccess>();
                 node.field_index = f.fieldIndex();
                 if (f.base()) {
-                    childList.push_back(this->serialize(*f.base(), trackPtrs));
+                    pushKid(this->serialize<NeedTypeKey, NeedSlotCount, NeedFloatComp, TrackPtrs>(
+                            *f.base()));
                 }
                 break;
             }
@@ -291,27 +356,32 @@ struct ExprArena {
                 node.modifier_flags = static_cast<int32_t>(c.function().modifierFlags().value());
                 for (const auto& arg : c.arguments()) {
                     if (arg) {
-                        childList.push_back(this->serialize(*arg, trackPtrs));
+                        pushKid(this->serialize<NeedTypeKey, NeedSlotCount, NeedFloatComp,
+                                                TrackPtrs>(*arg));
                     }
                 }
                 break;
             }
             case EK::kIndex: {
                 const auto& i = e.as<SkSL::IndexExpression>();
-                childList.push_back(this->serialize(*i.base(), trackPtrs));
-                childList.push_back(this->serialize(*i.index(), trackPtrs));
+                pushKid(this->serialize<NeedTypeKey, NeedSlotCount, NeedFloatComp, TrackPtrs>(
+                        *i.base()));
+                pushKid(this->serialize<NeedTypeKey, NeedSlotCount, NeedFloatComp, TrackPtrs>(
+                        *i.index()));
                 break;
             }
             case EK::kPostfix: {
                 const auto& p = e.as<SkSL::PostfixExpression>();
                 node.op = static_cast<uint8_t>(p.getOperator().kind());
-                childList.push_back(this->serialize(*p.operand(), trackPtrs));
+                pushKid(this->serialize<NeedTypeKey, NeedSlotCount, NeedFloatComp, TrackPtrs>(
+                        *p.operand()));
                 break;
             }
             case EK::kPrefix: {
                 const auto& p = e.as<SkSL::PrefixExpression>();
                 node.op = static_cast<uint8_t>(p.getOperator().kind());
-                childList.push_back(this->serialize(*p.operand(), trackPtrs));
+                pushKid(this->serialize<NeedTypeKey, NeedSlotCount, NeedFloatComp, TrackPtrs>(
+                        *p.operand()));
                 break;
             }
             case EK::kSwizzle: {
@@ -322,18 +392,22 @@ struct ExprArena {
                     node.swizzle_comps[k] = comps[k];
                 }
                 if (s.base()) {
-                    childList.push_back(this->serialize(*s.base(), trackPtrs));
+                    pushKid(this->serialize<NeedTypeKey, NeedSlotCount, NeedFloatComp, TrackPtrs>(
+                            *s.base()));
                 }
                 break;
             }
             case EK::kTernary: {
                 const auto& t = e.as<SkSL::TernaryExpression>();
-                childList.push_back(this->serialize(*t.test(), trackPtrs));
+                pushKid(this->serialize<NeedTypeKey, NeedSlotCount, NeedFloatComp, TrackPtrs>(
+                        *t.test()));
                 if (t.ifTrue()) {
-                    childList.push_back(this->serialize(*t.ifTrue(), trackPtrs));
+                    pushKid(this->serialize<NeedTypeKey, NeedSlotCount, NeedFloatComp, TrackPtrs>(
+                            *t.ifTrue()));
                 }
                 if (t.ifFalse()) {
-                    childList.push_back(this->serialize(*t.ifFalse(), trackPtrs));
+                    pushKid(this->serialize<NeedTypeKey, NeedSlotCount, NeedFloatComp, TrackPtrs>(
+                            *t.ifFalse()));
                 }
                 break;
             }
@@ -342,16 +416,64 @@ struct ExprArena {
         }
 
         node.first_child = static_cast<uint32_t>(children.size());
-        node.child_count = static_cast<uint32_t>(childList.size());
-        children.insert(children.end(), childList.begin(), childList.end());
+        if (!largeKids.empty()) {
+            node.child_count = static_cast<uint32_t>(largeKids.size());
+            children.insert(children.end(), largeKids.begin(), largeKids.end());
+        } else {
+            node.child_count = static_cast<uint32_t>(smallCount);
+            if (smallCount > 0) {
+                children.insert(children.end(), smallKids, smallKids + smallCount);
+            }
+        }
 
         uint32_t idx = static_cast<uint32_t>(nodes.size());
         nodes.push_back(node);
-        if (trackPtrs) {
+        if constexpr (TrackPtrs) {
             exprPtrs.push_back(&e);
         }
         return idx;
     }
+};
+
+struct ExprArenaTlsSlot {
+    ExprArena arena;
+    bool inUse = false;
+};
+
+static ExprArenaTlsSlot& tls_expr_arena_slot() {
+    thread_local ExprArenaTlsSlot slot;
+    return slot;
+}
+
+class ScopedExprArena {
+public:
+    ScopedExprArena() {
+        ExprArenaTlsSlot& slot = tls_expr_arena_slot();
+        if (!slot.inUse) {
+            slot.inUse = true;
+            fArena = &slot.arena;
+            fFromTls = true;
+            fArena->clear();
+        } else {
+            fArena = &fFallback;
+            fFromTls = false;
+        }
+    }
+
+    ~ScopedExprArena() {
+        if (fFromTls) {
+            fArena->trimToCap();
+            tls_expr_arena_slot().inUse = false;
+        }
+    }
+
+    ExprArena& get() { return *fArena; }
+    ExprArena* operator->() { return fArena; }
+
+private:
+    ExprArena* fArena = nullptr;
+    bool fFromTls = false;
+    ExprArena fFallback;
 };
 
 #ifndef SKIA_RS_U_void_anonymous_copy_string_cb_void_const_uint8_t_2e45ab
@@ -584,7 +706,10 @@ bool Analysis::ReturnsInputAlpha(const FunctionDefinition& function, const Progr
             if (s.is<ReturnStatement>()) {
                 const Expression* e = s.as<ReturnStatement>().expression().get();
                 SkASSERT(e);
-                fRoots.push_back(fArena.serialize(*e));
+                fRoots.push_back(fArena->serialize</*NeedTypeKey=*/false,
+                                                   /*NeedSlotCount=*/false,
+                                                   /*NeedFloatComp=*/true,
+                                                   /*TrackPtrs=*/false>(*e));
                 return false;
             }
             return INHERITED::visitStatement(s);
@@ -594,7 +719,7 @@ bool Analysis::ReturnsInputAlpha(const FunctionDefinition& function, const Progr
 
         using INHERITED = ProgramVisitor;
         using INHERITED::visitProgramElement;
-        ExprArena fArena;
+        ScopedExprArena fArena;
         std::vector<uint32_t> fRoots;
     };
 
@@ -609,10 +734,10 @@ bool Analysis::ReturnsInputAlpha(const FunctionDefinition& function, const Progr
         reinterpret_cast<uintptr_t>(inputVar),
         collector.fRoots.data(),
         collector.fRoots.size(),
-        collector.fArena.nodes.data(),
-        collector.fArena.nodes.size(),
-        collector.fArena.children.data(),
-        collector.fArena.children.size());
+        collector.fArena->nodes.data(),
+        collector.fArena->nodes.size(),
+        collector.fArena->children.data(),
+        collector.fArena->children.size());
 }
 
 // ============================================================================
@@ -641,45 +766,45 @@ bool Analysis::ContainsRTAdjust(const Expression& expr) {
 }
 
 bool Analysis::ContainsVariable(const Expression& expr, const Variable& var) {
-    ExprArena arena;
-    uint32_t root = arena.serialize(expr);
+    ScopedExprArena arena;
+    uint32_t root = arena->serialize(expr);
     return skia_rs_sksl_analysis_contains_variable(
-        arena.nodes.data(), arena.nodes.size(),
-        arena.children.data(), arena.children.size(),
+        arena->nodes.data(), arena->nodes.size(),
+        arena->children.data(), arena->children.size(),
         root, reinterpret_cast<uintptr_t>(&var));
 }
 
 const Variable* Analysis::GetRootVariable(const Expression& expr) {
-    ExprArena arena;
-    uint32_t root = arena.serialize(expr);
+    ScopedExprArena arena;
+    uint32_t root = arena->serialize(expr);
     uintptr_t varId = skia_rs_sksl_analysis_get_root_variable(
-        arena.nodes.data(), arena.nodes.size(),
-        arena.children.data(), arena.children.size(), root);
+        arena->nodes.data(), arena->nodes.size(),
+        arena->children.data(), arena->children.size(), root);
     return reinterpret_cast<const Variable*>(varId);
 }
 
 bool Analysis::HasSideEffects(const Expression& expr) {
-    ExprArena arena;
-    uint32_t root = arena.serialize(expr);
+    ScopedExprArena arena;
+    uint32_t root = arena->serialize(expr);
     return skia_rs_sksl_analysis_has_side_effects(
-        arena.nodes.data(), arena.nodes.size(),
-        arena.children.data(), arena.children.size(), root);
+        arena->nodes.data(), arena->nodes.size(),
+        arena->children.data(), arena->children.size(), root);
 }
 
 bool Analysis::IsCompileTimeConstant(const Expression& expr) {
-    ExprArena arena;
-    uint32_t root = arena.serialize(expr);
+    ScopedExprArena arena;
+    uint32_t root = arena->serialize(expr);
     return skia_rs_sksl_analysis_is_compile_time_constant(
-        arena.nodes.data(), arena.nodes.size(),
-        arena.children.data(), arena.children.size(), root);
+        arena->nodes.data(), arena->nodes.size(),
+        arena->children.data(), arena->children.size(), root);
 }
 
 bool Analysis::IsConstantExpression(const Expression& expr) {
-    ExprArena arena;
-    uint32_t root = arena.serialize(expr);
+    ScopedExprArena arena;
+    uint32_t root = arena->serialize(expr);
     return skia_rs_sksl_analysis_is_constant_expression(
-        arena.nodes.data(), arena.nodes.size(),
-        arena.children.data(), arena.children.size(), root);
+        arena->nodes.data(), arena->nodes.size(),
+        arena->children.data(), arena->children.size(), root);
 }
 
 void Analysis::ValidateIndexingForES2(const ProgramElement& pe, ErrorReporter& errors) {
@@ -704,7 +829,7 @@ void Analysis::ValidateIndexingForES2(const ProgramElement& pe, ErrorReporter& e
                 const IndexExpression& i = e.as<IndexExpression>();
                 uint32_t posIdx = static_cast<uint32_t>(fPositions.size());
                 fPositions.push_back(i.fPosition);
-                uint32_t root = fArena.serialize(*i.index());
+                uint32_t root = fArena->serialize(*i.index());
                 fEvents.push_back(SkiaRsEs2IndexEvent{0, /*CheckIndexExpr=*/2, root, posIdx, 0});
             }
             return INHERITED::visitExpression(e);
@@ -713,7 +838,7 @@ void Analysis::ValidateIndexingForES2(const ProgramElement& pe, ErrorReporter& e
         using ProgramVisitor::visitProgramElement;
         using INHERITED = ProgramVisitor;
 
-        ExprArena fArena;
+        ScopedExprArena fArena;
         std::vector<SkiaRsEs2IndexEvent> fEvents;
         std::vector<Position> fPositions;
     };
@@ -726,8 +851,8 @@ void Analysis::ValidateIndexingForES2(const ProgramElement& pe, ErrorReporter& e
     size_t msgLen = 0;
     if (skia_rs_sksl_analysis_validate_indexing_for_es2(
             collector.fEvents.data(), collector.fEvents.size(),
-            collector.fArena.nodes.data(), collector.fArena.nodes.size(),
-            collector.fArena.children.data(), collector.fArena.children.size(),
+            collector.fArena->nodes.data(), collector.fArena->nodes.size(),
+            collector.fArena->children.data(), collector.fArena->children.size(),
             &errPosIdx, &msgPtr, &msgLen)) {
         errors.error(collector.fPositions[errPosIdx],
                      std::string_view(reinterpret_cast<const char*>(msgPtr), msgLen));
@@ -735,31 +860,30 @@ void Analysis::ValidateIndexingForES2(const ProgramElement& pe, ErrorReporter& e
 }
 
 bool Analysis::IsDynamicallyUniformExpression(const Expression& expr) {
-    ExprArena arena;
-    uint32_t root = arena.serialize(expr);
+    ScopedExprArena arena;
+    uint32_t root = arena->serialize(expr);
     return skia_rs_sksl_analysis_is_dynamically_uniform_expression(
-        arena.nodes.data(), arena.nodes.size(),
-        arena.children.data(), arena.children.size(), root);
+        arena->nodes.data(), arena->nodes.size(),
+        arena->children.data(), arena->children.size(), root);
 }
 
 bool Analysis::IsSameExpressionTree(const Expression& left, const Expression& right) {
-    ExprArena leftArena;
-    uint32_t leftRoot = leftArena.serialize(left);
-    ExprArena rightArena;
-    uint32_t rightRoot = rightArena.serialize(right);
+    ScopedExprArena arena;
+    uint32_t leftRoot = arena->serialize</*NeedTypeKey=*/true>(left);
+    uint32_t rightRoot = arena->serialize</*NeedTypeKey=*/true>(right);
     return skia_rs_sksl_analysis_is_same_expression_tree(
-        leftArena.nodes.data(), leftArena.nodes.size(),
-        leftArena.children.data(), leftArena.children.size(), leftRoot,
-        rightArena.nodes.data(), rightArena.nodes.size(),
-        rightArena.children.data(), rightArena.children.size(), rightRoot);
+        arena->nodes.data(), arena->nodes.size(),
+        arena->children.data(), arena->children.size(), leftRoot,
+        arena->nodes.data(), arena->nodes.size(),
+        arena->children.data(), arena->children.size(), rightRoot);
 }
 
 bool Analysis::IsTrivialExpression(const Expression& expr) {
-    ExprArena arena;
-    uint32_t root = arena.serialize(expr);
+    ScopedExprArena arena;
+    uint32_t root = arena->serialize</*NeedTypeKey=*/false, /*NeedSlotCount=*/true>(expr);
     return skia_rs_sksl_analysis_is_trivial_expression(
-        arena.nodes.data(), arena.nodes.size(),
-        arena.children.data(), arena.children.size(), root);
+        arena->nodes.data(), arena->nodes.size(),
+        arena->children.data(), arena->children.size(), root);
 }
 
 bool Analysis::DetectVarDeclarationWithoutScope(const Statement& stmt, ErrorReporter* errors) {
@@ -858,14 +982,17 @@ bool Analysis::StatementWritesToVariable(const Statement& stmt, const Variable& 
 }
 
 bool Analysis::IsAssignable(Expression& expr, AssignmentInfo* info, ErrorReporter* errors) {
-    ExprArena arena;
-    uint32_t root = arena.serialize(expr, /*trackPtrs=*/true);
+    ScopedExprArena arena;
+    uint32_t root = arena->serialize</*NeedTypeKey=*/false,
+                                     /*NeedSlotCount=*/false,
+                                     /*NeedFloatComp=*/false,
+                                     /*TrackPtrs=*/true>(expr);
 
     struct ErrCtx {
         ErrorReporter* errors;
         const std::vector<const Expression*>* exprPtrs;
     };
-    ErrCtx errCtx{errors, &arena.exprPtrs};
+    ErrCtx errCtx{errors, &arena->exprPtrs};
 
     auto errCb = [](void* rawCtx, const SkiaRsAssignableError* errs, size_t count) {
         auto* ctx = static_cast<ErrCtx*>(rawCtx);
@@ -897,13 +1024,13 @@ bool Analysis::IsAssignable(Expression& expr, AssignmentInfo* info, ErrorReporte
 
     uint32_t assignedNodeIdx = std::numeric_limits<uint32_t>::max();
     bool ok = skia_rs_sksl_analysis_is_assignable(
-        arena.nodes.data(), arena.nodes.size(),
-        arena.children.data(), arena.children.size(),
+        arena->nodes.data(), arena->nodes.size(),
+        arena->children.data(), arena->children.size(),
         root, &assignedNodeIdx, errCb, &errCtx);
 
     if (info) {
         if (assignedNodeIdx != std::numeric_limits<uint32_t>::max()) {
-            const Expression* assignedExpr = arena.exprPtrs[assignedNodeIdx];
+            const Expression* assignedExpr = arena->exprPtrs[assignedNodeIdx];
             info->fAssignedVar =
                 const_cast<VariableReference*>(&assignedExpr->as<VariableReference>());
         } else {

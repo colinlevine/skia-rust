@@ -293,6 +293,22 @@ pub unsafe extern "C" fn skia_rs_swizzler_run(
         &[]
     };
 
+    #[cfg(target_arch = "x86_64")]
+    if std::is_x86_feature_detected!("avx2") {
+        swizzler::swizzle_row_avx2(
+            proc,
+            dst_slice,
+            src_slice,
+            w,
+            bpp_u,
+            delta_u,
+            off_u,
+            ctable_slice,
+            pmcolor_is_bgra,
+        );
+        return;
+    }
+
     swizzler::swizzle_row(
         proc,
         dst_slice,
@@ -385,6 +401,11 @@ pub unsafe extern "C" fn skia_rs_mask_swizzler_run(
 
     let dst_slice = std::slice::from_raw_parts_mut(dst, dst_len);
     let src_slice = std::slice::from_raw_parts(src, src_len);
+    #[cfg(target_arch = "x86_64")]
+    if step == 1 && std::is_x86_feature_detected!("avx2") {
+        mask_swizzler::swizzle_mask_row_avx2(proc, dst_slice, src_slice, w, &*masks, sx, step);
+        return;
+    }
     mask_swizzler::swizzle_mask_row(proc, dst_slice, src_slice, w, &*masks, sx, step);
 }
 
@@ -901,4 +922,373 @@ pub extern "C" fn skia_rs_sampled_codec_is_coord_necessary(
 #[no_mangle]
 pub extern "C" fn skia_rs_sampled_codec_get_dst_coord(src_coord: i32, sample_factor: i32) -> i32 {
     sampler::get_dst_coord(src_coord, sample_factor)
+}
+
+#[cfg(all(test, target_arch = "x86_64"))]
+mod swizzler_avx2_tests {
+    use super::*;
+    use skia_rs_color::masks::InputMasks;
+
+    fn pattern_u8(len: usize, seed: u32) -> Vec<u8> {
+        let mut s = seed ^ 0xA5A5_1234;
+        (0..len)
+            .map(|_| {
+                s ^= s << 13;
+                s ^= s >> 17;
+                s ^= s << 5;
+                (s >> 16) as u8
+            })
+            .collect()
+    }
+
+    fn src_bpp_for(proc: SwizzleProcId) -> usize {
+        match proc {
+            SwizzleProcId::BitToGrayscale
+            | SwizzleProcId::BitToN32
+            | SwizzleProcId::BitTo565
+            | SwizzleProcId::BitToF16 => 1,
+            SwizzleProcId::SmallIndexTo565 | SwizzleProcId::SmallIndexToN32 => 4,
+            SwizzleProcId::Sample1
+            | SwizzleProcId::IndexToN32
+            | SwizzleProcId::IndexToN32SkipZ
+            | SwizzleProcId::IndexTo565
+            | SwizzleProcId::GrayToN32
+            | SwizzleProcId::FastGrayToN32
+            | SwizzleProcId::GrayTo565 => 1,
+            SwizzleProcId::Sample2
+            | SwizzleProcId::GrayAlphaToN32Unpremul
+            | SwizzleProcId::FastGrayAlphaToN32Unpremul
+            | SwizzleProcId::GrayAlphaToN32Premul
+            | SwizzleProcId::FastGrayAlphaToN32Premul
+            | SwizzleProcId::GrayAlphaToN32UnpremulSkipZ
+            | SwizzleProcId::FastGrayAlphaToN32UnpremulSkipZ
+            | SwizzleProcId::GrayAlphaToN32PremulSkipZ
+            | SwizzleProcId::FastGrayAlphaToN32PremulSkipZ
+            | SwizzleProcId::GrayAlphaToA8 => 2,
+            SwizzleProcId::BgrTo565
+            | SwizzleProcId::RgbToRgba
+            | SwizzleProcId::RgbToBgra
+            | SwizzleProcId::FastRgbToRgba
+            | SwizzleProcId::FastRgbToBgra
+            | SwizzleProcId::RgbTo565 => 3,
+            SwizzleProcId::Copy
+            | SwizzleProcId::Sample4
+            | SwizzleProcId::RgbaToRgbaPremul
+            | SwizzleProcId::RgbaToBgraPremul
+            | SwizzleProcId::FastRgbaToRgbaPremul
+            | SwizzleProcId::FastRgbaToBgraPremul
+            | SwizzleProcId::RgbaToBgraUnpremul
+            | SwizzleProcId::FastRgbaToBgraUnpremul
+            | SwizzleProcId::RgbaToRgbaPremulSkipZ
+            | SwizzleProcId::FastRgbaToRgbaPremulSkipZ
+            | SwizzleProcId::RgbaToBgraPremulSkipZ
+            | SwizzleProcId::FastRgbaToBgraPremulSkipZ
+            | SwizzleProcId::RgbaToBgraUnpremulSkipZ
+            | SwizzleProcId::FastRgbaToBgraUnpremulSkipZ
+            | SwizzleProcId::Sample4SkipZ
+            | SwizzleProcId::CopySkipZ
+            | SwizzleProcId::CmykToRgba
+            | SwizzleProcId::CmykToBgra
+            | SwizzleProcId::FastCmykToRgba
+            | SwizzleProcId::FastCmykToBgra
+            | SwizzleProcId::CmykTo565 => 4,
+            SwizzleProcId::Sample6
+            | SwizzleProcId::Rgb16ToRgba
+            | SwizzleProcId::Rgb16ToBgra
+            | SwizzleProcId::Rgb16To565 => 6,
+            SwizzleProcId::Sample8
+            | SwizzleProcId::Rgba16ToRgbaUnpremul
+            | SwizzleProcId::Rgba16ToRgbaPremul
+            | SwizzleProcId::Rgba16ToBgraUnpremul
+            | SwizzleProcId::Rgba16ToBgraPremul => 8,
+        }
+    }
+
+    #[test]
+    fn swizzler_all_59_procs_lengths_0_to_67_avx2_parity() {
+        if !std::is_x86_feature_detected!("avx2") {
+            return;
+        }
+        let ctable: Vec<u32> = (0u32..256)
+            .map(|i| {
+                if i % 17 == 0 {
+                    0
+                } else {
+                    (0xFFu32 << 24) | ((i * 3 & 0xFF) << 16) | ((i * 5 & 0xFF) << 8) | i
+                }
+            })
+            .collect();
+
+        for proc_id in 0..59 {
+            let proc = SwizzleProcId::from_i32(proc_id).unwrap();
+            let bpp = src_bpp_for(proc);
+            let dst_bpp = proc.dst_bytes_per_pixel(bpp);
+
+            for len in 0usize..=67 {
+                for &sample_x in &[1usize, 2usize] {
+                    let is_fast = matches!(
+                        proc,
+                        SwizzleProcId::Copy
+                            | SwizzleProcId::CopySkipZ
+                            | SwizzleProcId::FastGrayToN32
+                            | SwizzleProcId::FastGrayAlphaToN32Unpremul
+                            | SwizzleProcId::FastGrayAlphaToN32Premul
+                            | SwizzleProcId::FastGrayAlphaToN32UnpremulSkipZ
+                            | SwizzleProcId::FastGrayAlphaToN32PremulSkipZ
+                            | SwizzleProcId::FastRgbToRgba
+                            | SwizzleProcId::FastRgbToBgra
+                            | SwizzleProcId::FastRgbaToRgbaPremul
+                            | SwizzleProcId::FastRgbaToBgraPremul
+                            | SwizzleProcId::FastRgbaToBgraUnpremul
+                            | SwizzleProcId::FastRgbaToRgbaPremulSkipZ
+                            | SwizzleProcId::FastRgbaToBgraPremulSkipZ
+                            | SwizzleProcId::FastRgbaToBgraUnpremulSkipZ
+                            | SwizzleProcId::FastCmykToRgba
+                            | SwizzleProcId::FastCmykToBgra
+                    );
+                    if is_fast && sample_x != 1 {
+                        continue;
+                    }
+                    let delta_src = bpp * sample_x;
+                    let offset = if proc.is_bit_packed() { 0 } else { bpp };
+                    let src_len = if len == 0 {
+                        offset + bpp + 16
+                    } else if proc.is_bit_packed() {
+                        (offset + (len - 1) * delta_src + bpp - 1) / 8 + 2
+                    } else {
+                        offset + (len - 1) * delta_src + bpp + 16
+                    };
+                    let mut src = pattern_u8(src_len, (proc_id as u32) * 131 + len as u32);
+                    // Inject leading zero pixels for SkipZ coverage (0, 1, 7, 8, 9, 17, all-zero)
+                    if !proc.is_bit_packed() && len > 0 {
+                        let zero_px = (len / 3).min(len);
+                        for z in 0..zero_px {
+                            let p = offset + z * delta_src;
+                            for k in 0..bpp {
+                                src[p + k] = 0;
+                            }
+                        }
+                    }
+
+                    let mut dst_scalar = vec![0x5Au8; len * dst_bpp];
+                    let mut dst_avx2 = vec![0x5Au8; len * dst_bpp];
+
+                    swizzler::swizzle_row(
+                        proc,
+                        &mut dst_scalar,
+                        &src,
+                        len,
+                        bpp,
+                        delta_src,
+                        offset,
+                        &ctable,
+                        false,
+                    );
+                    unsafe {
+                        swizzler::swizzle_row_avx2(
+                            proc,
+                            &mut dst_avx2,
+                            &src,
+                            len,
+                            bpp,
+                            delta_src,
+                            offset,
+                            &ctable,
+                            false,
+                        );
+                    }
+                    assert_eq!(
+                        dst_avx2, dst_scalar,
+                        "mismatch proc={proc:?} len={len} sample_x={sample_x}"
+                    );
+                }
+            }
+        }
+
+        // Also test BGRX (bpp=4, delta_src=4) with RgbToRgba / RgbToBgra / BgrTo565
+        for proc in [
+            SwizzleProcId::RgbToRgba,
+            SwizzleProcId::RgbToBgra,
+            SwizzleProcId::BgrTo565,
+        ] {
+            let dst_bpp = proc.dst_bytes_per_pixel(4);
+            for len in 0usize..=67 {
+                let src = pattern_u8(len * 4 + 8, len as u32 + 777);
+                let mut dst_scalar = vec![0xA5u8; len * dst_bpp];
+                let mut dst_avx2 = vec![0xA5u8; len * dst_bpp];
+                swizzler::swizzle_row(proc, &mut dst_scalar, &src, len, 4, 4, 4, &[], false);
+                unsafe {
+                    swizzler::swizzle_row_avx2(proc, &mut dst_avx2, &src, len, 4, 4, 4, &[], false);
+                }
+                assert_eq!(dst_avx2, dst_scalar, "BGRX mismatch proc={proc:?} len={len}");
+            }
+        }
+    }
+
+    #[test]
+    fn mask_swizzler_all_21_procs_lengths_0_to_67_and_exhaustive_16bit_avx2_parity() {
+        if !std::is_x86_feature_detected!("avx2") {
+            return;
+        }
+        let masks16_list = [
+            // RGB565
+            Masks::create(
+                InputMasks {
+                    red: 0xF800,
+                    green: 0x07E0,
+                    blue: 0x001F,
+                    alpha: 0,
+                },
+                2,
+            )
+            .unwrap(),
+            // RGB555
+            Masks::create(
+                InputMasks {
+                    red: 0x7C00,
+                    green: 0x03E0,
+                    blue: 0x001F,
+                    alpha: 0,
+                },
+                2,
+            )
+            .unwrap(),
+            // ARGB4444
+            Masks::create(
+                InputMasks {
+                    red: 0x0F00,
+                    green: 0x00F0,
+                    blue: 0x000F,
+                    alpha: 0xF000,
+                },
+                2,
+            )
+            .unwrap(),
+        ];
+        let masks24_list = [
+            // BGR
+            Masks::create(
+                InputMasks {
+                    red: 0xFF0000,
+                    green: 0x00FF00,
+                    blue: 0x0000FF,
+                    alpha: 0,
+                },
+                3,
+            )
+            .unwrap(),
+            // RGB
+            Masks::create(
+                InputMasks {
+                    red: 0x0000FF,
+                    green: 0x00FF00,
+                    blue: 0xFF0000,
+                    alpha: 0,
+                },
+                3,
+            )
+            .unwrap(),
+        ];
+        let masks32_list = [
+            // ARGB
+            Masks::create(
+                InputMasks {
+                    red: 0x00FF0000,
+                    green: 0x0000FF00,
+                    blue: 0x000000FF,
+                    alpha: 0xFF000000,
+                },
+                4,
+            )
+            .unwrap(),
+            // RGBA (no alpha)
+            Masks::create(
+                InputMasks {
+                    red: 0x000000FF,
+                    green: 0x0000FF00,
+                    blue: 0x00FF0000,
+                    alpha: 0,
+                },
+                4,
+            )
+            .unwrap(),
+            // 10-10-10-2 non-byte-aligned fallback check
+            Masks::create(
+                InputMasks {
+                    red: 0x3FF00000,
+                    green: 0x000FFC00,
+                    blue: 0x000003FF,
+                    alpha: 0xC0000000,
+                },
+                4,
+            )
+            .unwrap(),
+        ];
+
+        for proc_id in 0..21 {
+            let proc = MaskSwizzleProcId::from_i32(proc_id).unwrap();
+            let src_bpp = proc.src_bytes_per_pixel();
+            let dst_bpp = proc.dst_bytes_per_pixel();
+            let mlist: &[Masks] = match src_bpp {
+                2 => &masks16_list,
+                3 => &masks24_list,
+                _ => &masks32_list,
+            };
+            for masks in mlist {
+                for len in 0usize..=67 {
+                    let start_x = 1usize;
+                    let src = pattern_u8((start_x + len + 4) * src_bpp, proc_id as u32 * 53 + len as u32);
+                    let mut dst_scalar = vec![0x3Cu8; len * dst_bpp];
+                    let mut dst_avx2 = vec![0x3Cu8; len * dst_bpp];
+
+                    mask_swizzler::swizzle_mask_row(proc, &mut dst_scalar, &src, len, masks, start_x, 1);
+                    unsafe {
+                        mask_swizzler::swizzle_mask_row_avx2(
+                            proc,
+                            &mut dst_avx2,
+                            &src,
+                            len,
+                            masks,
+                            start_x,
+                            1,
+                        );
+                    }
+                    assert_eq!(
+                        dst_avx2, dst_scalar,
+                        "mask mismatch proc={proc:?} len={len} masks={masks:?}"
+                    );
+                }
+            }
+        }
+
+        // Exhaustive all 65,536 u16 values for RGB565 and RGB555!
+        let mut all_u16 = Vec::with_capacity(65536 * 2);
+        for v in 0u16..=u16::MAX {
+            all_u16.extend_from_slice(&v.to_ne_bytes());
+        }
+        for masks in &masks16_list[..2] {
+            for proc in [
+                MaskSwizzleProcId::Mask16ToRgbaOpaque,
+                MaskSwizzleProcId::Mask16ToBgraOpaque,
+                MaskSwizzleProcId::Mask16To565,
+            ] {
+                let dst_bpp = proc.dst_bytes_per_pixel();
+                let mut dst_scalar = vec![0u8; 65536 * dst_bpp];
+                let mut dst_avx2 = vec![0u8; 65536 * dst_bpp];
+                mask_swizzler::swizzle_mask_row(proc, &mut dst_scalar, &all_u16, 65536, masks, 0, 1);
+                unsafe {
+                    mask_swizzler::swizzle_mask_row_avx2(
+                        proc,
+                        &mut dst_avx2,
+                        &all_u16,
+                        65536,
+                        masks,
+                        0,
+                        1,
+                    );
+                }
+                assert_eq!(dst_avx2, dst_scalar, "exhaustive 16-bit proc={proc:?}");
+            }
+        }
+    }
 }

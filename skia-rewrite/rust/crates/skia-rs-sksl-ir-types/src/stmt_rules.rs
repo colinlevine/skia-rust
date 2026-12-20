@@ -3,7 +3,7 @@
 //!  `SkSLSwitchCase.cpp`, `SkSLSwitchStatement.cpp`, `SkSLDiscardStatement.cpp`,
 //!  `SkSLExpressionStatement.cpp`).
 
-use std::collections::HashSet;
+use crate::{FxBuildHasher, FxHashSet};
 
 use crate::type_rules::ProgramKind;
 
@@ -301,7 +301,8 @@ pub struct SwitchCaseLabel {
 /// (`find_duplicate_case_values` in `SkSLSwitchStatement.cpp`).
 pub fn find_duplicate_switch_cases(cases: &[SwitchCaseLabel]) -> Vec<usize> {
     let mut duplicates = Vec::new();
-    let mut seen_values = HashSet::with_capacity(cases.len());
+    let mut seen_values =
+        FxHashSet::with_capacity_and_hasher(cases.len(), FxBuildHasher::default());
     let mut found_default = false;
 
     for (idx, c) in cases.iter().enumerate() {

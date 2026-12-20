@@ -2,7 +2,7 @@
  * Safe Rust bridge for:
  *   src/svg/SkSVGCanvas.cpp
  *   src/svg/SkSVGDevice.cpp
- * (Phase 5.5 thinned bridge; all formatting/resource/clip/text logic in `skia-rs-svg-writer`).
+ * (Phase 5.5 thinned bridge + P7C.8a zero-alloc direct streaming via `skia-rs-svg-writer`).
  */
 
 #include "include/svg/SkSVGCanvas.h"
@@ -64,20 +64,94 @@ namespace {
 
 inline const uint8_t* u8_ptr(const char* s) { return reinterpret_cast<const uint8_t*>(s); }
 
-SkString take_rust_string(SkiaRsSvgWriterBytes buf) {
-    SkString s;
-    if (buf.ptr && buf.len > 0) {
-        s.set(reinterpret_cast<const char*>(buf.ptr), buf.len);
+/// Fixed stack buffer for SVG colors and resource URLs (`#RRGGBB`, `url(#gradient_N)`, etc.).
+struct SmallBuf {
+    char data[40];
+    size_t len = 0;
+
+    SmallBuf() { data[0] = '\0'; }
+    const uint8_t* u8() const { return reinterpret_cast<const uint8_t*>(data); }
+    uint8_t* u8_mut() { return reinterpret_cast<uint8_t*>(data); }
+    const char* c_str() const { return data; }
+    void setLen(size_t n) {
+        len = n;
+        data[n] = '\0';
     }
-    skia_rs_svg_writer_free_bytes(buf);
-    return s;
+};
+
+inline SmallBuf rust_svg_color(SkColor color) {
+    SmallBuf buf;
+    buf.setLen(skia_rs_svg_writer_color_buf(color, buf.u8_mut(), sizeof(buf.data) - 1));
+    return buf;
 }
 
-SkString rust_svg_color(SkColor color) {
-    SkiaRsSvgWriterBytes buf{nullptr, 0, 0};
-    skia_rs_svg_writer_color(color, &buf);
-    return take_rust_string(buf);
+void stream_write_cb(void* ctx, const uint8_t* data, size_t len) {
+    static_cast<SkWStream*>(ctx)->write(data, len);
 }
+
+/// Internal `SkXMLWriter` subclass constructed by `SkSVGCanvas::Make` so `SkSVGDevice` can
+/// stream XML bytes directly from Rust's buffered `DirectXmlWriter` to `SkWStream` without
+/// double-FFI ping-pong or per-element heap allocations, while still honoring custom
+/// `SkXMLWriter` subclasses passed directly to `SkSVGDevice::Make`.
+class FastRustSvgXmlWriter final : public SkXMLWriter {
+public:
+    FastRustSvgXmlWriter(SkWStream* stream, uint32_t flags)
+            : SkXMLWriter(/*doEscapeMarkup=*/true), fStream(stream), fFlags(flags) {}
+
+    ~FastRustSvgXmlWriter() override {
+        if (fState) {
+            skia_rs_svg_writer_direct_flush(fState);
+        }
+    }
+
+    SkWStream* stream() const { return fStream; }
+    uint32_t flags() const { return fFlags; }
+    void attachState(SkiaRsSvgWriterState* state) { fState = state; }
+    void detachState() { fState = nullptr; }
+
+    void writeHeader() override {
+        if (fState) {
+            skia_rs_svg_writer_direct_write_header(fState);
+        }
+    }
+
+protected:
+    void onStartElementLen(const char elem[], size_t length) override {
+        if (fState) {
+            skia_rs_svg_writer_direct_start_element(fState, u8_ptr(elem), length);
+        }
+    }
+    void onAddAttributeLen(const char name[], const char value[], size_t length) override {
+        if (fState) {
+            skia_rs_svg_writer_direct_attr(fState, u8_ptr(name), strlen(name), u8_ptr(value), length);
+        }
+    }
+    void onAddText(const char text[], size_t length) override {
+        if (fState) {
+            skia_rs_svg_writer_direct_text(fState, u8_ptr(text), length);
+        }
+    }
+    void onEndElement() override {
+        if (fState) {
+            skia_rs_svg_writer_direct_end_element(fState);
+        }
+    }
+
+private:
+    SkWStream* fStream;
+    uint32_t fFlags;
+    SkiaRsSvgWriterState* fState = nullptr;
+};
+
+thread_local FastRustSvgXmlWriter* gPendingFastWriter = nullptr;
+
+struct PendingFastWriterGuard {
+    FastRustSvgXmlWriter* prev;
+    explicit PendingFastWriterGuard(FastRustSvgXmlWriter* w) : prev(gPendingFastWriter) {
+        gPendingFastWriter = w;
+    }
+    ~PendingFastWriterGuard() { gPendingFastWriter = prev; }
+};
 
 SkiaRsSvgXmlSink make_xml_sink(SkXMLWriter* writer) {
     return SkiaRsSvgXmlSink{
@@ -100,21 +174,21 @@ SkiaRsSvgXmlSink make_xml_sink(SkXMLWriter* writer) {
     };
 }
 
-SkiaRsSvgPaintDesc to_paint_desc(const SkPaint& p) {
+inline SkiaRsSvgPaintDesc to_paint_desc(const SkPaint& p) {
     return {static_cast<uint32_t>(p.getStyle()), p.getColor(), p.getStrokeWidth(),
             static_cast<uint32_t>(p.getStrokeCap()), static_cast<uint32_t>(p.getStrokeJoin()),
             p.getStrokeMiter()};
 }
 
-SkiaRsSvgMatrixDesc to_matrix_desc(const SkMatrix& m) {
+inline SkiaRsSvgMatrixDesc to_matrix_desc(const SkMatrix& m) {
     return {static_cast<uint32_t>(m.getType()), m.getScaleX(), m.getSkewY(), m.getSkewX(),
             m.getScaleY(), m.getTranslateX(), m.getTranslateY()};
 }
 
 struct Resources {
     explicit Resources(const SkPaint& paint) : fPaintServer(rust_svg_color(paint.getColor())) {}
-    SkString fPaintServer;
-    SkString fColorFilter;
+    SmallBuf fPaintServer;
+    SmallBuf fColorFilter;
 };
 
 bool requires_viewport_reset(const SkPaint& paint) {
@@ -161,28 +235,24 @@ sk_sp<SkData> encode_png(SkImage* image, SkSVGCanvas::EncodePngCallback pngEncod
     return (raster && raster->peekPixels(&pixmap)) ? encode_png(pixmap, pngEncoder) : nullptr;
 }
 
-SkString as_data_uri(SkImage* image, SkSVGCanvas::EncodePngCallback pngEncoder) {
+sk_sp<const SkData> image_as_encoded_data(SkImage* image,
+                                          SkSVGCanvas::EncodePngCallback pngEncoder,
+                                          bool* outIsJpeg) {
     SkASSERT(!image->isTextureBacked());
-    bool isJpeg = false;
+    *outIsJpeg = false;
     sk_sp<const SkData> data = image->refEncodedData();
     if (data) {
         uint32_t sig = skia_rs_svg_writer_detect_image_signature(
                 static_cast<const uint8_t*>(data->data()), data->size());
         if (sig == 2) {
-            isJpeg = true;
+            *outIsJpeg = true;
         } else if (sig != 1) {
             data = encode_png(image, pngEncoder);
         }
     } else {
         data = encode_png(image, pngEncoder);
     }
-    if (!data) {
-        return SkString();
-    }
-    SkiaRsSvgWriterBytes uri{nullptr, 0, 0};
-    skia_rs_svg_writer_encode_data_uri(static_cast<const uint8_t*>(data->data()), data->size(),
-                                       isJpeg, &uri);
-    return take_rust_string(uri);
+    return data;
 }
 
 }  // namespace
@@ -211,8 +281,9 @@ std::unique_ptr<SkCanvas> SkSVGCanvas::Make(const SkRect& bounds,
 #endif
 
     const uint32_t xml_flags = skia_rs_svg_writer_xml_flags(static_cast<uint32_t>(opts.flags));
-    auto svgDevice = SkSVGDevice::Make(
-            bounds.roundOut().size(), std::make_unique<SkXMLStreamWriter>(writer, xml_flags), opts);
+    auto fastWriter = std::make_unique<FastRustSvgXmlWriter>(writer, xml_flags);
+    PendingFastWriterGuard guard(fastWriter.get());
+    auto svgDevice = SkSVGDevice::Make(bounds.roundOut().size(), std::move(fastWriter), opts);
     return svgDevice ? std::make_unique<SkCanvas>(std::move(svgDevice)) : nullptr;
 }
 
@@ -232,16 +303,66 @@ std::unique_ptr<SkCanvas> SkSVGCanvas::Make(const SkRect& bounds,
 
 class SkSVGDevice::ResourceBucket : ::SkNoncopyable {
 public:
-    explicit ResourceBucket(SkXMLWriter* writer)
-            : fState(skia_rs_svg_writer_state_new()), fSink(make_xml_sink(writer)) {}
-    ~ResourceBucket() { skia_rs_svg_writer_state_destroy(fState); }
+    ResourceBucket(SkXMLWriter* writer, FastRustSvgXmlWriter* fast)
+            : fState(skia_rs_svg_writer_state_new())
+            , fSink(make_xml_sink(writer))
+            , fWriter(writer)
+            , fFast(fast) {
+        if (fFast) {
+            skia_rs_svg_writer_state_attach_stream(
+                    fState, stream_write_cb, fFast->stream(), fFast->flags());
+            fFast->attachState(fState);
+        }
+    }
+
+    ~ResourceBucket() {
+        if (fFast) {
+            fFast->detachState();
+        }
+        skia_rs_svg_writer_state_destroy(fState);
+    }
 
     SkiaRsSvgWriterState* state() const { return fState; }
     const SkiaRsSvgXmlSink* sink() const { return &fSink; }
+    bool isDirect() const { return fFast != nullptr; }
+
+    void writeHeader() {
+        if (fFast) {
+            skia_rs_svg_writer_direct_write_header(fState);
+        } else {
+            fWriter->writeHeader();
+        }
+    }
+
+    void startElement(const char name[]) {
+        if (fFast) {
+            skia_rs_svg_writer_direct_start_element(fState, u8_ptr(name), strlen(name));
+        } else {
+            fWriter->startElement(name);
+        }
+    }
+
+    void addAttributeLen(const char name[], const char val[], size_t len) {
+        if (fFast) {
+            skia_rs_svg_writer_direct_attr(fState, u8_ptr(name), strlen(name), u8_ptr(val), len);
+        } else {
+            fWriter->addAttributeLen(name, val, len);
+        }
+    }
+
+    void endElement() {
+        if (fFast) {
+            skia_rs_svg_writer_direct_end_element(fState);
+        } else {
+            fWriter->endElement();
+        }
+    }
 
 private:
     SkiaRsSvgWriterState* fState;
     SkiaRsSvgXmlSink fSink;
+    raw_ptr<SkXMLWriter> fWriter;
+    raw_ptr<FastRustSvgXmlWriter> fFast;
 };
 
 struct SkSVGDevice::MxCp {
@@ -255,43 +376,45 @@ struct SkSVGDevice::MxCp {
 class SkSVGDevice::AutoElement : ::SkNoncopyable {
 public:
     AutoElement(const char name[], const AutoElement& parent)
-            : fWriter(parent.fWriter), fPngEncoder(parent.fPngEncoder), fBucket(parent.fBucket) {
-        fWriter->startElement(name);
+            : fPngEncoder(parent.fPngEncoder), fBucket(parent.fBucket) {
+        fBucket->startElement(name);
     }
 
     AutoElement(const char name[], SkSVGDevice* svgdev)
-            : fWriter(svgdev->fWriter.get())
-            , fPngEncoder(svgdev->fOpts.pngEncoder)
-            , fBucket(svgdev->fResourceBucket.get()) {
-        fWriter->startElement(name);
+            : fPngEncoder(svgdev->fOpts.pngEncoder), fBucket(svgdev->fResourceBucket.get()) {
+        fBucket->startElement(name);
     }
 
     AutoElement(const char name[], SkSVGDevice* svgdev, ResourceBucket* bucket,
                 const MxCp& mc, const SkPaint& paint)
-            : fWriter(svgdev->fWriter.get())
-            , fPngEncoder(svgdev->fOpts.pngEncoder)
-            , fBucket(bucket) {
+            : fPngEncoder(svgdev->fOpts.pngEncoder), fBucket(bucket) {
         svgdev->syncClipStack(*mc.fClipStack);
         Resources res = this->addResources(paint);
-        fWriter->startElement(name);
+        fBucket->startElement(name);
         if (paint.getPathEffect() != nullptr) {
             SkDebugf("Unsupported path effect in addPaint.");
         }
         const auto pd = to_paint_desc(paint);
         const auto md = to_matrix_desc(*mc.fMatrix);
         skia_rs_svg_writer_emit_paint_and_transform(
-                fBucket->sink(), &pd, u8_ptr(res.fPaintServer.c_str()), res.fPaintServer.size(),
-                u8_ptr(res.fColorFilter.c_str()), res.fColorFilter.size(), &md);
+                fBucket->state(), fBucket->sink(), &pd, res.fPaintServer.u8(),
+                res.fPaintServer.len, res.fColorFilter.u8(), res.fColorFilter.len, &md);
     }
 
-    ~AutoElement() { fWriter->endElement(); }
+    ~AutoElement() { fBucket->endElement(); }
 
-    void addAttribute(const char name[], const char val[]) { fWriter->addAttribute(name, val); }
+    void addAttribute(const char name[], const char val[]) {
+        fBucket->addAttributeLen(name, val, strlen(val));
+    }
+    void addAttribute(const char name[], const char val[], size_t len) {
+        fBucket->addAttributeLen(name, val, len);
+    }
     void addAttribute(const char name[], const SkString& val) {
-        fWriter->addAttributeLen(name, val.c_str(), val.size());
+        fBucket->addAttributeLen(name, val.c_str(), val.size());
     }
     void addRectAttributes(const SkRect& r) {
-        skia_rs_svg_writer_emit_rect_attrs(fBucket->sink(), r.x(), r.y(), r.width(), r.height());
+        skia_rs_svg_writer_emit_rect_attrs(
+                fBucket->state(), fBucket->sink(), r.x(), r.y(), r.width(), r.height());
     }
     void addPathAttributes(const SkPath& path, SkParsePath::PathEncoding encoding) {
         this->addAttribute("d", SkParsePath::ToSVGString(path, encoding));
@@ -315,7 +438,7 @@ public:
             lens.push_back(f.size());
         }
         skia_rs_svg_writer_emit_text_font_attrs(
-                fBucket->sink(), font.getSize(), style.weight(), style.width(),
+                fBucket->state(), fBucket->sink(), font.getSize(), style.weight(), style.width(),
                 static_cast<uint32_t>(style.slant()), ptrs.empty() ? nullptr : ptrs.data(),
                 lens.empty() ? nullptr : lens.data(), static_cast<size_t>(families.size()));
     }
@@ -338,11 +461,12 @@ private:
             SkColor filterColor;
             SkBlendMode bm;
             if (cf->asAColorMode(&filterColor, &bm)) {
-                SkiaRsSvgWriterBytes url{nullptr, 0, 0};
-                if (skia_rs_svg_writer_emit_color_filter(
-                            fBucket->state(), fBucket->sink(), filterColor,
-                            static_cast<uint32_t>(bm), &url)) {
-                    res.fColorFilter = take_rust_string(url);
+                size_t n = skia_rs_svg_writer_emit_color_filter_buf(
+                        fBucket->state(), fBucket->sink(), filterColor,
+                        static_cast<uint32_t>(bm), res.fColorFilter.u8_mut(),
+                        sizeof(res.fColorFilter.data) - 1);
+                if (n > 0) {
+                    res.fColorFilter.setLen(n);
                 }
             }
         }
@@ -374,9 +498,11 @@ private:
                 kind, gi.fPoint[0].x(), gi.fPoint[0].y(), gi.fPoint[1].x(), gi.fPoint[1].y(),
                 gi.fRadius[0], gi.fRadius[1], to_matrix_desc(localMatrix), stopColors.get(),
                 gi.fColorOffsets, static_cast<size_t>(gi.fColorCount)};
-        SkiaRsSvgWriterBytes url{nullptr, 0, 0};
-        if (skia_rs_svg_writer_emit_gradient_def(fBucket->state(), fBucket->sink(), &desc, &url)) {
-            res->fPaintServer = take_rust_string(url);
+        size_t n = skia_rs_svg_writer_emit_gradient_def_buf(
+                fBucket->state(), fBucket->sink(), &desc, res->fPaintServer.u8_mut(),
+                sizeof(res->fPaintServer.data) - 1);
+        if (n > 0) {
+            res->fPaintServer.setLen(n);
         }
     }
 
@@ -385,20 +511,20 @@ private:
         SkTileMode xy[2];
         SkImage* image = shader->isAImage(&outMatrix, xy);
         SkASSERT(image);
-        SkString dataUri = as_data_uri(image, fPngEncoder);
-        if (dataUri.isEmpty()) {
+        bool isJpeg = false;
+        sk_sp<const SkData> data = image_as_encoded_data(image, fPngEncoder, &isJpeg);
+        if (!data) {
             return;
         }
         const SkIRect sz = image->bounds();
-        SkiaRsSvgWriterBytes url{nullptr, 0, 0};
-        skia_rs_svg_writer_emit_image_pattern(
+        size_t n = skia_rs_svg_writer_emit_image_pattern_raw_buf(
                 fBucket->state(), fBucket->sink(), sz.width(), sz.height(),
                 static_cast<uint32_t>(xy[0]), static_cast<uint32_t>(xy[1]),
-                u8_ptr(dataUri.c_str()), dataUri.size(), &url);
-        res->fPaintServer = take_rust_string(url);
+                static_cast<const uint8_t*>(data->data()), data->size(), isJpeg,
+                res->fPaintServer.u8_mut(), sizeof(res->fPaintServer.data) - 1);
+        res->fPaintServer.setLen(n);
     }
 
-    raw_ptr<SkXMLWriter> fWriter;
     SkSVGCanvas::EncodePngCallback fPngEncoder = nullptr;
     raw_ptr<ResourceBucket> fBucket;
 };
@@ -416,12 +542,15 @@ SkSVGDevice::SkSVGDevice(const SkISize& size, std::unique_ptr<SkXMLWriter> write
                          SkSVGCanvas::Options opts)
         : SkClipStackDevice(SkImageInfo::MakeUnknown(size.fWidth, size.fHeight), SkSurfaceProps())
         , fWriter(std::move(writer))
-        , fResourceBucket(new ResourceBucket(fWriter.get()))
+        , fResourceBucket(new ResourceBucket(
+                  fWriter.get(),
+                  (fWriter.get() == gPendingFastWriter) ? gPendingFastWriter : nullptr))
         , fOpts(opts) {
     SkASSERT(fWriter);
-    fWriter->writeHeader();
+    fResourceBucket->writeHeader();
     fRootElement = std::make_unique<AutoElement>("svg", this);
-    skia_rs_svg_writer_emit_root_attrs(fResourceBucket->sink(), size.width(), size.height());
+    skia_rs_svg_writer_emit_root_attrs(
+            fResourceBucket->state(), fResourceBucket->sink(), size.width(), size.height());
 }
 
 SkSVGDevice::~SkSVGDevice() {
@@ -437,12 +566,30 @@ SkParsePath::PathEncoding SkSVGDevice::pathEncoding() const {
 }
 
 void SkSVGDevice::syncClipStack(const SkClipStack& cs) {
-    TArray<const SkClipStack::Element*> elems;
-    TArray<uint32_t> genIds;
     SkClipStack::B2TIter iter(cs);
-    while (const SkClipStack::Element* elem = iter.next()) {
+    const SkClipStack::Element* first = iter.next();
+    if (!first && fClipStack.empty()) {
+        return;
+    }
+
+    STArray<8, const SkClipStack::Element*> elems;
+    STArray<8, uint32_t> genIds;
+    for (const SkClipStack::Element* elem = first; elem; elem = iter.next()) {
         elems.push_back(elem);
         genIds.push_back(elem->getGenID());
+    }
+
+    if (elems.size() == fClipStack.size()) {
+        bool unchanged = true;
+        for (int i = 0; i < elems.size(); ++i) {
+            if (genIds[i] != fClipStack[i].fGenID) {
+                unchanged = false;
+                break;
+            }
+        }
+        if (unchanged) {
+            return;
+        }
     }
 
     SkiaRsSvgClipDiff diff{0, 0};
@@ -481,18 +628,29 @@ void SkSVGDevice::syncClipStack(const SkClipStack& cs) {
             }
             case SkClipStack::Element::DeviceSpaceType::kShader: desc.kind = 4; break;
         }
-        SkiaRsSvgWriterBytes url{nullptr, 0, 0};
-        skia_rs_svg_writer_emit_clip_path_def(fResourceBucket->sink(), &desc, &url);
+        SmallBuf url;
+        url.setLen(skia_rs_svg_writer_emit_clip_path_def_buf(
+                fResourceBucket->state(), fResourceBucket->sink(), &desc, url.u8_mut(),
+                sizeof(url.data) - 1));
         auto clip_grp = std::make_unique<AutoElement>("g", this);
-        clip_grp->addAttribute("clip-path", take_rust_string(url));
+        clip_grp->addAttribute("clip-path", url.c_str(), url.len);
         fClipStack.push_back({std::move(clip_grp), e->getGenID()});
     }
 }
 
 void SkSVGDevice::drawPaint(const SkPaint& paint) {
+    const SkRect r = SkRect::MakeWH(SkIntToScalar(this->width()), SkIntToScalar(this->height()));
+    if (fResourceBucket->isDirect() && !paint.getShader() && !paint.getColorFilter() &&
+        !paint.getPathEffect()) {
+        this->syncClipStack(this->cs());
+        const auto pd = to_paint_desc(paint);
+        const auto md = to_matrix_desc(this->localToDevice());
+        skia_rs_svg_writer_direct_draw_rect(
+                fResourceBucket->state(), &pd, &md, r.x(), r.y(), r.width(), r.height());
+        return;
+    }
     AutoElement rect("rect", this, fResourceBucket.get(), MxCp(this), paint);
-    rect.addRectAttributes(SkRect::MakeWH(SkIntToScalar(this->width()),
-                                          SkIntToScalar(this->height())));
+    rect.addRectAttributes(r);
 }
 
 void SkSVGDevice::drawAnnotation(const SkRect& rect, const char key[], SkData* value) {
@@ -508,7 +666,8 @@ void SkSVGDevice::drawAnnotation(const SkRect& rect, const char key[], SkData* v
         return;
     }
     skia_rs_svg_writer_emit_annotation(
-            fResourceBucket->sink(), static_cast<const uint8_t*>(value->data()),
+            fResourceBucket->state(), fResourceBucket->sink(),
+            static_cast<const uint8_t*>(value->data()),
             value->size() > 0 ? value->size() - 1 : 0, r.x(), r.y(), r.width(), r.height());
 }
 
@@ -534,6 +693,14 @@ void SkSVGDevice::drawRect(const SkRect& r, const SkPaint& paint) {
         this->drawPath(SkPath::Rect(r), paint);
         return;
     }
+    if (fResourceBucket->isDirect() && !paint.getShader() && !paint.getColorFilter()) {
+        this->syncClipStack(this->cs());
+        const auto pd = to_paint_desc(paint);
+        const auto md = to_matrix_desc(this->localToDevice());
+        skia_rs_svg_writer_direct_draw_rect(
+                fResourceBucket->state(), &pd, &md, r.x(), r.y(), r.width(), r.height());
+        return;
+    }
     std::unique_ptr<AutoElement> svg;
     if (requires_viewport_reset(paint)) {
         svg = std::make_unique<AutoElement>("svg", this, fResourceBucket.get(), MxCp(this), paint);
@@ -541,7 +708,8 @@ void SkSVGDevice::drawRect(const SkRect& r, const SkPaint& paint) {
     }
     AutoElement rect("rect", this, fResourceBucket.get(), MxCp(this), paint);
     if (svg) {
-        skia_rs_svg_writer_emit_viewport_reset_rect_attrs(fResourceBucket->sink());
+        skia_rs_svg_writer_emit_viewport_reset_rect_attrs(
+                fResourceBucket->state(), fResourceBucket->sink());
     } else {
         rect.addRectAttributes(r);
     }
@@ -552,14 +720,33 @@ void SkSVGDevice::drawOval(const SkRect& oval, const SkPaint& paint) {
         this->drawPath(SkPath::Oval(oval), paint);
         return;
     }
+    if (fResourceBucket->isDirect() && !paint.getShader() && !paint.getColorFilter()) {
+        this->syncClipStack(this->cs());
+        const auto pd = to_paint_desc(paint);
+        const auto md = to_matrix_desc(this->localToDevice());
+        skia_rs_svg_writer_direct_draw_oval(
+                fResourceBucket->state(), &pd, &md, oval.centerX(), oval.centerY(),
+                oval.width() / 2, oval.height() / 2);
+        return;
+    }
     AutoElement ellipse("ellipse", this, fResourceBucket.get(), MxCp(this), paint);
-    skia_rs_svg_writer_emit_oval_attrs(fResourceBucket->sink(), oval.centerX(), oval.centerY(),
-                                       oval.width() / 2, oval.height() / 2);
+    skia_rs_svg_writer_emit_oval_attrs(
+            fResourceBucket->state(), fResourceBucket->sink(), oval.centerX(), oval.centerY(),
+            oval.width() / 2, oval.height() / 2);
 }
 
 void SkSVGDevice::drawRRect(const SkRRect& rr, const SkPaint& paint) {
     if (paint.getPathEffect()) {
         this->drawPath(SkPath::RRect(rr), paint);
+        return;
+    }
+    if (fResourceBucket->isDirect() && !paint.getShader() && !paint.getColorFilter()) {
+        this->syncClipStack(this->cs());
+        const auto pd = to_paint_desc(paint);
+        const auto md = to_matrix_desc(this->localToDevice());
+        const SkString d = SkParsePath::ToSVGString(SkPath::RRect(rr), this->pathEncoding());
+        skia_rs_svg_writer_direct_draw_path(
+                fResourceBucket->state(), &pd, &md, u8_ptr(d.c_str()), d.size(), false);
         return;
     }
     AutoElement elem("path", this, fResourceBucket.get(), MxCp(this), paint);
@@ -587,6 +774,17 @@ void SkSVGDevice::drawPath(const SkPath& path, const SkPaint& paint) {
         }
         path_paint.writable()->setPathEffect(nullptr);
     }
+    if (fResourceBucket->isDirect() && !path_paint->getShader() &&
+        !path_paint->getColorFilter()) {
+        this->syncClipStack(this->cs());
+        const auto pd = to_paint_desc(*path_paint);
+        const auto md = to_matrix_desc(this->localToDevice());
+        const SkString d = SkParsePath::ToSVGString(*pathPtr, this->pathEncoding());
+        skia_rs_svg_writer_direct_draw_path(
+                fResourceBucket->state(), &pd, &md, u8_ptr(d.c_str()), d.size(),
+                pathPtr->getFillType() == SkPathFillType::kEvenOdd);
+        return;
+    }
     AutoElement elem("path", this, fResourceBucket.get(), MxCp(this), *path_paint);
     elem.addPathAttributes(*pathPtr, this->pathEncoding());
     if (pathPtr->getFillType() == SkPathFillType::kEvenOdd) {
@@ -599,12 +797,13 @@ void SkSVGDevice::drawBitmapCommon(const MxCp& mc, const SkBitmap& bm, const SkP
     if (!pngData) {
         return;
     }
-    SkiaRsSvgWriterBytes href{nullptr, 0, 0};
-    skia_rs_svg_writer_emit_bitmap_def(
+    SmallBuf href;
+    href.setLen(skia_rs_svg_writer_emit_bitmap_def_buf(
             fResourceBucket->state(), fResourceBucket->sink(), bm.width(), bm.height(),
-            static_cast<const uint8_t*>(pngData->data()), pngData->size(), &href);
+            static_cast<const uint8_t*>(pngData->data()), pngData->size(), href.u8_mut(),
+            sizeof(href.data) - 1));
     AutoElement imageUse("use", this, fResourceBucket.get(), mc, paint);
-    imageUse.addAttribute("xlink:href", take_rust_string(href));
+    imageUse.addAttribute("xlink:href", href.c_str(), href.len);
 }
 
 void SkSVGDevice::drawImageRect(const SkImage* image, const SkRect* src, const SkRect& dst,
@@ -649,8 +848,9 @@ void SkSVGDevice::onDrawGlyphRunList(SkCanvas*, const sktext::GlyphRunList& glyp
         SkFontPriv::GlyphsToUnichars(run.font(), run.glyphsIDs().data(), n, unichars.get());
         const auto pos = run.positions();
         skia_rs_svg_writer_emit_text_run(
-                fResourceBucket->sink(), origin.fX, origin.fY, unichars.get(),
-                pos.empty() ? nullptr : reinterpret_cast<const float*>(pos.data()), n);
+                fResourceBucket->state(), fResourceBucket->sink(), origin.fX, origin.fY,
+                unichars.get(), pos.empty() ? nullptr : reinterpret_cast<const float*>(pos.data()),
+                n);
     }
 }
 

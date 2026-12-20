@@ -650,6 +650,641 @@ pub fn run_pipeline<M: HighpMemory>(
     }
 }
 
+// ============================================================================
+// Pre-compiled `CompiledHighpProgram` (compiles `VmInst` & fast plans ONCE!)
+// ============================================================================
+
+#[derive(Clone, Copy)]
+enum HighpFusedMatrix {
+    Identity,
+    Translate([f32; 2]),
+    ScaleTranslate([f32; 4]),
+    Affine2x3(usize),
+}
+
+#[derive(Clone, Copy)]
+enum HighpFusedTile {
+    None,
+    Clamp,
+    Repeat,
+    Mirror,
+}
+
+#[derive(Clone, Copy)]
+enum HighpFusedDst {
+    Store8888(usize),
+    SrcOverRgba8888(usize),
+}
+
+#[derive(Clone, Copy)]
+struct HighpFusedGrad2StopPlan {
+    matrix: HighpFusedMatrix,
+    radial: bool,
+    tile: HighpFusedTile,
+    grad2_id: usize,
+    clamp01: bool,
+    dst: HighpFusedDst,
+}
+
+enum HighpPlanKind {
+    Empty,
+    FastCopy8888 {
+        src: usize,
+        dst: usize,
+        swap_rb: bool,
+    },
+    FastUnpremul8888 {
+        src: usize,
+        dst: usize,
+        swap_rb: bool,
+    },
+    FusedGrad2Stop(HighpFusedGrad2StopPlan),
+    PureRaster,
+    Vm {
+        insts: Vec<VmInst>,
+    },
+}
+
+/// Pre-compiled `highp` pipeline holding decoded stages plus pre-analyzed fast plan
+/// or pre-compiled 16-byte `VmInst` bytecode (eliminating per-span `has_vm_ops` scans,
+/// TLS scratch churn, and `VmInst` recompilation on RuntimeEffects / Lottie / GMs).
+pub struct CompiledHighpProgram {
+    stages: Vec<HighpStage>,
+    kind: HighpPlanKind,
+}
+
+fn try_match_fused_grad2stop(stages: &[HighpStage]) -> Option<HighpFusedGrad2StopPlan> {
+    if !matches!(stages.first(), Some(HighpStage::SeedShader)) {
+        return None;
+    }
+    let mut idx = 1usize;
+    let matrix = match stages.get(idx) {
+        Some(&HighpStage::MatrixTranslate(m)) => {
+            idx += 1;
+            HighpFusedMatrix::Translate(m)
+        }
+        Some(&HighpStage::MatrixScaleTranslate(m)) => {
+            idx += 1;
+            HighpFusedMatrix::ScaleTranslate(m)
+        }
+        Some(&HighpStage::Matrix2x3 { mat_id }) => {
+            idx += 1;
+            HighpFusedMatrix::Affine2x3(mat_id)
+        }
+        _ => HighpFusedMatrix::Identity,
+    };
+    let radial = if matches!(stages.get(idx), Some(HighpStage::XyToRadius)) {
+        idx += 1;
+        true
+    } else {
+        false
+    };
+    let tile = match stages.get(idx) {
+        Some(HighpStage::ClampX1) => {
+            idx += 1;
+            HighpFusedTile::Clamp
+        }
+        Some(HighpStage::RepeatX1) => {
+            idx += 1;
+            HighpFusedTile::Repeat
+        }
+        Some(HighpStage::MirrorX1) => {
+            idx += 1;
+            HighpFusedTile::Mirror
+        }
+        _ => HighpFusedTile::None,
+    };
+    let grad2_id = match stages.get(idx) {
+        Some(&HighpStage::EvenlySpaced2StopGradient { grad2_id }) => {
+            idx += 1;
+            grad2_id
+        }
+        _ => return None,
+    };
+    let clamp01 = if matches!(stages.get(idx), Some(HighpStage::Clamp01)) {
+        idx += 1;
+        true
+    } else {
+        false
+    };
+    let dst = match &stages[idx..] {
+        [HighpStage::Store8888 { mem_id }] => HighpFusedDst::Store8888(*mem_id),
+        [HighpStage::SrcOverRgba8888 { mem_id }] => HighpFusedDst::SrcOverRgba8888(*mem_id),
+        _ => return None,
+    };
+    Some(HighpFusedGrad2StopPlan {
+        matrix,
+        radial,
+        tile,
+        grad2_id,
+        clamp01,
+        dst,
+    })
+}
+
+/// Compile a decoded `highp` stage list ONCE into a reusable [`CompiledHighpProgram`].
+pub fn compile_program(stages: Vec<HighpStage>) -> CompiledHighpProgram {
+    let kind = if stages.is_empty() {
+        HighpPlanKind::Empty
+    } else {
+        match stages.as_slice() {
+            [HighpStage::Load8888 { mem_id: src }, HighpStage::Store8888 { mem_id: dst }] => {
+                HighpPlanKind::FastCopy8888 {
+                    src: *src,
+                    dst: *dst,
+                    swap_rb: false,
+                }
+            }
+            [HighpStage::Load8888 { mem_id: src }, HighpStage::SwapRb, HighpStage::Store8888 { mem_id: dst }] => {
+                HighpPlanKind::FastCopy8888 {
+                    src: *src,
+                    dst: *dst,
+                    swap_rb: true,
+                }
+            }
+            [HighpStage::Load8888 { mem_id: src }, HighpStage::Unpremul, HighpStage::Store8888 { mem_id: dst }]
+            | [HighpStage::Load8888 { mem_id: src }, HighpStage::SwapRb, HighpStage::Unpremul, HighpStage::SwapRb, HighpStage::Store8888 { mem_id: dst }] => {
+                HighpPlanKind::FastUnpremul8888 {
+                    src: *src,
+                    dst: *dst,
+                    swap_rb: false,
+                }
+            }
+            [HighpStage::Load8888 { mem_id: src }, HighpStage::SwapRb, HighpStage::Unpremul, HighpStage::Store8888 { mem_id: dst }]
+            | [HighpStage::Load8888 { mem_id: src }, HighpStage::Unpremul, HighpStage::SwapRb, HighpStage::Store8888 { mem_id: dst }] => {
+                HighpPlanKind::FastUnpremul8888 {
+                    src: *src,
+                    dst: *dst,
+                    swap_rb: true,
+                }
+            }
+            _ => {
+                if let Some(gp) = try_match_fused_grad2stop(&stages) {
+                    HighpPlanKind::FusedGrad2Stop(gp)
+                } else if has_vm_ops(&stages) {
+                    let mut insts = vec![VmInst::NOP; stages.len()];
+                    compile_vm_insts_into(&stages, &mut insts);
+                    HighpPlanKind::Vm { insts }
+                } else {
+                    HighpPlanKind::PureRaster
+                }
+            }
+        }
+    };
+    CompiledHighpProgram { stages, kind }
+}
+
+impl CompiledHighpProgram {
+    /// Mutable slice of decoded stages for O(1) dynamic patching of `Scale1Float`,
+    /// `Lerp1Float`, and `Dither` between calls.
+    #[inline(always)]
+    pub fn stages_mut(&mut self) -> &mut [HighpStage] {
+        &mut self.stages
+    }
+
+    /// Execute on scalar / non-x86_64 targets (uses safe NEON hooks on `aarch64`).
+    pub fn run<M: HighpMemory>(
+        &self,
+        x0: usize,
+        y0: usize,
+        xlimit: usize,
+        ylimit: usize,
+        mem: &mut M,
+    ) {
+        if x0 >= xlimit || y0 >= ylimit {
+            return;
+        }
+        #[cfg(target_arch = "x86_64")]
+        {
+            match &self.kind {
+                HighpPlanKind::Empty => {}
+                HighpPlanKind::FastCopy8888 { src, dst, swap_rb } => {
+                    mem.fast_copy_8888_rows(x0, y0, xlimit, ylimit, *src, *dst, *swap_rb);
+                }
+                HighpPlanKind::FastUnpremul8888 { src, dst, swap_rb } => {
+                    mem.fast_unpremul_8888_rows(x0, y0, xlimit, ylimit, *src, *dst, *swap_rb);
+                }
+                _ => run_pipeline_scalar_dyn(x0, y0, xlimit, ylimit, &self.stages, mem),
+            }
+        }
+        #[cfg(not(target_arch = "x86_64"))]
+        {
+            match &self.kind {
+                HighpPlanKind::Empty => {}
+                HighpPlanKind::FastCopy8888 { src, dst, swap_rb } => {
+                    mem.fast_copy_8888_rows(x0, y0, xlimit, ylimit, *src, *dst, *swap_rb);
+                }
+                HighpPlanKind::FastUnpremul8888 { src, dst, swap_rb } => {
+                    mem.fast_unpremul_8888_rows(x0, y0, xlimit, ylimit, *src, *dst, *swap_rb);
+                }
+                HighpPlanKind::FusedGrad2Stop(gp) => {
+                    exec_fused_grad2stop_highp(*gp, x0, y0, xlimit, ylimit, mem);
+                }
+                HighpPlanKind::PureRaster => {
+                    run_raster_pipeline_scalar(x0, y0, xlimit, ylimit, &self.stages, mem);
+                }
+                HighpPlanKind::Vm { insts } => {
+                    run_vm_insts_loop_scalar(x0, y0, xlimit, ylimit, &self.stages, insts, mem);
+                }
+            }
+        }
+    }
+
+    /// Execute on AVX2+FMA using the pre-compiled plan / `VmInst` table.
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2,fma")]
+    pub fn run_avx2<M: HighpMemory>(
+        &self,
+        x0: usize,
+        y0: usize,
+        xlimit: usize,
+        ylimit: usize,
+        mem: &mut M,
+    ) {
+        if x0 >= xlimit || y0 >= ylimit {
+            return;
+        }
+        match &self.kind {
+            HighpPlanKind::Empty => {}
+            HighpPlanKind::FastCopy8888 { src, dst, swap_rb } => {
+                mem.fast_copy_8888_rows(x0, y0, xlimit, ylimit, *src, *dst, *swap_rb);
+            }
+            HighpPlanKind::FastUnpremul8888 { src, dst, swap_rb } => {
+                mem.fast_unpremul_8888_rows(x0, y0, xlimit, ylimit, *src, *dst, *swap_rb);
+            }
+            HighpPlanKind::FusedGrad2Stop(gp) => {
+                exec_fused_grad2stop_highp(*gp, x0, y0, xlimit, ylimit, mem);
+            }
+            HighpPlanKind::PureRaster => {
+                run_raster_pipeline_avx2(x0, y0, xlimit, ylimit, &self.stages, mem);
+            }
+            HighpPlanKind::Vm { insts } => {
+                run_vm_insts_loop_avx2(x0, y0, xlimit, ylimit, &self.stages, insts, mem);
+            }
+        }
+    }
+
+    /// Execute on AVX-512F+BW+VL (`16px` ZMM fused 2-stop gradient, delegating 8-wide
+    /// `HIGHP_N` VM & general raster to AVX2+FMA without duplicating the VM switch).
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx512f,avx512bw,avx512vl,avx2,fma")]
+    pub fn run_avx512<M: HighpMemory>(
+        &self,
+        x0: usize,
+        y0: usize,
+        xlimit: usize,
+        ylimit: usize,
+        mem: &mut M,
+    ) {
+        if x0 >= xlimit || y0 >= ylimit {
+            return;
+        }
+        match &self.kind {
+            HighpPlanKind::FusedGrad2Stop(gp) => {
+                exec_fused_grad2stop_highp_avx512(*gp, x0, y0, xlimit, ylimit, mem);
+            }
+            _ => self.run_avx2(x0, y0, xlimit, ylimit, mem),
+        }
+    }
+}
+
+#[inline(always)]
+fn eval_grad2stop_chunk_highp<M: HighpMemory>(
+    plan: HighpFusedGrad2StopPlan,
+    dx: usize,
+    dy: usize,
+    fdy: f32,
+    mat: &[f32; 20],
+    row_ox: f32,
+    row_oy: f32,
+    f: [f32; 4],
+    b: [f32; 4],
+    count: usize,
+    mem: &mut M,
+) {
+    let fdx = (dx as i32) as f32;
+    let mut t = [0.0f32; HIGHP_N];
+    let mut y = [0.0f32; HIGHP_N];
+    match plan.matrix {
+        HighpFusedMatrix::Identity => {
+            for i in 0..HIGHP_N {
+                t[i] = fdx + SEED_IOTA[i];
+            }
+            if plan.radial {
+                y = [fdy; HIGHP_N];
+            }
+        }
+        HighpFusedMatrix::Translate(m) => {
+            for i in 0..HIGHP_N {
+                t[i] = (fdx + SEED_IOTA[i]) + m[0];
+            }
+            if plan.radial {
+                y = [fdy + m[1]; HIGHP_N];
+            }
+        }
+        HighpFusedMatrix::ScaleTranslate(m) => {
+            for i in 0..HIGHP_N {
+                t[i] = mad(fdx + SEED_IOTA[i], m[0], m[2]);
+            }
+            if plan.radial {
+                y = [mad(fdy, m[1], m[3]); HIGHP_N];
+            }
+        }
+        HighpFusedMatrix::Affine2x3(_) => {
+            for i in 0..HIGHP_N {
+                let sx = fdx + SEED_IOTA[i];
+                t[i] = mad(sx, mat[0], row_ox);
+                if plan.radial {
+                    y[i] = mad(sx, mat[3], row_oy);
+                }
+            }
+        }
+    }
+    if plan.radial {
+        for i in 0..HIGHP_N {
+            t[i] = sqrt_f(mad(t[i], t[i], y[i] * y[i]));
+        }
+    }
+    match plan.tile {
+        HighpFusedTile::None => {}
+        HighpFusedTile::Clamp => {
+            for i in 0..HIGHP_N {
+                t[i] = clamp_01_f(t[i]);
+            }
+        }
+        HighpFusedTile::Repeat => {
+            for i in 0..HIGHP_N {
+                t[i] = clamp_01_f(t[i] - floor_f(t[i]));
+            }
+        }
+        HighpFusedTile::Mirror => {
+            for i in 0..HIGHP_N {
+                let xm1 = t[i] - 1.0;
+                let fl = floor_f(xm1 * 0.5);
+                t[i] = clamp_01_f(abs_f(xm1 - (fl + fl) - 1.0));
+            }
+        }
+    }
+    let mut r = [0.0f32; HIGHP_N];
+    let mut g = [0.0f32; HIGHP_N];
+    let mut bv = [0.0f32; HIGHP_N];
+    let mut a = [0.0f32; HIGHP_N];
+    for i in 0..HIGHP_N {
+        let ti = t[i];
+        let mut rv = mad(ti, f[0], b[0]);
+        let mut gv = mad(ti, f[1], b[1]);
+        let mut bb = mad(ti, f[2], b[2]);
+        let mut av = mad(ti, f[3], b[3]);
+        if plan.clamp01 {
+            rv = clamp_01_f(rv);
+            gv = clamp_01_f(gv);
+            bb = clamp_01_f(bb);
+            av = clamp_01_f(av);
+        }
+        r[i] = rv;
+        g[i] = gv;
+        bv[i] = bb;
+        a[i] = av;
+    }
+    let mut px = [0u32; HIGHP_N];
+    match plan.dst {
+        HighpFusedDst::Store8888(mem_id) => {
+            for i in 0..HIGHP_N {
+                px[i] = to_unorm_simple(r[i], 255)
+                    | (to_unorm_simple(g[i], 255) << 8)
+                    | (to_unorm_simple(bv[i], 255) << 16)
+                    | (to_unorm_simple(a[i], 255) << 24);
+            }
+            mem.store_u32(mem_id, dx, dy, count, &px);
+        }
+        HighpFusedDst::SrcOverRgba8888(mem_id) => {
+            mem.load_u32(mem_id, dx, dy, count, &mut px);
+            for i in 0..HIGHP_N {
+                let d = px[i];
+                let dr = (d & 0xFF) as f32;
+                let dg = ((d >> 8) & 0xFF) as f32;
+                let db = ((d >> 16) & 0xFF) as f32;
+                let da = (d >> 24) as f32;
+                let ia = inv_f(a[i]);
+                let nr = mad(dr, ia, r[i] * 255.0);
+                let ng = mad(dg, ia, g[i] * 255.0);
+                let nb = mad(db, ia, bv[i] * 255.0);
+                let na = mad(da, ia, a[i] * 255.0);
+                px[i] = to_unorm(nr, 1.0, 0.0, 255)
+                    | (to_unorm(ng, 1.0, 0.0, 255) << 8)
+                    | (to_unorm(nb, 1.0, 0.0, 255) << 16)
+                    | (to_unorm(na, 1.0, 0.0, 255) << 24);
+            }
+            mem.store_u32(mem_id, dx, dy, count, &px);
+        }
+    }
+}
+
+#[inline(always)]
+fn exec_fused_grad2stop_highp<M: HighpMemory>(
+    plan: HighpFusedGrad2StopPlan,
+    x0: usize,
+    y0: usize,
+    xlimit: usize,
+    ylimit: usize,
+    mem: &mut M,
+) {
+    let (f, b) = mem.gradient_2stop(plan.grad2_id);
+    let mat = match plan.matrix {
+        HighpFusedMatrix::Affine2x3(id) => mem.matrix_f32(id),
+        _ => [0.0; 20],
+    };
+    for dy in y0..ylimit {
+        let fdy = (dy as i32) as f32 + 0.5;
+        let (row_ox, row_oy) = match plan.matrix {
+            HighpFusedMatrix::Affine2x3(_) => (mad(fdy, mat[1], mat[2]), mad(fdy, mat[4], mat[5])),
+            _ => (0.0, 0.0),
+        };
+        let mut dx = x0;
+        while dx < xlimit {
+            let count = (xlimit - dx).min(HIGHP_N);
+            eval_grad2stop_chunk_highp(
+                plan, dx, dy, fdy, &mat, row_ox, row_oy, f, b, count, mem,
+            );
+            dx += count;
+        }
+    }
+}
+
+/// 16-wide (`2x8px`) AVX-512F fused 2-stop gradient fast path (auto-vectorized into
+/// 512-bit ZMM `vfmadd`/`vsqrtps`/`vcvtps2dq`), bit-exact with AVX2 and scalar.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx512f,avx512bw,avx512vl,avx2,fma")]
+fn exec_fused_grad2stop_highp_avx512<M: HighpMemory>(
+    plan: HighpFusedGrad2StopPlan,
+    x0: usize,
+    y0: usize,
+    xlimit: usize,
+    ylimit: usize,
+    mem: &mut M,
+) {
+    const IOTA16: [f32; 16] = [
+        0.5, 1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5, 8.5, 9.5, 10.5, 11.5, 12.5, 13.5, 14.5, 15.5,
+    ];
+    let (f, b) = mem.gradient_2stop(plan.grad2_id);
+    let mat = match plan.matrix {
+        HighpFusedMatrix::Affine2x3(id) => mem.matrix_f32(id),
+        _ => [0.0; 20],
+    };
+    for dy in y0..ylimit {
+        let fdy = (dy as i32) as f32 + 0.5;
+        let (row_ox, row_oy) = match plan.matrix {
+            HighpFusedMatrix::Affine2x3(_) => (mad(fdy, mat[1], mat[2]), mad(fdy, mat[4], mat[5])),
+            _ => (0.0, 0.0),
+        };
+        let mut dx = x0;
+        while dx + 16 <= xlimit {
+            let fdx = (dx as i32) as f32;
+            let mut t = [0.0f32; 16];
+            let mut y = [0.0f32; 16];
+            match plan.matrix {
+                HighpFusedMatrix::Identity => {
+                    for i in 0..16 {
+                        t[i] = fdx + IOTA16[i];
+                    }
+                    if plan.radial {
+                        y = [fdy; 16];
+                    }
+                }
+                HighpFusedMatrix::Translate(m) => {
+                    for i in 0..16 {
+                        t[i] = (fdx + IOTA16[i]) + m[0];
+                    }
+                    if plan.radial {
+                        y = [fdy + m[1]; 16];
+                    }
+                }
+                HighpFusedMatrix::ScaleTranslate(m) => {
+                    for i in 0..16 {
+                        t[i] = mad(fdx + IOTA16[i], m[0], m[2]);
+                    }
+                    if plan.radial {
+                        y = [mad(fdy, m[1], m[3]); 16];
+                    }
+                }
+                HighpFusedMatrix::Affine2x3(_) => {
+                    for i in 0..16 {
+                        let sx = fdx + IOTA16[i];
+                        t[i] = mad(sx, mat[0], row_ox);
+                        if plan.radial {
+                            y[i] = mad(sx, mat[3], row_oy);
+                        }
+                    }
+                }
+            }
+            if plan.radial {
+                for i in 0..16 {
+                    t[i] = sqrt_f(mad(t[i], t[i], y[i] * y[i]));
+                }
+            }
+            match plan.tile {
+                HighpFusedTile::None => {}
+                HighpFusedTile::Clamp => {
+                    for i in 0..16 {
+                        t[i] = clamp_01_f(t[i]);
+                    }
+                }
+                HighpFusedTile::Repeat => {
+                    for i in 0..16 {
+                        t[i] = clamp_01_f(t[i] - floor_f(t[i]));
+                    }
+                }
+                HighpFusedTile::Mirror => {
+                    for i in 0..16 {
+                        let xm1 = t[i] - 1.0;
+                        let fl = floor_f(xm1 * 0.5);
+                        t[i] = clamp_01_f(abs_f(xm1 - (fl + fl) - 1.0));
+                    }
+                }
+            }
+            let mut r = [0.0f32; 16];
+            let mut g = [0.0f32; 16];
+            let mut bv = [0.0f32; 16];
+            let mut a = [0.0f32; 16];
+            for i in 0..16 {
+                let ti = t[i];
+                let mut rv = mad(ti, f[0], b[0]);
+                let mut gv = mad(ti, f[1], b[1]);
+                let mut bb = mad(ti, f[2], b[2]);
+                let mut av = mad(ti, f[3], b[3]);
+                if plan.clamp01 {
+                    rv = clamp_01_f(rv);
+                    gv = clamp_01_f(gv);
+                    bb = clamp_01_f(bb);
+                    av = clamp_01_f(av);
+                }
+                r[i] = rv;
+                g[i] = gv;
+                bv[i] = bb;
+                a[i] = av;
+            }
+            let mut px0 = [0u32; HIGHP_N];
+            let mut px1 = [0u32; HIGHP_N];
+            match plan.dst {
+                HighpFusedDst::Store8888(mem_id) => {
+                    for i in 0..HIGHP_N {
+                        px0[i] = to_unorm_simple(r[i], 255)
+                            | (to_unorm_simple(g[i], 255) << 8)
+                            | (to_unorm_simple(bv[i], 255) << 16)
+                            | (to_unorm_simple(a[i], 255) << 24);
+                    }
+                    for i in 0..HIGHP_N {
+                        px1[i] = to_unorm_simple(r[i + 8], 255)
+                            | (to_unorm_simple(g[i + 8], 255) << 8)
+                            | (to_unorm_simple(bv[i + 8], 255) << 16)
+                            | (to_unorm_simple(a[i + 8], 255) << 24);
+                    }
+                    mem.store_u32(mem_id, dx, dy, HIGHP_N, &px0);
+                    mem.store_u32(mem_id, dx + HIGHP_N, dy, HIGHP_N, &px1);
+                }
+                HighpFusedDst::SrcOverRgba8888(mem_id) => {
+                    mem.load_u32(mem_id, dx, dy, HIGHP_N, &mut px0);
+                    mem.load_u32(mem_id, dx + HIGHP_N, dy, HIGHP_N, &mut px1);
+                    for i in 0..HIGHP_N {
+                        let d = px0[i];
+                        let ia = inv_f(a[i]);
+                        let nr = mad((d & 0xFF) as f32, ia, r[i] * 255.0);
+                        let ng = mad(((d >> 8) & 0xFF) as f32, ia, g[i] * 255.0);
+                        let nb = mad(((d >> 16) & 0xFF) as f32, ia, bv[i] * 255.0);
+                        let na = mad((d >> 24) as f32, ia, a[i] * 255.0);
+                        px0[i] = to_unorm(nr, 1.0, 0.0, 255)
+                            | (to_unorm(ng, 1.0, 0.0, 255) << 8)
+                            | (to_unorm(nb, 1.0, 0.0, 255) << 16)
+                            | (to_unorm(na, 1.0, 0.0, 255) << 24);
+                    }
+                    for i in 0..HIGHP_N {
+                        let d = px1[i];
+                        let ia = inv_f(a[i + 8]);
+                        let nr = mad((d & 0xFF) as f32, ia, r[i + 8] * 255.0);
+                        let ng = mad(((d >> 8) & 0xFF) as f32, ia, g[i + 8] * 255.0);
+                        let nb = mad(((d >> 16) & 0xFF) as f32, ia, bv[i + 8] * 255.0);
+                        let na = mad((d >> 24) as f32, ia, a[i + 8] * 255.0);
+                        px1[i] = to_unorm(nr, 1.0, 0.0, 255)
+                            | (to_unorm(ng, 1.0, 0.0, 255) << 8)
+                            | (to_unorm(nb, 1.0, 0.0, 255) << 16)
+                            | (to_unorm(na, 1.0, 0.0, 255) << 24);
+                    }
+                    mem.store_u32(mem_id, dx, dy, HIGHP_N, &px0);
+                    mem.store_u32(mem_id, dx + HIGHP_N, dy, HIGHP_N, &px1);
+                }
+            }
+            dx += 16;
+        }
+        while dx < xlimit {
+            let count = (xlimit - dx).min(HIGHP_N);
+            eval_grad2stop_chunk_highp(
+                plan, dx, dy, fdy, &mat, row_ox, row_oy, f, b, count, mem,
+            );
+            dx += count;
+        }
+    }
+}
+
 /// AVX2+FMA fast path matching upstream `SkOpts_ml3.cpp` (`-march=haswell`),
 /// dispatched at runtime via `is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma")`.
 #[cfg(target_arch = "x86_64")]
@@ -666,6 +1301,10 @@ pub fn run_pipeline_avx2<M: HighpMemory>(
         return;
     }
     if try_run_fast_highp(x0, y0, xlimit, ylimit, stages, mem) {
+        return;
+    }
+    if let Some(gp) = try_match_fused_grad2stop(stages) {
+        exec_fused_grad2stop_highp(gp, x0, y0, xlimit, ylimit, mem);
         return;
     }
     if has_vm_ops(stages) {

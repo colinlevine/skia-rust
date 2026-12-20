@@ -336,7 +336,10 @@ public:
         sd.i3 = -1;
         sd.i4 = 0;
 
-        std::vector<uint32_t> children;
+        constexpr size_t kSmallStmtKids = 16;
+        uint32_t smallChildren[kSmallStmtKids];
+        size_t smallChildCount = 0;
+        std::vector<uint32_t> largeChildren;
         std::vector<SkiaRsIrSwitchCase> cases;
 
         switch (s.kind()) {
@@ -344,9 +347,16 @@ public:
                 const SkSL::Block& b = s.as<SkSL::Block>();
                 sd.tag = kStmtBlock;
                 sd.i0 = static_cast<int32_t>(b.blockKind());
-                children.reserve(b.children().size());
-                for (const std::unique_ptr<SkSL::Statement>& child : b.children()) {
-                    children.push_back(this->lowerStmt(*child));
+                const size_t n = static_cast<size_t>(b.children().size());
+                if (n <= kSmallStmtKids) {
+                    for (const std::unique_ptr<SkSL::Statement>& child : b.children()) {
+                        smallChildren[smallChildCount++] = this->lowerStmt(*child);
+                    }
+                } else {
+                    largeChildren.reserve(n);
+                    for (const std::unique_ptr<SkSL::Statement>& child : b.children()) {
+                        largeChildren.push_back(this->lowerStmt(*child));
+                    }
                 }
                 break;
             }
@@ -454,16 +464,26 @@ public:
                 break;
         }
 
+        const uint32_t* kidsPtr = largeChildren.empty() ? smallChildren : largeChildren.data();
+        const size_t kidsLen = largeChildren.empty() ? smallChildCount : largeChildren.size();
         return skia_rs_sksl_rp_ir_add_stmt(fIr.get(),
                                           &sd,
-                                          children.data(),
-                                          children.size(),
+                                          kidsPtr,
+                                          kidsLen,
                                           cases.data(),
                                           cases.size());
     }
 
+    struct ImmBuf {
+        int32_t small[16];
+        size_t smallLen = 0;
+        std::vector<int32_t> heap;
+        const int32_t* data() const { return heap.empty() ? small : heap.data(); }
+        size_t size() const { return heap.empty() ? smallLen : heap.size(); }
+    };
+
     static bool extractImmutableValues(const SkSL::Expression& expr,
-                                       std::vector<int32_t>* out) {
+                                       ImmBuf* out) {
         if (!expr.supportsConstantValues()) {
             return false;
         }
@@ -471,27 +491,38 @@ public:
         if (!SkTFitsIn<int>(numSlots)) {
             return false;
         }
-        out->reserve(numSlots);
+        int32_t* dst = nullptr;
+        if (numSlots <= 16) {
+            out->smallLen = numSlots;
+            dst = out->small;
+        } else {
+            out->heap.resize(numSlots);
+            dst = out->heap.data();
+        }
         for (size_t idx = 0; idx < numSlots; ++idx) {
             std::optional<double> v = expr.getConstantValue(idx);
             if (!v.has_value()) {
+                out->smallLen = 0;
+                out->heap.clear();
                 return false;
             }
             double value = *v;
             switch (expr.type().slotType(idx).numberKind()) {
                 case SkSL::Type::NumberKind::kFloat:
-                    out->push_back(sk_bit_cast<int32_t>(static_cast<float>(value)));
+                    dst[idx] = sk_bit_cast<int32_t>(static_cast<float>(value));
                     break;
                 case SkSL::Type::NumberKind::kSigned:
-                    out->push_back(sk_bit_cast<int32_t>(static_cast<int32_t>(value)));
+                    dst[idx] = sk_bit_cast<int32_t>(static_cast<int32_t>(value));
                     break;
                 case SkSL::Type::NumberKind::kUnsigned:
-                    out->push_back(sk_bit_cast<int32_t>(static_cast<uint32_t>(value)));
+                    dst[idx] = sk_bit_cast<int32_t>(static_cast<uint32_t>(value));
                     break;
                 case SkSL::Type::NumberKind::kBoolean:
-                    out->push_back(value ? ~0 : 0);
+                    dst[idx] = value ? ~0 : 0;
                     break;
                 default:
+                    out->smallLen = 0;
+                    out->heap.clear();
                     return false;
             }
         }
@@ -533,9 +564,24 @@ public:
             ed.is_trivial = SkSL::Analysis::IsTrivialExpression(e);
         }
 
-        std::vector<uint32_t> args;
-        std::vector<int8_t> swizzle;
-        std::vector<int32_t> immBits;
+        constexpr size_t kSmallArgs = 8;
+        uint32_t smallArgs[kSmallArgs];
+        size_t smallArgCount = 0;
+        std::vector<uint32_t> largeArgs;
+        auto pushArg = [&](uint32_t argId) {
+            if (!largeArgs.empty()) {
+                largeArgs.push_back(argId);
+            } else if (smallArgCount < kSmallArgs) {
+                smallArgs[smallArgCount++] = argId;
+            } else {
+                largeArgs.reserve(kSmallArgs * 2);
+                largeArgs.insert(largeArgs.end(), smallArgs, smallArgs + smallArgCount);
+                largeArgs.push_back(argId);
+            }
+        };
+        int8_t swizzleBuf[4];
+        size_t swizzleLen = 0;
+        ImmBuf immBits;
         std::string descStr;
 
         bool wantImmutables = extractImmutables;
@@ -578,9 +624,8 @@ public:
                 const SkSL::ChildCall& c = e.as<SkSL::ChildCall>();
                 ed.tag = kExprChildCall;
                 ed.i0 = static_cast<int32_t>(this->lowerVar(c.child()));
-                args.reserve(c.arguments().size());
                 for (const std::unique_ptr<SkSL::Expression>& a : c.arguments()) {
-                    args.push_back(this->lowerExpr(*a, cache, false));
+                    pushArg(this->lowerExpr(*a, cache, false));
                 }
                 break;
             }
@@ -593,9 +638,11 @@ public:
                 if (c.type().slotCount() > 1) {
                     wantImmutables = true;
                 }
-                args.reserve(c.argumentSpan().size());
+                if (c.argumentSpan().size() > kSmallArgs) {
+                    largeArgs.reserve(c.argumentSpan().size());
+                }
                 for (const std::unique_ptr<SkSL::Expression>& a : c.argumentSpan()) {
-                    args.push_back(this->lowerExpr(*a, cache, false));
+                    pushArg(this->lowerExpr(*a, cache, false));
                 }
                 break;
             }
@@ -650,7 +697,9 @@ public:
                 }
                 const SkSpan<SkSL::Variable* const> params = fn.parameters();
                 const size_t numArgs = fc.arguments().size();
-                args.reserve(numArgs);
+                if (numArgs > kSmallArgs) {
+                    largeArgs.reserve(numArgs);
+                }
                 for (size_t i = 0; i < numArgs; ++i) {
                     uint8_t argFlags = 0;
                     if (hasUserDef && i < params.size()) {
@@ -665,7 +714,7 @@ public:
                             argFlags = kNeedSideEffects;
                         }
                     }
-                    args.push_back(this->lowerExpr(*fc.arguments()[i], cache, false, argFlags));
+                    pushArg(this->lowerExpr(*fc.arguments()[i], cache, false, argFlags));
                 }
                 break;
             }
@@ -726,7 +775,11 @@ public:
                 const SkSL::Swizzle& sw = e.as<SkSL::Swizzle>();
                 ed.tag = kExprSwizzle;
                 ed.i0 = static_cast<int32_t>(this->lowerExpr(*sw.base(), cache, false));
-                swizzle.assign(sw.components().begin(), sw.components().end());
+                const auto& comps = sw.components();
+                swizzleLen = std::min<size_t>(static_cast<size_t>(comps.size()), 4);
+                for (size_t k = 0; k < swizzleLen; ++k) {
+                    swizzleBuf[k] = comps[k];
+                }
                 break;
             }
             case SkSL::Expression::Kind::kTernary: {
@@ -768,12 +821,14 @@ public:
             }
         }
 
+        const uint32_t* argsPtr = largeArgs.empty() ? smallArgs : largeArgs.data();
+        const size_t argsLen = largeArgs.empty() ? smallArgCount : largeArgs.size();
         uint32_t id = skia_rs_sksl_rp_ir_add_expr(fIr.get(),
                                                   &ed,
-                                                  args.data(),
-                                                  args.size(),
-                                                  swizzle.data(),
-                                                  swizzle.size(),
+                                                  argsPtr,
+                                                  argsLen,
+                                                  swizzleBuf,
+                                                  swizzleLen,
                                                   immBits.data(),
                                                   immBits.size());
         if (cache) {
@@ -878,9 +933,9 @@ std::unique_ptr<RP::Program> MakeRasterPipelineProgram(const SkSL::Program& prog
         }
 
         TArray<RP::Instruction> instrs;
-        instrs.reserve_exact(SkToInt(res->instrs_len));
-        for (size_t i = 0; i < res->instrs_len; ++i) {
-            instrs.push_back(sk_bit_cast<RP::Instruction>(res->instrs_ptr[i]));
+        if (res->instrs_len > 0) {
+            RP::Instruction* dst = instrs.push_back_n(SkToInt(res->instrs_len));
+            std::memcpy(static_cast<void*>(dst), res->instrs_ptr, res->instrs_len * sizeof(RP::Instruction));
         }
         cap->program = std::make_unique<RP::Program>(std::move(instrs),
                                                      res->num_value_slots,

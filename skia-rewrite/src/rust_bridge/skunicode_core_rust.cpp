@@ -7,6 +7,7 @@
 
 #include "include/core/SkString.h"
 #include "include/private/SkDebug.h"
+#include "include/private/SkTemplates.h"
 #include "modules/skunicode/include/SkUnicode.h"
 #include "modules/skunicode/src/SkUnicode_hardcoded.h"
 #include "src/rust_bridge/gen/skia_rs_unicode.h"
@@ -17,17 +18,16 @@ SkString SkUnicode::convertUtf16ToUtf8(const char16_t* utf16Char, int utf16Units
     if (utf16Units <= 0 || !utf16Char) {
         return SkString();
     }
-    SkiaRsUnicodeBytes out{};
-    if (!skia_rs_unicode_utf16_to_utf8(
-                reinterpret_cast<const uint16_t*>(utf16Char), static_cast<size_t>(utf16Units),
-                &out)) {
+    const size_t n = static_cast<size_t>(utf16Units);
+    const size_t maxBytes = n * 3;
+    skia_private::AutoSTMalloc<768, uint8_t> buf(maxBytes);
+    size_t outLen = 0;
+    if (!skia_rs_unicode_utf16_to_utf8_into(
+                reinterpret_cast<const uint16_t*>(utf16Char), n, buf.get(), maxBytes, &outLen)) {
         SkDEBUGF("Convert error: Invalid utf16 input");
-        skia_rs_unicode_free_bytes(out);
         return SkString();
     }
-    SkString s(reinterpret_cast<const char*>(out.ptr), out.len);
-    skia_rs_unicode_free_bytes(out);
-    return s;
+    return SkString(reinterpret_cast<const char*>(buf.get()), outLen);
 }
 
 SkString SkUnicode::convertUtf16ToUtf8(const std::u16string& utf16) {
@@ -38,15 +38,17 @@ std::u16string SkUnicode::convertUtf8ToUtf16(const char* utf8, int utf8Units) {
     if (utf8Units <= 0 || !utf8) {
         return std::u16string();
     }
-    SkiaRsUnicodeU16s out{};
-    if (!skia_rs_unicode_utf8_to_utf16(
-                reinterpret_cast<const uint8_t*>(utf8), static_cast<size_t>(utf8Units), &out)) {
+    const size_t n = static_cast<size_t>(utf8Units);
+    std::u16string utf16Char;
+    utf16Char.resize(n);
+    size_t outLen = 0;
+    if (!skia_rs_unicode_utf8_to_utf16_into(
+                reinterpret_cast<const uint8_t*>(utf8), n,
+                reinterpret_cast<uint16_t*>(utf16Char.data()), n, &outLen)) {
         SkDEBUGF("Convert error: Invalid utf8 input");
-        skia_rs_unicode_free_u16s(out);
         return std::u16string();
     }
-    std::u16string utf16Char(reinterpret_cast<const char16_t*>(out.ptr), out.len);
-    skia_rs_unicode_free_u16s(out);
+    utf16Char.resize(outLen);
     return utf16Char;
 }
 

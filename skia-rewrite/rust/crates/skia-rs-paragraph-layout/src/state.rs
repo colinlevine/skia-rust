@@ -800,18 +800,17 @@ impl ParagraphState {
         dy: f32,
         measure_utf8: &impl Fn(usize, usize, usize) -> f32,
     ) -> PositionWithAffinityData {
-        let line_metrics: Vec<(f32, f32)> = self
-            .lines
-            .iter()
-            .map(|l| (l.offset.y, l.advance.y))
-            .collect();
-        if let Some(idx) = paragraph::select_line_for_y(&line_metrics, dy) {
-            self.line_get_glyph_pos(idx, dx, measure_utf8)
-        } else {
-            PositionWithAffinityData {
-                position: 0,
-                affinity: crate::Affinity::Downstream,
+        if let Some(last) = self.lines.len().checked_sub(1) {
+            for (i, l) in self.lines.iter().enumerate() {
+                if dy >= l.offset.y + l.advance.y && i != last {
+                    continue;
+                }
+                return self.line_get_glyph_pos(i, dx, measure_utf8);
             }
+        }
+        PositionWithAffinityData {
+            position: 0,
+            affinity: crate::Affinity::Downstream,
         }
     }
 
@@ -886,48 +885,99 @@ impl ParagraphState {
     }
 
     pub fn find_line_number_at(&self, code_unit_index: usize) -> i32 {
-        let ranges: Vec<IndexRange> = self
-            .lines
-            .iter()
-            .map(|l| l.text_including_newlines)
-            .collect();
-        paragraph::find_line_number_at(&ranges, self.text.len(), code_unit_index)
+        if code_unit_index >= self.text.len() || self.lines.is_empty() {
+            return -1;
+        }
+        let mut start_line = 0usize;
+        let mut end_line = self.lines.len() - 1;
+        if self.lines[end_line].text_including_newlines.end <= code_unit_index {
+            return -1;
+        }
+        while end_line > start_line {
+            let mid_line = (end_line + start_line) / 2;
+            let mid_range = self.lines[mid_line].text_including_newlines;
+            if code_unit_index < mid_range.start {
+                end_line = mid_line - 1;
+            } else if mid_range.end <= code_unit_index {
+                start_line = mid_line + 1;
+            } else {
+                return mid_line as i32;
+            }
+        }
+        start_line as i32
     }
 
     pub fn find_font_run_at(&self, code_unit_index: usize) -> usize {
-        let ranges: Vec<IndexRange> = self.runs.iter().map(|r| r.text_range).collect();
-        paragraph::find_font_run_at(&ranges, code_unit_index).unwrap_or(EMPTY_INDEX)
+        for (i, r) in self.runs.iter().enumerate() {
+            if r.text_range.start <= code_unit_index && code_unit_index < r.text_range.end {
+                return i;
+            }
+        }
+        EMPTY_INDEX
     }
 
     pub fn single_run_fast_path_line(
         &self,
-        trailing_spaces: usize,
+        trailing_spaces_text_idx: usize,
         text_height_behavior: u32,
         strut_enabled: bool,
         strut_force_height: bool,
         strut_metrics: LineMetricsInternal,
     ) -> paragraph::SingleRunFastPathResult {
         let r = &self.runs[0];
-        let widths: Vec<f32> = self.clusters.iter().map(|c| c.width).collect();
-        let ws: Vec<bool> = self.clusters.iter().map(|c| c.is_whitespace_break).collect();
-        paragraph::single_run_fast_path_line(
-            self.text.len(),
-            trailing_spaces,
-            r.advance.x,
-            r.ascent,
-            r.descent,
-            r.leading,
-            r.correct_ascent,
-            r.correct_descent,
+        let mut advance_x = r.advance.x;
+        let mut metrics = LineMetricsInternal::new_clean(strut_force_height);
+        metrics.add_run_values(
+            r.correct_ascent + r.baseline_shift,
+            r.correct_descent + r.baseline_shift,
             r.correct_leading,
-            r.baseline_shift,
-            text_height_behavior,
-            strut_enabled,
-            strut_force_height,
-            strut_metrics,
-            &widths,
-            &ws,
-        )
+            r.ascent + r.baseline_shift,
+            r.descent + r.baseline_shift,
+            r.leading,
+        );
+        if (text_height_behavior & crate::text_height_behavior::DISABLE_FIRST_ASCENT) != 0 {
+            metrics.ascent = metrics.raw_ascent;
+        }
+        if (text_height_behavior & crate::text_height_behavior::DISABLE_LAST_DESCENT) != 0 {
+            metrics.descent = metrics.raw_descent;
+        }
+        if strut_enabled {
+            strut_metrics.update_line_metrics(&mut metrics);
+        }
+
+        let mut trailing_spaces = self.clusters.len();
+        loop {
+            trailing_spaces -= 1;
+            let c = &self.clusters[trailing_spaces];
+            if !c.is_whitespace_break {
+                trailing_spaces += 1;
+                break;
+            }
+            advance_x -= c.width;
+            if trailing_spaces == 0 {
+                break;
+            }
+        }
+
+        let advance_y = metrics.height();
+        let longest_line = if crate::nearly_zero(advance_x) {
+            r.advance.x
+        } else {
+            advance_x
+        };
+
+        paragraph::SingleRunFastPathResult {
+            advance: Point::new(advance_x, advance_y),
+            text_excluding_spaces: IndexRange::new(0, trailing_spaces_text_idx),
+            text_range: IndexRange::new(0, self.text.len()),
+            cluster_range: IndexRange::new(0, trailing_spaces),
+            cluster_range_with_ghosts: IndexRange::new(0, self.clusters.len() - 1),
+            width_with_spaces: r.advance.x,
+            metrics,
+            longest_line,
+            max_intrinsic_width: r.advance.x,
+            min_intrinsic_width: advance_x,
+        }
     }
 
     pub fn apply_single_run_letter_spacing(&mut self, space: f32) -> f32 {

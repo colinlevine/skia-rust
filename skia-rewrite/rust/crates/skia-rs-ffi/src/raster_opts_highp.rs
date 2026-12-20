@@ -14,10 +14,11 @@ use std::ptr;
 #[cfg(target_arch = "x86_64")]
 use skia_rs_raster_opts_highp::run_pipeline_avx2;
 use skia_rs_raster_opts_highp::{
-    has_highp_op, run_pipeline, BinaryOpKind, GatherDesc, HighpMemory, HighpOp, HighpStage,
-    HotFloatBinOp, HotFloatUnaryOp, HotIntBinOp, IndirectDesc, MipmapField, PerlinNoiseParams,
-    SamplerField, ShuffleDesc, SwizzleCopyDesc, TernaryOpKind, TileParams, TraceVarDesc,
-    TransferFn, UnaryOpKind, HIGHP_N, JUST_RETURN_TAG, NUM_HIGHP_OPS, SLOT_BYTES,
+    compile_program, has_highp_op, run_pipeline, BinaryOpKind, CompiledHighpProgram, GatherDesc,
+    HighpMemory, HighpOp, HighpStage, HotFloatBinOp, HotFloatUnaryOp, HotIntBinOp, IndirectDesc,
+    MipmapField, PerlinNoiseParams, SamplerField, ShuffleDesc, SwizzleCopyDesc, TernaryOpKind,
+    TileParams, TraceVarDesc, TransferFn, UnaryOpKind, HIGHP_N, JUST_RETURN_TAG, NUM_HIGHP_OPS,
+    SLOT_BYTES,
 };
 
 // ============================================================================
@@ -460,6 +461,21 @@ impl<T> ScratchVec<T> {
     #[inline(always)]
     fn as_slice(&self) -> &[T] {
         &self.0
+    }
+
+    #[inline(always)]
+    fn as_mut_slice(&mut self) -> &mut [T] {
+        &mut self.0
+    }
+
+    #[inline(always)]
+    fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    #[inline(always)]
+    fn into_vec(self) -> Vec<T> {
+        self.0
     }
 
     #[inline(always)]
@@ -1459,6 +1475,11 @@ struct FfiHighpBuilder {
     trace_vars: ScratchVec<TraceVarDesc>,
     tail_ptrs: ScratchVec<*mut u8>,
     trace_hooks: ScratchVec<*mut c_void>,
+    mem_ptrs: ScratchVec<*const RasterOptsHighpCMemoryCtx>,
+    float_patches: ScratchVec<(usize, *const f32)>,
+    mat_patches: ScratchVec<(usize, usize, *const f32)>,
+    ucolor_patches: ScratchVec<(usize, bool, *const RasterOptsHighpCUniformColorCtx)>,
+    track_patches: bool,
 }
 
 impl FfiHighpBuilder {
@@ -1484,6 +1505,11 @@ impl FfiHighpBuilder {
             trace_vars: ScratchVec::new(),
             tail_ptrs: ScratchVec::new(),
             trace_hooks: ScratchVec::new(),
+            mem_ptrs: ScratchVec::new(),
+            float_patches: ScratchVec::new(),
+            mat_patches: ScratchVec::new(),
+            ucolor_patches: ScratchVec::new(),
+            track_patches: false,
         }
     }
 
@@ -1508,6 +1534,10 @@ impl FfiHighpBuilder {
         self.trace_vars.clear();
         self.tail_ptrs.clear();
         self.trace_hooks.clear();
+        self.mem_ptrs.clear();
+        self.float_patches.clear();
+        self.mat_patches.clear();
+        self.ucolor_patches.clear();
     }
 
     #[inline(always)]
@@ -1755,7 +1785,11 @@ impl<'a, const USE_AVX2: bool> HighpMemory for FfiHighpMemory<'a, USE_AVX2> {
             use std::arch::x86_64::{_mm_cvtss_f32, _mm_rcp_ss, _mm_set_ss};
             _mm_cvtss_f32(_mm_rcp_ss(_mm_set_ss(v)))
         }
-        #[cfg(not(target_arch = "x86_64"))]
+        #[cfg(target_arch = "aarch64")]
+        {
+            skia_rs_raster_opts_highp::memory::rcp_fast_8_neon([v; HIGHP_N])[0]
+        }
+        #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
         {
             1.0 / v
         }
@@ -1768,7 +1802,11 @@ impl<'a, const USE_AVX2: bool> HighpMemory for FfiHighpMemory<'a, USE_AVX2> {
             let e = self.rcp_fast(v);
             (-v).mul_add(e, 2.0) * e
         }
-        #[cfg(not(target_arch = "x86_64"))]
+        #[cfg(target_arch = "aarch64")]
+        {
+            skia_rs_raster_opts_highp::memory::rcp_precise_8_neon([v; HIGHP_N])[0]
+        }
+        #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
         {
             1.0 / v
         }
@@ -1781,7 +1819,11 @@ impl<'a, const USE_AVX2: bool> HighpMemory for FfiHighpMemory<'a, USE_AVX2> {
             use std::arch::x86_64::{_mm_cvtss_f32, _mm_rsqrt_ss, _mm_set_ss};
             _mm_cvtss_f32(_mm_rsqrt_ss(_mm_set_ss(v)))
         }
-        #[cfg(not(target_arch = "x86_64"))]
+        #[cfg(target_arch = "aarch64")]
+        {
+            skia_rs_raster_opts_highp::memory::rsqrt_8_neon([v; HIGHP_N])[0]
+        }
+        #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
         {
             1.0 / v.sqrt()
         }
@@ -1804,7 +1846,12 @@ impl<'a, const USE_AVX2: bool> HighpMemory for FfiHighpMemory<'a, USE_AVX2> {
                 out.assume_init()
             }
         }
-        #[cfg(not(target_arch = "x86_64"))]
+        #[cfg(target_arch = "aarch64")]
+        {
+            let _ = USE_AVX2;
+            skia_rs_raster_opts_highp::memory::rcp_fast_8_neon(v)
+        }
+        #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
         {
             let _ = USE_AVX2;
             let mut out = [0.0f32; HIGHP_N];
@@ -1829,7 +1876,12 @@ impl<'a, const USE_AVX2: bool> HighpMemory for FfiHighpMemory<'a, USE_AVX2> {
             }
             out
         }
-        #[cfg(not(target_arch = "x86_64"))]
+        #[cfg(target_arch = "aarch64")]
+        {
+            let _ = USE_AVX2;
+            skia_rs_raster_opts_highp::memory::rcp_precise_8_neon(v)
+        }
+        #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
         {
             let _ = USE_AVX2;
             let mut out = [0.0f32; HIGHP_N];
@@ -1857,7 +1909,12 @@ impl<'a, const USE_AVX2: bool> HighpMemory for FfiHighpMemory<'a, USE_AVX2> {
                 out.assume_init()
             }
         }
-        #[cfg(not(target_arch = "x86_64"))]
+        #[cfg(target_arch = "aarch64")]
+        {
+            let _ = USE_AVX2;
+            skia_rs_raster_opts_highp::memory::rsqrt_8_neon(v)
+        }
+        #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
         {
             let _ = USE_AVX2;
             let mut out = [0.0f32; HIGHP_N];
@@ -3492,9 +3549,12 @@ unsafe fn read_mem_ctx(ctx: *mut c_void, mem: &mut FfiHighpBuilder) -> Option<us
     if ctx.is_null() {
         return None;
     }
-    Some(mem.mems.push(ptr::read_unaligned(
-        ctx as *const RasterOptsHighpCMemoryCtx,
-    )))
+    let p = ctx as *const RasterOptsHighpCMemoryCtx;
+    let id = mem.mems.push(ptr::read_unaligned(p));
+    if mem.track_patches {
+        mem.mem_ptrs.push(p);
+    }
+    Some(id)
 }
 
 #[inline]
@@ -3524,7 +3584,11 @@ unsafe fn read_matrix(ctx: *mut c_void, len: usize, mem: &mut FfiHighpBuilder) -
     }
     let mut vals = [0.0f32; 20];
     ptr::copy_nonoverlapping(ctx as *const f32, vals.as_mut_ptr(), len);
-    Some(mem.matrices.push(vals))
+    let id = mem.matrices.push(vals);
+    if mem.track_patches {
+        mem.mat_patches.push((id, len, ctx as *const f32));
+    }
+    Some(id)
 }
 
 #[inline]
@@ -3589,6 +3653,159 @@ pub extern "C" fn skia_rs_raster_opts_highp_has_op(op_idx: u32) -> bool {
     has_highp_op(op_idx)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum HighpDispatch {
+    Scalar,
+    #[cfg(target_arch = "x86_64")]
+    Avx2,
+    #[cfg(target_arch = "x86_64")]
+    Avx512,
+}
+
+#[inline]
+fn detect_highp_dispatch() -> HighpDispatch {
+    #[cfg(target_arch = "x86_64")]
+    {
+        if std::arch::is_x86_feature_detected!("avx2")
+            && std::arch::is_x86_feature_detected!("fma")
+        {
+            if std::arch::is_x86_feature_detected!("avx512f")
+                && std::arch::is_x86_feature_detected!("avx512bw")
+                && std::arch::is_x86_feature_detected!("avx512vl")
+            {
+                return HighpDispatch::Avx512;
+            }
+            return HighpDispatch::Avx2;
+        }
+    }
+    HighpDispatch::Scalar
+}
+
+/// Pre-compiled `highp` pipeline handle owned by `SkArenaAlloc` via `SkRasterPipeline::compile()`.
+///
+/// Decodes all C++ stages AND compiles the flat 16-byte `VmInst` table ONCE at compile
+/// time, eliminating per-span FFI stage decoding, TLS scratch churn, `has_vm_ops` scans,
+/// and `VmInst` recompilation on RuntimeEffects, Lottie, GMs, and blitters.
+pub struct RasterOptsHighpCompiled {
+    program: CompiledHighpProgram,
+    mem: FfiHighpBuilder,
+    tail_ptr: *mut u8,
+    trace_fns: RasterOptsHighpTraceFns,
+    dispatch: HighpDispatch,
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn skia_rs_raster_opts_highp_compile(
+    program: *const RasterOptsHighpStage,
+    tail_ptr: *mut u8,
+    trace_fns: *const RasterOptsHighpTraceFns,
+) -> *mut RasterOptsHighpCompiled {
+    if program.is_null() {
+        return ptr::null_mut();
+    }
+    let tfns = if trace_fns.is_null() {
+        RasterOptsHighpTraceFns::default()
+    } else {
+        ptr::read_unaligned(trace_fns)
+    };
+    let mut stages = ScratchVec::new();
+    let mut mem = FfiHighpBuilder::new();
+    mem.track_patches = true;
+    let mut ok = false;
+    decode_highp_program(program, &mut stages, &mut mem, &mut ok);
+    if !ok {
+        return ptr::null_mut();
+    }
+    let compiled = compile_program(stages.into_vec());
+    let dispatch = detect_highp_dispatch();
+    Box::into_raw(Box::new(RasterOptsHighpCompiled {
+        program: compiled,
+        mem,
+        tail_ptr,
+        trace_fns: tfns,
+        dispatch,
+    }))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn skia_rs_raster_opts_highp_run_compiled(
+    compiled: *mut RasterOptsHighpCompiled,
+    x0: usize,
+    y0: usize,
+    xlimit: usize,
+    ylimit: usize,
+) {
+    if compiled.is_null() || x0 >= xlimit || y0 >= ylimit {
+        return;
+    }
+    let c = &mut *compiled;
+    // Refresh dynamic `MemoryCtx` pointers (`fDstPtr`, `fMaskPtr`, `fEmbossCtx`, etc.).
+    let mems_mut = c.mem.mems.as_mut_slice();
+    for (dst, &p) in mems_mut.iter_mut().zip(c.mem.mem_ptrs.as_slice().iter()) {
+        *dst = ptr::read_unaligned(p);
+    }
+    // Refresh dynamic scalar floats (`Scale1Float`, `Lerp1Float`, `Dither`).
+    if !c.mem.float_patches.as_slice().is_empty() {
+        let stages_mut = c.program.stages_mut();
+        for &(stage_idx, p) in c.mem.float_patches.as_slice() {
+            let v = ptr::read_unaligned(p);
+            match &mut stages_mut[stage_idx] {
+                HighpStage::Scale1Float(slot) => *slot = v,
+                HighpStage::Lerp1Float(slot) => *slot = v,
+                HighpStage::Dither(slot) => *slot = v,
+                _ => {}
+            }
+        }
+    }
+    // Refresh dynamic matrices (`SkTransformShader`, `SkTriColorShader` mutating 2x3/4x3/perspective in-place).
+    if !c.mem.mat_patches.as_slice().is_empty() {
+        let mats_mut = c.mem.matrices.as_mut_slice();
+        for &(mat_id, len, p) in c.mem.mat_patches.as_slice() {
+            ptr::copy_nonoverlapping(p, mats_mut[mat_id].as_mut_ptr(), len);
+        }
+    }
+    // Refresh dynamic uniform colors (`drawAtlas` mutating `UniformColorCtx` in-place).
+    if !c.mem.ucolor_patches.as_slice().is_empty() {
+        let stages_mut = c.program.stages_mut();
+        for &(stage_idx, is_dst, p) in c.mem.ucolor_patches.as_slice() {
+            let uc = ptr::read_unaligned(p);
+            let rgba = [uc.r, uc.g, uc.b, uc.a];
+            if is_dst {
+                if let HighpStage::UniformColorDst(slot) = &mut stages_mut[stage_idx] {
+                    *slot = rgba;
+                }
+            } else if let HighpStage::UniformColor(slot) = &mut stages_mut[stage_idx] {
+                *slot = rgba;
+            }
+        }
+    }
+    match c.dispatch {
+        #[cfg(target_arch = "x86_64")]
+        HighpDispatch::Avx512 => {
+            let mut exec_mem = c.mem.build::<true>(c.tail_ptr, c.trace_fns);
+            c.program.run_avx512(x0, y0, xlimit, ylimit, &mut exec_mem);
+        }
+        #[cfg(target_arch = "x86_64")]
+        HighpDispatch::Avx2 => {
+            let mut exec_mem = c.mem.build::<true>(c.tail_ptr, c.trace_fns);
+            c.program.run_avx2(x0, y0, xlimit, ylimit, &mut exec_mem);
+        }
+        HighpDispatch::Scalar => {
+            let mut exec_mem = c.mem.build::<false>(c.tail_ptr, c.trace_fns);
+            c.program.run(x0, y0, xlimit, ylimit, &mut exec_mem);
+        }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn skia_rs_raster_opts_highp_destroy(
+    compiled: *mut RasterOptsHighpCompiled,
+) {
+    if !compiled.is_null() {
+        drop(Box::from_raw(compiled));
+    }
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_raster_opts_highp_run(
     x0: usize,
@@ -3611,15 +3828,54 @@ pub unsafe extern "C" fn skia_rs_raster_opts_highp_run(
 
     let mut scratch_guard = HighpScratchGuard::take();
     let scratch = scratch_guard.get_mut();
-    let stages = &mut scratch.stages;
-    let mut mem = &mut scratch.mem;
+    scratch.mem.track_patches = false;
+    let mut ok = false;
+    decode_highp_program(program, &mut scratch.stages, &mut scratch.mem, &mut ok);
+    if !ok {
+        return;
+    }
 
+    #[cfg(target_arch = "x86_64")]
+    {
+        if std::arch::is_x86_feature_detected!("avx2")
+            && std::arch::is_x86_feature_detected!("fma")
+        {
+            let mut exec_mem = scratch.mem.build::<true>(tail_ptr, tfns);
+            run_pipeline_avx2(
+                x0,
+                y0,
+                xlimit,
+                ylimit,
+                scratch.stages.as_slice(),
+                &mut exec_mem,
+            );
+            return;
+        }
+    }
+    let mut exec_mem = scratch.mem.build::<false>(tail_ptr, tfns);
+    run_pipeline(
+        x0,
+        y0,
+        xlimit,
+        ylimit,
+        scratch.stages.as_slice(),
+        &mut exec_mem,
+    );
+}
+
+unsafe fn decode_highp_program(
+    program: *const RasterOptsHighpStage,
+    stages: &mut ScratchVec<HighpStage>,
+    mut mem: &mut FfiHighpBuilder,
+    ok: &mut bool,
+) {
     let mut i = 0usize;
     loop {
         let raw = *program.add(i);
         i += 1;
 
         if raw.fn_tag == JUST_RETURN_TAG || raw.fn_tag == 0 {
+            *ok = true;
             break;
         }
         let op_idx = (raw.fn_tag - 1) as u32;
@@ -3729,14 +3985,22 @@ pub unsafe extern "C" fn skia_rs_raster_opts_highp_run(
                 if ctx.is_null() {
                     return;
                 }
-                let c = ptr::read_unaligned(ctx as *const RasterOptsHighpCUniformColorCtx);
+                let cp = ctx as *const RasterOptsHighpCUniformColorCtx;
+                if mem.track_patches {
+                    mem.ucolor_patches.push((stages.len(), false, cp));
+                }
+                let c = ptr::read_unaligned(cp);
                 HighpStage::UniformColor([c.r, c.g, c.b, c.a])
             }
             HighpOp::UniformColorDst => {
                 if ctx.is_null() {
                     return;
                 }
-                let c = ptr::read_unaligned(ctx as *const RasterOptsHighpCUniformColorCtx);
+                let cp = ctx as *const RasterOptsHighpCUniformColorCtx;
+                if mem.track_patches {
+                    mem.ucolor_patches.push((stages.len(), true, cp));
+                }
+                let c = ptr::read_unaligned(cp);
                 HighpStage::UniformColorDst([c.r, c.g, c.b, c.a])
             }
             HighpOp::SeedShader => HighpStage::SeedShader,
@@ -3744,7 +4008,11 @@ pub unsafe extern "C" fn skia_rs_raster_opts_highp_run(
                 if ctx.is_null() {
                     return;
                 }
-                HighpStage::Dither(ptr::read_unaligned(ctx as *const f32))
+                let fp = ctx as *const f32;
+                if mem.track_patches {
+                    mem.float_patches.push((stages.len(), fp));
+                }
+                HighpStage::Dither(ptr::read_unaligned(fp))
             }
 
             // ---- Pixel format loads / stores / gathers ----
@@ -3948,22 +4216,37 @@ pub unsafe extern "C" fn skia_rs_raster_opts_highp_run(
             HighpOp::Scale565 => HighpStage::Scale565 { mem_id: need!(read_mem_ctx(ctx, &mut mem)) },
             HighpOp::Scale1Float => {
                 if ctx.is_null() { return; }
-                HighpStage::Scale1Float(ptr::read_unaligned(ctx as *const f32))
+                let fp = ctx as *const f32;
+                if mem.track_patches {
+                    mem.float_patches.push((stages.len(), fp));
+                }
+                HighpStage::Scale1Float(ptr::read_unaligned(fp))
             }
             HighpOp::ScaleNative => HighpStage::ScaleNative { ptr_id: need!(reg_ptr(ctx, &mut mem)) },
             HighpOp::LerpU8 => HighpStage::LerpU8 { mem_id: need!(read_mem_ctx(ctx, &mut mem)) },
             HighpOp::Lerp565 => HighpStage::Lerp565 { mem_id: need!(read_mem_ctx(ctx, &mut mem)) },
             HighpOp::Lerp1Float => {
                 if ctx.is_null() { return; }
-                HighpStage::Lerp1Float(ptr::read_unaligned(ctx as *const f32))
+                let fp = ctx as *const f32;
+                if mem.track_patches {
+                    mem.float_patches.push((stages.len(), fp));
+                }
+                HighpStage::Lerp1Float(ptr::read_unaligned(fp))
             }
             HighpOp::LerpNative => HighpStage::LerpNative { ptr_id: need!(reg_ptr(ctx, &mut mem)) },
             HighpOp::Emboss => {
                 if ctx.is_null() { return; }
-                let e = ptr::read_unaligned(ctx as *const RasterOptsHighpCEmbossCtx);
+                let ep = ctx as *const RasterOptsHighpCEmbossCtx;
+                let e = ptr::read_unaligned(ep);
+                let mul_mem_id = mem.mems.push(e.mul);
+                let add_mem_id = mem.mems.push(e.add);
+                if mem.track_patches {
+                    mem.mem_ptrs.push(ptr::addr_of!((*ep).mul));
+                    mem.mem_ptrs.push(ptr::addr_of!((*ep).add));
+                }
                 HighpStage::Emboss {
-                    mul_mem_id: mem.mems.push(e.mul),
-                    add_mem_id: mem.mems.push(e.add),
+                    mul_mem_id,
+                    add_mem_id,
                 }
             }
             HighpOp::ByteTables => {
@@ -4776,19 +5059,6 @@ pub unsafe extern "C" fn skia_rs_raster_opts_highp_run(
 
         stages.push(stage);
     }
-
-    #[cfg(target_arch = "x86_64")]
-    {
-        if std::arch::is_x86_feature_detected!("avx2")
-            && std::arch::is_x86_feature_detected!("fma")
-        {
-            let mut exec_mem = mem.build::<true>(tail_ptr, tfns);
-            run_pipeline_avx2(x0, y0, xlimit, ylimit, stages.as_slice(), &mut exec_mem);
-            return;
-        }
-    }
-    let mut exec_mem = mem.build::<false>(tail_ptr, tfns);
-    run_pipeline(x0, y0, xlimit, ylimit, stages.as_slice(), &mut exec_mem);
 }
 
 #[cfg(test)]
@@ -4848,6 +5118,200 @@ mod scratch_tests {
             let mut g = HighpScratchGuard::take();
             let s = g.get_mut();
             assert!(s.stages.capacity() <= HIGHP_STAGES_MAX_CAP);
+        }
+    }
+
+    #[test]
+    fn compiled_highp_dynamic_patches_and_vm_match_uncompiled() {
+        let w = 29usize;
+        let h = 3usize;
+        let mut dst_comp_a = vec![0x8020_4060u32; w * h];
+        let mut dst_comp_b = vec![0xA050_3010u32; w * h];
+        let mut dst_ref_a = dst_comp_a.clone();
+        let mut dst_ref_b = dst_comp_b.clone();
+
+        let color = RasterOptsHighpCUniformColorCtx {
+            r: 0.75,
+            g: 0.35,
+            b: 0.2,
+            a: 0.85,
+            rgba: [191, 89, 51, 217],
+        };
+        let mut cov = 0.4f32;
+        let mut dither = 1.0 / 255.0f32;
+        let mut dst_ctx = RasterOptsHighpCMemoryCtx {
+            pixels: dst_comp_a.as_mut_ptr() as *mut c_void,
+            stride: w as i32,
+        };
+        let mut ref_ctx = RasterOptsHighpCMemoryCtx {
+            pixels: dst_ref_a.as_mut_ptr() as *mut c_void,
+            stride: w as i32,
+        };
+
+        let prog_comp = [
+            RasterOptsHighpStage {
+                fn_tag: HighpOp::UniformColor as usize + 1,
+                ctx: &color as *const _ as *mut c_void,
+            },
+            RasterOptsHighpStage {
+                fn_tag: HighpOp::Dither as usize + 1,
+                ctx: &mut dither as *mut f32 as *mut c_void,
+            },
+            RasterOptsHighpStage {
+                fn_tag: HighpOp::Scale1Float as usize + 1,
+                ctx: &mut cov as *mut f32 as *mut c_void,
+            },
+            RasterOptsHighpStage {
+                fn_tag: HighpOp::SrcOverRgba8888 as usize + 1,
+                ctx: &mut dst_ctx as *mut _ as *mut c_void,
+            },
+            RasterOptsHighpStage {
+                fn_tag: JUST_RETURN_TAG,
+                ctx: ptr::null_mut(),
+            },
+        ];
+        let prog_ref = [
+            RasterOptsHighpStage {
+                fn_tag: HighpOp::UniformColor as usize + 1,
+                ctx: &color as *const _ as *mut c_void,
+            },
+            RasterOptsHighpStage {
+                fn_tag: HighpOp::Dither as usize + 1,
+                ctx: &mut dither as *mut f32 as *mut c_void,
+            },
+            RasterOptsHighpStage {
+                fn_tag: HighpOp::Scale1Float as usize + 1,
+                ctx: &mut cov as *mut f32 as *mut c_void,
+            },
+            RasterOptsHighpStage {
+                fn_tag: HighpOp::SrcOverRgba8888 as usize + 1,
+                ctx: &mut ref_ctx as *mut _ as *mut c_void,
+            },
+            RasterOptsHighpStage {
+                fn_tag: JUST_RETURN_TAG,
+                ctx: ptr::null_mut(),
+            },
+        ];
+
+        let mut tail_c = 0xFFu8;
+        let mut tail_r = 0xFFu8;
+        let tfns = RasterOptsHighpTraceFns::default();
+
+        unsafe {
+            let compiled = skia_rs_raster_opts_highp_compile(
+                prog_comp.as_ptr(),
+                &mut tail_c,
+                &tfns,
+            );
+            assert!(!compiled.is_null());
+
+            // Span 1
+            skia_rs_raster_opts_highp_run_compiled(compiled, 0, 0, w, 2);
+            skia_rs_raster_opts_highp_run(0, 0, w, 2, prog_ref.as_ptr(), &mut tail_r, &tfns);
+            assert_eq!(dst_comp_a, dst_ref_a);
+
+            // Span 2: mutate dst MemoryCtx, coverage, and dither rate!
+            ptr::write(&mut cov, 0.85);
+            ptr::write(&mut dither, 1.0 / 63.0);
+            ptr::write(&mut dst_ctx.pixels, dst_comp_b.as_mut_ptr() as *mut c_void);
+            ptr::write(&mut ref_ctx.pixels, dst_ref_b.as_mut_ptr() as *mut c_void);
+            skia_rs_raster_opts_highp_run_compiled(compiled, 2, 1, w - 1, h);
+            skia_rs_raster_opts_highp_run(2, 1, w - 1, h, prog_ref.as_ptr(), &mut tail_r, &tfns);
+            assert_eq!(dst_comp_b, dst_ref_b);
+
+            skia_rs_raster_opts_highp_destroy(compiled);
+        }
+
+        // Now verify pre-compiled SkSL VM bytecode program across multiple spans.
+        let mut slot_mem_c = vec![0u8; 16 * SLOT_BYTES];
+        let mut slot_mem_r = vec![0u8; 16 * SLOT_BYTES];
+        let mut vm_dst_c = vec![0u32; w * 2];
+        let mut vm_dst_r = vec![0u32; w * 2];
+        let mut vm_ctx_c = RasterOptsHighpCMemoryCtx {
+            pixels: vm_dst_c.as_mut_ptr() as *mut c_void,
+            stride: w as i32,
+        };
+        let mut vm_ctx_r = RasterOptsHighpCMemoryCtx {
+            pixels: vm_dst_r.as_mut_ptr() as *mut c_void,
+            stride: w as i32,
+        };
+        let mut vm_tail_c = 0xFFu8;
+        let mut vm_tail_r = 0xFFu8;
+        let init_c = RasterOptsHighpCInitLaneMasksCtx { tail: &mut vm_tail_c };
+        let init_r = RasterOptsHighpCInitLaneMasksCtx { tail: &mut vm_tail_r };
+        let splat_ctx = RasterOptsHighpCConstantCtx {
+            value: 0.03125f32.to_bits() as i32,
+            dst: (4 * SLOT_BYTES) as u32,
+        };
+        let pack_const = |c: RasterOptsHighpCConstantCtx| -> *mut c_void {
+            let mut bits = [0u8; std::mem::size_of::<usize>()];
+            unsafe {
+                ptr::copy_nonoverlapping(
+                    &c as *const _ as *const u8,
+                    bits.as_mut_ptr(),
+                    std::mem::size_of::<RasterOptsHighpCConstantCtx>(),
+                );
+            }
+            usize::from_ne_bytes(bits) as *mut c_void
+        };
+        let make_vm_prog = |base: *mut u8,
+                            init: *const RasterOptsHighpCInitLaneMasksCtx,
+                            dst: *mut RasterOptsHighpCMemoryCtx| {
+            [
+                RasterOptsHighpStage {
+                    fn_tag: HighpOp::SetBasePointer as usize + 1,
+                    ctx: base as *mut c_void,
+                },
+                RasterOptsHighpStage {
+                    fn_tag: HighpOp::InitLaneMasks as usize + 1,
+                    ctx: init as *mut c_void,
+                },
+                RasterOptsHighpStage {
+                    fn_tag: HighpOp::StoreDeviceXy01 as usize + 1,
+                    ctx: base as *mut c_void,
+                },
+                RasterOptsHighpStage {
+                    fn_tag: HighpOp::Splat4Constants as usize + 1,
+                    ctx: pack_const(splat_ctx),
+                },
+                RasterOptsHighpStage {
+                    fn_tag: HighpOp::Mul4Floats as usize + 1,
+                    ctx: base as *mut c_void,
+                },
+                RasterOptsHighpStage {
+                    fn_tag: HighpOp::LoadSrc as usize + 1,
+                    ctx: base as *mut c_void,
+                },
+                RasterOptsHighpStage {
+                    fn_tag: HighpOp::Clamp01 as usize + 1,
+                    ctx: ptr::null_mut(),
+                },
+                RasterOptsHighpStage {
+                    fn_tag: HighpOp::Store8888 as usize + 1,
+                    ctx: dst as *mut c_void,
+                },
+                RasterOptsHighpStage {
+                    fn_tag: JUST_RETURN_TAG,
+                    ctx: ptr::null_mut(),
+                },
+            ]
+        };
+        let vm_prog_c = make_vm_prog(slot_mem_c.as_mut_ptr(), &init_c, &mut vm_ctx_c);
+        let vm_prog_r = make_vm_prog(slot_mem_r.as_mut_ptr(), &init_r, &mut vm_ctx_r);
+
+        unsafe {
+            let compiled = skia_rs_raster_opts_highp_compile(
+                vm_prog_c.as_ptr(),
+                &mut vm_tail_c,
+                &tfns,
+            );
+            assert!(!compiled.is_null());
+            skia_rs_raster_opts_highp_run_compiled(compiled, 0, 0, 13, 1);
+            skia_rs_raster_opts_highp_run_compiled(compiled, 13, 0, w, 2);
+            skia_rs_raster_opts_highp_run(0, 0, 13, 1, vm_prog_r.as_ptr(), &mut vm_tail_r, &tfns);
+            skia_rs_raster_opts_highp_run(13, 0, w, 2, vm_prog_r.as_ptr(), &mut vm_tail_r, &tfns);
+            assert_eq!(vm_dst_c, vm_dst_r);
+            skia_rs_raster_opts_highp_destroy(compiled);
         }
     }
 }

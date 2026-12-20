@@ -1047,26 +1047,31 @@ private:
         CgExprDesc desc{};
         desc.expr_type = this->lowerType(&expr.type());
         desc.pos = pack_pos(expr.position());
-        if (fMode & kLowerSpirv) {
-            desc.is_compile_time_constant = SkSL::Analysis::IsCompileTimeConstant(expr);
-            desc.has_constant_value = (SkSL::ConstantFolder::GetConstantValueOrNull(expr) != nullptr);
-            SKSL_INT ci = 0;
-            if (SkSL::ConstantFolder::GetConstantInt(expr, &ci)) {
-                desc.has_const_int = true;
-                desc.int_val = ci;
-            }
-        }
 
-        std::vector<uint32_t> children;
-        std::vector<int8_t> swizzleComps;
+        constexpr size_t kSmallChildren = 8;
+        uint32_t smallChildren[kSmallChildren];
+        size_t smallChildCount = 0;
+        std::vector<uint32_t> largeChildren;
+        int8_t swizzleBuf[4];
+        size_t swizzleLen = 0;
         const SkSL::FunctionCall* callStablePtr = nullptr;
 
         auto lowerArgs = [&](const auto& span) {
-            children.reserve(span.size());
-            for (const auto& arg : span) {
-                children.push_back(this->lowerExpr(*arg));
+            const size_t n = static_cast<size_t>(span.size());
+            if (n <= kSmallChildren) {
+                for (const auto& arg : span) {
+                    smallChildren[smallChildCount++] = this->lowerExpr(*arg);
+                }
+            } else {
+                largeChildren.reserve(n);
+                for (const auto& arg : span) {
+                    largeChildren.push_back(this->lowerExpr(*arg));
+                }
             }
         };
+
+        const bool isSpirv = (fMode & kLowerSpirv) != 0;
+        bool isCtc = false;
 
         switch (expr.kind()) {
             case SkSL::Expression::Kind::kBinary: {
@@ -1101,6 +1106,21 @@ private:
                 desc.aux_type_or_func = this->lowerType(&c.type());
                 auto span = c.argumentSpan();
                 lowerArgs(span);
+                if (isSpirv) {
+                    isCtc = true;
+                    const uint32_t* kidsPtr =
+                            largeChildren.empty() ? smallChildren : largeChildren.data();
+                    const size_t kidsLen =
+                            largeChildren.empty() ? smallChildCount : largeChildren.size();
+                    for (size_t i = 0; i < kidsLen; ++i) {
+                        if (!fExprIsCtc[kidsPtr[i]]) {
+                            isCtc = false;
+                            break;
+                        }
+                    }
+                    desc.is_compile_time_constant = isCtc;
+                    desc.has_constant_value = isCtc;
+                }
                 if ((fMode & kLowerGlsl) && expr.is<SkSL::ConstructorCompound>() &&
                     c.type().isMatrix() && span.size() == 1 &&
                     span.front()->type().isVector() && span.front()->type().columns() == 4) {
@@ -1115,16 +1135,22 @@ private:
             case SkSL::Expression::Kind::kConstructorScalarCast:
             case SkSL::Expression::Kind::kConstructorCompoundCast: {
                 const auto& c = expr.asAnyConstructor();
+                bool ctcEligible = false;
                 switch (expr.kind()) {
                     case SkSL::Expression::Kind::kConstructorArrayCast: desc.kind = CgExprKind_ConstructorArrayCast; break;
-                    case SkSL::Expression::Kind::kConstructorDiagonalMatrix: desc.kind = CgExprKind_ConstructorDiagonalMatrix; break;
-                    case SkSL::Expression::Kind::kConstructorSplat: desc.kind = CgExprKind_ConstructorSplat; break;
-                    case SkSL::Expression::Kind::kConstructorMatrixResize: desc.kind = CgExprKind_ConstructorMatrixResize; break;
+                    case SkSL::Expression::Kind::kConstructorDiagonalMatrix: desc.kind = CgExprKind_ConstructorDiagonalMatrix; ctcEligible = true; break;
+                    case SkSL::Expression::Kind::kConstructorSplat: desc.kind = CgExprKind_ConstructorSplat; ctcEligible = true; break;
+                    case SkSL::Expression::Kind::kConstructorMatrixResize: desc.kind = CgExprKind_ConstructorMatrixResize; ctcEligible = true; break;
                     case SkSL::Expression::Kind::kConstructorScalarCast: desc.kind = CgExprKind_ConstructorScalarCast; break;
                     default: desc.kind = CgExprKind_ConstructorCompoundCast; break;
                 }
                 desc.aux_type_or_func = this->lowerType(&c.type());
                 desc.a = this->lowerExpr(*c.argumentSpan().front());
+                if (isSpirv && ctcEligible) {
+                    isCtc = fExprIsCtc[desc.a] != 0;
+                    desc.is_compile_time_constant = isCtc;
+                    desc.has_constant_value = isCtc;
+                }
                 break;
             }
             case SkSL::Expression::Kind::kEmpty:
@@ -1171,9 +1197,17 @@ private:
                 } else if (l.type().isInteger()) {
                     desc.kind = CgExprKind_LiteralInt;
                     desc.int_val = l.intValue();
+                    if (isSpirv) {
+                        desc.has_const_int = true;
+                    }
                 } else {
                     desc.kind = CgExprKind_LiteralFloat;
                     desc.float_val = l.floatValue();
+                }
+                if (isSpirv) {
+                    isCtc = true;
+                    desc.is_compile_time_constant = true;
+                    desc.has_constant_value = true;
                 }
                 break;
             }
@@ -1202,7 +1236,11 @@ private:
                 const auto& sw = expr.as<SkSL::Swizzle>();
                 desc.kind = CgExprKind_Swizzle;
                 desc.a = this->lowerExpr(*sw.base());
-                swizzleComps.assign(sw.components().begin(), sw.components().end());
+                const auto& comps = sw.components();
+                swizzleLen = std::min<size_t>(static_cast<size_t>(comps.size()), 4);
+                for (size_t k = 0; k < swizzleLen; ++k) {
+                    swizzleBuf[k] = comps[k];
+                }
                 break;
             }
             case SkSL::Expression::Kind::kTernary: {
@@ -1218,11 +1256,22 @@ private:
                 desc.kind = CgExprKind_VariableReference;
                 desc.aux_type_or_func = this->lowerVar(ref.variable());
                 desc.ref_kind = static_cast<int8_t>(ref.refKind());
-                if (fMode & kLowerSpirv) {
-                    const SkSL::Expression* cv = SkSL::ConstantFolder::GetConstantValueOrNull(ref);
-                    desc.b = (cv && cv != &expr) ? this->lowerExpr(*cv) : kInvalidId;
-                } else {
-                    desc.b = kInvalidId;
+                desc.b = kInvalidId;
+                if (isSpirv &&
+                    ref.refKind() == SkSL::VariableRefKind::kRead &&
+                    ref.variable()->modifierFlags().isConst() &&
+                    ref.variable()->initialValue() != nullptr) {
+                    if (const SkSL::Expression* cv =
+                                SkSL::ConstantFolder::GetConstantValueOrNull(ref)) {
+                        desc.has_constant_value = true;
+                        if (cv->isIntLiteral()) {
+                            desc.has_const_int = true;
+                            desc.int_val = cv->as<SkSL::Literal>().intValue();
+                        }
+                        if (cv != &expr) {
+                            desc.b = this->lowerExpr(*cv);
+                        }
+                    }
                 }
                 break;
             }
@@ -1232,8 +1281,16 @@ private:
                 break;
         }
 
-        uint32_t id = skia_rs_sksl_cg_add_expr(fRustProg, &desc, children.data(), children.size(),
-                                               swizzleComps.data(), swizzleComps.size());
+        const uint32_t* kidsPtr = largeChildren.empty() ? smallChildren : largeChildren.data();
+        const size_t kidsLen = largeChildren.empty() ? smallChildCount : largeChildren.size();
+        uint32_t id = skia_rs_sksl_cg_add_expr(fRustProg, &desc, kidsPtr, kidsLen,
+                                               swizzleBuf, swizzleLen);
+        if (isSpirv) {
+            if (fExprIsCtc.size() <= id) {
+                fExprIsCtc.resize(static_cast<size_t>(id) + 1, 0);
+            }
+            fExprIsCtc[id] = isCtc ? 1 : 0;
+        }
         if (callStablePtr) {
             fCallMap.set(callStablePtr, id);
         }
@@ -1244,7 +1301,10 @@ private:
         CgStmtDesc desc{};
         desc.is_empty = s.isEmpty();
         desc.pos = pack_pos(s.position());
-        std::vector<uint32_t> children;
+        constexpr size_t kSmallStmtChildren = 16;
+        uint32_t smallChildren[kSmallStmtChildren];
+        size_t smallChildCount = 0;
+        std::vector<uint32_t> largeChildren;
         std::vector<CgSwitchCaseDesc> cases;
 
         switch (s.kind()) {
@@ -1252,9 +1312,16 @@ private:
                 const auto& b = s.as<SkSL::Block>();
                 desc.kind = CgStmtKind_Block;
                 desc.flag = b.isScope();
-                children.reserve(b.children().size());
-                for (const auto& child : b.children()) {
-                    children.push_back(this->lowerStmt(*child));
+                const size_t n = static_cast<size_t>(b.children().size());
+                if (n <= kSmallStmtChildren) {
+                    for (const auto& child : b.children()) {
+                        smallChildren[smallChildCount++] = this->lowerStmt(*child);
+                    }
+                } else {
+                    largeChildren.reserve(n);
+                    for (const auto& child : b.children()) {
+                        largeChildren.push_back(this->lowerStmt(*child));
+                    }
                 }
                 break;
             }
@@ -1335,8 +1402,10 @@ private:
                 desc.kind = CgStmtKind_Nop;
                 break;
         }
+        const uint32_t* kidsPtr = largeChildren.empty() ? smallChildren : largeChildren.data();
+        const size_t kidsLen = largeChildren.empty() ? smallChildCount : largeChildren.size();
         return skia_rs_sksl_cg_add_stmt(
-                fRustProg, &desc, children.data(), children.size(), cases.data(), cases.size());
+                fRustProg, &desc, kidsPtr, kidsLen, cases.data(), cases.size());
     }
 
     void lowerElement(const SkSL::ProgramElement& e, bool isShared) {
@@ -1467,6 +1536,7 @@ private:
     skia_private::THashMap<const SkSL::Variable*, uint32_t> fVarMap;
     skia_private::THashMap<const SkSL::FunctionDeclaration*, uint32_t> fFuncMap;
     skia_private::THashMap<const SkSL::FunctionCall*, uint32_t> fCallMap;
+    std::vector<uint8_t> fExprIsCtc;
 };
 
 }  // namespace

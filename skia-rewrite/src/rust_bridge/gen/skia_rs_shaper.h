@@ -40,10 +40,6 @@ typedef struct SkiaRsPrimitiveLine SkiaRsPrimitiveLine;
 #define SKIA_RS_FWD_SkiaRsShaperFontOps_DEFINED
 typedef struct SkiaRsShaperFontOps SkiaRsShaperFontOps;
 #endif
-#ifndef SKIA_RS_FWD_SkiaRsShaperU16s_DEFINED
-#define SKIA_RS_FWD_SkiaRsShaperU16s_DEFINED
-typedef struct SkiaRsShaperU16s SkiaRsShaperU16s;
-#endif
 
 #ifndef SKIA_RS_TYPE_SkiaRsBlobHandlerState_DEFINED
 #define SKIA_RS_TYPE_SkiaRsBlobHandlerState_DEFINED
@@ -74,12 +70,15 @@ struct SkiaRsFeature {
 #define SKIA_RS_TYPE_SkiaRsFontFallbackCallbacks_DEFINED
 struct SkiaRsFontFallbackCallbacks {
     void* ctx;
+    bool has_fallback_mgr;
     bool (*primary_has_glyph)(void*, int32_t);
     bool (*fallback_has_glyph)(void*, int32_t);
     bool (*install_fallback_for_char)(void*, int32_t);
     bool (*probe_fallback_for_char)(void*, int32_t);
     bool (*current_is_primary_typeface)(void*, bool);
     bool (*current_has_glyph)(void*, bool, int32_t);
+    bool (*ascii_glyph_mask)(void*, bool, uint64_t*, uint64_t*);
+    void (*batch_has_glyphs)(void*, bool, const int32_t*, size_t, bool*);
 };
 #endif
 
@@ -136,17 +135,7 @@ struct SkiaRsShaperFontOps {
 };
 #endif
 
-#ifndef SKIA_RS_TYPE_SkiaRsShaperU16s_DEFINED
-#define SKIA_RS_TYPE_SkiaRsShaperU16s_DEFINED
-struct SkiaRsShaperU16s {
-    uint16_t* ptr;
-    size_t len;
-    size_t cap;
-};
-#endif
-
-bool skia_rs_shaper_utf8_to_utf16(const uint8_t* utf8_ptr, size_t utf8_len, SkiaRsShaperU16s* out_buf);
-void skia_rs_shaper_free_u16s(SkiaRsShaperU16s buf);
+bool skia_rs_shaper_utf8_to_utf16_into(const uint8_t* utf8_ptr, size_t utf8_len, uint16_t* dst_ptr, size_t dst_cap, size_t* out_len);
 void skia_rs_shaper_blob_begin_line(SkiaRsBlobHandlerState* state);
 void skia_rs_shaper_blob_run_info(SkiaRsBlobHandlerState* state, float ascent, float descent, float leading);
 void skia_rs_shaper_blob_commit_run_info(SkiaRsBlobHandlerState* state);

@@ -1,9 +1,9 @@
 //! Safe Rust port of `modules/skparagraph/src/ParagraphCache.cpp` and a reusable O(1) LRU cache.
 
-use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 
-use crate::font_args::FontArgs;
+use crate::font_args::{FontArgs, PaletteOverride, VariationCoordinate};
+use crate::fx_hash::{FxHashMap, FxHasher};
 use crate::styles::{
     nearly_equal, shape_with_same_font, FontFeature, FontStyle, PlaceholderStyle, StrutStyle,
     TextStyleFontFields, SCALAR_NEARLY_ZERO,
@@ -20,17 +20,19 @@ struct LruNode<K, V> {
     hash: u64,
     prev: Option<usize>,
     next: Option<usize>,
+    bucket_next: Option<usize>,
 }
 
-/// Safe O(1) LRU cache backed by a slot arena + doubly-linked index list + hash buckets.
+/// Safe O(1) LRU cache backed by a slot arena + doubly-linked index list + intrusive hash buckets.
 ///
 /// Eviction removes the tail slot directly by arena index and stored hash, so it never relies
-/// on re-hashing or re-comparing an evicted key.
+/// on re-hashing or re-comparing an evicted key. Intrusive bucket chaining eliminates per-bucket
+/// `Vec<usize>` heap allocations, and `FxHashMap` avoids SipHash overhead.
 pub struct LruCache<K, V> {
     max_entries: usize,
     nodes: Vec<Option<LruNode<K, V>>>,
     free_list: Vec<usize>,
-    buckets: HashMap<u64, Vec<usize>>,
+    buckets: FxHashMap<u64, usize>,
     head: Option<usize>,
     tail: Option<usize>,
     len: usize,
@@ -42,7 +44,7 @@ impl<K: CacheKey, V> LruCache<K, V> {
             max_entries,
             nodes: Vec::new(),
             free_list: Vec::new(),
-            buckets: HashMap::new(),
+            buckets: FxHashMap::default(),
             head: None,
             tail: None,
             len: 0,
@@ -59,16 +61,22 @@ impl<K: CacheKey, V> LruCache<K, V> {
         self.len == 0
     }
 
-    fn find_slot(&self, key: &K, hash: u64) -> Option<usize> {
-        let bucket = self.buckets.get(&hash)?;
-        for &slot in bucket {
-            if let Some(node) = &self.nodes[slot] {
-                if node.key == *key {
-                    return Some(slot);
-                }
+    #[inline]
+    fn find_slot_by(&self, hash: u64, eq: impl Fn(&K) -> bool) -> Option<usize> {
+        let mut cur = self.buckets.get(&hash).copied();
+        while let Some(slot) = cur {
+            let node = self.nodes[slot].as_ref()?;
+            if eq(&node.key) {
+                return Some(slot);
             }
+            cur = node.bucket_next;
         }
         None
+    }
+
+    #[inline]
+    fn find_slot(&self, key: &K, hash: u64) -> Option<usize> {
+        self.find_slot_by(hash, |k| k == key)
     }
 
     fn unlink(&mut self, slot: usize) {
@@ -120,6 +128,15 @@ impl<K: CacheKey, V> LruCache<K, V> {
         self.push_front(slot);
     }
 
+    /// Zero-allocation borrowed lookup using a precomputed `hash` and key comparator.
+    /// Promotes the matched entry to MRU position on hit.
+    #[inline]
+    pub fn find_by(&mut self, hash: u64, eq: impl Fn(&K) -> bool) -> Option<&V> {
+        let slot = self.find_slot_by(hash, eq)?;
+        self.move_to_front(slot);
+        self.nodes[slot].as_ref().map(|n| &n.value)
+    }
+
     /// Looks up `key`, moving the matched entry to MRU position on hit.
     pub fn find(&mut self, key: &K) -> Option<&V> {
         let hash = key.cache_hash();
@@ -143,12 +160,28 @@ impl<K: CacheKey, V> LruCache<K, V> {
             if let Some(tail_slot) = self.tail {
                 self.unlink(tail_slot);
                 if let Some(old_node) = self.nodes[tail_slot].take() {
-                    if let Some(bucket) = self.buckets.get_mut(&old_node.hash) {
-                        if let Some(pos) = bucket.iter().position(|&s| s == tail_slot) {
-                            bucket.swap_remove(pos);
-                        }
-                        if bucket.is_empty() {
-                            self.buckets.remove(&old_node.hash);
+                    let old_hash = old_node.hash;
+                    let old_next = old_node.bucket_next;
+                    if let Some(&head_slot) = self.buckets.get(&old_hash) {
+                        if head_slot == tail_slot {
+                            if let Some(nxt) = old_next {
+                                self.buckets.insert(old_hash, nxt);
+                            } else {
+                                self.buckets.remove(&old_hash);
+                            }
+                        } else {
+                            let mut prev = head_slot;
+                            while let Some(nxt) =
+                                self.nodes[prev].as_ref().and_then(|n| n.bucket_next)
+                            {
+                                if nxt == tail_slot {
+                                    if let Some(pn) = &mut self.nodes[prev] {
+                                        pn.bucket_next = old_next;
+                                    }
+                                    break;
+                                }
+                                prev = nxt;
+                            }
                         }
                     }
                     evicted = Some(old_node.value);
@@ -158,6 +191,7 @@ impl<K: CacheKey, V> LruCache<K, V> {
             }
         }
 
+        let old_bucket_head = self.buckets.get(&hash).copied();
         let slot = if let Some(reused) = self.free_list.pop() {
             self.nodes[reused] = Some(LruNode {
                 key,
@@ -165,6 +199,7 @@ impl<K: CacheKey, V> LruCache<K, V> {
                 hash,
                 prev: None,
                 next: None,
+                bucket_next: old_bucket_head,
             });
             reused
         } else {
@@ -175,11 +210,12 @@ impl<K: CacheKey, V> LruCache<K, V> {
                 hash,
                 prev: None,
                 next: None,
+                bucket_next: old_bucket_head,
             }));
             idx
         };
 
-        self.buckets.entry(hash).or_default().push(slot);
+        self.buckets.insert(hash, slot);
         self.push_front(slot);
         self.len += 1;
 
@@ -231,7 +267,7 @@ pub fn mix_hash(mut hash: u32, data: u32) -> u32 {
 }
 
 #[inline]
-fn good_hash_u32(v: u32) -> u32 {
+pub fn good_hash_u32(v: u32) -> u32 {
     let mut x = v;
     x = x.wrapping_mul(0xcc9e_2d51);
     x = x.rotate_left(15);
@@ -240,7 +276,7 @@ fn good_hash_u32(v: u32) -> u32 {
 }
 
 #[inline]
-fn good_hash_bytes(bytes: &[u8]) -> u32 {
+pub fn good_hash_bytes(bytes: &[u8]) -> u32 {
     let mut h: u32 = 2166136261;
     for &b in bytes {
         h ^= b as u32;
@@ -250,7 +286,7 @@ fn good_hash_bytes(bytes: &[u8]) -> u32 {
 }
 
 #[inline]
-fn good_hash_range(start: usize, end: usize) -> u32 {
+pub fn good_hash_range(start: usize, end: usize) -> u32 {
     let mut h = good_hash_u32(start as u32);
     h = mix_hash(h, good_hash_u32((start >> 32) as u32));
     h = mix_hash(h, good_hash_u32(end as u32));
@@ -258,22 +294,38 @@ fn good_hash_range(start: usize, end: usize) -> u32 {
 }
 
 #[inline]
-fn good_hash_font_style(fs: FontStyle) -> u32 {
+pub fn good_hash_font_style(fs: FontStyle) -> u32 {
     let mut h = good_hash_u32(fs.weight as u32);
     h = mix_hash(h, good_hash_u32(fs.width as u32));
     mix_hash(h, good_hash_u32(fs.slant as u32))
 }
 
 #[inline]
+pub fn hash_font_args_u32(
+    collection_index: i32,
+    coords: &[VariationCoordinate],
+    palette_index: i32,
+    overrides: &[PaletteOverride],
+) -> u32 {
+    let mut hasher = FxHasher::new();
+    collection_index.hash(&mut hasher);
+    coords.hash(&mut hasher);
+    palette_index.hash(&mut hasher);
+    overrides.hash(&mut hasher);
+    let v = hasher.finish();
+    (v as u32) ^ ((v >> 32) as u32)
+}
+
+#[inline]
 fn hash_opt_font_args(args: &Option<FontArgs>) -> u32 {
     match args {
         None => 0,
-        Some(a) => {
-            let mut hasher = std::collections::hash_map::DefaultHasher::new();
-            a.hash(&mut hasher);
-            let v = hasher.finish();
-            (v as u32) ^ ((v >> 32) as u32)
-        }
+        Some(a) => hash_font_args_u32(
+            a.collection_index,
+            &a.coordinates,
+            a.palette_index,
+            &a.palette_overrides,
+        ),
     }
 }
 
@@ -629,6 +681,41 @@ impl ParagraphCacheCore {
             return true;
         }
         false
+    }
+
+    /// Zero-allocation borrowed lookup using precomputed `hash` and key comparator.
+    pub fn find_by(&mut self, hash: u32, eq: impl Fn(&ParagraphCacheKey) -> bool) -> Option<u64> {
+        if !self.cache_is_on {
+            return None;
+        }
+        self.stats.total_requests += 1;
+        match self.lru.find_by(hash as u64, eq).copied() {
+            Some(handle) => Some(handle),
+            None => {
+                self.stats.cache_misses += 1;
+                None
+            }
+        }
+    }
+
+    /// Zero-allocation borrowed update decision using precomputed `hash`, `text`, and comparator.
+    pub fn prepare_update_by(
+        &mut self,
+        hash: u32,
+        text: &[u8],
+        eq: impl Fn(&ParagraphCacheKey) -> bool,
+    ) -> CacheUpdateDecision {
+        if !self.cache_is_on {
+            return CacheUpdateDecision::Disabled;
+        }
+        self.stats.total_requests += 1;
+        if self.lru.find_by(hash as u64, eq).is_some() {
+            return CacheUpdateDecision::AlreadyCached;
+        }
+        if self.is_possibly_text_editing(text) {
+            return CacheUpdateDecision::PossiblyTextEditing;
+        }
+        CacheUpdateDecision::ShouldInsert
     }
 
     /// Looks up a cached paragraph handle, updating request/miss statistics.

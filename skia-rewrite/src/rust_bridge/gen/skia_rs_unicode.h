@@ -16,26 +16,6 @@ extern "C" {
 #define SKIA_RS_FWD_RawSkICULib_DEFINED
 typedef struct RawSkICULib RawSkICULib;
 #endif
-#ifndef SKIA_RS_FWD_SkiaRsUnicodeBidiRegion_DEFINED
-#define SKIA_RS_FWD_SkiaRsUnicodeBidiRegion_DEFINED
-typedef struct SkiaRsUnicodeBidiRegion SkiaRsUnicodeBidiRegion;
-#endif
-#ifndef SKIA_RS_FWD_SkiaRsUnicodeBidiRegions_DEFINED
-#define SKIA_RS_FWD_SkiaRsUnicodeBidiRegions_DEFINED
-typedef struct SkiaRsUnicodeBidiRegions SkiaRsUnicodeBidiRegions;
-#endif
-#ifndef SKIA_RS_FWD_SkiaRsUnicodeBytes_DEFINED
-#define SKIA_RS_FWD_SkiaRsUnicodeBytes_DEFINED
-typedef struct SkiaRsUnicodeBytes SkiaRsUnicodeBytes;
-#endif
-#ifndef SKIA_RS_FWD_SkiaRsUnicodePositions_DEFINED
-#define SKIA_RS_FWD_SkiaRsUnicodePositions_DEFINED
-typedef struct SkiaRsUnicodePositions SkiaRsUnicodePositions;
-#endif
-#ifndef SKIA_RS_FWD_SkiaRsUnicodeU16s_DEFINED
-#define SKIA_RS_FWD_SkiaRsUnicodeU16s_DEFINED
-typedef struct SkiaRsUnicodeU16s SkiaRsUnicodeU16s;
-#endif
 
 #ifndef SKIA_RS_TYPE_RawSkICULib_DEFINED
 #define SKIA_RS_TYPE_RawSkICULib_DEFINED
@@ -76,63 +56,14 @@ struct RawSkICULib {
 };
 #endif
 
-#ifndef SKIA_RS_TYPE_SkiaRsUnicodeBidiRegion_DEFINED
-#define SKIA_RS_TYPE_SkiaRsUnicodeBidiRegion_DEFINED
-struct SkiaRsUnicodeBidiRegion {
-    size_t start;
-    size_t end;
-    uint8_t level;
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_SkiaRsUnicodeBidiRegions_DEFINED
-#define SKIA_RS_TYPE_SkiaRsUnicodeBidiRegions_DEFINED
-struct SkiaRsUnicodeBidiRegions {
-    SkiaRsUnicodeBidiRegion* ptr;
-    size_t len;
-    size_t cap;
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_SkiaRsUnicodeBytes_DEFINED
-#define SKIA_RS_TYPE_SkiaRsUnicodeBytes_DEFINED
-struct SkiaRsUnicodeBytes {
-    uint8_t* ptr;
-    size_t len;
-    size_t cap;
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_SkiaRsUnicodePositions_DEFINED
-#define SKIA_RS_TYPE_SkiaRsUnicodePositions_DEFINED
-struct SkiaRsUnicodePositions {
-    size_t* ptr;
-    size_t len;
-    size_t cap;
-};
-#endif
-
-#ifndef SKIA_RS_TYPE_SkiaRsUnicodeU16s_DEFINED
-#define SKIA_RS_TYPE_SkiaRsUnicodeU16s_DEFINED
-struct SkiaRsUnicodeU16s {
-    uint16_t* ptr;
-    size_t len;
-    size_t cap;
-};
-#endif
-
-void skia_rs_unicode_free_bytes(SkiaRsUnicodeBytes buf);
-void skia_rs_unicode_free_u16s(SkiaRsUnicodeU16s buf);
-void skia_rs_unicode_free_positions(SkiaRsUnicodePositions buf);
-void skia_rs_unicode_free_bidi_regions(SkiaRsUnicodeBidiRegions buf);
 bool skia_rs_unicode_has_tabulation_flag(uint32_t flags);
 bool skia_rs_unicode_has_hard_line_break_flag(uint32_t flags);
 bool skia_rs_unicode_has_soft_line_break_flag(uint32_t flags);
 bool skia_rs_unicode_has_grapheme_start_flag(uint32_t flags);
 bool skia_rs_unicode_has_control_flag(uint32_t flags);
 bool skia_rs_unicode_has_part_of_white_space_break_flag(uint32_t flags);
-bool skia_rs_unicode_utf16_to_utf8(const uint16_t* src, size_t len, SkiaRsUnicodeBytes* out);
-bool skia_rs_unicode_utf8_to_utf16(const uint8_t* src, size_t len, SkiaRsUnicodeU16s* out);
+bool skia_rs_unicode_utf16_to_utf8_into(const uint16_t* src, size_t len, uint8_t* dst, size_t dst_cap, size_t* out_len);
+bool skia_rs_unicode_utf8_to_utf16_into(const uint8_t* src, size_t len, uint16_t* dst, size_t dst_cap, size_t* out_len);
 bool skia_rs_unicode_is_control(int32_t ch);
 bool skia_rs_unicode_is_whitespace(int32_t ch);
 bool skia_rs_unicode_is_space(int32_t ch);
@@ -146,14 +77,14 @@ bool skia_rs_unicode_is_emoji_modifier_base(int32_t ch);
 bool skia_rs_unicode_is_regional_indicator(int32_t ch);
 bool skia_rs_unicode_is_ideographic(int32_t ch);
 uint8_t skia_rs_unicode_direction_to_para_level(int32_t dir);
-void skia_rs_unicode_extract_bidi_regions(const uint8_t* utf8, size_t utf8_len, size_t utf16_len, bool is_mixed, uint8_t (*get_level_cb)(const void*, size_t), const void* ctx, SkiaRsUnicodeBidiRegions* out);
+void skia_rs_unicode_extract_bidi_regions_cb(const uint8_t* utf8, size_t utf8_len, size_t utf16_len, bool is_mixed, uint8_t (*get_level_cb)(const void*, size_t), const void* ctx, void (*emit_cb)(void*, size_t, size_t, uint8_t), void* emit_ctx);
 void* skia_rs_unicode_icu_make_break_iter(const void* icu_lib, int32_t break_type, const char* bcp47);
 bool skia_rs_unicode_icu_break_set_utf8(const void* icu_lib, void* iter, const uint8_t* text, int32_t len);
 bool skia_rs_unicode_icu_break_set_utf16(const void* icu_lib, void* iter, const uint16_t* text, int32_t len);
-bool skia_rs_unicode_icu_to_upper(const void* icu_lib, const uint8_t* utf8, size_t utf8_len, const char* locale, SkiaRsUnicodeBytes* out);
-bool skia_rs_unicode_icu_extract_bidi(const void* icu_lib, const uint8_t* utf8, size_t utf8_len, int32_t dir, SkiaRsUnicodeBidiRegions* out);
-bool skia_rs_unicode_icu_get_words(const void* icu_lib, const uint8_t* utf8, size_t utf8_len, const char* locale, bool as_utf8, SkiaRsUnicodePositions* out);
-bool skia_rs_unicode_icu_get_sentences(const void* icu_lib, const uint8_t* utf8, size_t utf8_len, SkiaRsUnicodePositions* out);
+bool skia_rs_unicode_icu_to_upper_cb(const void* icu_lib, const uint8_t* utf8, size_t utf8_len, const char* locale, void (*emit_cb)(void*, const uint8_t*, size_t), void* emit_ctx);
+bool skia_rs_unicode_icu_extract_bidi_cb(const void* icu_lib, const uint8_t* utf8, size_t utf8_len, int32_t dir, void (*emit_cb)(void*, size_t, size_t, uint8_t), void* emit_ctx);
+bool skia_rs_unicode_icu_get_words_cb(const void* icu_lib, const uint8_t* utf8, size_t utf8_len, const char* locale, bool as_utf8, void (*emit_cb)(void*, const size_t*, size_t), void* emit_ctx);
+bool skia_rs_unicode_icu_get_sentences_cb(const void* icu_lib, const uint8_t* utf8, size_t utf8_len, void (*emit_cb)(void*, const size_t*, size_t), void* emit_ctx);
 bool skia_rs_unicode_icu_compute_flags_utf8(const void* icu_lib, uint8_t* utf8, size_t utf8_len, bool replace_tabs, uint32_t* out_flags, size_t out_flags_len);
 bool skia_rs_unicode_icu_compute_flags_utf16(const void* icu_lib, uint16_t* utf16, size_t utf16_len, bool replace_tabs, uint32_t* out_flags, size_t out_flags_len);
 bool skia_rs_unicode_icu_is_hard_break(const void* icu_lib, int32_t ch);

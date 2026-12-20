@@ -47,7 +47,7 @@ fn opt_id(v: u32) -> Option<u32> {
     if v == CG_INVALID_ID { None } else { Some(v) }
 }
 
-fn to_spirv_ir(cg: &CodegenProgram) -> ProgramIr {
+fn to_spirv_ir(cg: &mut CodegenProgram) -> ProgramIr {
     let mut p = ProgramIr::default();
     let b = &cg.builtins;
     p.builtins = BuiltinTypeIds {
@@ -89,11 +89,12 @@ fn to_spirv_ir(cg: &CodegenProgram) -> ProgramIr {
     p.builtin_secondary_frag_color_var = opt_id(b.secondary_frag_color_var);
     p.builtin_clockwise_decl = opt_id(b.clockwise_decl);
 
-    for t in &cg.types {
+    p.types.reserve(cg.types.len());
+    for t in cg.types.drain(..) {
         p.types.push(TypeIr {
             pos: cvt_pos(t.pos),
-            name: t.name.clone(),
-            display_name: t.display_name.clone(),
+            name: t.name,
+            display_name: t.display_name,
             resolved_type: t.resolved_type,
             component_type: t.component_type,
             texture_type: t.texture_type,
@@ -109,10 +110,10 @@ fn to_spirv_ir(cg: &CodegenProgram) -> ProgramIr {
             is_multisampled: t.is_multisampled,
             fields: t
                 .fields
-                .iter()
+                .into_iter()
                 .map(|f| FieldIr {
                     pos: cvt_pos(f.pos),
-                    name: f.name.clone(),
+                    name: f.name,
                     layout: cvt_layout(f.layout),
                     modifier_flags: f.modifier_flags,
                     type_id: f.type_id,
@@ -120,10 +121,11 @@ fn to_spirv_ir(cg: &CodegenProgram) -> ProgramIr {
                 .collect(),
         });
     }
-    for v in &cg.vars {
+    p.vars.reserve(cg.vars.len());
+    for v in cg.vars.drain(..) {
         p.vars.push(VarIr {
             pos: cvt_pos(v.pos),
-            name: v.name.clone(),
+            name: v.name,
             layout: cvt_layout(v.layout),
             type_id: v.type_id,
             modifier_flags: v.modifier_flags,
@@ -131,27 +133,29 @@ fn to_spirv_ir(cg: &CodegenProgram) -> ProgramIr {
             is_builtin: v.is_builtin,
         });
     }
-    for f in &cg.funcs {
+    p.funcs.reserve(cg.funcs.len());
+    for f in cg.funcs.drain(..) {
         p.funcs.push(FuncDeclIr {
             pos: cvt_pos(f.pos),
-            name: f.name.clone(),
-            mangled_name: f.mangled_name.clone(),
-            description: f.description.clone(),
+            name: f.name,
+            mangled_name: f.mangled_name,
+            description: f.description,
             return_type: f.return_type,
-            params: f.params.clone(),
+            params: f.params,
             intrinsic_kind: IntrinsicKind::from_i8(f.intrinsic_kind),
             is_main: f.is_main,
             has_definition: f.has_definition,
         });
     }
-    for e in &cg.exprs {
+    p.exprs.reserve(cg.exprs.len());
+    for e in cg.exprs.drain(..) {
         let op = OperatorKind::from_u8(e.op).unwrap_or(OperatorKind::Plus);
         let node = match e.kind {
             0 => ExprNode::Binary { op, left: e.a, right: e.b },
-            2 => ExprNode::ConstructorArray { args: e.children.clone() },
-            3 => ExprNode::ConstructorStruct { args: e.children.clone() },
+            2 => ExprNode::ConstructorArray { args: e.children },
+            3 => ExprNode::ConstructorStruct { args: e.children },
             4 => ExprNode::ConstructorArrayCast { arg: e.a },
-            5 => ExprNode::ConstructorCompound { args: e.children.clone() },
+            5 => ExprNode::ConstructorCompound { args: e.children },
             6 => ExprNode::ConstructorDiagonalMatrix { arg: e.a },
             7 => ExprNode::ConstructorSplat { arg: e.a },
             8 => ExprNode::ConstructorMatrixResize { arg: e.a },
@@ -159,12 +163,12 @@ fn to_spirv_ir(cg: &CodegenProgram) -> ProgramIr {
             10 => ExprNode::ConstructorCompoundCast { arg: e.a },
             11 => ExprNode::Empty,
             12 => ExprNode::FieldAccess { base: e.a, field_index: e.b as i32 },
-            13 => ExprNode::FunctionCall { func: e.aux_type_or_func, args: e.children.clone() },
+            13 => ExprNode::FunctionCall { func: e.aux_type_or_func, args: e.children },
             14 => ExprNode::Index { base: e.a, index: e.b },
             15 | 16 | 17 => ExprNode::Literal { value: e.double_val },
             18 => ExprNode::Postfix { op, operand: e.a },
             19 => ExprNode::Prefix { op, operand: e.a },
-            21 => ExprNode::Swizzle { base: e.a, components: e.swizzle.clone() },
+            21 => ExprNode::Swizzle { base: e.a, components: e.swizzle },
             22 => ExprNode::Ternary { test: e.a, if_true: e.b, if_false: e.c },
             23 => ExprNode::VariableReference { var: e.aux_type_or_func, const_value_expr: e.b },
             _ => ExprNode::Empty,
@@ -179,9 +183,10 @@ fn to_spirv_ir(cg: &CodegenProgram) -> ProgramIr {
             node,
         });
     }
-    for s in &cg.stmts {
+    p.stmts.reserve(cg.stmts.len());
+    for s in cg.stmts.drain(..) {
         let node = match s.kind {
-            0 => StmtNode::Block { children: s.children.clone() },
+            0 => StmtNode::Block { children: s.children },
             1 => StmtNode::Break,
             2 => StmtNode::Continue,
             3 => StmtNode::Discard,
@@ -204,7 +209,7 @@ fn to_spirv_ir(cg: &CodegenProgram) -> ProgramIr {
                 value: s.a,
                 cases: s
                     .cases
-                    .iter()
+                    .into_iter()
                     .map(|c| SwitchCaseIr {
                         is_default: c.is_default,
                         value: c.value,
@@ -223,9 +228,10 @@ fn to_spirv_ir(cg: &CodegenProgram) -> ProgramIr {
             node,
         });
     }
-    for el in &cg.elements {
+    p.elements.reserve(cg.elements.len());
+    for el in cg.elements.drain(..) {
         let elem = match el.kind {
-            0 => ProgramElementIr::Extension { name: el.name.clone() },
+            0 => ProgramElementIr::Extension { name: el.name },
             1 => ProgramElementIr::Function { func: el.a, body: el.b },
             3 => ProgramElementIr::GlobalVar { pos: cvt_pos(el.pos), var_decl: el.a },
             4 => ProgramElementIr::InterfaceBlock { pos: cvt_pos(el.pos), var: el.a },
@@ -234,22 +240,22 @@ fn to_spirv_ir(cg: &CodegenProgram) -> ProgramIr {
         };
         p.elements.push(elem);
     }
-    for (func_id, entries) in &cg.spec_funcs {
-        let slot = p.specialization_map.entry(*func_id).or_default();
+    for (func_id, entries) in cg.spec_funcs.drain(..) {
+        let slot = p.specialization_map.entry(func_id).or_default();
         for entry in entries {
             slot.push(FunctionSpecialization {
                 mappings: entry
-                    .iter()
+                    .into_iter()
                     .map(|m| SpecParamMapping {
                         param_var: m.param_var,
                         expr_id: m.expr_id,
-                        expr_description: m.desc.clone(),
+                        expr_description: m.desc,
                     })
                     .collect(),
             });
         }
     }
-    for &(call_expr_id, parent_idx, target_idx) in &cg.spec_calls {
+    for (call_expr_id, parent_idx, target_idx) in cg.spec_calls.drain(..) {
         p.specialized_call_map
             .insert((call_expr_id, parent_idx), target_idx);
     }
@@ -295,7 +301,7 @@ pub type FfiErrorCallback = extern "C" fn(
 
 #[no_mangle]
 pub unsafe extern "C" fn skia_rs_sksl_spirv_generate(
-    prog: *const c_void,
+    prog: *mut c_void,
     caps: *const FfiSpirvCaps,
     settings: *const FfiSpirvSettings,
     ctx: *mut c_void,
@@ -305,7 +311,7 @@ pub unsafe extern "C" fn skia_rs_sksl_spirv_generate(
     if prog.is_null() || caps.is_null() || settings.is_null() {
         return false;
     }
-    let mut ir = to_spirv_ir(&*(prog as *const CodegenProgram));
+    let mut ir = to_spirv_ir(&mut *(prog as *mut CodegenProgram));
     let c = &*caps;
     let s = &*settings;
     let rust_caps = SpirvCaps {

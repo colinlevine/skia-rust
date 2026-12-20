@@ -233,8 +233,9 @@ impl NodeGraph {
             return;
         }
         self.nodes[id].flags = step.new_flags | flags::IN_TRAVERSAL;
-        let observers = self.nodes[id].observers.clone();
-        for obs in observers {
+        let obs_len = self.nodes[id].observers.len();
+        for i in 0..obs_len {
+            let obs = self.nodes[id].observers[i];
             self.invalidate(obs, step.next_damage_bubbling);
         }
         self.nodes[id].flags &= !flags::IN_TRAVERSAL;
@@ -257,7 +258,7 @@ impl NodeGraph {
 
         self.nodes[id].flags |= flags::IN_TRAVERSAL;
         let prev_bounds = self.nodes[id].bounds;
-        let children = self.nodes[id].children.clone();
+        let child_count = self.nodes[id].children.len();
         let local_mat = self.nodes[id].local_matrix;
 
         let child_ctm = match local_mat {
@@ -265,11 +266,12 @@ impl NodeGraph {
             None => ctm,
         };
 
-        let mut new_bounds = if children.is_empty() {
+        let mut new_bounds = if child_count == 0 {
             self.nodes[id].local_bounds
         } else {
             let mut acc = Rect::EMPTY;
-            for child in children {
+            for i in 0..child_count {
+                let child = self.nodes[id].children[i];
                 let child_ic = if begin.suppress_child_ic {
                     None
                 } else {

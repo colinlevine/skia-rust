@@ -1,11 +1,10 @@
 //! Safe Rust port of `FontCollection.cpp`, `TypefaceFontProvider.cpp`, and `TestFontCollection.cpp` logic.
 
-use std::collections::hash_map::DefaultHasher;
-use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 
 use crate::cache::{CacheKey, LruCache};
-use crate::font_args::FontArgs;
+use crate::font_args::{font_args_eq_slices, FontArgs, PaletteOverride, VariationCoordinate};
+use crate::fx_hash::{FxHashMap, FxHasher};
 use crate::styles::FontStyle;
 
 /// Maximum entries in `FontCollection::FallbackCache`.
@@ -60,54 +59,156 @@ pub struct FaceCacheKey {
     pub font_arguments: Option<FontArgs>,
 }
 
+/// Computes the deterministic `FxHasher` hash for a `FaceCache` key from borrowed slices.
+#[inline]
+pub fn hash_face_key_borrowed(
+    families: &[&[u8]],
+    font_style: FontStyle,
+    font_args: Option<(i32, &[VariationCoordinate], i32, &[PaletteOverride])>,
+) -> u64 {
+    let mut h = FxHasher::new();
+    families.len().hash(&mut h);
+    for f in families {
+        f.hash(&mut h);
+    }
+    font_style.hash(&mut h);
+    match font_args {
+        None => 0u8.hash(&mut h),
+        Some((ci, coords, pi, ovs)) => {
+            1u8.hash(&mut h);
+            ci.hash(&mut h);
+            coords.hash(&mut h);
+            pi.hash(&mut h);
+            ovs.hash(&mut h);
+        }
+    }
+    h.finish()
+}
+
+fn hash_face_key_owned(key: &FaceCacheKey) -> u64 {
+    let mut h = FxHasher::new();
+    key.family_names.len().hash(&mut h);
+    for f in &key.family_names {
+        f.as_slice().hash(&mut h);
+    }
+    key.font_style.hash(&mut h);
+    match &key.font_arguments {
+        None => 0u8.hash(&mut h),
+        Some(a) => {
+            1u8.hash(&mut h);
+            a.collection_index.hash(&mut h);
+            a.coordinates.as_slice().hash(&mut h);
+            a.palette_index.hash(&mut h);
+            a.palette_overrides.as_slice().hash(&mut h);
+        }
+    }
+    h.finish()
+}
+
 /// Safe Rust implementation of `FontCollection::FaceCache`.
 ///
-/// Maps `FaceCacheKey` to a vector of opaque typeface handles (`u64`).
-/// Callers hold the cache mutex across lookup/insert + refcount retain/release.
+/// Uses `FxHashMap` bucketed by hash so `find_borrowed` performs zero heap allocations.
 #[derive(Default)]
 pub struct FaceCacheCore {
-    map: HashMap<FaceCacheKey, Vec<u64>>,
+    buckets: FxHashMap<u64, Vec<(FaceCacheKey, Vec<u64>)>>,
+    count: usize,
 }
 
 impl FaceCacheCore {
     pub fn new() -> Self {
         Self {
-            map: HashMap::new(),
+            buckets: FxHashMap::default(),
+            count: 0,
         }
     }
 
     pub fn find(&self, key: &FaceCacheKey) -> Option<&[u64]> {
-        self.map.get(key).map(|v| v.as_slice())
+        let hash = hash_face_key_owned(key);
+        let bucket = self.buckets.get(&hash)?;
+        for (k, v) in bucket {
+            if k == key {
+                return Some(v.as_slice());
+            }
+        }
+        None
+    }
+
+    /// Zero-allocation borrowed lookup.
+    pub fn find_borrowed(
+        &self,
+        families: &[&[u8]],
+        font_style: FontStyle,
+        font_args: Option<(i32, &[VariationCoordinate], i32, &[PaletteOverride])>,
+    ) -> Option<&[u64]> {
+        let hash = hash_face_key_borrowed(families, font_style, font_args);
+        let bucket = self.buckets.get(&hash)?;
+        for (k, v) in bucket {
+            if k.font_style != font_style || k.family_names.len() != families.len() {
+                continue;
+            }
+            if !k
+                .family_names
+                .iter()
+                .zip(families.iter())
+                .all(|(a, b)| a.as_slice() == *b)
+            {
+                continue;
+            }
+            let args_eq = match (&k.font_arguments, font_args) {
+                (None, None) => true,
+                (Some(a), Some((ci, coords, pi, ovs))) => font_args_eq_slices(
+                    a.collection_index,
+                    &a.coordinates,
+                    a.palette_index,
+                    &a.palette_overrides,
+                    ci,
+                    coords,
+                    pi,
+                    ovs,
+                ),
+                _ => false,
+            };
+            if args_eq {
+                return Some(v.as_slice());
+            }
+        }
+        None
     }
 
     /// Inserts `handles` if `key` is absent.
     /// Returns `(stored_handles_slice, inserted)`.
     /// If another thread inserted `key` first, returns the existing slice with `inserted == false`.
     pub fn insert_if_absent(&mut self, key: FaceCacheKey, handles: Vec<u64>) -> (&[u64], bool) {
-        if self.map.contains_key(&key) {
-            return (self.map.get(&key).unwrap().as_slice(), false);
+        let hash = hash_face_key_owned(&key);
+        let bucket = self.buckets.entry(hash).or_default();
+        if let Some(pos) = bucket.iter().position(|(k, _)| k == &key) {
+            return (bucket[pos].1.as_slice(), false);
         }
-        let entry = self.map.entry(key).or_insert(handles);
-        (entry.as_slice(), true)
+        bucket.push((key, handles));
+        self.count += 1;
+        (bucket.last().unwrap().1.as_slice(), true)
     }
 
     /// Clears all entries and returns every stored handle so C++ can unref them.
     pub fn reset(&mut self) -> Vec<u64> {
         let mut drained = Vec::new();
-        for (_, mut handles) in self.map.drain() {
-            drained.append(&mut handles);
+        for (_, bucket) in self.buckets.drain() {
+            for (_, mut handles) in bucket {
+                drained.append(&mut handles);
+            }
         }
+        self.count = 0;
         drained
     }
 
     #[inline]
     pub fn len(&self) -> usize {
-        self.map.len()
+        self.count
     }
 
     #[inline]
     pub fn is_empty(&self) -> bool {
-        self.map.is_empty()
+        self.count == 0
     }
 }
 
@@ -118,54 +219,122 @@ pub struct VariationCacheKey {
     pub font_arguments: FontArgs,
 }
 
+#[inline]
+fn hash_variation_key_slices(
+    typeface_id: u32,
+    ci: i32,
+    coords: &[VariationCoordinate],
+    pi: i32,
+    ovs: &[PaletteOverride],
+) -> u64 {
+    let mut h = FxHasher::new();
+    typeface_id.hash(&mut h);
+    ci.hash(&mut h);
+    coords.hash(&mut h);
+    pi.hash(&mut h);
+    ovs.hash(&mut h);
+    h.finish()
+}
+
 /// Safe Rust implementation of `FontCollection::VariationCache`.
 ///
 /// Maps `(SkTypefaceID, FontArgs)` to an opaque typeface handle (`u64`, 0 means null).
 #[derive(Default)]
 pub struct VariationCacheCore {
-    map: HashMap<VariationCacheKey, u64>,
+    buckets: FxHashMap<u64, Vec<(VariationCacheKey, u64)>>,
+    count: usize,
 }
 
 impl VariationCacheCore {
     pub fn new() -> Self {
         Self {
-            map: HashMap::new(),
+            buckets: FxHashMap::default(),
+            count: 0,
         }
     }
 
     pub fn find(&self, key: &VariationCacheKey) -> Option<u64> {
-        self.map.get(key).copied()
+        self.find_borrowed(
+            key.typeface_id,
+            key.font_arguments.collection_index,
+            &key.font_arguments.coordinates,
+            key.font_arguments.palette_index,
+            &key.font_arguments.palette_overrides,
+        )
+    }
+
+    /// Zero-allocation borrowed lookup.
+    pub fn find_borrowed(
+        &self,
+        typeface_id: u32,
+        collection_index: i32,
+        coords: &[VariationCoordinate],
+        palette_index: i32,
+        overrides: &[PaletteOverride],
+    ) -> Option<u64> {
+        let hash =
+            hash_variation_key_slices(typeface_id, collection_index, coords, palette_index, overrides);
+        let bucket = self.buckets.get(&hash)?;
+        for (k, v) in bucket {
+            if k.typeface_id == typeface_id
+                && font_args_eq_slices(
+                    k.font_arguments.collection_index,
+                    &k.font_arguments.coordinates,
+                    k.font_arguments.palette_index,
+                    &k.font_arguments.palette_overrides,
+                    collection_index,
+                    coords,
+                    palette_index,
+                    overrides,
+                )
+            {
+                return Some(*v);
+            }
+        }
+        None
     }
 
     /// Inserts `handle` if `key` is absent.
     /// Returns `(canonical_handle, inserted)`.
     pub fn insert_if_absent(&mut self, key: VariationCacheKey, handle: u64) -> (u64, bool) {
-        if let Some(&existing) = self.map.get(&key) {
+        let hash = hash_variation_key_slices(
+            key.typeface_id,
+            key.font_arguments.collection_index,
+            &key.font_arguments.coordinates,
+            key.font_arguments.palette_index,
+            &key.font_arguments.palette_overrides,
+        );
+        let bucket = self.buckets.entry(hash).or_default();
+        if let Some(&(_, existing)) = bucket.iter().find(|(k, _)| k == &key) {
             return (existing, false);
         }
-        self.map.insert(key, handle);
+        bucket.push((key, handle));
+        self.count += 1;
         (handle, true)
     }
 
     /// Clears all entries and returns every non-zero stored handle so C++ can unref them.
     pub fn reset(&mut self) -> Vec<u64> {
-        let mut drained = Vec::with_capacity(self.map.len());
-        for (_, handle) in self.map.drain() {
-            if handle != 0 {
-                drained.push(handle);
+        let mut drained = Vec::with_capacity(self.count);
+        for (_, bucket) in self.buckets.drain() {
+            for (_, handle) in bucket {
+                if handle != 0 {
+                    drained.push(handle);
+                }
             }
         }
+        self.count = 0;
         drained
     }
 
     #[inline]
     pub fn len(&self) -> usize {
-        self.map.len()
+        self.count
     }
 
     #[inline]
     pub fn is_empty(&self) -> bool {
-        self.map.is_empty()
+        self.count == 0
     }
 }
 
@@ -178,6 +347,29 @@ pub struct FallbackCacheKey {
     pub family: Option<Vec<u8>>,
     pub font_style: FontStyle,
     pub locale: Vec<u8>,
+}
+
+#[inline]
+fn hash_fallback_key_borrowed(
+    unicode: i32,
+    emoji: bool,
+    first_family: Option<&[u8]>,
+    font_style: FontStyle,
+    locale: &[u8],
+) -> u64 {
+    let mut h = FxHasher::new();
+    unicode.hash(&mut h);
+    emoji.hash(&mut h);
+    match first_family {
+        None => 0u8.hash(&mut h),
+        Some(f) => {
+            1u8.hash(&mut h);
+            f.hash(&mut h);
+        }
+    }
+    font_style.hash(&mut h);
+    locale.hash(&mut h);
+    h.finish()
 }
 
 impl FallbackCacheKey {
@@ -199,10 +391,15 @@ impl FallbackCacheKey {
 }
 
 impl CacheKey for FallbackCacheKey {
+    #[inline]
     fn cache_hash(&self) -> u64 {
-        let mut h = DefaultHasher::new();
-        self.hash(&mut h);
-        h.finish()
+        hash_fallback_key_borrowed(
+            self.unicode,
+            self.emoji,
+            self.family.as_deref(),
+            self.font_style,
+            &self.locale,
+        )
     }
 }
 
@@ -234,6 +431,27 @@ impl FallbackCacheCore {
     /// Returns `Some(handle)` on hit (`handle == 0` is a cached miss), or `None` if absent.
     pub fn find(&mut self, key: &FallbackCacheKey) -> Option<u64> {
         self.lru.find(key).copied()
+    }
+
+    /// Zero-allocation borrowed lookup, promoting the matched entry to MRU on hit.
+    pub fn find_borrowed(
+        &mut self,
+        unicode: i32,
+        emoji: bool,
+        first_family: Option<&[u8]>,
+        font_style: FontStyle,
+        locale: &[u8],
+    ) -> Option<u64> {
+        let hash = hash_fallback_key_borrowed(unicode, emoji, first_family, font_style, locale);
+        self.lru
+            .find_by(hash, |k| {
+                k.unicode == unicode
+                    && k.emoji == emoji
+                    && k.font_style == font_style
+                    && k.family.as_deref() == first_family
+                    && k.locale.as_slice() == locale
+            })
+            .copied()
     }
 
     /// Inserts `handle` if `key` is absent, keeping the first entry on races.
@@ -380,7 +598,7 @@ impl FontStyleSetEntry {
 /// Pure-Rust model of `TypefaceFontProvider` family registration and lookup.
 #[derive(Debug, Default)]
 pub struct TypefaceRegistry {
-    families: HashMap<Vec<u8>, FontStyleSetEntry>,
+    families: FxHashMap<Vec<u8>, FontStyleSetEntry>,
     family_names: Vec<Vec<u8>>,
 }
 
@@ -528,6 +746,22 @@ mod tests {
         assert!(!inserted2);
         assert_eq!(slice2, &[42]);
         assert_eq!(face_cache.find(&k2), Some(&[42][..]));
+        assert_eq!(
+            face_cache.find_borrowed(
+                &[b"Roboto".as_slice()],
+                FontStyle::normal(),
+                Some((
+                    0,
+                    &[VariationCoordinate {
+                        axis: u32::from_be_bytes(*b"wght"),
+                        value: neg_nan,
+                    }],
+                    0,
+                    &[],
+                )),
+            ),
+            Some(&[42][..])
+        );
         assert_eq!(face_cache.reset(), vec![42]);
 
         let mut var_cache = VariationCacheCore::new();
@@ -542,6 +776,19 @@ mod tests {
         assert_eq!(var_cache.insert_if_absent(vk1, 1001), (1001, true));
         assert_eq!(var_cache.insert_if_absent(vk2.clone(), 2002), (1001, false));
         assert_eq!(var_cache.find(&vk2), Some(1001));
+        assert_eq!(
+            var_cache.find_borrowed(
+                7,
+                0,
+                &[VariationCoordinate {
+                    axis: u32::from_be_bytes(*b"wght"),
+                    value: neg_nan,
+                }],
+                0,
+                &[],
+            ),
+            Some(1001)
+        );
         assert_eq!(var_cache.reset(), vec![1001]);
     }
 
@@ -566,6 +813,14 @@ mod tests {
         let k7 = FallbackCacheKey::new(7, false, None, FontStyle::normal(), vec![]);
         assert_eq!(cache.find(&k0), None);
         assert_eq!(cache.find(&k7), Some(8));
+        assert_eq!(
+            cache.find_borrowed(7, false, None, FontStyle::normal(), b""),
+            Some(8)
+        );
+        assert_eq!(
+            cache.find_borrowed(0, false, None, FontStyle::normal(), b""),
+            None
+        );
 
         // Miss (handle 0) is cached as Some(0)
         let k_miss = FallbackCacheKey::new(999, false, None, FontStyle::normal(), vec![]);

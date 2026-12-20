@@ -4,11 +4,11 @@
 use std::collections::HashSet;
 
 use crate::format::{
-    encode_data_uri, svg_cap, svg_color, svg_join, svg_opacity, svg_transform, MATRIX_IDENTITY_MASK,
+    format_svg_color, format_svg_transform, svg_cap, svg_join, svg_opacity, MATRIX_IDENTITY_MASK,
     TILE_MODE_REPEAT,
 };
-use crate::resource_bucket::{format_hash_ref, format_url_ref, ResourceBucket};
-use crate::xml_ops::XmlOpList;
+use crate::resource_bucket::{format_hash_ref_buf, format_url_ref_buf, ResourceBucket};
+use crate::xml_ops::{XmlEmitter, XmlOpList};
 
 /// `SkPaint::Style` numeric values (`include/core/SkPaint.h`).
 pub const PAINT_STYLE_FILL: u32 = 0;
@@ -92,12 +92,34 @@ impl MatrixDesc {
     }
 }
 
+#[inline]
+fn bytes_as_str(b: &[u8]) -> &str {
+    core::str::from_utf8(b).unwrap_or("")
+}
+
+/// Zero-alloc root `<svg>` attributes matching `SkSVGDevice::SkSVGDevice`.
+pub fn emit_root_svg_attrs_to<E: XmlEmitter>(out: &mut E, width: i32, height: i32) {
+    out.attr_str_safe("xmlns", "http://www.w3.org/2000/svg");
+    out.attr_str_safe("xmlns:xlink", "http://www.w3.org/1999/xlink");
+    out.attr_s32("width", width);
+    out.attr_s32("height", height);
+}
+
 /// Emits root `<svg>` attributes matching `SkSVGDevice::SkSVGDevice`.
 pub fn emit_root_svg_attrs(ops: &mut XmlOpList, width: i32, height: i32) {
-    ops.attr_str("xmlns", "http://www.w3.org/2000/svg");
-    ops.attr_str("xmlns:xlink", "http://www.w3.org/1999/xlink");
-    ops.attr_s32("width", width);
-    ops.attr_s32("height", height);
+    emit_root_svg_attrs_to(ops, width, height);
+}
+
+/// Zero-alloc paint + transform emitter matching `SkSVGDevice::AutoElement::addPaint`.
+pub fn emit_paint_and_transform_attrs_to<E: XmlEmitter>(
+    out: &mut E,
+    paint: &PaintDesc,
+    paint_server: &str,
+    color_filter: &str,
+    matrix: &MatrixDesc,
+) {
+    emit_paint_attrs_to(out, paint, paint_server, color_filter);
+    emit_transform_attr_to(out, matrix);
 }
 
 /// Emits paint attributes matching `SkSVGDevice::AutoElement::addPaint` and optional `transform`.
@@ -108,8 +130,56 @@ pub fn emit_paint_and_transform_attrs(
     color_filter: &str,
     matrix: &MatrixDesc,
 ) {
-    emit_paint_attrs(ops, paint, paint_server, color_filter);
-    emit_transform_attr(ops, matrix);
+    emit_paint_and_transform_attrs_to(ops, paint, paint_server, color_filter, matrix);
+}
+
+/// Zero-alloc SVG fill/filter/stroke emitter matching `SkSVGDevice::AutoElement::addPaint`.
+pub fn emit_paint_attrs_to<E: XmlEmitter>(
+    out: &mut E,
+    paint: &PaintDesc,
+    paint_server: &str,
+    color_filter: &str,
+) {
+    let alpha = ((paint.color >> 24) & 0xff) as u8;
+
+    if paint.style == PAINT_STYLE_FILL || paint.style == PAINT_STYLE_STROKE_AND_FILL {
+        if paint_server != "black" {
+            out.attr_str_safe("fill", paint_server);
+        }
+        if alpha != 0xff {
+            out.attr_scalar("fill-opacity", svg_opacity(paint.color));
+        }
+    } else {
+        out.attr_str_safe("fill", "none");
+    }
+
+    if !color_filter.is_empty() {
+        out.attr_str_safe("filter", color_filter);
+    }
+
+    if paint.style == PAINT_STYLE_STROKE || paint.style == PAINT_STYLE_STROKE_AND_FILL {
+        out.attr_str_safe("stroke", paint_server);
+
+        let mut stroke_width = paint.stroke_width;
+        if stroke_width == 0.0 {
+            stroke_width = 1.0;
+            out.attr_str_safe("vector-effect", "non-scaling-stroke");
+        }
+        out.attr_scalar("stroke-width", stroke_width);
+
+        if let Some(cap) = svg_cap(paint.stroke_cap) {
+            out.attr_str_safe("stroke-linecap", cap);
+        }
+        if let Some(join) = svg_join(paint.stroke_join) {
+            out.attr_str_safe("stroke-linejoin", join);
+        }
+        if paint.stroke_join == PAINT_JOIN_MITER {
+            out.attr_scalar("stroke-miterlimit", paint.stroke_miter);
+        }
+        if alpha != 0xff {
+            out.attr_scalar("stroke-opacity", svg_opacity(paint.color));
+        }
+    }
 }
 
 /// Emits SVG fill/filter/stroke attributes matching `SkSVGDevice::AutoElement::addPaint`.
@@ -119,92 +189,149 @@ pub fn emit_paint_attrs(
     paint_server: &str,
     color_filter: &str,
 ) {
-    let alpha = ((paint.color >> 24) & 0xff) as u8;
+    emit_paint_attrs_to(ops, paint, paint_server, color_filter);
+}
 
-    if paint.style == PAINT_STYLE_FILL || paint.style == PAINT_STYLE_STROKE_AND_FILL {
-        if paint_server != "black" {
-            ops.attr_str("fill", paint_server);
-        }
-        if alpha != 0xff {
-            ops.attr_scalar("fill-opacity", svg_opacity(paint.color));
-        }
-    } else {
-        ops.attr_str("fill", "none");
-    }
-
-    if !color_filter.is_empty() {
-        ops.attr_str("filter", color_filter);
-    }
-
-    if paint.style == PAINT_STYLE_STROKE || paint.style == PAINT_STYLE_STROKE_AND_FILL {
-        ops.attr_str("stroke", paint_server);
-
-        let mut stroke_width = paint.stroke_width;
-        if stroke_width == 0.0 {
-            stroke_width = 1.0;
-            ops.attr_str("vector-effect", "non-scaling-stroke");
-        }
-        ops.attr_scalar("stroke-width", stroke_width);
-
-        if let Some(cap) = svg_cap(paint.stroke_cap) {
-            ops.attr_str("stroke-linecap", cap);
-        }
-        if let Some(join) = svg_join(paint.stroke_join) {
-            ops.attr_str("stroke-linejoin", join);
-        }
-        if paint.stroke_join == PAINT_JOIN_MITER {
-            ops.attr_scalar("stroke-miterlimit", paint.stroke_miter);
-        }
-        if alpha != 0xff {
-            ops.attr_scalar("stroke-opacity", svg_opacity(paint.color));
-        }
+/// Zero-alloc `transform` attribute emitter if `matrix` is non-identity.
+pub fn emit_transform_attr_to<E: XmlEmitter>(out: &mut E, matrix: &MatrixDesc) {
+    if !matrix.is_identity() {
+        let mut tbuf = [0u8; 192];
+        let tlen = format_svg_transform(
+            matrix.type_mask,
+            matrix.sx,
+            matrix.ky,
+            matrix.kx,
+            matrix.sy,
+            matrix.tx,
+            matrix.ty,
+            &mut tbuf,
+        );
+        out.attr_str_safe("transform", bytes_as_str(&tbuf[..tlen]));
     }
 }
 
 /// Emits `transform` attribute if `matrix` is non-identity.
 pub fn emit_transform_attr(ops: &mut XmlOpList, matrix: &MatrixDesc) {
-    if !matrix.is_identity() {
-        ops.attr_str(
-            "transform",
-            svg_transform(
-                matrix.type_mask,
-                matrix.sx,
-                matrix.ky,
-                matrix.kx,
-                matrix.sy,
-                matrix.tx,
-                matrix.ty,
-            ),
-        );
+    emit_transform_attr_to(ops, matrix);
+}
+
+/// Zero-alloc rect geometry attributes matching `SkSVGDevice::AutoElement::addRectAttributes`.
+pub fn emit_rect_attrs_to<E: XmlEmitter>(out: &mut E, x: f32, y: f32, width: f32, height: f32) {
+    if x != 0.0 {
+        out.attr_scalar("x", x);
     }
+    if y != 0.0 {
+        out.attr_scalar("y", y);
+    }
+    out.attr_scalar("width", width);
+    out.attr_scalar("height", height);
 }
 
 /// Emits rect geometry attributes matching `SkSVGDevice::AutoElement::addRectAttributes`.
 pub fn emit_rect_attrs(ops: &mut XmlOpList, x: f32, y: f32, width: f32, height: f32) {
-    if x != 0.0 {
-        ops.attr_scalar("x", x);
-    }
-    if y != 0.0 {
-        ops.attr_scalar("y", y);
-    }
-    ops.attr_scalar("width", width);
-    ops.attr_scalar("height", height);
+    emit_rect_attrs_to(ops, x, y, width, height);
+}
+
+/// Zero-alloc viewport-reset inner `<rect>` attributes (`x="0" y="0" width="100%" height="100%"`).
+pub fn emit_viewport_reset_rect_attrs_to<E: XmlEmitter>(out: &mut E) {
+    out.attr_s32("x", 0);
+    out.attr_s32("y", 0);
+    out.attr_str_safe("width", "100%");
+    out.attr_str_safe("height", "100%");
 }
 
 /// Emits viewport-reset inner `<rect>` attributes (`x="0" y="0" width="100%" height="100%"`).
 pub fn emit_viewport_reset_rect_attrs(ops: &mut XmlOpList) {
-    ops.attr_s32("x", 0);
-    ops.attr_s32("y", 0);
-    ops.attr_str("width", "100%");
-    ops.attr_str("height", "100%");
+    emit_viewport_reset_rect_attrs_to(ops);
+}
+
+/// Zero-alloc `<ellipse>` attributes matching `SkSVGDevice::drawOval`.
+pub fn emit_oval_attrs_to<E: XmlEmitter>(out: &mut E, cx: f32, cy: f32, rx: f32, ry: f32) {
+    out.attr_scalar("cx", cx);
+    out.attr_scalar("cy", cy);
+    out.attr_scalar("rx", rx);
+    out.attr_scalar("ry", ry);
 }
 
 /// Emits `<ellipse>` attributes matching `SkSVGDevice::drawOval`.
 pub fn emit_oval_attrs(ops: &mut XmlOpList, cx: f32, cy: f32, rx: f32, ry: f32) {
-    ops.attr_scalar("cx", cx);
-    ops.attr_scalar("cy", cy);
-    ops.attr_scalar("rx", rx);
-    ops.attr_scalar("ry", ry);
+    emit_oval_attrs_to(ops, cx, cy, rx, ry);
+}
+
+/// Fused single-call emitter for leaf `<rect>` with solid paint (no shader/colorFilter).
+pub fn emit_leaf_rect_to<E: XmlEmitter>(
+    out: &mut E,
+    paint: &PaintDesc,
+    matrix: &MatrixDesc,
+    x: f32,
+    y: f32,
+    width: f32,
+    height: f32,
+) {
+    let mut color_buf = [0u8; 32];
+    let clen = format_svg_color(paint.color, &mut color_buf);
+    out.start_element("rect");
+    emit_paint_and_transform_attrs_to(out, paint, bytes_as_str(&color_buf[..clen]), "", matrix);
+    emit_rect_attrs_to(out, x, y, width, height);
+    out.end_element();
+}
+
+/// Fused single-call emitter for leaf `<ellipse>` with solid paint (no shader/colorFilter).
+pub fn emit_leaf_oval_to<E: XmlEmitter>(
+    out: &mut E,
+    paint: &PaintDesc,
+    matrix: &MatrixDesc,
+    cx: f32,
+    cy: f32,
+    rx: f32,
+    ry: f32,
+) {
+    let mut color_buf = [0u8; 32];
+    let clen = format_svg_color(paint.color, &mut color_buf);
+    out.start_element("ellipse");
+    emit_paint_and_transform_attrs_to(out, paint, bytes_as_str(&color_buf[..clen]), "", matrix);
+    emit_oval_attrs_to(out, cx, cy, rx, ry);
+    out.end_element();
+}
+
+/// Fused single-call emitter for leaf `<path>` with solid paint (no shader/colorFilter).
+pub fn emit_leaf_path_to<E: XmlEmitter>(
+    out: &mut E,
+    paint: &PaintDesc,
+    matrix: &MatrixDesc,
+    d: &str,
+    is_even_odd: bool,
+) {
+    let mut color_buf = [0u8; 32];
+    let clen = format_svg_color(paint.color, &mut color_buf);
+    out.start_element("path");
+    emit_paint_and_transform_attrs_to(out, paint, bytes_as_str(&color_buf[..clen]), "", matrix);
+    out.attr_str("d", d);
+    if is_even_odd {
+        out.attr_str_safe("fill-rule", "evenodd");
+    }
+    out.end_element();
+}
+
+/// Safe AVX2 (`32 B/iter`) fused leaf `<path>` emitter directly into `DirectXmlWriter`.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+pub fn emit_leaf_path_direct_avx2(
+    out: &mut crate::xml_ops::DirectXmlWriter,
+    paint: &PaintDesc,
+    matrix: &MatrixDesc,
+    d: &str,
+    is_even_odd: bool,
+) {
+    let mut color_buf = [0u8; 32];
+    let clen = format_svg_color(paint.color, &mut color_buf);
+    out.start_element("path");
+    emit_paint_and_transform_attrs_to(out, paint, bytes_as_str(&color_buf[..clen]), "", matrix);
+    out.attr_bytes_avx2(b"d", d.as_bytes());
+    if is_even_odd {
+        out.attr_str_safe("fill-rule", "evenodd");
+    }
+    out.end_element();
 }
 
 /// Composite stage kind for SVG color filter blend mode mapping.
@@ -393,30 +520,35 @@ pub const fn lookup_color_filter_blend_mode(blend_mode: u32) -> Option<BlendMode
     }
 }
 
-/// Emits `<filter>` elements matching `SkSVGDevice::AutoElement::addColorFilterResources`.
-/// Returns `Some("url(#cfilter_N)")` on success or `None` if `blend_mode` is unsupported.
-pub fn emit_color_filter_ops(
-    ops: &mut XmlOpList,
+/// Zero-alloc `<filter>` emitter matching `SkSVGDevice::AutoElement::addColorFilterResources`.
+/// Writes `"url(#cfilter_N)"` into `out_url` and returns `Some(len)`, or `None` if unsupported.
+pub fn emit_color_filter_to<E: XmlEmitter>(
+    out: &mut E,
     bucket: &mut ResourceBucket,
     filter_color: u32,
     blend_mode: u32,
-) -> Option<String> {
+    out_url: &mut [u8; 40],
+) -> Option<usize> {
     let spec = lookup_color_filter_blend_mode(blend_mode)?;
-    let filter_id = bucket.add_color_filter();
+    let mut id_buf = [0u8; 32];
+    let id_len = bucket.next_color_filter_id(&mut id_buf);
+    let filter_id = bytes_as_str(&id_buf[..id_len]);
 
-    ops.start_element("filter");
-    ops.attr_str("id", &filter_id);
-    ops.attr_str("x", "0%");
-    ops.attr_str("y", "0%");
-    ops.attr_str("width", "100%");
-    ops.attr_str("height", "100%");
+    out.start_element("filter");
+    out.attr_str_safe("id", filter_id);
+    out.attr_str_safe("x", "0%");
+    out.attr_str_safe("y", "0%");
+    out.attr_str_safe("width", "100%");
+    out.attr_str_safe("height", "100%");
 
     // 1. feFlood
-    ops.start_element("feFlood");
-    ops.attr_str("flood-color", svg_color(filter_color));
-    ops.attr_scalar("flood-opacity", svg_opacity(filter_color));
-    ops.attr_str("result", "flood");
-    ops.end_element();
+    let mut color_buf = [0u8; 32];
+    let clen = format_svg_color(filter_color, &mut color_buf);
+    out.start_element("feFlood");
+    out.attr_str_safe("flood-color", bytes_as_str(&color_buf[..clen]));
+    out.attr_scalar("flood-opacity", svg_opacity(filter_color));
+    out.attr_str_safe("result", "flood");
+    out.end_element();
 
     // 2. optional compositing stage
     match spec.kind {
@@ -425,39 +557,52 @@ pub fn emit_color_filter_ops(
             swap_inputs,
             coeffs,
         } => {
-            ops.start_element("feComposite");
-            ops.attr_str("operator", op);
+            out.start_element("feComposite");
+            out.attr_str_safe("operator", op);
             if let Some([k1, k2, k3, k4]) = coeffs {
-                ops.attr_scalar("k1", k1);
-                ops.attr_scalar("k2", k2);
-                ops.attr_scalar("k3", k3);
-                ops.attr_scalar("k4", k4);
+                out.attr_scalar("k1", k1);
+                out.attr_scalar("k2", k2);
+                out.attr_scalar("k3", k3);
+                out.attr_scalar("k4", k4);
             }
-            ops.attr_str("in", if swap_inputs { "SourceGraphic" } else { "flood" });
-            ops.attr_str("in2", if swap_inputs { "flood" } else { "SourceGraphic" });
-            ops.end_element();
+            out.attr_str_safe("in", if swap_inputs { "SourceGraphic" } else { "flood" });
+            out.attr_str_safe("in2", if swap_inputs { "flood" } else { "SourceGraphic" });
+            out.end_element();
         }
         FilterCompositeKind::Blend { mode } => {
-            ops.start_element("feBlend");
-            ops.attr_str("mode", mode);
-            ops.attr_str("in", "flood");
-            ops.attr_str("in2", "SourceGraphic");
-            ops.end_element();
+            out.start_element("feBlend");
+            out.attr_str_safe("mode", mode);
+            out.attr_str_safe("in", "flood");
+            out.attr_str_safe("in2", "SourceGraphic");
+            out.end_element();
         }
         FilterCompositeKind::None => {}
     }
 
     // 3. optional SourceAlpha mask stage
     if spec.needs_alpha_mask {
-        ops.start_element("feComposite");
-        ops.attr_str("in2", "SourceAlpha");
-        ops.attr_str("operator", "in");
-        ops.end_element();
+        out.start_element("feComposite");
+        out.attr_str_safe("in2", "SourceAlpha");
+        out.attr_str_safe("operator", "in");
+        out.end_element();
     }
 
-    ops.end_element();
+    out.end_element();
 
-    Some(format_url_ref(&filter_id))
+    Some(format_url_ref_buf(&id_buf[..id_len], out_url))
+}
+
+/// Emits `<filter>` elements matching `SkSVGDevice::AutoElement::addColorFilterResources`.
+/// Returns `Some("url(#cfilter_N)")` on success or `None` if `blend_mode` is unsupported.
+pub fn emit_color_filter_ops(
+    ops: &mut XmlOpList,
+    bucket: &mut ResourceBucket,
+    filter_color: u32,
+    blend_mode: u32,
+) -> Option<String> {
+    let mut url_buf = [0u8; 40];
+    let n = emit_color_filter_to(ops, bucket, filter_color, blend_mode, &mut url_buf)?;
+    Some(String::from_utf8(url_buf[..n].to_vec()).unwrap_or_default())
 }
 
 /// Supported SVG gradient kinds.
@@ -499,6 +644,79 @@ pub struct GradientDesc<'a> {
     pub stops: &'a [GradientStop],
 }
 
+/// Zero-alloc `<linearGradient>` / `<radialGradient>` emitter matching `addGradientDef`.
+/// Writes `"url(#gradient_N)"` into `out_url` and returns its byte length.
+pub fn emit_gradient_def_to<E: XmlEmitter>(
+    out: &mut E,
+    bucket: &mut ResourceBucket,
+    desc: &GradientDesc<'_>,
+    out_url: &mut [u8; 40],
+) -> usize {
+    let mut id_buf = [0u8; 32];
+    let id_len = bucket.next_gradient_id(&mut id_buf);
+    let elem_name = match desc.kind {
+        GradientKind::Linear => "linearGradient",
+        GradientKind::Radial | GradientKind::Conical => "radialGradient",
+    };
+
+    out.start_element(elem_name);
+    out.attr_str_safe("id", bytes_as_str(&id_buf[..id_len]));
+    out.attr_str_safe("gradientUnits", "userSpaceOnUse");
+
+    match desc.kind {
+        GradientKind::Linear => {
+            out.attr_scalar("x1", desc.p0[0]);
+            out.attr_scalar("y1", desc.p0[1]);
+            out.attr_scalar("x2", desc.p1[0]);
+            out.attr_scalar("y2", desc.p1[1]);
+        }
+        GradientKind::Conical => {
+            out.attr_scalar("fx", desc.p1[0]);
+            out.attr_scalar("fy", desc.p1[1]);
+            out.attr_scalar("fr", desc.r1);
+            out.attr_scalar("cx", desc.p0[0]);
+            out.attr_scalar("cy", desc.p0[1]);
+            out.attr_scalar("r", desc.r0);
+        }
+        GradientKind::Radial => {
+            out.attr_scalar("cx", desc.p0[0]);
+            out.attr_scalar("cy", desc.p0[1]);
+            out.attr_scalar("r", desc.r0);
+        }
+    }
+
+    if !desc.local_matrix.is_identity() {
+        let mut tbuf = [0u8; 192];
+        let tlen = format_svg_transform(
+            desc.local_matrix.type_mask,
+            desc.local_matrix.sx,
+            desc.local_matrix.ky,
+            desc.local_matrix.kx,
+            desc.local_matrix.sy,
+            desc.local_matrix.tx,
+            desc.local_matrix.ty,
+            &mut tbuf,
+        );
+        out.attr_str_safe("gradientTransform", bytes_as_str(&tbuf[..tlen]));
+    }
+
+    let mut color_buf = [0u8; 32];
+    for stop in desc.stops {
+        let clen = format_svg_color(stop.color, &mut color_buf);
+        out.start_element("stop");
+        out.attr_scalar("offset", stop.offset);
+        out.attr_str_safe("stop-color", bytes_as_str(&color_buf[..clen]));
+        if ((stop.color >> 24) & 0xff) != 0xff {
+            out.attr_scalar("stop-opacity", svg_opacity(stop.color));
+        }
+        out.end_element();
+    }
+
+    out.end_element();
+
+    format_url_ref_buf(&id_buf[..id_len], out_url)
+}
+
 /// Emits `<linearGradient>` / `<radialGradient>` matching `SkSVGDevice::AutoElement::addGradientDef`.
 /// Returns `"url(#gradient_N)"`.
 pub fn emit_gradient_def_ops(
@@ -506,67 +724,109 @@ pub fn emit_gradient_def_ops(
     bucket: &mut ResourceBucket,
     desc: &GradientDesc<'_>,
 ) -> String {
-    let id = bucket.add_gradient();
-    let elem_name = match desc.kind {
-        GradientKind::Linear => "linearGradient",
-        GradientKind::Radial | GradientKind::Conical => "radialGradient",
-    };
+    let mut url_buf = [0u8; 40];
+    let n = emit_gradient_def_to(ops, bucket, desc, &mut url_buf);
+    String::from_utf8(url_buf[..n].to_vec()).unwrap_or_default()
+}
 
-    ops.start_element(elem_name);
-    ops.attr_str("id", &id);
-    ops.attr_str("gradientUnits", "userSpaceOnUse");
+/// Zero-alloc `<pattern>` + `<image>` emitter streaming raw PNG/JPEG bytes directly as Base64.
+/// Writes `"url(#pattern_N)"` into `out_url` and returns its byte length.
+pub fn emit_image_pattern_raw_to<E: XmlEmitter>(
+    out: &mut E,
+    bucket: &mut ResourceBucket,
+    image_width: i32,
+    image_height: i32,
+    tile_x: u32,
+    tile_y: u32,
+    img_bytes: &[u8],
+    is_jpeg: bool,
+    out_url: &mut [u8; 40],
+) -> usize {
+    let mut pat_buf = [0u8; 32];
+    let pat_len = bucket.next_pattern_id(&mut pat_buf);
+    out.start_element("pattern");
+    out.attr_str_safe("id", bytes_as_str(&pat_buf[..pat_len]));
+    out.attr_str_safe("patternUnits", "userSpaceOnUse");
+    out.attr_str_safe("patternContentUnits", "userSpaceOnUse");
 
-    match desc.kind {
-        GradientKind::Linear => {
-            ops.attr_scalar("x1", desc.p0[0]);
-            ops.attr_scalar("y1", desc.p0[1]);
-            ops.attr_scalar("x2", desc.p1[0]);
-            ops.attr_scalar("y2", desc.p1[1]);
-        }
-        GradientKind::Conical => {
-            ops.attr_scalar("fx", desc.p1[0]);
-            ops.attr_scalar("fy", desc.p1[1]);
-            ops.attr_scalar("fr", desc.r1);
-            ops.attr_scalar("cx", desc.p0[0]);
-            ops.attr_scalar("cy", desc.p0[1]);
-            ops.attr_scalar("r", desc.r0);
-        }
-        GradientKind::Radial => {
-            ops.attr_scalar("cx", desc.p0[0]);
-            ops.attr_scalar("cy", desc.p0[1]);
-            ops.attr_scalar("r", desc.r0);
-        }
+    if tile_x == TILE_MODE_REPEAT {
+        out.attr_scalar("width", image_width as f32);
+    } else {
+        out.attr_str_safe("width", "100%");
     }
 
-    if !desc.local_matrix.is_identity() {
-        ops.attr_str(
-            "gradientTransform",
-            svg_transform(
-                desc.local_matrix.type_mask,
-                desc.local_matrix.sx,
-                desc.local_matrix.ky,
-                desc.local_matrix.kx,
-                desc.local_matrix.sy,
-                desc.local_matrix.tx,
-                desc.local_matrix.ty,
-            ),
-        );
+    if tile_y == TILE_MODE_REPEAT {
+        out.attr_scalar("height", image_height as f32);
+    } else {
+        out.attr_str_safe("height", "100%");
     }
 
-    for stop in desc.stops {
-        let color_str = svg_color(stop.color);
-        ops.start_element("stop");
-        ops.attr_scalar("offset", stop.offset);
-        ops.attr_str("stop-color", color_str);
-        if ((stop.color >> 24) & 0xff) != 0xff {
-            ops.attr_scalar("stop-opacity", svg_opacity(stop.color));
-        }
-        ops.end_element();
+    out.attr_s32("x", 0);
+    out.attr_s32("y", 0);
+
+    let mut img_buf = [0u8; 32];
+    let img_len = bucket.next_image_id(&mut img_buf);
+    out.start_element("image");
+    out.attr_str_safe("id", bytes_as_str(&img_buf[..img_len]));
+    out.attr_s32("x", 0);
+    out.attr_s32("y", 0);
+    out.attr_s32("width", image_width);
+    out.attr_s32("height", image_height);
+    out.attr_data_uri("xlink:href", img_bytes, is_jpeg);
+    out.end_element();
+
+    out.end_element();
+
+    format_url_ref_buf(&pat_buf[..pat_len], out_url)
+}
+
+/// Zero-alloc `<pattern>` + `<image>` emitter taking a pre-encoded `data_uri`.
+pub fn emit_image_pattern_to<E: XmlEmitter>(
+    out: &mut E,
+    bucket: &mut ResourceBucket,
+    image_width: i32,
+    image_height: i32,
+    tile_x: u32,
+    tile_y: u32,
+    data_uri: &str,
+    out_url: &mut [u8; 40],
+) -> usize {
+    let mut pat_buf = [0u8; 32];
+    let pat_len = bucket.next_pattern_id(&mut pat_buf);
+    out.start_element("pattern");
+    out.attr_str_safe("id", bytes_as_str(&pat_buf[..pat_len]));
+    out.attr_str_safe("patternUnits", "userSpaceOnUse");
+    out.attr_str_safe("patternContentUnits", "userSpaceOnUse");
+
+    if tile_x == TILE_MODE_REPEAT {
+        out.attr_scalar("width", image_width as f32);
+    } else {
+        out.attr_str_safe("width", "100%");
     }
 
-    ops.end_element();
+    if tile_y == TILE_MODE_REPEAT {
+        out.attr_scalar("height", image_height as f32);
+    } else {
+        out.attr_str_safe("height", "100%");
+    }
 
-    format_url_ref(&id)
+    out.attr_s32("x", 0);
+    out.attr_s32("y", 0);
+
+    let mut img_buf = [0u8; 32];
+    let img_len = bucket.next_image_id(&mut img_buf);
+    out.start_element("image");
+    out.attr_str_safe("id", bytes_as_str(&img_buf[..img_len]));
+    out.attr_s32("x", 0);
+    out.attr_s32("y", 0);
+    out.attr_s32("width", image_width);
+    out.attr_s32("height", image_height);
+    out.attr_str("xlink:href", data_uri);
+    out.end_element();
+
+    out.end_element();
+
+    format_url_ref_buf(&pat_buf[..pat_len], out_url)
 }
 
 /// Emits `<pattern>` + `<image>` matching `SkSVGDevice::AutoElement::addImageShaderResources`.
@@ -580,40 +840,43 @@ pub fn emit_image_pattern_ops(
     tile_y: u32,
     data_uri: &str,
 ) -> String {
-    let pattern_id = bucket.add_pattern();
-    ops.start_element("pattern");
-    ops.attr_str("id", &pattern_id);
-    ops.attr_str("patternUnits", "userSpaceOnUse");
-    ops.attr_str("patternContentUnits", "userSpaceOnUse");
+    let mut url_buf = [0u8; 40];
+    let n = emit_image_pattern_to(
+        ops,
+        bucket,
+        image_width,
+        image_height,
+        tile_x,
+        tile_y,
+        data_uri,
+        &mut url_buf,
+    );
+    String::from_utf8(url_buf[..n].to_vec()).unwrap_or_default()
+}
 
-    if tile_x == TILE_MODE_REPEAT {
-        ops.attr_scalar("width", image_width as f32);
-    } else {
-        ops.attr_str("width", "100%");
-    }
+/// Zero-alloc `<defs><image .../></defs>` emitter streaming Base64 directly into `out`.
+/// Writes `"#img_N"` into `out_href` and returns its byte length.
+pub fn emit_bitmap_def_to<E: XmlEmitter>(
+    out: &mut E,
+    bucket: &mut ResourceBucket,
+    width: i32,
+    height: i32,
+    png_bytes: &[u8],
+    out_href: &mut [u8; 40],
+) -> usize {
+    let mut img_buf = [0u8; 32];
+    let img_len = bucket.next_image_id(&mut img_buf);
 
-    if tile_y == TILE_MODE_REPEAT {
-        ops.attr_scalar("height", image_height as f32);
-    } else {
-        ops.attr_str("height", "100%");
-    }
+    out.start_element("defs");
+    out.start_element("image");
+    out.attr_str_safe("id", bytes_as_str(&img_buf[..img_len]));
+    out.attr_s32("width", width);
+    out.attr_s32("height", height);
+    out.attr_data_uri("xlink:href", png_bytes, false);
+    out.end_element();
+    out.end_element();
 
-    ops.attr_s32("x", 0);
-    ops.attr_s32("y", 0);
-
-    let image_id = bucket.add_image();
-    ops.start_element("image");
-    ops.attr_str("id", &image_id);
-    ops.attr_s32("x", 0);
-    ops.attr_s32("y", 0);
-    ops.attr_s32("width", image_width);
-    ops.attr_s32("height", image_height);
-    ops.attr_str("xlink:href", data_uri);
-    ops.end_element();
-
-    ops.end_element();
-
-    format_url_ref(&pattern_id)
+    format_hash_ref_buf(&img_buf[..img_len], out_href)
 }
 
 /// Emits `<defs><image .../></defs>` matching `SkSVGDevice::drawBitmapCommon`.
@@ -625,19 +888,27 @@ pub fn emit_bitmap_def_ops(
     height: i32,
     png_bytes: &[u8],
 ) -> String {
-    let data_uri = encode_data_uri(png_bytes, false);
-    let image_id = bucket.add_image();
+    let mut href_buf = [0u8; 40];
+    let n = emit_bitmap_def_to(ops, bucket, width, height, png_bytes, &mut href_buf);
+    String::from_utf8(href_buf[..n].to_vec()).unwrap_or_default()
+}
 
-    ops.start_element("defs");
-    ops.start_element("image");
-    ops.attr_str("id", &image_id);
-    ops.attr_s32("width", width);
-    ops.attr_s32("height", height);
-    ops.attr_str("xlink:href", data_uri);
-    ops.end_element();
-    ops.end_element();
-
-    format_hash_ref(&image_id)
+/// Zero-alloc `<a xlink:href="..."><rect fill-opacity="0.0" .../></a>` emitter.
+pub fn emit_annotation_to<E: XmlEmitter>(
+    out: &mut E,
+    url: &str,
+    x: f32,
+    y: f32,
+    width: f32,
+    height: f32,
+) {
+    out.start_element("a");
+    out.attr_str("xlink:href", url);
+    out.start_element("rect");
+    out.attr_str_safe("fill-opacity", "0.0");
+    emit_rect_attrs_to(out, x, y, width, height);
+    out.end_element();
+    out.end_element();
 }
 
 /// Emits `<a xlink:href="..."><rect fill-opacity="0.0" .../></a>` matching
@@ -650,13 +921,7 @@ pub fn emit_annotation_ops(
     width: f32,
     height: f32,
 ) {
-    ops.start_element("a");
-    ops.attr_str("xlink:href", url);
-    ops.start_element("rect");
-    ops.attr_str("fill-opacity", "0.0");
-    emit_rect_attrs(ops, x, y, width, height);
-    ops.end_element();
-    ops.end_element();
+    emit_annotation_to(ops, url, x, y, width, height);
 }
 
 const FONT_WEIGHTS: [&str; 10] = [
@@ -675,34 +940,75 @@ const FONT_STRETCHES: [&str; 9] = [
     "ultra-expanded",
 ];
 
-/// Emits `<text>` font attributes matching `SkSVGDevice::AutoElement::addTextAttributes`.
-pub fn emit_text_font_attrs(
-    ops: &mut XmlOpList,
+/// Zero-alloc `<text>` font attributes matching `SkSVGDevice::AutoElement::addTextAttributes`.
+pub fn emit_text_font_attrs_to<E: XmlEmitter>(
+    out: &mut E,
     font_size: f32,
     weight: i32,
     width: i32,
     slant: u32,
     families: &[&str],
 ) {
-    ops.attr_scalar("font-size", font_size);
+    out.attr_scalar("font-size", font_size);
 
     if slant == FONT_SLANT_ITALIC {
-        ops.attr_str("font-style", "italic");
+        out.attr_str_safe("font-style", "italic");
     } else if slant == FONT_SLANT_OBLIQUE {
-        ops.attr_str("font-style", "oblique");
+        out.attr_str_safe("font-style", "oblique");
     }
 
     let weight_index = (weight.clamp(100, 900) - 50) / 100;
     if weight_index != 3 {
         if let Some(&w) = FONT_WEIGHTS.get(weight_index as usize) {
-            ops.attr_str("font-weight", w);
+            out.attr_str_safe("font-weight", w);
         }
     }
 
     let stretch_index = width - 1;
     if stretch_index != 4 && stretch_index >= 0 {
         if let Some(&s) = FONT_STRETCHES.get(stretch_index as usize) {
-            ops.attr_str("font-stretch", s);
+            out.attr_str_safe("font-stretch", s);
+        }
+    }
+
+    if families.is_empty() {
+        return;
+    }
+    if families.len() == 1 {
+        if !families[0].is_empty() {
+            out.attr_str("font-family", families[0]);
+        }
+        return;
+    }
+
+    // Fast stack path for small family lists (avoids HashSet + String heap allocations).
+    if families.len() <= 16 {
+        let mut stack_buf = [0u8; 256];
+        let mut len = 0usize;
+        let mut overflow = false;
+        for (i, &fam) in families.iter().enumerate() {
+            if families[..i].contains(&fam) {
+                continue;
+            }
+            let sep_len = if len > 0 { 2 } else { 0 };
+            let fb = fam.as_bytes();
+            if len + sep_len + fb.len() > stack_buf.len() {
+                overflow = true;
+                break;
+            }
+            if sep_len > 0 {
+                stack_buf[len] = b',';
+                stack_buf[len + 1] = b' ';
+                len += 2;
+            }
+            stack_buf[len..len + fb.len()].copy_from_slice(fb);
+            len += fb.len();
+        }
+        if !overflow {
+            if len > 0 {
+                out.attr_str("font-family", bytes_as_str(&stack_buf[..len]));
+            }
+            return;
         }
     }
 
@@ -717,6 +1023,18 @@ pub fn emit_text_font_attrs(
         }
     }
     if !family_name.is_empty() {
-        ops.attr_str("font-family", family_name);
+        out.attr_str("font-family", &family_name);
     }
+}
+
+/// Emits `<text>` font attributes matching `SkSVGDevice::AutoElement::addTextAttributes`.
+pub fn emit_text_font_attrs(
+    ops: &mut XmlOpList,
+    font_size: f32,
+    weight: i32,
+    width: i32,
+    slant: u32,
+    families: &[&str],
+) {
+    emit_text_font_attrs_to(ops, font_size, weight, width, slant, families);
 }

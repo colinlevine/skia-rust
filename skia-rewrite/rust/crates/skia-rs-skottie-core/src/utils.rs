@@ -152,6 +152,12 @@ pub fn closest_glyph_index(centers: &[[f32; 2]], pt: [f32; 2]) -> usize {
     min_idx
 }
 
+/// Zero-allocation flat-slice version of [`closest_glyph_index`] (`[x0, y0, x1, y1, ...]`).
+pub fn closest_glyph_index_flat(centers_xy: &[f32], pt: [f32; 2]) -> usize {
+    let (pairs, _) = centers_xy.as_chunks::<2>();
+    closest_glyph_index(pairs, pt)
+}
+
 /// Computes whether the blinking cursor is currently visible at 2 Hz.
 #[inline]
 pub fn cursor_blink_visible(elapsed_ms: i64) -> bool {

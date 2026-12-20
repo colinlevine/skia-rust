@@ -26,34 +26,82 @@ const BLOCK_PIXELS: usize = BLOCK_VECS * LANES;
 
 #[inline]
 #[target_feature(enable = "avx2")]
-fn load_u32x8_from_bytes(src: &[u8]) -> __m256i {
-    let mut w = [0i32; 8];
-    for i in 0..8 {
-        let o = i * 4;
-        w[i] = i32::from_ne_bytes([src[o], src[o + 1], src[o + 2], src[o + 3]]);
-    }
-    _mm256_setr_epi32(w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7])
+fn load_u32x8_from_bytes(src: &[u8; 32]) -> __m256i {
+    let q0 = i64::from_ne_bytes([src[0], src[1], src[2], src[3], src[4], src[5], src[6], src[7]]);
+    let q1 = i64::from_ne_bytes([
+        src[8], src[9], src[10], src[11], src[12], src[13], src[14], src[15],
+    ]);
+    let q2 = i64::from_ne_bytes([
+        src[16], src[17], src[18], src[19], src[20], src[21], src[22], src[23],
+    ]);
+    let q3 = i64::from_ne_bytes([
+        src[24], src[25], src[26], src[27], src[28], src[29], src[30], src[31],
+    ]);
+    _mm256_setr_epi64x(q0, q1, q2, q3)
 }
 
 #[inline]
 #[target_feature(enable = "avx2")]
-fn store_u32x8_to_bytes(v: __m256i, dst: &mut [u8]) {
+fn store_u32x8_to_bytes(v: __m256i, dst: &mut [u8; 32]) {
     let lo = _mm256_castsi256_si128(v);
     let hi = _mm256_extracti128_si256::<1>(v);
-    let words = [
-        _mm_extract_epi32::<0>(lo) as u32,
-        _mm_extract_epi32::<1>(lo) as u32,
-        _mm_extract_epi32::<2>(lo) as u32,
-        _mm_extract_epi32::<3>(lo) as u32,
-        _mm_extract_epi32::<0>(hi) as u32,
-        _mm_extract_epi32::<1>(hi) as u32,
-        _mm_extract_epi32::<2>(hi) as u32,
-        _mm_extract_epi32::<3>(hi) as u32,
-    ];
-    for i in 0..8 {
-        let o = i * 4;
-        dst[o..o + 4].copy_from_slice(&words[i].to_ne_bytes());
-    }
+    let b0 = _mm_extract_epi64::<0>(lo).to_ne_bytes();
+    let b1 = _mm_extract_epi64::<1>(lo).to_ne_bytes();
+    let b2 = _mm_extract_epi64::<0>(hi).to_ne_bytes();
+    let b3 = _mm_extract_epi64::<1>(hi).to_ne_bytes();
+    dst[0..8].copy_from_slice(&b0);
+    dst[8..16].copy_from_slice(&b1);
+    dst[16..24].copy_from_slice(&b2);
+    dst[24..32].copy_from_slice(&b3);
+}
+
+#[inline]
+#[target_feature(enable = "avx2")]
+fn load_m128i_from_bytes(src: &[u8; 16]) -> __m128i {
+    let q0 = i64::from_ne_bytes([src[0], src[1], src[2], src[3], src[4], src[5], src[6], src[7]]);
+    let q1 = i64::from_ne_bytes([
+        src[8], src[9], src[10], src[11], src[12], src[13], src[14], src[15],
+    ]);
+    _mm_set_epi64x(q1, q0)
+}
+
+#[inline]
+#[target_feature(enable = "avx2")]
+fn store_m128i_to_bytes(v: __m128i, dst: &mut [u8; 16]) {
+    let b0 = _mm_extract_epi64::<0>(v).to_ne_bytes();
+    let b1 = _mm_extract_epi64::<1>(v).to_ne_bytes();
+    dst[0..8].copy_from_slice(&b0);
+    dst[8..16].copy_from_slice(&b1);
+}
+
+#[inline]
+#[target_feature(enable = "avx2")]
+fn pack_u32x8_to_u16x8(v: __m256i) -> __m128i {
+    let p = _mm256_packus_epi32(v, v);
+    let lo = _mm256_castsi256_si128(p);
+    let hi = _mm256_extracti128_si256::<1>(p);
+    _mm_unpacklo_epi64(lo, hi)
+}
+
+#[inline]
+#[target_feature(enable = "avx2")]
+fn store_u32x8_as_u8x8(v: __m256i, dst: &mut [u8; 8]) {
+    let p16 = pack_u32x8_to_u16x8(v);
+    let p8 = _mm_packus_epi16(p16, p16);
+    let q = _mm_extract_epi64::<0>(p8).to_ne_bytes();
+    dst.copy_from_slice(&q);
+}
+
+#[inline]
+#[target_feature(enable = "avx2")]
+fn load_f32x8_from_bytes(src: &[u8; 32]) -> __m256 {
+    _mm256_castsi256_ps(load_u32x8_from_bytes(src))
+}
+
+#[inline]
+#[target_feature(enable = "avx2")]
+fn store_f32x8_to_bytes(v: __m256, dst: &mut [u8; 32]) {
+    store_u32x8_to_bytes(_mm256_castps_si256(v), dst);
 }
 
 #[inline]
@@ -314,18 +362,10 @@ fn exec_load_block(
 
     match op {
         LoadOp::A8 => {
+            let (chunks, _) = src.as_chunks::<8>();
             for v in 0..nvecs {
-                let s = &src[v * 8..(v + 1) * 8];
-                let ai = _mm256_setr_epi32(
-                    s[0] as i32,
-                    s[1] as i32,
-                    s[2] as i32,
-                    s[3] as i32,
-                    s[4] as i32,
-                    s[5] as i32,
-                    s[6] as i32,
-                    s[7] as i32,
-                );
+                let q = i64::from_ne_bytes(chunks[v]);
+                let ai = _mm256_cvtepu8_epi32(_mm_cvtsi64_si128(q));
                 r[v] = zero;
                 g[v] = zero;
                 b[v] = zero;
@@ -333,18 +373,10 @@ fn exec_load_block(
             }
         }
         LoadOp::G8 => {
+            let (chunks, _) = src.as_chunks::<8>();
             for v in 0..nvecs {
-                let s = &src[v * 8..(v + 1) * 8];
-                let gi = _mm256_setr_epi32(
-                    s[0] as i32,
-                    s[1] as i32,
-                    s[2] as i32,
-                    s[3] as i32,
-                    s[4] as i32,
-                    s[5] as i32,
-                    s[6] as i32,
-                    s[7] as i32,
-                );
+                let q = i64::from_ne_bytes(chunks[v]);
+                let gi = _mm256_cvtepu8_epi32(_mm_cvtsi64_si128(q));
                 let val = _mm256_mul_ps(_mm256_cvtepi32_ps(gi), inv255);
                 r[v] = val;
                 g[v] = val;
@@ -354,13 +386,9 @@ fn exec_load_block(
         }
         LoadOp::GA88 => {
             let mask_ff = _mm256_set1_epi32(0xff);
+            let (chunks, _) = src.as_chunks::<16>();
             for v in 0..nvecs {
-                let s = &src[v * 16..(v + 1) * 16];
-                let mut u = [0i32; 8];
-                for i in 0..8 {
-                    u[i] = u16::from_ne_bytes([s[2 * i], s[2 * i + 1]]) as i32;
-                }
-                let uv = _mm256_setr_epi32(u[0], u[1], u[2], u[3], u[4], u[5], u[6], u[7]);
+                let uv = _mm256_cvtepu16_epi32(load_m128i_from_bytes(&chunks[v]));
                 let val = _mm256_mul_ps(_mm256_cvtepi32_ps(_mm256_and_si256(uv, mask_ff)), inv255);
                 let av = _mm256_mul_ps(
                     _mm256_cvtepi32_ps(_mm256_and_si256(_mm256_srli_epi32::<8>(uv), mask_ff)),
@@ -375,13 +403,9 @@ fn exec_load_block(
         LoadOp::Rgba4444 => {
             let mask_f = _mm256_set1_epi32(0xf);
             let inv15 = _mm256_set1_ps(1.0f32 / 15.0f32);
+            let (chunks, _) = src.as_chunks::<16>();
             for v in 0..nvecs {
-                let s = &src[v * 16..(v + 1) * 16];
-                let mut u = [0i32; 8];
-                for i in 0..8 {
-                    u[i] = u16::from_ne_bytes([s[2 * i], s[2 * i + 1]]) as i32;
-                }
-                let abgr = _mm256_setr_epi32(u[0], u[1], u[2], u[3], u[4], u[5], u[6], u[7]);
+                let abgr = _mm256_cvtepu16_epi32(load_m128i_from_bytes(&chunks[v]));
                 r[v] = _mm256_mul_ps(
                     _mm256_cvtepi32_ps(_mm256_and_si256(_mm256_srli_epi32::<12>(abgr), mask_f)),
                     inv15,
@@ -404,13 +428,9 @@ fn exec_load_block(
             let s_r = _mm256_set1_ps(1.0f32 / 31.0f32);
             let s_g = _mm256_set1_ps(1.0f32 / ((63u32 << 5) as f32));
             let s_b = _mm256_set1_ps(1.0f32 / ((31u32 << 11) as f32));
+            let (chunks, _) = src.as_chunks::<16>();
             for v in 0..nvecs {
-                let s = &src[v * 16..(v + 1) * 16];
-                let mut u = [0i32; 8];
-                for i in 0..8 {
-                    u[i] = u16::from_ne_bytes([s[2 * i], s[2 * i + 1]]) as i32;
-                }
-                let rgb = _mm256_setr_epi32(u[0], u[1], u[2], u[3], u[4], u[5], u[6], u[7]);
+                let rgb = _mm256_cvtepu16_epi32(load_m128i_from_bytes(&chunks[v]));
                 r[v] = _mm256_mul_ps(_mm256_cvtepi32_ps(_mm256_and_si256(rgb, m_r)), s_r);
                 g[v] = _mm256_mul_ps(_mm256_cvtepi32_ps(_mm256_and_si256(rgb, m_g)), s_g);
                 b[v] = _mm256_mul_ps(_mm256_cvtepi32_ps(_mm256_and_si256(rgb, m_b)), s_b);
@@ -458,8 +478,9 @@ fn exec_load_block(
         }
         LoadOp::Rgba8888 => {
             let mask_ff = _mm256_set1_epi32(0xff);
+            let (chunks, _) = src.as_chunks::<32>();
             for v in 0..nvecs {
-                let px = load_u32x8_from_bytes(&src[v * 32..(v + 1) * 32]);
+                let px = load_u32x8_from_bytes(&chunks[v]);
                 r[v] = _mm256_mul_ps(_mm256_cvtepi32_ps(_mm256_and_si256(px, mask_ff)), inv255);
                 g[v] = _mm256_mul_ps(
                     _mm256_cvtepi32_ps(_mm256_and_si256(_mm256_srli_epi32::<8>(px), mask_ff)),
@@ -476,8 +497,9 @@ fn exec_load_block(
             let mask_3ff = _mm256_set1_epi32(0x3ff);
             let inv1023 = _mm256_set1_ps(1.0f32 / 1023.0f32);
             let inv3 = _mm256_set1_ps(1.0f32 / 3.0f32);
+            let (chunks, _) = src.as_chunks::<32>();
             for v in 0..nvecs {
-                let px = load_u32x8_from_bytes(&src[v * 32..(v + 1) * 32]);
+                let px = load_u32x8_from_bytes(&chunks[v]);
                 r[v] = _mm256_mul_ps(
                     _mm256_cvtepi32_ps(_mm256_and_si256(px, mask_3ff)),
                     inv1023,
@@ -588,43 +610,21 @@ fn exec_load_block(
             }
         }
         LoadOp::Rgba16161616Le => {
+            let mask_ffff = _mm256_set1_epi32(0xffff);
+            let (chunks, _) = src.as_chunks::<32>();
             for v in 0..nvecs {
-                let s = &src[v * 64..(v + 1) * 64];
-                let mut ri = [0i32; 8];
-                let mut gi = [0i32; 8];
-                let mut bi = [0i32; 8];
-                let mut ai = [0i32; 8];
-                for i in 0..8 {
-                    let o = i * 8;
-                    ri[i] = u16::from_le_bytes([s[o], s[o + 1]]) as i32;
-                    gi[i] = u16::from_le_bytes([s[o + 2], s[o + 3]]) as i32;
-                    bi[i] = u16::from_le_bytes([s[o + 4], s[o + 5]]) as i32;
-                    ai[i] = u16::from_le_bytes([s[o + 6], s[o + 7]]) as i32;
-                }
-                r[v] = _mm256_mul_ps(
-                    _mm256_cvtepi32_ps(_mm256_setr_epi32(
-                        ri[0], ri[1], ri[2], ri[3], ri[4], ri[5], ri[6], ri[7],
-                    )),
-                    inv65535,
-                );
-                g[v] = _mm256_mul_ps(
-                    _mm256_cvtepi32_ps(_mm256_setr_epi32(
-                        gi[0], gi[1], gi[2], gi[3], gi[4], gi[5], gi[6], gi[7],
-                    )),
-                    inv65535,
-                );
-                b[v] = _mm256_mul_ps(
-                    _mm256_cvtepi32_ps(_mm256_setr_epi32(
-                        bi[0], bi[1], bi[2], bi[3], bi[4], bi[5], bi[6], bi[7],
-                    )),
-                    inv65535,
-                );
-                a[v] = _mm256_mul_ps(
-                    _mm256_cvtepi32_ps(_mm256_setr_epi32(
-                        ai[0], ai[1], ai[2], ai[3], ai[4], ai[5], ai[6], ai[7],
-                    )),
-                    inv65535,
-                );
+                let lo = _mm256_castsi256_ps(load_u32x8_from_bytes(&chunks[2 * v]));
+                let hi = _mm256_castsi256_ps(load_u32x8_from_bytes(&chunks[2 * v + 1]));
+                let rg = _mm256_permute4x64_epi64::<0b11_01_10_00>(_mm256_castps_si256(
+                    _mm256_shuffle_ps::<0b10_00_10_00>(lo, hi),
+                ));
+                let ba = _mm256_permute4x64_epi64::<0b11_01_10_00>(_mm256_castps_si256(
+                    _mm256_shuffle_ps::<0b11_01_11_01>(lo, hi),
+                ));
+                r[v] = _mm256_mul_ps(_mm256_cvtepi32_ps(_mm256_and_si256(rg, mask_ffff)), inv65535);
+                g[v] = _mm256_mul_ps(_mm256_cvtepi32_ps(_mm256_srli_epi32::<16>(rg)), inv65535);
+                b[v] = _mm256_mul_ps(_mm256_cvtepi32_ps(_mm256_and_si256(ba, mask_ffff)), inv65535);
+                a[v] = _mm256_mul_ps(_mm256_cvtepi32_ps(_mm256_srli_epi32::<16>(ba)), inv65535);
             }
         }
         LoadOp::Rgb161616Be => {
@@ -661,43 +661,31 @@ fn exec_load_block(
             }
         }
         LoadOp::Rgba16161616Be => {
+            let mask_ffff = _mm256_set1_epi32(0xffff);
+            let bswap16 = _mm256_setr_epi8(
+                1, 0, 3, 2, 5, 4, 7, 6, 9, 8, 11, 10, 13, 12, 15, 14,
+                1, 0, 3, 2, 5, 4, 7, 6, 9, 8, 11, 10, 13, 12, 15, 14,
+            );
+            let (chunks, _) = src.as_chunks::<32>();
             for v in 0..nvecs {
-                let s = &src[v * 64..(v + 1) * 64];
-                let mut ri = [0i32; 8];
-                let mut gi = [0i32; 8];
-                let mut bi = [0i32; 8];
-                let mut ai = [0i32; 8];
-                for i in 0..8 {
-                    let o = i * 8;
-                    ri[i] = u16::from_be_bytes([s[o], s[o + 1]]) as i32;
-                    gi[i] = u16::from_be_bytes([s[o + 2], s[o + 3]]) as i32;
-                    bi[i] = u16::from_be_bytes([s[o + 4], s[o + 5]]) as i32;
-                    ai[i] = u16::from_be_bytes([s[o + 6], s[o + 7]]) as i32;
-                }
-                r[v] = _mm256_mul_ps(
-                    _mm256_cvtepi32_ps(_mm256_setr_epi32(
-                        ri[0], ri[1], ri[2], ri[3], ri[4], ri[5], ri[6], ri[7],
-                    )),
-                    inv65535,
-                );
-                g[v] = _mm256_mul_ps(
-                    _mm256_cvtepi32_ps(_mm256_setr_epi32(
-                        gi[0], gi[1], gi[2], gi[3], gi[4], gi[5], gi[6], gi[7],
-                    )),
-                    inv65535,
-                );
-                b[v] = _mm256_mul_ps(
-                    _mm256_cvtepi32_ps(_mm256_setr_epi32(
-                        bi[0], bi[1], bi[2], bi[3], bi[4], bi[5], bi[6], bi[7],
-                    )),
-                    inv65535,
-                );
-                a[v] = _mm256_mul_ps(
-                    _mm256_cvtepi32_ps(_mm256_setr_epi32(
-                        ai[0], ai[1], ai[2], ai[3], ai[4], ai[5], ai[6], ai[7],
-                    )),
-                    inv65535,
-                );
+                let lo = _mm256_castsi256_ps(_mm256_shuffle_epi8(
+                    load_u32x8_from_bytes(&chunks[2 * v]),
+                    bswap16,
+                ));
+                let hi = _mm256_castsi256_ps(_mm256_shuffle_epi8(
+                    load_u32x8_from_bytes(&chunks[2 * v + 1]),
+                    bswap16,
+                ));
+                let rg = _mm256_permute4x64_epi64::<0b11_01_10_00>(_mm256_castps_si256(
+                    _mm256_shuffle_ps::<0b10_00_10_00>(lo, hi),
+                ));
+                let ba = _mm256_permute4x64_epi64::<0b11_01_10_00>(_mm256_castps_si256(
+                    _mm256_shuffle_ps::<0b11_01_11_01>(lo, hi),
+                ));
+                r[v] = _mm256_mul_ps(_mm256_cvtepi32_ps(_mm256_and_si256(rg, mask_ffff)), inv65535);
+                g[v] = _mm256_mul_ps(_mm256_cvtepi32_ps(_mm256_srli_epi32::<16>(rg)), inv65535);
+                b[v] = _mm256_mul_ps(_mm256_cvtepi32_ps(_mm256_and_si256(ba, mask_ffff)), inv65535);
+                a[v] = _mm256_mul_ps(_mm256_cvtepi32_ps(_mm256_srli_epi32::<16>(ba)), inv65535);
             }
         }
         LoadOp::RgbHhh => {
@@ -757,23 +745,24 @@ fn exec_load_block(
             }
         }
         LoadOp::RgbaFfff => {
+            let (chunks, _) = src.as_chunks::<32>();
             for v in 0..nvecs {
-                let s = &src[v * 128..(v + 1) * 128];
-                let mut rf = [0.0f32; 8];
-                let mut gf = [0.0f32; 8];
-                let mut bf = [0.0f32; 8];
-                let mut af = [0.0f32; 8];
-                for i in 0..8 {
-                    let o = i * 16;
-                    rf[i] = f32::from_ne_bytes([s[o], s[o + 1], s[o + 2], s[o + 3]]);
-                    gf[i] = f32::from_ne_bytes([s[o + 4], s[o + 5], s[o + 6], s[o + 7]]);
-                    bf[i] = f32::from_ne_bytes([s[o + 8], s[o + 9], s[o + 10], s[o + 11]]);
-                    af[i] = f32::from_ne_bytes([s[o + 12], s[o + 13], s[o + 14], s[o + 15]]);
-                }
-                r[v] = pack_f32x8(rf);
-                g[v] = pack_f32x8(gf);
-                b[v] = pack_f32x8(bf);
-                a[v] = pack_f32x8(af);
+                let p01 = load_f32x8_from_bytes(&chunks[4 * v]);
+                let p23 = load_f32x8_from_bytes(&chunks[4 * v + 1]);
+                let p45 = load_f32x8_from_bytes(&chunks[4 * v + 2]);
+                let p67 = load_f32x8_from_bytes(&chunks[4 * v + 3]);
+                let a0 = _mm256_permute2f128_ps::<0x20>(p01, p45);
+                let a1 = _mm256_permute2f128_ps::<0x31>(p01, p45);
+                let a2 = _mm256_permute2f128_ps::<0x20>(p23, p67);
+                let a3 = _mm256_permute2f128_ps::<0x31>(p23, p67);
+                let t0 = _mm256_unpacklo_ps(a0, a1);
+                let t1 = _mm256_unpackhi_ps(a0, a1);
+                let t2 = _mm256_unpacklo_ps(a2, a3);
+                let t3 = _mm256_unpackhi_ps(a2, a3);
+                r[v] = _mm256_shuffle_ps::<0b01_00_01_00>(t0, t2);
+                g[v] = _mm256_shuffle_ps::<0b11_10_11_10>(t0, t2);
+                b[v] = _mm256_shuffle_ps::<0b01_00_01_00>(t1, t3);
+                a[v] = _mm256_shuffle_ps::<0b11_10_11_10>(t1, t3);
             }
         }
     }
@@ -1264,66 +1253,54 @@ fn exec_store_block(
 
     match op {
         StoreOp::A8 => {
+            let (chunks, _) = dst.as_chunks_mut::<8>();
             for v in 0..nvecs {
-                let av = unpack_i32x8(to_fixed_avx2(_mm256_mul_ps(a[v], c255)));
-                let d = &mut dst[v * 8..(v + 1) * 8];
-                for i in 0..8 {
-                    d[i] = av[i] as u8;
-                }
+                store_u32x8_as_u8x8(to_fixed_avx2(_mm256_mul_ps(a[v], c255)), &mut chunks[v]);
             }
         }
         StoreOp::G8 => {
+            let (chunks, _) = dst.as_chunks_mut::<8>();
             for v in 0..nvecs {
-                let gv = unpack_i32x8(to_fixed_avx2(_mm256_mul_ps(g[v], c255)));
-                let d = &mut dst[v * 8..(v + 1) * 8];
-                for i in 0..8 {
-                    d[i] = gv[i] as u8;
-                }
+                store_u32x8_as_u8x8(to_fixed_avx2(_mm256_mul_ps(g[v], c255)), &mut chunks[v]);
             }
         }
         StoreOp::GA88 => {
+            let (chunks, _) = dst.as_chunks_mut::<16>();
             for v in 0..nvecs {
                 let gv = to_fixed_avx2(_mm256_mul_ps(g[v], c255));
                 let av = to_fixed_avx2(_mm256_mul_ps(a[v], c255));
-                let ga = unpack_i32x8(_mm256_or_si256(gv, _mm256_slli_epi32::<8>(av)));
-                let d = &mut dst[v * 16..(v + 1) * 16];
-                for i in 0..8 {
-                    d[2 * i..2 * i + 2].copy_from_slice(&(ga[i] as u16).to_ne_bytes());
-                }
+                let ga = _mm256_or_si256(gv, _mm256_slli_epi32::<8>(av));
+                store_m128i_to_bytes(pack_u32x8_to_u16x8(ga), &mut chunks[v]);
             }
         }
         StoreOp::Rgba4444 => {
             let c15 = _mm256_set1_ps(15.0f32);
+            let (chunks, _) = dst.as_chunks_mut::<16>();
             for v in 0..nvecs {
                 let rv = to_fixed_avx2(_mm256_mul_ps(r[v], c15));
                 let gv = to_fixed_avx2(_mm256_mul_ps(g[v], c15));
                 let bv = to_fixed_avx2(_mm256_mul_ps(b[v], c15));
                 let av = to_fixed_avx2(_mm256_mul_ps(a[v], c15));
-                let packed = unpack_i32x8(_mm256_or_si256(
+                let packed = _mm256_or_si256(
                     _mm256_or_si256(_mm256_slli_epi32::<12>(rv), _mm256_slli_epi32::<8>(gv)),
                     _mm256_or_si256(_mm256_slli_epi32::<4>(bv), av),
-                ));
-                let d = &mut dst[v * 16..(v + 1) * 16];
-                for i in 0..8 {
-                    d[2 * i..2 * i + 2].copy_from_slice(&(packed[i] as u16).to_ne_bytes());
-                }
+                );
+                store_m128i_to_bytes(pack_u32x8_to_u16x8(packed), &mut chunks[v]);
             }
         }
         StoreOp::Rgb565 => {
             let c31 = _mm256_set1_ps(31.0f32);
             let c63 = _mm256_set1_ps(63.0f32);
+            let (chunks, _) = dst.as_chunks_mut::<16>();
             for v in 0..nvecs {
                 let rv = to_fixed_avx2(_mm256_mul_ps(r[v], c31));
                 let gv = to_fixed_avx2(_mm256_mul_ps(g[v], c63));
                 let bv = to_fixed_avx2(_mm256_mul_ps(b[v], c31));
-                let packed = unpack_i32x8(_mm256_or_si256(
+                let packed = _mm256_or_si256(
                     _mm256_or_si256(rv, _mm256_slli_epi32::<5>(gv)),
                     _mm256_slli_epi32::<11>(bv),
-                ));
-                let d = &mut dst[v * 16..(v + 1) * 16];
-                for i in 0..8 {
-                    d[2 * i..2 * i + 2].copy_from_slice(&(packed[i] as u16).to_ne_bytes());
-                }
+                );
+                store_m128i_to_bytes(pack_u32x8_to_u16x8(packed), &mut chunks[v]);
             }
         }
         StoreOp::Rgb888 => {
@@ -1341,6 +1318,7 @@ fn exec_store_block(
             }
         }
         StoreOp::Rgba8888 => {
+            let (chunks, _) = dst.as_chunks_mut::<32>();
             for v in 0..nvecs {
                 let rv = to_fixed_avx2(_mm256_mul_ps(r[v], c255));
                 let gv = to_fixed_avx2(_mm256_mul_ps(g[v], c255));
@@ -1350,12 +1328,13 @@ fn exec_store_block(
                     _mm256_or_si256(rv, _mm256_slli_epi32::<8>(gv)),
                     _mm256_or_si256(_mm256_slli_epi32::<16>(bv), _mm256_slli_epi32::<24>(av)),
                 );
-                store_u32x8_to_bytes(packed, &mut dst[v * 32..(v + 1) * 32]);
+                store_u32x8_to_bytes(packed, &mut chunks[v]);
             }
         }
         StoreOp::Rgba1010102 => {
             let c1023 = _mm256_set1_ps(1023.0f32);
             let c3 = _mm256_set1_ps(3.0f32);
+            let (chunks, _) = dst.as_chunks_mut::<32>();
             for v in 0..nvecs {
                 let rv = to_fixed_avx2(_mm256_mul_ps(r[v], c1023));
                 let gv = to_fixed_avx2(_mm256_mul_ps(g[v], c1023));
@@ -1365,7 +1344,7 @@ fn exec_store_block(
                     _mm256_or_si256(rv, _mm256_slli_epi32::<10>(gv)),
                     _mm256_or_si256(_mm256_slli_epi32::<20>(bv), _mm256_slli_epi32::<30>(av)),
                 );
-                store_u32x8_to_bytes(packed, &mut dst[v * 32..(v + 1) * 32]);
+                store_u32x8_to_bytes(packed, &mut chunks[v]);
             }
         }
         StoreOp::Rgb101010xXr => {
@@ -1373,6 +1352,7 @@ fn exec_store_block(
             let c510 = _mm256_set1_ps(510.0f32);
             let c384 = _mm256_set1_ps(384.0f32);
             let c1023 = _mm256_set1_ps(1023.0f32);
+            let (chunks, _) = dst.as_chunks_mut::<32>();
             for v in 0..nvecs {
                 let rv = to_fixed_avx2(_mm256_max_ps(
                     _mm256_min_ps(c1023, _mm256_add_ps(_mm256_mul_ps(r[v], c510), c384)),
@@ -1390,7 +1370,7 @@ fn exec_store_block(
                     _mm256_or_si256(rv, _mm256_slli_epi32::<10>(gv)),
                     _mm256_slli_epi32::<20>(bv),
                 );
-                store_u32x8_to_bytes(packed, &mut dst[v * 32..(v + 1) * 32]);
+                store_u32x8_to_bytes(packed, &mut chunks[v]);
             }
         }
         StoreOp::Rgba10101010Xr => {
@@ -1441,19 +1421,20 @@ fn exec_store_block(
             }
         }
         StoreOp::Rgba16161616Le => {
+            let (chunks, _) = dst.as_chunks_mut::<32>();
             for v in 0..nvecs {
-                let rv = unpack_i32x8(to_fixed_avx2(_mm256_mul_ps(r[v], c65535)));
-                let gv = unpack_i32x8(to_fixed_avx2(_mm256_mul_ps(g[v], c65535)));
-                let bv = unpack_i32x8(to_fixed_avx2(_mm256_mul_ps(b[v], c65535)));
-                let av = unpack_i32x8(to_fixed_avx2(_mm256_mul_ps(a[v], c65535)));
-                let d = &mut dst[v * 64..(v + 1) * 64];
-                for i in 0..8 {
-                    let o = i * 8;
-                    d[o..o + 2].copy_from_slice(&(rv[i] as u16).to_le_bytes());
-                    d[o + 2..o + 4].copy_from_slice(&(gv[i] as u16).to_le_bytes());
-                    d[o + 4..o + 6].copy_from_slice(&(bv[i] as u16).to_le_bytes());
-                    d[o + 6..o + 8].copy_from_slice(&(av[i] as u16).to_le_bytes());
-                }
+                let rv = to_fixed_avx2(_mm256_mul_ps(r[v], c65535));
+                let gv = to_fixed_avx2(_mm256_mul_ps(g[v], c65535));
+                let bv = to_fixed_avx2(_mm256_mul_ps(b[v], c65535));
+                let av = to_fixed_avx2(_mm256_mul_ps(a[v], c65535));
+                let rg = _mm256_or_si256(rv, _mm256_slli_epi32::<16>(gv));
+                let ba = _mm256_or_si256(bv, _mm256_slli_epi32::<16>(av));
+                let lo_mix = _mm256_unpacklo_epi32(rg, ba);
+                let hi_mix = _mm256_unpackhi_epi32(rg, ba);
+                let out0 = _mm256_permute2x128_si256::<0x20>(lo_mix, hi_mix);
+                let out1 = _mm256_permute2x128_si256::<0x31>(lo_mix, hi_mix);
+                store_u32x8_to_bytes(out0, &mut chunks[2 * v]);
+                store_u32x8_to_bytes(out1, &mut chunks[2 * v + 1]);
             }
         }
         StoreOp::Rgb161616Be => {
@@ -1471,19 +1452,30 @@ fn exec_store_block(
             }
         }
         StoreOp::Rgba16161616Be => {
+            let bswap16 = _mm256_setr_epi8(
+                1, 0, 3, 2, 5, 4, 7, 6, 9, 8, 11, 10, 13, 12, 15, 14,
+                1, 0, 3, 2, 5, 4, 7, 6, 9, 8, 11, 10, 13, 12, 15, 14,
+            );
+            let (chunks, _) = dst.as_chunks_mut::<32>();
             for v in 0..nvecs {
-                let rv = unpack_i32x8(to_fixed_avx2(_mm256_mul_ps(r[v], c65535)));
-                let gv = unpack_i32x8(to_fixed_avx2(_mm256_mul_ps(g[v], c65535)));
-                let bv = unpack_i32x8(to_fixed_avx2(_mm256_mul_ps(b[v], c65535)));
-                let av = unpack_i32x8(to_fixed_avx2(_mm256_mul_ps(a[v], c65535)));
-                let d = &mut dst[v * 64..(v + 1) * 64];
-                for i in 0..8 {
-                    let o = i * 8;
-                    d[o..o + 2].copy_from_slice(&(rv[i] as u16).to_be_bytes());
-                    d[o + 2..o + 4].copy_from_slice(&(gv[i] as u16).to_be_bytes());
-                    d[o + 4..o + 6].copy_from_slice(&(bv[i] as u16).to_be_bytes());
-                    d[o + 6..o + 8].copy_from_slice(&(av[i] as u16).to_be_bytes());
-                }
+                let rv = to_fixed_avx2(_mm256_mul_ps(r[v], c65535));
+                let gv = to_fixed_avx2(_mm256_mul_ps(g[v], c65535));
+                let bv = to_fixed_avx2(_mm256_mul_ps(b[v], c65535));
+                let av = to_fixed_avx2(_mm256_mul_ps(a[v], c65535));
+                let rg = _mm256_or_si256(rv, _mm256_slli_epi32::<16>(gv));
+                let ba = _mm256_or_si256(bv, _mm256_slli_epi32::<16>(av));
+                let lo_mix = _mm256_unpacklo_epi32(rg, ba);
+                let hi_mix = _mm256_unpackhi_epi32(rg, ba);
+                let out0 = _mm256_shuffle_epi8(
+                    _mm256_permute2x128_si256::<0x20>(lo_mix, hi_mix),
+                    bswap16,
+                );
+                let out1 = _mm256_shuffle_epi8(
+                    _mm256_permute2x128_si256::<0x31>(lo_mix, hi_mix),
+                    bswap16,
+                );
+                store_u32x8_to_bytes(out0, &mut chunks[2 * v]);
+                store_u32x8_to_bytes(out1, &mut chunks[2 * v + 1]);
             }
         }
         StoreOp::RgbHhh => {
@@ -1531,19 +1523,29 @@ fn exec_store_block(
             }
         }
         StoreOp::RgbaFfff => {
+            let (chunks, _) = dst.as_chunks_mut::<32>();
             for v in 0..nvecs {
-                let rv = unpack_f32x8(r[v]);
-                let gv = unpack_f32x8(g[v]);
-                let bv = unpack_f32x8(b[v]);
-                let av = unpack_f32x8(a[v]);
-                let d = &mut dst[v * 128..(v + 1) * 128];
-                for i in 0..8 {
-                    let o = i * 16;
-                    d[o..o + 4].copy_from_slice(&rv[i].to_ne_bytes());
-                    d[o + 4..o + 8].copy_from_slice(&gv[i].to_ne_bytes());
-                    d[o + 8..o + 12].copy_from_slice(&bv[i].to_ne_bytes());
-                    d[o + 12..o + 16].copy_from_slice(&av[i].to_ne_bytes());
-                }
+                let t0 = _mm256_unpacklo_ps(r[v], g[v]);
+                let t1 = _mm256_unpackhi_ps(r[v], g[v]);
+                let t2 = _mm256_unpacklo_ps(b[v], a[v]);
+                let t3 = _mm256_unpackhi_ps(b[v], a[v]);
+                let a0 = _mm256_shuffle_ps::<0b01_00_01_00>(t0, t2);
+                let a1 = _mm256_shuffle_ps::<0b11_10_11_10>(t0, t2);
+                let a2 = _mm256_shuffle_ps::<0b01_00_01_00>(t1, t3);
+                let a3 = _mm256_shuffle_ps::<0b11_10_11_10>(t1, t3);
+                store_f32x8_to_bytes(_mm256_permute2f128_ps::<0x20>(a0, a1), &mut chunks[4 * v]);
+                store_f32x8_to_bytes(
+                    _mm256_permute2f128_ps::<0x20>(a2, a3),
+                    &mut chunks[4 * v + 1],
+                );
+                store_f32x8_to_bytes(
+                    _mm256_permute2f128_ps::<0x31>(a0, a1),
+                    &mut chunks[4 * v + 2],
+                );
+                store_f32x8_to_bytes(
+                    _mm256_permute2f128_ps::<0x31>(a2, a3),
+                    &mut chunks[4 * v + 3],
+                );
             }
         }
     }

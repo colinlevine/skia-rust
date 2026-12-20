@@ -1113,6 +1113,12 @@ const Type* Type::applyPrecisionQualifiers(const Context& context,
                                            ModifierFlags* modifierFlags,
                                            Position pos) const {
     int32_t rawFlags = modifierFlags->value();
+    constexpr int32_t kPrecisionMask = static_cast<int32_t>(ModifierFlag::kHighp) |
+                                       static_cast<int32_t>(ModifierFlag::kMediump) |
+                                       static_cast<int32_t>(ModifierFlag::kLowp);
+    if ((rawFlags & kPrecisionMask) == 0) {
+        return this;
+    }
     const Type& component = this->componentType();
     std::string disp = this->displayName();
     SimpleErrorCtx ctx{context.fErrors, pos};
@@ -1158,11 +1164,17 @@ const Type* Type::applyAccessQualifiers(const Context& context,
                                         ModifierFlags* modifierFlags,
                                         Position pos) const {
     int32_t rawFlags = modifierFlags->value();
+    constexpr int32_t kAccessMask = static_cast<int32_t>(ModifierFlag::kReadOnly) |
+                                    static_cast<int32_t>(ModifierFlag::kWriteOnly);
+    const bool isTexture2D = this->matches(*context.fTypes.fTexture2D);
+    if (!isTexture2D && (rawFlags & kAccessMask) == 0) {
+        return this;
+    }
     std::string disp = this->displayName();
     SimpleErrorCtx ctx{context.fErrors, pos};
 
     int32_t outcome = skia_rs_sksl_ir_type_apply_access_qualifiers(
-            this->matches(*context.fTypes.fTexture2D),
+            isTexture2D,
             &rawFlags,
             sv_ptr(disp),
             disp.size(),

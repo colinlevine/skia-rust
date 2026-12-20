@@ -18,6 +18,7 @@ pub mod cid_widths;
 pub mod clusterator;
 pub mod deflate;
 pub mod font;
+pub mod fxhash;
 pub mod metadata;
 pub mod pdf_obj;
 pub mod resource_dict;
