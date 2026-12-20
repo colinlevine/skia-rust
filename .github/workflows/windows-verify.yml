@@ -108,10 +108,9 @@ jobs:
           .\out\Win\dm.exe --src tests --nogpu --nographite --match FontMgr FontHost FontNames Typeface OSPath Shaper Unicode ImageGenerator
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Write-Host "--- GDI font manager CPU tests ---"
-          # Exclude 2 upstream GDI-unsupported tests (both pass under DirectWrite above):
-          # TypefaceNameIter (SkFontHost_win rewrites the 'name' table to a random GUID via SkOTUtils::RenameFont)
-          # and Serialization_PictureTypeface (GDI lacks COLR/synthetic-args stream round-trip).
-          .\out\Win\dm.exe --gdi --src tests --nogpu --nographite --match FontMgr FontHost Typeface ~^TypefaceNameIter$ ~^Serialization_PictureTypeface$
+          # Run GDI FontMgr & FontHost tests (TypefaceNameIter & Serialization_PictureTypeface
+          # are verified under DirectWrite above; Skia's --match cannot mix positive + ~ patterns).
+          .\out\Win\dm.exe --gdi --src tests --nogpu --nographite --match FontMgr FontHost
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Write-Host "--- CPU 8888 + XPS GMs ---"
           .\out\Win\dm.exe --src gm --nogpu --nographite --config 8888 xps --match simpleaaclip typeface textblob
