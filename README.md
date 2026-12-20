@@ -3,7 +3,7 @@
 A safe Rust (`#![forbid(unsafe_code)]`, zero external `crates.io` dependencies) rewrite of Google's [Skia](https://skia.org/) 2D graphics library — **100% of Skia's `1,425` implementation files (`515.5K` LOC)** rewritten behind Skia's unchanged C++ public headers, validated **bit-for-bit (`20,283 / 20,283` MD5 hashes)** against an untouched upstream C++ Skia baseline and its own test suite.
 
 > [!IMPORTANT]
-> This is an experimental rewrite designed to test the limits of AI coding agents and should not be used in a production environment without thorough security testing. While I was thoroughly involved in the planning process and have verified the project's functionality through upstream Skia's test suite and bit-exact parity checks, the code itself has not undergone an independent security audit.
+> This is an experimental rewrite designed to test the limits of AI coding agents and should not be used in a production environment without thorough security testing. While I was thoroughly involved in the planning process and have verified the project's functionality through upstream Skia's test suite and bit-exact parity checks, the code itself has not undergone an independent security audit and may still contain minor bugs.
 
 ---
 

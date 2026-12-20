@@ -1109,6 +1109,7 @@ mod wgpu_abi {
     }
 
     // Compile-time ABI verification against `dawn/webgpu.h` (x86_64/aarch64 64-bit).
+    #[cfg(target_pointer_width = "64")]
     const _: () = {
         use core::mem::size_of;
         assert!(size_of::<WGPUStringView>() == 16);

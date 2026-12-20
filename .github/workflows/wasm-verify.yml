@@ -1,0 +1,303 @@
+name: WASM & CanvasKit Verification
+
+# Manual dispatch only so CI never consumes runner minutes unprompted.
+# Runs on the standard free public-repo Linux runner (`ubuntu-latest`),
+# with zero artifact uploads and a hard timeout.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  wasm-canvaskit-verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Set up Emscripten SDK (4.0.7)
+        uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: "4.0.7"
+
+      - name: Install wasm32-unknown-emscripten Rust target and print tool versions
+        run: |
+          rustup target add wasm32-unknown-emscripten
+          emcc --version
+          rustc --version
+          cargo --version
+          node --version
+
+      - name: Verify auto-generated FFI headers (0 drift)
+        run: cargo ffi-check
+
+      - name: Test skia-rs-wasm-canvaskit and check skia-rs-ffi on wasm32-unknown-emscripten
+        env:
+          RUSTFLAGS: "-D warnings"
+        run: |
+          cargo test --manifest-path skia-rewrite/rust/Cargo.toml --package skia-rs-wasm-canvaskit
+          cargo check --manifest-path skia-rewrite/rust/Cargo.toml --package skia-rs-ffi --no-default-features --features zlib,harfbuzz,libwebp,libpng,libjpeg,wuffs,icu,freetype,fontmgr_linux,gl,gpu_shared,sksl_codegen,ganesh,ganesh_gl,skottie,unicode,skparagraph,editor,canvaskit --target wasm32-unknown-emscripten
+
+      - name: Fetch GN, Ninja, and Skia third_party externals
+        working-directory: skia-rewrite
+        env:
+          GIT_SYNC_DEPS_SKIP_EMSDK: "1"
+        run: |
+          python3 bin/fetch-gn
+          python3 bin/fetch-ninja
+          python3 tools/git-sync-deps
+
+      - name: Generate CanvasKit WASM GN build
+        working-directory: skia-rewrite
+        run: |
+          ./bin/gn gen out/canvaskit_wasm --args="
+            is_debug = false
+            is_official_build = true
+            is_component_build = false
+            is_trivial_abi = true
+            is_canvaskit = true
+            werror = true
+            target_cpu = \"wasm\"
+            skia_emsdk_dir = \"$EMSDK\"
+
+            skia_use_angle = false
+            skia_use_dng_sdk = false
+            skia_use_dawn = false
+            skia_use_webgl = true
+            skia_use_webgpu = false
+            skia_use_expat = false
+            skia_use_fontconfig = false
+            skia_use_freetype = true
+            skia_use_freetype_woff2 = true
+            skia_use_libjpeg_turbo_decode = true
+            skia_use_libjpeg_turbo_encode = true
+            skia_use_no_jpeg_encode = false
+            skia_use_libpng_decode = true
+            skia_use_libpng_encode = true
+            skia_use_no_png_encode = false
+            skia_use_libwebp_decode = true
+            skia_use_libwebp_encode = true
+            skia_use_no_webp_encode = false
+            skia_use_lua = false
+            skia_use_piex = false
+            skia_use_system_freetype2 = false
+            skia_use_system_libjpeg_turbo = false
+            skia_use_system_libpng = false
+            skia_use_system_libwebp = false
+            skia_use_system_zlib = false
+            skia_use_vulkan = false
+            skia_use_wuffs = true
+            skia_use_zlib = true
+            skia_enable_ganesh = true
+            skia_enable_graphite = false
+            skia_build_for_debugger = false
+            skia_enable_skottie = true
+
+            skia_use_icu = true
+            skia_use_client_icu = false
+            skia_use_libgrapheme = false
+            skia_use_icu4x = false
+            skia_use_system_icu = false
+            skia_use_harfbuzz = true
+            skia_use_system_harfbuzz = false
+            skia_enable_fontmgr_custom_directory = false
+            skia_enable_fontmgr_custom_embedded = true
+            skia_enable_fontmgr_custom_empty = true
+
+            skia_enable_skshaper = true
+            skia_enable_skparagraph = true
+            skia_enable_pdf = false
+            skia_canvaskit_enable_rt_shader = true
+            skia_canvaskit_force_tracing = true
+            skia_canvaskit_profile_build = false
+            skia_canvaskit_enable_skp_serialization = true
+            skia_canvaskit_enable_effects_deserialization = true
+            skia_canvaskit_include_viewer = false
+            skia_canvaskit_enable_pathops = true
+            skia_canvaskit_enable_matrix_helper = true
+            skia_canvaskit_enable_canvas_bindings = true
+            skia_canvaskit_enable_font = true
+            skia_canvaskit_enable_embedded_font = true
+            skia_canvaskit_enable_alias_font = true
+            skia_canvaskit_legacy_draw_vertices_blend_mode = false
+            skia_canvaskit_enable_debugger = false
+            skia_canvaskit_enable_paragraph = true
+            skia_canvaskit_enable_bidi = false
+            skia_canvaskit_enable_webgl = true
+            skia_canvaskit_enable_webgpu = false
+          "
+
+      - name: Build canvaskit.js + canvaskit.wasm and verify zero original Skia files in libskia.a
+        working-directory: skia-rewrite
+        run: |
+          export PATH="$PWD/third_party/ninja:$PATH"
+          ninja -C out/canvaskit_wasm canvaskit.js
+          ls -lh out/canvaskit_wasm/canvaskit.js out/canvaskit_wasm/canvaskit.wasm out/canvaskit_wasm/libskia_rs_ffi.a
+          echo "--- Checking original Skia C++ files in libskia.a ---"
+          ORIG=$(ninja -C out/canvaskit_wasm -t inputs libskia.a | grep -E '^(../../)?(src|modules)/.*\.(cpp|mm)$' | grep -v 'rust_bridge' || true)
+          if [ -n "$ORIG" ]; then
+            echo "ERROR: Original Skia C++ files found in libskia.a:"
+            echo "$ORIG"
+            exit 1
+          fi
+          echo "ZERO_ORIGINAL_SKIA_FILES"
+
+      - name: Run CanvasKit WASM runtime smoke test in Node.js
+        working-directory: skia-rewrite
+        run: |
+          node - <<'EOF'
+          const assert = require('assert');
+          const path = require('path');
+          const buildDir = path.resolve('out/canvaskit_wasm');
+          const CanvasKitInit = require(path.join(buildDir, 'canvaskit.js'));
+
+          (async () => {
+            const CanvasKit = await CanvasKitInit({
+              locateFile: (file) => path.join(buildDir, file),
+            });
+
+            const W = 128;
+            const H = 128;
+            const surface = CanvasKit.MakeSurface(W, H);
+            assert(surface, 'CanvasKit.MakeSurface(128, 128) returned null');
+            const canvas = surface.getCanvas();
+
+            // 1. Clear to opaque dark blue (0, 0, 128, 255).
+            canvas.clear(CanvasKit.Color4f(0.0, 0.0, 0.5, 1.0));
+
+            // 2. Solid red rectangle at [8, 8, 56, 56].
+            const paint = new CanvasKit.Paint();
+            paint.setAntiAlias(false);
+            paint.setStyle(CanvasKit.PaintStyle.Fill);
+            paint.setColor(CanvasKit.Color4f(1.0, 0.0, 0.0, 1.0));
+            canvas.drawRect(CanvasKit.LTRBRect(8, 8, 56, 56), paint);
+
+            // 3. Semi-transparent green SrcOver blend at [32, 32, 56, 56] over red.
+            const blendPaint = new CanvasKit.Paint();
+            blendPaint.setAntiAlias(false);
+            blendPaint.setBlendMode(CanvasKit.BlendMode.SrcOver);
+            blendPaint.setColor(CanvasKit.Color4f(0.0, 1.0, 0.0, 0.5));
+            canvas.drawRect(CanvasKit.LTRBRect(32, 32, 56, 56), blendPaint);
+
+            // 4. PathBuilder + SVG Path + PathOps union drawn in solid green at [64..116, 8..56].
+            const pb = new CanvasKit.PathBuilder();
+            pb.addRect(CanvasKit.LTRBRect(68, 12, 96, 52));
+            const p1 = pb.detach();
+            const p2 = CanvasKit.Path.MakeFromSVGString('M 84 12 L 116 12 L 116 52 L 84 52 Z');
+            assert(p2, 'Path.MakeFromSVGString returned null');
+            const united = CanvasKit.Path.MakeFromOp(p1, p2, CanvasKit.PathOp.Union);
+            assert(united, 'Path.MakeFromOp(Union) returned null');
+            paint.setColor(CanvasKit.Color4f(0.0, 1.0, 0.0, 1.0));
+            canvas.drawPath(united, paint);
+
+            // 5. Linear gradient from red (x=0) to blue (x=128) across bottom half [0, 64, 128, 128].
+            const gradShader = CanvasKit.Shader.MakeLinearGradient(
+              [0, 96],
+              [128, 96],
+              [CanvasKit.Color4f(1.0, 0.0, 0.0, 1.0), CanvasKit.Color4f(0.0, 0.0, 1.0, 1.0)],
+              [0.0, 1.0],
+              CanvasKit.TileMode.Clamp
+            );
+            assert(gradShader, 'Shader.MakeLinearGradient returned null');
+            const gradPaint = new CanvasKit.Paint();
+            gradPaint.setShader(gradShader);
+            canvas.drawRect(CanvasKit.LTRBRect(0, 64, 128, 128), gradPaint);
+
+            surface.flush();
+
+            // 6. Snapshot + readPixels verification.
+            const img = surface.makeImageSnapshot();
+            assert(img, 'surface.makeImageSnapshot() returned null');
+            assert.strictEqual(img.width(), W);
+            assert.strictEqual(img.height(), H);
+
+            const pixels = img.readPixels(0, 0, {
+              width: W,
+              height: H,
+              colorType: CanvasKit.ColorType.RGBA_8888,
+              alphaType: CanvasKit.AlphaType.Unpremul,
+              colorSpace: CanvasKit.ColorSpace.SRGB,
+            });
+            assert(pixels && pixels.length === W * H * 4, 'readPixels returned unexpected buffer');
+
+            const px = (x, y) => {
+              const i = (y * W + x) * 4;
+              return [pixels[i], pixels[i + 1], pixels[i + 2], pixels[i + 3]];
+            };
+
+            const bg = px(122, 4);
+            assert(bg[0] === 0 && bg[1] === 0 && bg[2] >= 126 && bg[2] <= 129 && bg[3] === 255,
+              `Unexpected background pixel: ${bg}`);
+
+            const red = px(16, 16);
+            assert(red[0] === 255 && red[1] === 0 && red[2] === 0 && red[3] === 255,
+              `Unexpected red rect pixel: ${red}`);
+
+            const blended = px(44, 44);
+            assert(blended[0] >= 120 && blended[0] <= 135 && blended[1] >= 120 && blended[1] <= 135 && blended[2] === 0 && blended[3] === 255,
+              `Unexpected SrcOver blended pixel: ${blended}`);
+
+            const greenPath = px(92, 32);
+            assert(greenPath[0] === 0 && greenPath[1] === 255 && greenPath[2] === 0 && greenPath[3] === 255,
+              `Unexpected PathOps union pixel: ${greenPath}`);
+
+            const gradL = px(4, 96);
+            const gradM = px(64, 96);
+            const gradR = px(124, 96);
+            assert(gradL[0] > 230 && gradL[2] < 25 && gradL[3] === 255,
+              `Unexpected gradient-left pixel: ${gradL}`);
+            assert(gradM[0] > 100 && gradM[2] > 100 && gradM[3] === 255,
+              `Unexpected gradient-mid pixel: ${gradM}`);
+            assert(gradR[2] > 230 && gradR[0] < 25 && gradR[3] === 255,
+              `Unexpected gradient-right pixel: ${gradR}`);
+
+            // 7. PNG encode verification.
+            const pngBytes = img.encodeToBytes(CanvasKit.ImageFormat.PNG, 100);
+            assert(pngBytes && pngBytes.length > 64, 'encodeToBytes(PNG) failed');
+            assert.deepStrictEqual(
+              Array.from(pngBytes.slice(0, 4)),
+              [0x89, 0x50, 0x4e, 0x47],
+              'Encoded output is not a valid PNG header'
+            );
+
+            // 8. Embedded default font check.
+            const defaultTf = CanvasKit.Typeface.GetDefault();
+            assert(defaultTf, 'Typeface.GetDefault() returned null with embedded font');
+            const font = new CanvasKit.Font(defaultTf, 16);
+            const glyphs = font.getGlyphIDs('Skia');
+            assert(glyphs && glyphs.length === 4, `Unexpected glyph IDs: ${glyphs}`);
+
+            console.log('CanvasKit WASM Node.js smoke test PASSED:', {
+              bg,
+              red,
+              blended,
+              greenPath,
+              gradL,
+              gradM,
+              gradR,
+              pngBytes: pngBytes.length,
+              glyphCount: glyphs.length,
+            });
+
+            font.delete();
+            defaultTf.delete();
+            img.delete();
+            gradPaint.delete();
+            gradShader.delete();
+            united.delete();
+            p2.delete();
+            p1.delete();
+            pb.delete();
+            blendPaint.delete();
+            paint.delete();
+            surface.dispose();
+          })().catch((err) => {
+            console.error('CanvasKit WASM Node.js smoke test FAILED:', err);
+            process.exit(1);
+          });
+          EOF

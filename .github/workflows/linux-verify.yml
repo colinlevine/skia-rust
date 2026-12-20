@@ -1,0 +1,123 @@
+name: Linux CPU & GPU Verification
+
+# Manual dispatch only so CI never consumes runner minutes unprompted.
+# Runs on the standard free public-repo Linux x64 runner (`ubuntu-latest`),
+# with zero artifact uploads and a hard timeout.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux-verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Install Linux prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libegl-dev libgles-dev libvulkan1 mesa-vulkan-drivers clang
+
+      - name: Check toolchain versions and Vulkan ICDs
+        run: |
+          uname -a
+          nproc
+          rustc --version
+          cargo --version
+          c++ --version | head -n 2
+          clang++ --version | head -n 2
+          python3 --version
+          ls -la /usr/share/vulkan/icd.d/
+
+      - name: Verify auto-generated FFI headers (0 drift, 108 headers)
+        run: |
+          cargo ffi-check
+
+      - name: Check skia-rs-ffi (--all-features) and run Rust unit tests
+        env:
+          RUSTFLAGS: "-D warnings"
+        run: |
+          cargo check --manifest-path skia-rewrite/rust/Cargo.toml --package skia-rs-ffi --all-features
+          cargo test-rust
+          cargo test --manifest-path tools/build/Cargo.toml
+          cargo test --manifest-path tools/bench_ab/Cargo.toml
+
+      - name: Bootstrap and build skia-rewrite (CPU + Ganesh + Graphite)
+        run: |
+          cargo setup --profile full
+
+      - name: Verify zero original Skia C/C++ files in libskia.a
+        working-directory: skia-rewrite
+        run: |
+          python3 - <<'EOF'
+          import re, subprocess, sys
+
+          out = subprocess.check_output(
+              ["./third_party/ninja/ninja", "-C", "out/Rust", "-t", "inputs", "libskia.a"],
+              text=True,
+          )
+          # Vulkan builds compile the 32-line GPUOpen VMA header-instantiation shim
+          # (just `#define VMA_IMPLEMENTATION` + `#include "vk_mem_alloc.h"`).
+          allowed_third_party_shims = {
+              "src/gpu/vk/vulkanmemoryallocator/VulkanMemoryAllocatorWrapper.cpp",
+          }
+          orig = []
+          for line in out.splitlines():
+              p = line.strip().replace("\\", "/")
+              rel = p[6:] if p.startswith("../../") else p
+              if (
+                  re.match(r"^(src|modules)/.*\.(cpp|mm|c|cc)$", rel)
+                  and "rust_bridge" not in rel
+                  and rel not in allowed_third_party_shims
+              ):
+                  orig.append(rel)
+          if orig:
+              print("FOUND ORIGINAL SKIA FILES:", orig)
+              sys.exit(1)
+          print("ZERO_ORIGINAL_SKIA_FILES")
+          EOF
+
+      - name: Verify test-harness parity with skia-baseline
+        run: |
+          # Shallow clones (`fetch-depth: 1`) omit the historical rename commit
+          # checked by `verify_dm`'s git-history guard, so verify byte-for-byte
+          # directory parity directly before passing `--skip-protected-check`.
+          for sub in gm tests dm bench include resources/sksl; do
+            diff -rq "skia-baseline/$sub" "skia-rewrite/$sub"
+          done
+          echo "ALL_PROTECTED_SUBDIRS_IDENTICAL"
+
+      - name: Verify bit-exact image codec parity (7,032 hashes)
+        run: |
+          cargo verify --phase2-only --skip-protected-check
+
+      - name: Verify bit-exact SkSL 6-backend compiler parity (3,792 hashes)
+        run: |
+          cargo verify --phase3-only --skip-protected-check
+
+      - name: Verify bit-exact Lottie, SVG DOM, PDF & SVG XML parity (2,159 hashes)
+        run: |
+          cargo verify --phase5-only --skip-protected-check
+
+      - name: Run Skia C++ unit tests and CPU 8888 GMs
+        working-directory: skia-rewrite
+        run: |
+          ./out/Rust/dm --resourcePath resources --src tests --nogpu --nographite
+          ./out/Rust/dm --resourcePath resources --src gm --nogpu --nographite --config 8888 --match ~^graphite-replay$ ~^graphitestart$
+
+      - name: Run headless Mesa software GPU smoke tests (Ganesh & Graphite)
+        working-directory: skia-rewrite
+        env:
+          LP_NUM_THREADS: "1"
+          VK_ICD_FILENAMES: "/usr/share/vulkan/icd.d/lvp_icd.x86_64.json"
+          LIBGL_ALWAYS_SOFTWARE: "1"
+          EGL_PLATFORM: "surfaceless"
+        run: |
+          ./out/Rust/dm --resourcePath resources --src gm --config mock gl gles vk grvk --match simpleaaclip rect

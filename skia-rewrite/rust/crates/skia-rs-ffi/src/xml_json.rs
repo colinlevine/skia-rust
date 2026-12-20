@@ -1047,9 +1047,12 @@ const SKJSON_TAG_MASK: u8 = 0x07;
 
 #[inline]
 fn encode_tagged_ptr(tag: u8, p: *mut u8) -> [u8; 8] {
-    if mem::size_of::<usize>() == 8 {
-        ((p as usize) | (tag as usize)).to_ne_bytes().try_into().unwrap()
-    } else {
+    #[cfg(target_pointer_width = "64")]
+    {
+        ((p as usize) | (tag as usize)).to_ne_bytes()
+    }
+    #[cfg(not(target_pointer_width = "64"))]
+    {
         let mut out = [0u8; 8];
         out[0] = tag;
         out[4..8].copy_from_slice(&(p as u32).to_ne_bytes());
@@ -1059,9 +1062,12 @@ fn encode_tagged_ptr(tag: u8, p: *mut u8) -> [u8; 8] {
 
 #[inline]
 fn decode_tagged_ptr(v: [u8; 8]) -> *const u8 {
-    if mem::size_of::<usize>() == 8 {
-        (usize::from_ne_bytes(v.try_into().unwrap()) & !(SKJSON_TAG_MASK as usize)) as *const u8
-    } else {
+    #[cfg(target_pointer_width = "64")]
+    {
+        (usize::from_ne_bytes(v) & !(SKJSON_TAG_MASK as usize)) as *const u8
+    }
+    #[cfg(not(target_pointer_width = "64"))]
+    {
         u32::from_ne_bytes([v[4], v[5], v[6], v[7]]) as *const u8
     }
 }

@@ -1224,7 +1224,7 @@ public:
             for (size_t fi = 0; fi < fcount; ++fi) {
                 const int32_t fid =
                         skia_rs_android_ndk_font_registry_style_set_face(fRegistry, si, fi);
-                if (fid >= 0 && static_cast<size_t>(fid) < fFaces.size()) {
+                if (fid >= 0 && fid < fFaces.size()) {
                     sset->fStyles.push_back(fFaces[fid]);
                 }
             }
@@ -1232,7 +1232,7 @@ public:
         }
 
         const int32_t defaultIdx = skia_rs_android_ndk_font_registry_default_style_set(fRegistry);
-        if (defaultIdx >= 0 && static_cast<size_t>(defaultIdx) < fStyleSets.size()) {
+        if (defaultIdx >= 0 && defaultIdx < fStyleSets.size()) {
             fDefaultStyleSet = fStyleSets[defaultIdx];
         }
     }
@@ -1266,7 +1266,7 @@ protected:
         }
         const int32_t ssetIdx = skia_rs_android_ndk_font_registry_style_set_for_family(
                 fRegistry, static_cast<size_t>(index));
-        if (ssetIdx < 0 || static_cast<size_t>(ssetIdx) >= fStyleSets.size()) {
+        if (ssetIdx < 0 || ssetIdx >= fStyleSets.size()) {
             return nullptr;
         }
         return fStyleSets[ssetIdx];
@@ -1281,7 +1281,7 @@ protected:
                 fRegistry,
                 reinterpret_cast<const uint8_t*>(normalized.data()),
                 normalized.size());
-        if (ssetIdx < 0 || static_cast<size_t>(ssetIdx) >= fStyleSets.size()) {
+        if (ssetIdx < 0 || ssetIdx >= fStyleSets.size()) {
             return nullptr;
         }
         return fStyleSets[ssetIdx];

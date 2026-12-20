@@ -1,0 +1,105 @@
+name: Android NDK Verification
+
+# Manual dispatch only so CI never consumes runner minutes unprompted.
+# Cross-compiles for AArch64 Android (API 30) on ubuntu-latest using the
+# preinstalled Android NDK, with zero artifact uploads and a hard timeout.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  android-arm64-verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Locate Android NDK and check toolchain versions
+        run: |
+          ANDROID_NDK="${ANDROID_NDK_HOME:-${ANDROID_NDK_LATEST_HOME:-}}"
+          if [ -z "$ANDROID_NDK" ] || [ ! -d "$ANDROID_NDK" ]; then
+            ANDROID_NDK="$(ls -d /usr/local/lib/android/sdk/ndk/* 2>/dev/null | sort -V | tail -n 1 || true)"
+          fi
+          if [ -z "$ANDROID_NDK" ] || [ ! -d "$ANDROID_NDK" ]; then
+            echo "ERROR: Android NDK not found on runner" >&2
+            exit 1
+          fi
+          echo "ANDROID_NDK=$ANDROID_NDK" >> "$GITHUB_ENV"
+          echo "Using Android NDK: $ANDROID_NDK"
+          "$ANDROID_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android30-clang++" --version
+          rustc --version
+          cargo --version
+
+      - name: Install aarch64-linux-android Rust target
+        run: |
+          rustup target add aarch64-linux-android
+
+      - name: Verify auto-generated FFI headers (0 drift)
+        run: cargo ffi-check
+
+      - name: Cross-check skia-rs-ffi (--all-features) for aarch64-linux-android and test Android crates
+        env:
+          RUSTFLAGS: "-D warnings"
+        run: |
+          cargo check --manifest-path skia-rewrite/rust/Cargo.toml --package skia-rs-ffi --all-features --target aarch64-linux-android
+          cargo test --manifest-path skia-rewrite/rust/Cargo.toml --package skia-rs-android-ndk --package skia-rs-runtime-os
+
+      - name: Fetch GN, Ninja, and Skia third_party externals
+        working-directory: skia-rewrite
+        env:
+          GIT_SYNC_DEPS_SKIP_EMSDK: "1"
+        run: |
+          python3 bin/fetch-gn
+          python3 bin/fetch-ninja
+          python3 tools/git-sync-deps
+
+      - name: Generate Android ARM64 GN build (Ganesh GL/EGL + Vulkan + Graphite + NDK)
+        working-directory: skia-rewrite
+        run: |
+          ./bin/gn gen out/Android --args="
+            ndk = \"$ANDROID_NDK\"
+            ndk_api = 30
+            target_cpu = \"arm64\"
+            is_debug = false
+            skia_enable_ganesh = true
+            skia_use_gl = true
+            skia_use_egl = true
+            skia_use_vulkan = true
+            skia_use_dawn = false
+            skia_enable_graphite = true
+            skia_enable_fontmgr_android = true
+            skia_enable_fontmgr_android_ndk = true
+            skia_use_system_freetype2 = false
+            skia_use_system_expat = false
+            skia_use_system_libjpeg_turbo = false
+            skia_use_system_libpng = false
+            skia_use_system_libwebp = false
+            skia_use_system_zlib = false
+            skia_use_system_icu = false
+            skia_use_system_harfbuzz = false
+          "
+
+      - name: Build Android ARM64 dm and audioplayer (Oboe) and verify outputs
+        working-directory: skia-rewrite
+        run: |
+          export PATH="$PWD/third_party/ninja:$PATH"
+          ninja -C out/Android dm modules/audioplayer:audioplayer
+          echo "--- Checking original Skia C++/Obj-C++ files in libskia.a ---"
+          LEAKED="$(ninja -C out/Android -t inputs libskia.a | grep -E '^(../../)?(src|modules)/.*\.(cpp|mm)$' | grep -v 'rust_bridge' | grep -v 'src/gpu/vk/vulkanmemoryallocator/VulkanMemoryAllocatorWrapper.cpp' || true)"
+          if [ -n "$LEAKED" ]; then
+            echo "ERROR: Original Skia C++ files found in libskia.a:" >&2
+            echo "$LEAKED" >&2
+            exit 1
+          fi
+          echo "ZERO_ORIGINAL_SKIA_FILES"
+          echo "--- Verifying linked AArch64 Android ELF binary ---"
+          ls -lh out/Android/dm out/Android/libskia.a out/Android/libskia_rs_ffi.a
+          file out/Android/dm
+          readelf -h out/Android/dm
+          readelf -h out/Android/dm | grep -q "AArch64"

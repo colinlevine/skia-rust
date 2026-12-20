@@ -54,6 +54,8 @@ def main() -> int:
     parser.add_argument("--features", default="")
     parser.add_argument("--relocation-model", default="")
     parser.add_argument("--crt-static", action="store_true")
+    parser.add_argument("--target", default="")
+    parser.add_argument("--linker", default="")
     args = parser.parse_args()
 
     env = os.environ.copy()
@@ -84,7 +86,12 @@ def main() -> int:
         if "CARGO_ENCODED_RUSTFLAGS" in env
         else env.get("RUSTFLAGS", "")
     )
-    if sys.platform != "win32" and "force-unwind-tables" not in existing_flags:
+    is_msvc_target = (
+        "windows-msvc" in args.target
+        if args.target
+        else sys.platform == "win32"
+    )
+    if not is_msvc_target and "force-unwind-tables" not in existing_flags:
         extra_c_flags.append("force-unwind-tables=no")
     if args.relocation_model and "relocation-model" not in existing_flags:
         extra_c_flags.append(f"relocation-model={args.relocation_model}")
@@ -145,21 +152,31 @@ def main() -> int:
     ]
     if args.features:
         cmd.extend(["--features", args.features])
+    if args.target:
+        cmd.extend(["--target", args.target])
+        if args.linker:
+            triple_env = args.target.upper().replace("-", "_")
+            env[f"CARGO_TARGET_{triple_env}_LINKER"] = args.linker
     res = subprocess.run(cmd, env=env)
     if res.returncode != 0:
         return res.returncode
 
-    lib_name = "skia_rs_ffi.lib" if sys.platform == "win32" else "libskia_rs_ffi.a"
-    built_lib = os.path.join(target_dir, "release", lib_name)
+    lib_name = "skia_rs_ffi.lib" if is_msvc_target else "libskia_rs_ffi.a"
+    profile_dir = (
+        os.path.join(target_dir, args.target, "release")
+        if args.target
+        else os.path.join(target_dir, "release")
+    )
+    built_lib = os.path.join(profile_dir, lib_name)
     os.makedirs(os.path.dirname(output), exist_ok=True)
     shutil.copy2(built_lib, output)
 
-    # On Linux ELF:
+    # On native Linux ELF:
     # 1. Strip surviving .eh_frame/.gcc_except_table sections (from prebuilt std +
     #    ThinLTO; release builds use panic = "abort" so Rust never unwinds).
     # 2. Localize weak math/compiler_builtins symbols in the Rust staticlib so they
     #    cannot shadow glibc libm symbols (e.g. cbrtf) when linked into C++ binaries.
-    if sys.platform.startswith("linux") and shutil.which("objcopy"):
+    if sys.platform.startswith("linux") and not args.target and shutil.which("objcopy"):
         objcopy_cmd = [
             "objcopy",
             "--remove-section=.eh_frame",
@@ -202,8 +219,8 @@ def main() -> int:
                 os.remove(sym_file)
 
     # Convert Cargo's depfile to reference Ninja's output path.
-    dep_name = "skia_rs_ffi.d" if sys.platform == "win32" else "libskia_rs_ffi.d"
-    cargo_dep = os.path.join(target_dir, "release", dep_name)
+    dep_name = "skia_rs_ffi.d" if is_msvc_target else "libskia_rs_ffi.d"
+    cargo_dep = os.path.join(profile_dir, dep_name)
     deps: set[str] = {manifest}
     if pgo_use_path:
         deps.add(pgo_use_path)

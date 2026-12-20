@@ -446,7 +446,11 @@ bool AllocateAndBindImageMemory(skgpu::VulkanAlloc* outAlloc, VkImage image,
         iface->fFunctions.fFreeMemory(device, memory, nullptr);
         return false;
     }
-    *outAlloc = {memory, 0, hwbProps.allocationSize, 0, 0};
+    outAlloc->fMemory = memory;
+    outAlloc->fOffset = 0;
+    outAlloc->fSize = hwbProps.allocationSize;
+    outAlloc->fFlags = 0;
+    outAlloc->fBackendMemory = 0;
     return true;
 }
 #endif  // SK_BUILD_FOR_ANDROID

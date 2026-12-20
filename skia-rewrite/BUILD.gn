@@ -2157,6 +2157,29 @@ action("skia_rs_ffi_build") {
     # /MD via extra_cflags can override via RUSTFLAGS="-C target-feature=-crt-static".
     args += [ "--crt-static" ]
   }
+  if (is_android) {
+    if (current_cpu == "arm64") {
+      _rust_target = "aarch64-linux-android"
+    } else if (current_cpu == "arm") {
+      _rust_target = "armv7-linux-androideabi"
+    } else if (current_cpu == "x64") {
+      _rust_target = "x86_64-linux-android"
+    } else if (current_cpu == "x86") {
+      _rust_target = "i686-linux-android"
+    }
+    args += [
+      "--target",
+      _rust_target,
+      "--linker",
+      target_cc,
+    ]
+  }
+  if (is_wasm) {
+    args += [
+      "--target",
+      "wasm32-unknown-emscripten",
+    ]
+  }
 }
 
 config("skia_rs_ffi_link") {
@@ -2164,12 +2187,18 @@ config("skia_rs_ffi_link") {
   # resolve to glibc libm rather than weak compiler_builtins symbols in the
   # Rust staticlib.
   libs = []
-  if (is_linux) {
+  if (is_linux || is_android) {
     libs += [ "m" ]
   }
   libs += [ _skia_rs_ffi_lib ]
   if (is_linux) {
     libs += [ "dl" ]
+  }
+  if (is_android) {
+    libs += [
+      "dl",
+      "log",
+    ]
   }
   if (is_win) {
     # Native Windows SDK import libraries required by Rust `std` when linking
