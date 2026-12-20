@@ -2,7 +2,7 @@
 
 A safe Rust (`#![forbid(unsafe_code)]`, zero external `crates.io` dependencies) rewrite of Google's [Skia](https://skia.org/) 2D graphics library — **100% of Skia's `1,425` implementation files (`515.5K` LOC)** rewritten behind Skia's unchanged C++ public headers, validated **bit-for-bit (`20,283 / 20,283` MD5 hashes)** against an untouched upstream C++ Skia baseline and its own test suite.
 
-> **Current State (`phase7b-complete`):** Full Skia rewrite complete (`106` `#![forbid(unsafe_code)]` crates + `1` FFI crate = `107` crates, `638.8K` LOC, `2,582 / 2,582` Rust unit tests `-D warnings`), 1:1 upstream `.gni` embedder parity, live `viewer` GUI verified, and **faster than untouched upstream C++** across CPU, export, layout, and GPU workloads. Active next work: Sub-Phase `7C` ambitious Rust-native optimizations ([`docs/phase7-perf.md`](docs/phase7-perf.md)).
+> **Current State (`phase7-complete`):** Full Skia rewrite + Phase 7 performance pass complete (`106` `#![forbid(unsafe_code)]` crates + `1` FFI crate = `107` crates, `666.7K` LOC, `2,644 / 2,644` Rust unit tests `-D warnings`), 1:1 upstream `.gni` embedder parity, live `viewer` GUI verified, **faster than untouched upstream C++** across CPU, export, layout, software GPU, and Graphite workloads, and **smaller stripped executables (`[cpu]` & `[full]`) than C++**. Optional next demo: Sub-Phase `7D` Chromium browser integration ([`docs/phase7-perf.md`](docs/phase7-perf.md)).
 >
 > **[Benchmarks & Parity Report](BENCHMARKS.md)** · **[Porting Plan](PORTING.md)**
 
@@ -17,9 +17,9 @@ Every single Skia implementation file (`src/` + `modules/` library sources) has 
 | Codebase Layer | Before (`skia-baseline/`) | After (`skia-rewrite/`) | Role |
 |---|---:|---:|---|
 | **Original Skia Library C++/Obj-C++** (`src/` + `modules/` impl) | `1,425` files · **`515,541` LOC** | **`0` files · `0` LOC** *(+1 32-line VMA wrapper)* | Replaced 100% by Rust |
-| **Safe Rust Core** (`106` crates, `#![forbid(unsafe_code)]`, `0` external deps) | `0` | **`939` files · `500,719` LOC** | **100% of Skia's algorithms** (`78.4%` of all Rust) |
-| **Unsafe FFI Rust Gate** (`1` crate: `skia-rs-ffi`) | `0` | **`110` files · `138,053` LOC** | Only Rust crate allowed `unsafe`; `6,466` `extern "C"` fns (`21.6%` of Rust) |
-| **Thin C++/Obj-C++ ABI Bridges** (`src/rust_bridge/`, `20` `-g1` unity TUs) | `0` | **`320` files · `233,639` LOC** *(+`108` auto-gen `.h`: `36.1K`)* | Pure C++ ABI glue — zero graphics/codec/shader algorithms |
+| **Safe Rust Core** (`106` crates, `#![forbid(unsafe_code)]`, `0` external deps) | `0` | **`948` files · `523,600` LOC** | **100% of Skia's algorithms** (`78.5%` of all Rust) |
+| **Unsafe FFI Rust Gate** (`1` crate: `skia-rs-ffi`) | `0` | **`110` files · `143,064` LOC** | Only Rust crate allowed `unsafe`; `6,489` `extern "C"` fns (`21.5%` of Rust) |
+| **Thin C++/Obj-C++ ABI Bridges** (`src/rust_bridge/`, `20` `-g1` unity TUs) | `0` | **`320` files · `234,631` LOC** *(+`108` auto-gen `.h`: `35.4K`)* | Pure C++ ABI glue — zero graphics/codec/shader algorithms |
 | **Unchanged C++ Headers** (`include/` + internal `.h`) | `1,740` files · `254,324` LOC | `1,717` files · `250,116` LOC *(`include/`: `55.5K` identical)* | Preserves 100% drop-in C++ source compatibility |
 | **Untouched Upstream Tests & GMs** (`tests/`, `gm/`, `dm/`, `bench/`, `modules/*/tests`) | `1,233` files · `409,596` LOC | `1,233` files · **`409,596` LOC** *(100% identical)* | Proves drop-in parity, bit-exactness, and fair A/B speed |
 
@@ -29,7 +29,7 @@ If you inspect GitHub's language bar or browse `skia-rewrite/`, you will still s
 
 1. **Untouched upstream test suite (`409.6K` LOC — unchanged):** `tests/`, `gm/`, `dm/`, `bench/`, and `modules/*/tests/` remain byte-for-byte identical to `skia-baseline/`. Keeping Skia's own C++ test harness unmodified lets us run all `3,893` Skia C++ unit tests and `20,283` golden-master MD5 checks directly against our Rust library to prove exact parity and apples-to-apples performance.
 2. **Unchanged public & internal headers (`250.1K` LOC — `include/` identical):** Existing C++ embedders and Skia's `dm`/`viewer` tools compile against the exact same `SkCanvas`, `SkPath`, `SkPaint`, `GrDirectContext`, and Graphite headers with zero API changes.
-3. **Thin C++ ABI bridge shims (`233.6K` LOC across `320` files, compiled as `20` unity TUs):** Rust cannot directly implement C++ classes, templates, virtual dispatch tables, or `sk_sp<T>` smart pointers. The bridge files implement those C++ ABI surfaces, unpack arguments into plain C structs, call into Rust's `extern "C"` interface, and forward native OS/GPU C API calls (Vulkan, OpenGL/EGL, Metal, CoreText). **No graphics, codec, SkSL, PDF, SVG, or GPU algorithms live in these shims.**
+3. **Thin C++ ABI bridge shims (`234.6K` LOC across `320` files, compiled as `20` unity TUs):** Rust cannot directly implement C++ classes, templates, virtual dispatch tables, or `sk_sp<T>` smart pointers. The bridge files implement those C++ ABI surfaces, unpack arguments into plain C structs, call into Rust's `extern "C"` interface, and forward native OS/GPU C API calls (Vulkan, OpenGL/EGL, Metal, CoreText). **No graphics, codec, SkSL, PDF, SVG, or GPU algorithms live in these shims.**
 
 ---
 
@@ -39,34 +39,34 @@ If you inspect GitHub's language bar or browse `skia-rewrite/`, you will still s
 
 The workspace enforces a strict three-tier boundary so compiler-checked memory safety covers every algorithm in Skia:
 
-- **106 Safe Rust Crates (`500,719` LOC — `#![forbid(unsafe_code)]`, `0` external deps):** Every Skia subsystem (CPU raster & safe AVX2/FMA/F16C SIMD, codecs, 6-backend SkSL compiler, Ganesh & Graphite GPU backends, PDF, SVG, SkParagraph, SkSG, Skottie/Lottie, core runtime) is compiled with `#![forbid(unsafe_code)]`. No `unsafe` block can exist anywhere in these `106` crates, and pure-Rust callers using them directly need zero lines of C++ or `unsafe`.
-- **1 Narrow `unsafe` FFI Crate (`skia-rs-ffi`, `138,053` LOC):** The *only* Rust crate in the repository permitted to contain `unsafe`. Its sole job is converting raw C pointers, lengths, and opaque handles from `6,466` `extern "C"` functions into safe Rust slices, references, and typed handles before calling into the `106` safe crates.
-- **Auto-Generated FFI Headers (`tools/gen_ffi_headers/`):** All `108` C++20 FFI headers (`36,127` LOC in `skia-rewrite/src/rust_bridge/gen/`) are machine-generated directly from `skia-rs-ffi/src/*.rs` and verified via `--check` (`0` hand-written FFI declarations).
+- **106 Safe Rust Crates (`523,600` LOC — `#![forbid(unsafe_code)]`, `0` external deps):** Every Skia subsystem (CPU raster & safe AVX2/AVX-512/NEON SIMD, codecs, 6-backend SkSL compiler, Ganesh & Graphite GPU backends, PDF, SVG, SkParagraph, SkSG, Skottie/Lottie, core runtime) is compiled with `#![forbid(unsafe_code)]`. No `unsafe` block can exist anywhere in these `106` crates, and pure-Rust callers using them directly need zero lines of C++ or `unsafe`.
+- **1 Narrow `unsafe` FFI Crate (`skia-rs-ffi`, `143,064` LOC):** The *only* Rust crate in the repository permitted to contain `unsafe`. Its sole job is converting raw C pointers, lengths, and opaque handles from `6,489` `extern "C"` functions into safe Rust slices, references, and typed handles before calling into the `106` safe crates.
+- **Auto-Generated FFI Headers (`tools/gen_ffi_headers/`):** All `108` C++20 FFI headers (`35,427` LOC in `skia-rewrite/src/rust_bridge/gen/`) are machine-generated directly from `skia-rs-ffi/src/*.rs` and verified via `--check` (`0` hand-written FFI declarations).
 
 ---
 
-## Parity & Benchmark Highlights (`phase7b-complete`)
+## Parity & Benchmark Highlights (`phase7-complete`)
 
 Every benchmark below is measured programmatically via [`tools/bench_ab/`](tools/bench_ab/) against untouched `skia-baseline/` (`67badb8884`). See **[`BENCHMARKS.md`](BENCHMARKS.md)** for complete tables, peak RSS, and exact reproduce commands.
 
-| Category / Workload | Baseline C++ | Rust Rewrite (`7B`) | Delta vs. Baseline |
+| Category / Workload | Baseline C++ | Rust Rewrite (`7C`) | Delta vs. Baseline |
 |---|---:|---:|---:|
 | **Bit-Exact Parity (Linux Full Gate)** | Reference MD5s | **`20,283 / 20,283`** exact + **`3,893`** C++ tests | **`100.0%` bit-exact** |
 | **Apple Silicon Live Metal CI (`macos-latest`)** | Reference | **`168 / 168`** live Metal GMs (`mtl`+`grmtl`) + **`89`** tests | **Verified on Apple M1** |
-| **Lottie `8888`** (187 animations, CPU) | `24.22s` | **`18.23s`** | **`-24.7%` (`1.33×` faster)** |
-| **Ganesh Mock (`mock`)** (1,043 GMs, pure CPU GPU-recording) | `6.71s` | **`5.19s`** | **`-22.6%` (`1.29×` faster)** |
-| **CPU `8888` GMs** (1,000 golden masters) | `5.67s` | **`4.99s`** (`-2.8%` RSS) | **`-12.1%` (`1.14×` faster)** |
-| **SVG XML Writer** (979 GMs, `--threads 0`) | `194.41s` | **`180.08s`** | **`-7.4%` (`-14.33s` faster)** |
-| **Ganesh OpenGL (`gl`) [SW `swrast`]** (1,068 GMs) | `59.67s` | **`55.50s`** | **`-7.0%` (faster)** |
-| **Paragraph Layout** (253 rich-text tests) | `0.21s` | **`0.20s`** | **`-6.5%` (faster)** |
-| **PDF Document Export** (979 PDFs) | `16.60s` | **`15.98s`** (**`-4.4%` / `-79 MB` RSS**) | **`-3.7%` (faster)** |
-| **CPU Unit Tests** (2,644 C++ tests) | `14.45s` | **`14.05s`** (`-0.4%` RSS) | **`-2.7%` (faster)** |
-| **Ganesh Vulkan (`vk`) [SW Lavapipe]** (1,067 GMs) | `190.48s` | **`185.43s`** | **`-2.7%` (faster)** |
-| **Ganesh OpenGL ES (`gles`) [Real HW: RTX 4050]** (1,067 GMs) | `304.92s` | **`300.89s`** *(cold shader cache)* | **`-1.3%` (`-4.03s` faster)** |
-| **Ganesh OpenGL (`gl`) [Real HW: RTX 4050]** (1,068 GMs) | `322.63s` | **`321.79s`** *(cold shader cache)* | **`-0.3%` (faster)** |
-| **Clean `libskia.a` Build `[full]`** (CPU + Ganesh + Graphite Vk) | `424.30s` | **`160.58s`** *(standalone Rust `28.99s`)* | **`-62.2%` (`2.64×` faster)** |
-| **Static Archive Size `[full]`** (`libskia.a` + `libskia_rs_ffi.a`) | `1,448.11 MB` | **`554.47 MB`** (`521.77` + `32.70 MB`) | **`-61.7%` (`-893.64 MB`)** |
-| **Stripped `dm` Executable `[full]` / `[cpu]`** | `45.91` / `41.45 MB` | **`47.69` / `43.15 MB`** | `+3.9%` / `+4.1%` *(feature-gated in `7C`)* |
+| **Lottie `8888`** (187 animations, CPU) | `25.73s` | **`17.98s`** | **`-30.1%` (`1.43×` faster)** |
+| **CPU `8888` GMs** (1,000 golden masters) | `6.85s` | **`5.16s`** (`-4.8%` RSS) | **`-24.7%` (`1.33×` faster)** |
+| **Ganesh Mock (`mock`)** (1,043 GMs, pure CPU GPU-recording) | `7.18s` | **`5.82s`** | **`-18.9%` (`1.23×` faster)** |
+| **SVG XML Writer** (979 GMs, `--threads 0`) | `201.03s` | **`180.10s`** | **`-10.4%` (`-20.93s` faster)** |
+| **SVG DOM Render** (14 SVG scenes) | `0.17s` | **`0.15s`** (`-1.1%` RSS) | **`-10.3%` (faster)** |
+| **PDF Document Export** (979 PDFs) | `14.21s` | **`13.43s`** (**`-23.9%` / `-417 MB` RSS**) | **`-5.5%` (faster)** |
+| **Graphite GPU Unit Tests [SW Lavapipe]** (552 tests) | `160.95s` | **`153.65s`** | **`-4.5%` (faster)** |
+| **Paragraph Layout** (253 rich-text tests) | `0.16s` | **`0.16s`** | **`-4.1%` (faster)** |
+| **Ganesh GLES / Vk / GL [SW]** (1,067–1,068 GMs) | `67.97s` / `220.89s` / `61.45s` | **`65.84s` / `216.03s` / `60.20s`** | **`-3.1%` / `-2.2%` / `-2.0%`** |
+| **Graphite Vulkan (`grvk`) [SW Lavapipe]** (1,028 GMs) | `1,094.76s` | **`1,086.65s`** | **`-0.7%` (faster)** |
+| **Ganesh OpenGL (`gl`) [Real HW: RTX 4050]** (1,068 GMs) | `299.72s` | **`299.78s`** *(cold shader cache)* | **`+0.0%` (exact parity)** |
+| **Clean `libskia.a` Build `[full]` / `[cpu]`** | `326.04s` / `282.67s` | **`138.18s` / `134.00s`** | **`-57.6%` / `-52.6%` (`2.36×` / `2.11×`)** |
+| **Static Archive Size `[full]`** (`libskia.a` + `libskia_rs_ffi.a`) | `1,448.11 MB` | **`538.19 MB`** (`503.23` + `34.96 MB`) | **`-62.8%` (`-909.92 MB`)** |
+| **Stripped `dm` Executable `[full]` / `[cpu]`** | `45.91` / `41.45 MB` | **`45.00` / `41.31 MB`** | **`-2.0%` / `-0.3%` (smaller than C++!)** |
 
 > **Honest Cross-Platform Scope:** Linux (`x86_64`) and macOS/Apple Silicon (`aarch64`, live Metal CI run `50245892493`) are built and runtime-verified end-to-end. Windows, Android NDK, and WASM/CanvasKit Rust logic crates are 100% unit-tested in safe Rust (`cargo test --workspace`), while their platform-SDK C++ bridges remain compile/runtime-unverified without those SDKs (see [Verification Tiers](docs/phase6-runtime.md#verification-tiers--actual-final-results-strict-honesty-policy)).
 
@@ -78,7 +78,7 @@ For the full porting methodology, architecture rules, and phase-by-phase roadmap
 
 1. **Unchanged C++ API & untouched baseline:** `skia-baseline/` and `skia-rewrite/{include,gm,tests,dm,bench,resources/sksl,third_party}` stay untouched so upstream Skia's own test suite validates every change.
 2. **Safe Rust crates + auto-generated FFI boundary:** Each subsystem was rewritten in `#![forbid(unsafe_code)]` Rust with zero external `crates.io` dependencies, wired through `skia-rs-ffi` and thin C++ ABI shims.
-3. **Bit-exact gate on every commit:** Every change must pass all `2,582` Rust unit tests (`-D warnings`), all `3,893` Skia C++ unit tests, and `20,283 / 20,283` bit-exact MD5 hashes via [`tools/verify_dm/`](tools/verify_dm/).
+3. **Bit-exact gate on every commit:** Every change must pass all `2,644` Rust unit tests (`-D warnings`), all `3,893` Skia C++ unit tests, and `20,283 / 20,283` bit-exact MD5 hashes via [`tools/verify_dm/`](tools/verify_dm/).
 4. **Cleanup & paired A/B benchmarking:** Replaced `.cpp` files were deleted once verified, bridges were amalgamated into `-g1` unity TUs, and every phase was benchmarked against untouched `skia-baseline/` via [`tools/bench_ab/`](tools/bench_ab/).
 
 ---
@@ -96,7 +96,7 @@ For the full porting methodology, architecture rules, and phase-by-phase roadmap
   - [`tools/verify_dm/`](tools/verify_dm/) — Bit-exact parity & unit-test harness (`--phase2` … `--phase6a`) plus protected-path guardrails.
   - [`tools/verify_sksl/`](tools/verify_sksl/) — SkSL shader compiler hash verifier (`962` shaders × 6 backends).
   - [`tools/bench_ab/`](tools/bench_ab/) — Paired Baseline vs. Rust A/B benchmark harness (`--profile cpu|ganesh|full|full-dawn`, `--exec`, `--phase5-exec`, `--hw-gpu`, `--clean-libskia`, `--sizes`).
-  - [`tools/gen_ffi_headers/`](tools/gen_ffi_headers/) — Generates and verifies (`--check`) all `108` C++20 FFI headers (`6,466` `extern "C"` fns).
+  - [`tools/gen_ffi_headers/`](tools/gen_ffi_headers/) — Generates and verifies (`--check`) all `108` C++20 FFI headers (`6,489` `extern "C"` fns).
 - [`.github/workflows/macos-verify.yml`](.github/workflows/macos-verify.yml) — Apple Silicon (`macos-latest`) CI verifying Rust tests, macOS CoreText/CG/Metal build, and `168` live Metal GPU GMs.
 - [`skia-baseline/`](skia-baseline/) — Untouched pinned upstream C++ Skia checkout (strictly read-only).
 - [`skia-rewrite/`](skia-rewrite/) — Active tree containing the 107-crate Rust workspace (`rust/crates/`), thin C++/Obj-C++ bridges (`src/rust_bridge/`), and unchanged upstream headers/tests.
@@ -132,10 +132,10 @@ cd ..
 
 ### 3. Verify Bit-Exact Parity & All Tests (`20,283 / 20,283`)
 ```bash
-# Check auto-generated FFI headers (108 headers / 6,466 extern "C" fns)
+# Check auto-generated FFI headers (108 headers / 6,489 extern "C" fns)
 ./tools/gen_ffi_headers/target/release/gen-ffi-headers --check
 
-# Run all 2,582 Rust unit tests across all 107 crates with warnings denied
+# Run all 2,644 Rust unit tests across all 107 crates with warnings denied
 RUSTFLAGS="-D warnings" cargo test --workspace --manifest-path skia-rewrite/rust/Cargo.toml
 
 # Run the full combined bit-exact parity + Skia C++ unit-test gate
