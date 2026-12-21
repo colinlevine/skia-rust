@@ -161,8 +161,10 @@ jobs:
         working-directory: skia-rewrite
         env:
           LP_NUM_THREADS: "1"
-          VK_ICD_FILENAMES: "/usr/share/vulkan/icd.d/lvp_icd.x86_64.json"
           LIBGL_ALWAYS_SOFTWARE: "1"
           EGL_PLATFORM: "surfaceless"
         run: |
-          ./out/Rust/dm --resourcePath resources --src gm --config mock gl gles vk grvk --match simpleaaclip rect
+          LVP_ICD="$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -n 1)"
+          echo "Using Lavapipe ICD: $LVP_ICD"
+          VK_ICD_FILENAMES="$LVP_ICD" VK_DRIVER_FILES="$LVP_ICD" \
+            ./out/Rust/dm --resourcePath resources --src gm --config mock gl gles vk grvk --match simpleaaclip rect
