@@ -105,6 +105,9 @@ For the full porting methodology, architecture rules, and phase-by-phase roadmap
 
 ## Building, Verifying & Benchmarking
 
+> [!NOTE]
+> Checked-in MD5 manifests in [`baselines/`](baselines/) were generated on Linux (Ubuntu 22.04, GCC 11, Mesa 23.2). Building and running tests (`cargo setup`, `cargo test-rust`, `dm`) works on any supported OS, and host-independent suites (image codecs, Lottie, SVG DOM) match [`baselines/`](baselines/) across Linux distros; for full bit-exact `cargo verify --all` on another OS, compiler (e.g., GCC 15+), font set, or Mesa version, regenerate local baselines from `skia-baseline/` via `cargo setup --with-baseline` and [`BASELINE.toml`](BASELINE.toml).
+
 ### Prerequisites (Linux Full CPU + GPU + Dawn)
 - **Toolchain:** Rust (pinned automatically via [`rust-toolchain.toml`](rust-toolchain.toml), `1.100.0`), `clang`, `python3`, `git`.
 - **OpenGL / EGL (Ganesh):** `sudo apt install libegl-dev libgles-dev`
@@ -166,7 +169,6 @@ RUSTFLAGS="-D warnings" cargo test-rust
 # Run the full bit-exact parity + Skia C++ unit-test gate (20,283 GMs + 3,893 tests)
 cargo verify --all
 ```
-*(Checked-in software GPU manifests in [`baselines/`](baselines/) were generated on Ubuntu 22.04 / Mesa 23.2; on other Mesa versions, regenerate them from `skia-baseline/` using the commands in [`BASELINE.toml`](BASELINE.toml).)*
 
 ### 3. Reproduce A/B Benchmarks (CPU, Software GPU & Real Hardware GPU)
 ```bash

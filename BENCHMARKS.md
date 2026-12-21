@@ -198,6 +198,9 @@ cargo run --release --manifest-path tools/bench_ab/Cargo.toml -- [OPTIONS]
 
 ### `tools/verify_dm` — Bit-Exact Parity & Unit Test Gate
 
+> [!NOTE]
+> Checked-in manifests in [`baselines/`](baselines/) were generated on Linux (Ubuntu 22.04, GCC 11, Mesa 23.2). On another OS, compiler (e.g., GCC 15+), font set, or Mesa version, regenerate local baselines from `skia-baseline/` via `cargo setup --with-baseline` and [`BASELINE.toml`](BASELINE.toml) before running full bit-exact `cargo verify --all`.
+
 ```bash
 # Repo-root Cargo alias (defined in .cargo/config.toml)
 cargo verify [OPTIONS]
