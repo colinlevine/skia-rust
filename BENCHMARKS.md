@@ -12,7 +12,7 @@ Every number on this page is reproducible on your own machine via our zero-depen
 
 ## 1. Bit-Exact Parity & Test Verification Showcase
 
-Before measuring speed, every milestone is gated on **100% bit-exact output parity** against untouched upstream C++ Skia (`67badb8884`, `2026-11-25`) — zero pixel drift, zero PDF/SVG/SkSL byte drift, zero skipped tests.
+Before measuring speed, every milestone is gated on **100% bit-exact output parity** against untouched upstream C++ Skia (pinned in [`UPSTREAM.toml`](UPSTREAM.toml)) — zero pixel drift, zero PDF/SVG/SkSL byte drift, zero skipped tests.
 
 | Verification Suite | What It Validates | Driver / Platform | Exact Result | Reproduce Command |
 |---|---|---|---:|---|
@@ -40,7 +40,7 @@ Before measuring speed, every milestone is gated on **100% bit-exact output pari
 ## 2. Final-State Runtime & Memory Benchmarks (`phase7-complete`)
 
 ### Machine & Methodology
-- **Pinned Upstream Skia:** `67badb88843a848541ffb57fb0e7a3fc88c48051` (`main`, `2026-11-25`)
+- **Pinned Upstream Skia:** See [`UPSTREAM.toml`](UPSTREAM.toml)
 - **Rust Toolchain:** `1.100.0` (`rust-toolchain.toml`, `profile.release`: `opt-level = 3`, `lto = "thin"`, `codegen-units = 16`, `panic = "abort"`; cold crates `opt-level = "z"`/`"s"`, GN-driven Cargo feature-gating)
 - **Host:** `x86_64` Linux (WSL2), AVX2+FMA+F16C, 20 CPU cores, 15 GiB RAM, **NVIDIA GeForce RTX 4050 Laptop GPU** (driver `591.55`)
 - **Harness:** Every row is measured via [`tools/bench_ab/`](tools/bench_ab/) (median of 3 runs for CPU/mock/Phase 5, paired same-session against untouched `skia-baseline/`).
