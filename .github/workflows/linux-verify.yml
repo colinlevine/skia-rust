@@ -109,7 +109,7 @@ jobs:
           def load_hashes(path):
               data = json.load(open(path))
               return {
-                  (r["options"]["config"], r["options"]["source_type"], r["options"].get("source_options", ""), r["key"]["name"]): r["md5"]
+                  (r["key"]["config"], r["key"]["source_type"], r["key"].get("source_options", ""), r["key"]["name"]): r["md5"]
                   for r in data.get("results", [])
               }
 
