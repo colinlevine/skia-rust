@@ -68,7 +68,7 @@ Every benchmark below is measured programmatically via [`tools/bench_ab/`](tools
 
 > **Platforms tested:** **Linux** (`x86_64` CPU + Ganesh + Graphite), **macOS** (Apple Silicon NEON + live Metal), **Windows** (`x64` MSVC + DirectWrite/GDI/XPS + live D3D12), **WASM/CanvasKit** (Emscripten + live Node.js CPU & Chrome WebGL2 GPU), and **Android** (`ARM64` NDK cross-compile/link).
 >
-> *Untested:* on-device Android, browser WebGPU, and iOS — see [Verification Tiers](docs/phase6-runtime.md#verification-tiers--actual-final-results-strict-honesty-policy) and [BENCHMARKS.md](BENCHMARKS.md#1-bit-exact-parity--test-verification-showcase).
+> *Untested:* on-device Android, browser WebGPU, and iOS — see [BENCHMARKS.md](BENCHMARKS.md#1-bit-exact-parity--test-verification-showcase).
 
 ---
 

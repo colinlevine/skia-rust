@@ -31,6 +31,8 @@ Before measuring speed, every milestone is gated on **100% bit-exact output pari
 | **WASM / CanvasKit + WebGL2 CI** | Emscripten `4.0.7` (`wasm32-unknown-emscripten`, run `50717018562`): `31` CanvasKit tests, `canvaskit.js` (`122 KB`) + `canvaskit.wasm` (`11 MB`), live Node.js CPU + headless Chrome WebGL2 GPU smoke tests | `wasm32` + Node.js & Chrome WebGL2 | **Live CPU & WebGL2 GPU PASS** (`ZERO_ORIGINAL_SKIA_FILES`) | GitHub Actions [`wasm-verify.yml`](.github/workflows/wasm-verify.yml) |
 | **Android NDK ARM64 CI** | Android NDK r27d API 30 (`aarch64-linux-android`, run `50715489205`): `53` NDK/OS Rust tests, full AArch64 ELF `dm` (Ganesh GL/EGL + Vulkan + Graphite + NDK) + Oboe `audioplayer` linked | Android `arm64` cross-build | **AArch64 ELF linked** (`ZERO_ORIGINAL_SKIA_FILES`) | GitHub Actions [`android-verify.yml`](.github/workflows/android-verify.yml) |
 
+*Untested scope:* on-device Android runtime, browser WebGPU, iOS UIKit/EAGL, physical-display Windows D3D12/WGL, and optional uninstalled Linux third-party libraries (`FontConfig`, `epoxy`, `SFML`, `Fuchsia`, `AVIF`, `JXL`, `Fontations`, `icu4x`, `vello` — all pure-Rust unit-tested and FFI-header verified).
+
 > **Why software GPU (`llvmpipe`/`swrast`) is used:** Real GPUs have nondeterministic, vendor-specific rounding and rasterization, so software Vulkan/OpenGL makes bit-for-bit MD5 parity 100% deterministic while real GPU speed is benchmarked separately below.
 
 ---
