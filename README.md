@@ -46,7 +46,7 @@ The workspace enforces a strict three-tier boundary so compiler-checked memory s
 
 ## Parity & Benchmark Highlights (`phase7-complete`)
 
-Every benchmark below is measured programmatically via [`tools/bench_ab/`](tools/bench_ab/) against untouched `skia-baseline/` (`67badb8884`). See **[`BENCHMARKS.md`](BENCHMARKS.md)** for complete tables, peak RSS, and exact reproduce commands.
+Every benchmark below is measured programmatically via [`tools/bench_ab/`](tools/bench_ab/) against untouched `skia-baseline/`. See **[`BENCHMARKS.md`](BENCHMARKS.md)** for complete tables, peak RSS, and exact reproduce commands.
 
 | Category / Workload | Baseline C++ | Rust Rewrite (`7C`) | Delta vs. Baseline |
 |---|---:|---:|---:|
@@ -85,7 +85,7 @@ For the full porting methodology, architecture rules, and phase-by-phase roadmap
 
 ## Repository Layout
 
-- [`UPSTREAM.toml`](UPSTREAM.toml) — Pinned upstream Skia repo, branch, commit SHA (`67badb8884`), and date.
+- [`UPSTREAM.toml`](UPSTREAM.toml) — Pinned upstream Skia repo, branch, commit SHA, and date.
 - [`BASELINE.toml`](BASELINE.toml) — Exact GN flags, `dm` flags, and host specs for baseline verification.
 - [`rust-toolchain.toml`](rust-toolchain.toml) — Pinned Rust toolchain (`1.100.0`).
 - [`.cargo/config.toml`](.cargo/config.toml) — Repo-root Cargo command aliases (`cargo setup`, `cargo verify`, `cargo bench-cpu`, `cargo bench-gpu`, `cargo bench-ab`, `cargo ffi-check`, `cargo test-rust`).
