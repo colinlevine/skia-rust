@@ -301,3 +301,295 @@ jobs:
             process.exit(1);
           });
           EOF
+
+      - name: Run CanvasKit WebGL2 GPU runtime smoke test in headless Chromium
+        working-directory: skia-rewrite
+        run: |
+          CHROME_BIN=$(command -v google-chrome || command -v google-chrome-stable || command -v chromium || command -v chromium-browser || true)
+          if [ -z "$CHROME_BIN" ]; then
+            echo "ERROR: No Chrome/Chromium binary found on runner"
+            exit 1
+          fi
+          echo "Using browser: $CHROME_BIN ($("$CHROME_BIN" --version))"
+          mkdir -p /tmp/ck-webgl
+          npm --prefix /tmp/ck-webgl install --no-save --no-audit --no-fund playwright-core
+
+          CHROME_BIN="$CHROME_BIN" node - <<'EOF'
+          const assert = require('assert');
+          const fs = require('fs');
+          const http = require('http');
+          const path = require('path');
+          const { chromium } = require('/tmp/ck-webgl/node_modules/playwright-core');
+
+          const buildDir = path.resolve('out/canvaskit_wasm');
+          const indexHtml = `<!doctype html>
+          <html>
+            <head><meta charset="utf-8"><title>CanvasKit WebGL2 Smoke Test</title></head>
+            <body>
+              <canvas id="ck-canvas" width="128" height="128"></canvas>
+              <canvas id="ck-canvas-auto" width="32" height="32"></canvas>
+              <script src="/canvaskit.js"></script>
+            </body>
+          </html>`;
+
+          const server = http.createServer((req, res) => {
+            const urlPath = (req.url || '/').split('?')[0];
+            if (urlPath === '/' || urlPath === '/index.html') {
+              res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+              res.end(indexHtml);
+              return;
+            }
+            if (urlPath === '/canvaskit.js' || urlPath === '/canvaskit.wasm') {
+              const filePath = path.join(buildDir, path.basename(urlPath));
+              const contentType = urlPath.endsWith('.wasm')
+                ? 'application/wasm'
+                : 'application/javascript; charset=utf-8';
+              res.writeHead(200, { 'Content-Type': contentType });
+              fs.createReadStream(filePath).pipe(res);
+              return;
+            }
+            res.writeHead(404);
+            res.end('Not found');
+          });
+
+          (async () => {
+            let browser;
+            try {
+              await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+              const { port } = server.address();
+              const baseUrl = `http://127.0.0.1:${port}`;
+
+              browser = await chromium.launch({
+                executablePath: process.env.CHROME_BIN,
+                headless: true,
+                args: [
+                  '--use-gl=angle',
+                  '--use-angle=swiftshader',
+                  '--enable-unsafe-swiftshader',
+                  '--enable-webgl',
+                  '--ignore-gpu-blocklist',
+                  '--no-sandbox',
+                ],
+              });
+
+              const page = await browser.newPage();
+              page.on('console', (msg) => {
+                console.log(`[browser:${msg.type()}] ${msg.text()}`);
+              });
+              page.on('pageerror', (err) => {
+                console.error('[browser:pageerror]', err);
+              });
+
+              await page.goto(baseUrl, { waitUntil: 'load' });
+
+              const result = await page.evaluate(async () => {
+                const W = 128;
+                const H = 128;
+                const CanvasKit = await CanvasKitInit({
+                  locateFile: (file) => '/' + file,
+                });
+
+                const canvasEl = document.getElementById('ck-canvas');
+                const glHandle = CanvasKit.GetWebGLContext(canvasEl, {
+                  majorVersion: 2,
+                  preserveDrawingBuffer: 1,
+                });
+                if (!glHandle || glHandle <= 0) {
+                  throw new Error(`CanvasKit.GetWebGLContext failed: handle=${glHandle}`);
+                }
+
+                const gl = canvasEl.getContext('webgl2');
+                if (!gl || !(gl instanceof WebGL2RenderingContext)) {
+                  throw new Error('Expected live WebGL2RenderingContext on canvas');
+                }
+                const glVersion = gl.getParameter(gl.VERSION);
+                const glRenderer = gl.getParameter(gl.RENDERER);
+                const dbgInfo = gl.getExtension('WEBGL_debug_renderer_info');
+                const unmaskedRenderer = dbgInfo
+                  ? gl.getParameter(dbgInfo.UNMASKED_RENDERER_WEBGL)
+                  : null;
+
+                const grContext = CanvasKit.MakeWebGLContext(glHandle);
+                if (!grContext) {
+                  throw new Error('CanvasKit.MakeWebGLContext returned null (Ganesh WebGL2 init failed)');
+                }
+
+                const surface = CanvasKit.MakeOnScreenGLSurface(
+                  grContext,
+                  W,
+                  H,
+                  CanvasKit.ColorSpace.SRGB
+                );
+                if (!surface) {
+                  throw new Error('CanvasKit.MakeOnScreenGLSurface returned null');
+                }
+                const isGPU = surface.reportBackendTypeIsGPU();
+                if (!isGPU) {
+                  throw new Error('Expected surface.reportBackendTypeIsGPU() === true');
+                }
+
+                const canvas = surface.getCanvas();
+
+                // 1. Clear to opaque dark blue (0, 0, 128, 255).
+                canvas.clear(CanvasKit.Color4f(0.0, 0.0, 0.5, 1.0));
+
+                // 2. Solid red rectangle at [8, 8, 56, 56].
+                const paint = new CanvasKit.Paint();
+                paint.setAntiAlias(false);
+                paint.setStyle(CanvasKit.PaintStyle.Fill);
+                paint.setColor(CanvasKit.Color4f(1.0, 0.0, 0.0, 1.0));
+                canvas.drawRect(CanvasKit.LTRBRect(8, 8, 56, 56), paint);
+
+                // 3. Semi-transparent green SrcOver blend at [32, 32, 56, 56] over red.
+                const blendPaint = new CanvasKit.Paint();
+                blendPaint.setAntiAlias(false);
+                blendPaint.setBlendMode(CanvasKit.BlendMode.SrcOver);
+                blendPaint.setColor(CanvasKit.Color4f(0.0, 1.0, 0.0, 0.5));
+                canvas.drawRect(CanvasKit.LTRBRect(32, 32, 56, 56), blendPaint);
+
+                // 4. PathBuilder + SVG Path + PathOps union drawn in solid green at [68..116, 12..52].
+                const pb = new CanvasKit.PathBuilder();
+                pb.addRect(CanvasKit.LTRBRect(68, 12, 96, 52));
+                const p1 = pb.detach();
+                const p2 = CanvasKit.Path.MakeFromSVGString('M 84 12 L 116 12 L 116 52 L 84 52 Z');
+                if (!p2) throw new Error('Path.MakeFromSVGString returned null');
+                const united = CanvasKit.Path.MakeFromOp(p1, p2, CanvasKit.PathOp.Union);
+                if (!united) throw new Error('Path.MakeFromOp(Union) returned null');
+                paint.setColor(CanvasKit.Color4f(0.0, 1.0, 0.0, 1.0));
+                canvas.drawPath(united, paint);
+
+                // 5. Linear gradient from red (x=0) to blue (x=128) across bottom half [0, 64, 128, 128].
+                const gradShader = CanvasKit.Shader.MakeLinearGradient(
+                  [0, 96],
+                  [128, 96],
+                  [CanvasKit.Color4f(1.0, 0.0, 0.0, 1.0), CanvasKit.Color4f(0.0, 0.0, 1.0, 1.0)],
+                  [0.0, 1.0],
+                  CanvasKit.TileMode.Clamp
+                );
+                if (!gradShader) throw new Error('Shader.MakeLinearGradient returned null');
+                const gradPaint = new CanvasKit.Paint();
+                gradPaint.setShader(gradShader);
+                canvas.drawRect(CanvasKit.LTRBRect(0, 64, 128, 128), gradPaint);
+
+                surface.flush();
+
+                // 6. Read back via SkImage snapshot + readPixels.
+                const img = surface.makeImageSnapshot();
+                if (!img) throw new Error('surface.makeImageSnapshot() returned null');
+                const pixels = img.readPixels(0, 0, {
+                  width: W,
+                  height: H,
+                  colorType: CanvasKit.ColorType.RGBA_8888,
+                  alphaType: CanvasKit.AlphaType.Unpremul,
+                  colorSpace: CanvasKit.ColorSpace.SRGB,
+                });
+                if (!pixels || pixels.length !== W * H * 4) {
+                  throw new Error(`Unexpected readPixels length: ${pixels ? pixels.length : null}`);
+                }
+
+                const px = (x, y) => {
+                  const i = (y * W + x) * 4;
+                  return [pixels[i], pixels[i + 1], pixels[i + 2], pixels[i + 3]];
+                };
+
+                // Also read back directly from the WebGL2 default framebuffer (bottom-left origin).
+                const glBuf = new Uint8Array(W * H * 4);
+                gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+                gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, glBuf);
+                const glPx = (x, y) => {
+                  const flippedY = H - 1 - y;
+                  const i = (flippedY * W + x) * 4;
+                  return [glBuf[i], glBuf[i + 1], glBuf[i + 2], glBuf[i + 3]];
+                };
+
+                const out = {
+                  glVersion,
+                  glRenderer,
+                  unmaskedRenderer,
+                  isGPU,
+                  bg: px(122, 4),
+                  red: px(16, 16),
+                  blended: px(44, 44),
+                  greenPath: px(92, 32),
+                  gradL: px(4, 96),
+                  gradM: px(64, 96),
+                  gradR: px(124, 96),
+                  glBg: glPx(122, 4),
+                  glRed: glPx(16, 16),
+                  glGreenPath: glPx(92, 32),
+                };
+
+                img.delete();
+                gradPaint.delete();
+                gradShader.delete();
+                united.delete();
+                p2.delete();
+                p1.delete();
+                pb.delete();
+                blendPaint.delete();
+                paint.delete();
+                surface.dispose();
+                grContext.delete();
+                CanvasKit.deleteContext(glHandle);
+
+                // Also verify high-level MakeWebGLCanvasSurface does not fall back to CPU.
+                const autoCanvas = document.getElementById('ck-canvas-auto');
+                const autoSurface = CanvasKit.MakeWebGLCanvasSurface(
+                  autoCanvas,
+                  CanvasKit.ColorSpace.SRGB,
+                  { majorVersion: 2 }
+                );
+                if (!autoSurface) {
+                  throw new Error('CanvasKit.MakeWebGLCanvasSurface returned null');
+                }
+                out.autoSurfaceIsGPU = autoSurface.reportBackendTypeIsGPU();
+                out.autoCanvasReplaced = autoCanvas.classList.contains('ck-replaced');
+                autoSurface.getCanvas().clear(CanvasKit.Color4f(0.0, 1.0, 0.0, 1.0));
+                autoSurface.flush();
+                autoSurface.dispose();
+
+                return out;
+              });
+
+              assert.strictEqual(result.isGPU, true, 'Expected Ganesh WebGL2 GPU surface');
+              assert.strictEqual(result.autoSurfaceIsGPU, true, 'Expected MakeWebGLCanvasSurface to be GPU');
+              assert.strictEqual(result.autoCanvasReplaced, false, 'MakeWebGLCanvasSurface fell back to SW');
+              assert(
+                typeof result.glVersion === 'string' && result.glVersion.includes('WebGL 2.0'),
+                `Expected WebGL 2.0 context, got: ${result.glVersion}`
+              );
+
+              const { bg, red, blended, greenPath, gradL, gradM, gradR, glBg, glRed, glGreenPath } = result;
+              assert(bg[0] === 0 && bg[1] === 0 && bg[2] >= 126 && bg[2] <= 129 && bg[3] === 255,
+                `Unexpected WebGL2 background pixel: ${bg}`);
+              assert(red[0] === 255 && red[1] === 0 && red[2] === 0 && red[3] === 255,
+                `Unexpected WebGL2 red rect pixel: ${red}`);
+              assert(blended[0] >= 120 && blended[0] <= 135 && blended[1] >= 120 && blended[1] <= 135 && blended[2] === 0 && blended[3] === 255,
+                `Unexpected WebGL2 SrcOver blended pixel: ${blended}`);
+              assert(greenPath[0] === 0 && greenPath[1] === 255 && greenPath[2] === 0 && greenPath[3] === 255,
+                `Unexpected WebGL2 PathOps union pixel: ${greenPath}`);
+              assert(gradL[0] > 230 && gradL[2] < 25 && gradL[3] === 255,
+                `Unexpected WebGL2 gradient-left pixel: ${gradL}`);
+              assert(gradM[0] > 100 && gradM[2] > 100 && gradM[3] === 255,
+                `Unexpected WebGL2 gradient-mid pixel: ${gradM}`);
+              assert(gradR[2] > 230 && gradR[0] < 25 && gradR[3] === 255,
+                `Unexpected WebGL2 gradient-right pixel: ${gradR}`);
+              assert(glBg[0] === 0 && glBg[1] === 0 && glBg[2] >= 126 && glBg[2] <= 129 && glBg[3] === 255,
+                `Unexpected raw gl.readPixels background pixel: ${glBg}`);
+              assert(glRed[0] === 255 && glRed[1] === 0 && glRed[2] === 0 && glRed[3] === 255,
+                `Unexpected raw gl.readPixels red pixel: ${glRed}`);
+              assert(glGreenPath[0] === 0 && glGreenPath[1] === 255 && glGreenPath[2] === 0 && glGreenPath[3] === 255,
+                `Unexpected raw gl.readPixels PathOps union pixel: ${glGreenPath}`);
+
+              console.log('CanvasKit WASM WebGL2 GPU smoke test PASSED:', result);
+            } finally {
+              if (browser) {
+                await browser.close();
+              }
+              await new Promise((resolve) => server.close(resolve));
+            }
+          })().catch((err) => {
+            console.error('CanvasKit WASM WebGL2 GPU smoke test FAILED:', err);
+            process.exit(1);
+          });
+          EOF

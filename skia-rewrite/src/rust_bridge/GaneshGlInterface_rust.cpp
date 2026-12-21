@@ -25,6 +25,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <vector>
 
 namespace {
@@ -241,6 +242,15 @@ bool extensions_has_cb(const void* ctx, const char* ext) {
     M(203, StartTiling, GrGLStartTilingFn)                                                     \
     M(204, EndTiling, GrGLEndTilingFn)
 
+void pack_gl_func_mask(const GrGLInterface::Functions& functions, uint64_t mask[4]) {
+    mask[0] = mask[1] = mask[2] = mask[3] = 0;
+#define PACK_BIT(IDX, NAME, FN_TYPE) \
+    if (functions.f##NAME) { mask[(IDX) / 64] |= (uint64_t{1} << ((IDX) % 64)); }
+    SKIA_RS_GL_FUNCTIONS_EACH(PACK_BIT)
+#undef PACK_BIT
+}
+
+#if !SK_DISABLE_GL_INTERFACE || !SK_DISABLE_GL_ES_INTERFACE
 void assign_gl_func(GrGLInterface::Functions* functions, uint16_t id, GrGLFuncPtr ptr) {
     switch (id) {
 #define CASE_ASSIGN(IDX, NAME, FN_TYPE) case IDX: functions->f##NAME = (FN_TYPE*)ptr; break;
@@ -248,14 +258,6 @@ void assign_gl_func(GrGLInterface::Functions* functions, uint16_t id, GrGLFuncPt
 #undef CASE_ASSIGN
         default: break;
     }
-}
-
-void pack_gl_func_mask(const GrGLInterface::Functions& functions, uint64_t mask[4]) {
-    mask[0] = mask[1] = mask[2] = mask[3] = 0;
-#define PACK_BIT(IDX, NAME, FN_TYPE) \
-    if (functions.f##NAME) { mask[(IDX) / 64] |= (uint64_t{1} << ((IDX) % 64)); }
-    SKIA_RS_GL_FUNCTIONS_EACH(PACK_BIT)
-#undef PACK_BIT
 }
 
 void apply_assembly_plan(GrGLStandard standard,
@@ -312,6 +314,7 @@ sk_sp<const GrGLInterface> assemble_gl_or_gles(GrGLStandard standard, void* ctx,
     iface->fExtensions.swap(&extensions);
     return iface;
 }
+#endif  // !SK_DISABLE_GL_INTERFACE || !SK_DISABLE_GL_ES_INTERFACE
 
 }  // namespace
 
@@ -383,7 +386,188 @@ sk_sp<const GrGLInterface> GrGLMakeAssembledWebGLInterface(void* ctx, GrGLGetPro
 #include <webgl/webgl1_ext.h>
 #include <webgl/webgl2.h>
 #include <webgl/webgl2_ext.h>
-sk_sp<const GrGLInterface> GrGLMakeAssembledWebGLInterface(void* ctx, GrGLGetProc get) {
+
+namespace {
+
+void assign_webgl_emscripten_func(GrGLInterface::Functions* functions, const char* name) {
+#define ASSIGN_WEBGL(F)                      \
+    if (std::strcmp(name, "gl" #F) == 0) {   \
+        functions->f##F = emscripten_gl##F;  \
+        return;                              \
+    }
+#define ASSIGN_WEBGL_SUFFIX(F, S)               \
+    if (std::strcmp(name, "gl" #F #S) == 0) {   \
+        functions->f##F = emscripten_gl##F##S;  \
+        return;                                 \
+    }
+    // Core base WebGL 1.0 functions (matches `plan_webgl_interface_assembly`).
+    ASSIGN_WEBGL(ActiveTexture)
+    ASSIGN_WEBGL(AttachShader)
+    ASSIGN_WEBGL(BindAttribLocation)
+    ASSIGN_WEBGL(BindBuffer)
+    ASSIGN_WEBGL(BindTexture)
+    ASSIGN_WEBGL(BlendColor)
+    ASSIGN_WEBGL(BlendEquation)
+    ASSIGN_WEBGL(BlendFunc)
+    ASSIGN_WEBGL(BufferData)
+    ASSIGN_WEBGL(BufferSubData)
+    ASSIGN_WEBGL(Clear)
+    ASSIGN_WEBGL(ClearColor)
+    ASSIGN_WEBGL(ClearStencil)
+    ASSIGN_WEBGL(ColorMask)
+    ASSIGN_WEBGL(CompileShader)
+    ASSIGN_WEBGL(CompressedTexImage2D)
+    ASSIGN_WEBGL(CompressedTexSubImage2D)
+    ASSIGN_WEBGL(CopyTexSubImage2D)
+    ASSIGN_WEBGL(CreateProgram)
+    ASSIGN_WEBGL(CreateShader)
+    ASSIGN_WEBGL(CullFace)
+    ASSIGN_WEBGL(DeleteBuffers)
+    ASSIGN_WEBGL(DeleteProgram)
+    ASSIGN_WEBGL(DeleteShader)
+    ASSIGN_WEBGL(DeleteTextures)
+    ASSIGN_WEBGL(DepthMask)
+    ASSIGN_WEBGL(Disable)
+    ASSIGN_WEBGL(DisableVertexAttribArray)
+    ASSIGN_WEBGL(DrawArrays)
+    ASSIGN_WEBGL(DrawElements)
+    ASSIGN_WEBGL(Enable)
+    ASSIGN_WEBGL(EnableVertexAttribArray)
+    ASSIGN_WEBGL(Finish)
+    ASSIGN_WEBGL(Flush)
+    ASSIGN_WEBGL(FrontFace)
+    ASSIGN_WEBGL(GenBuffers)
+    ASSIGN_WEBGL(GenTextures)
+    ASSIGN_WEBGL(GetBufferParameteriv)
+    ASSIGN_WEBGL(GetError)
+    ASSIGN_WEBGL(GetFloatv)
+    ASSIGN_WEBGL(GetIntegerv)
+    ASSIGN_WEBGL(GetProgramInfoLog)
+    ASSIGN_WEBGL(GetProgramiv)
+    ASSIGN_WEBGL(GetShaderInfoLog)
+    ASSIGN_WEBGL(GetShaderiv)
+    ASSIGN_WEBGL(GetString)
+    ASSIGN_WEBGL(GetUniformLocation)
+    ASSIGN_WEBGL(IsTexture)
+    ASSIGN_WEBGL(LineWidth)
+    ASSIGN_WEBGL(LinkProgram)
+    ASSIGN_WEBGL(PixelStorei)
+    ASSIGN_WEBGL(ReadPixels)
+    ASSIGN_WEBGL(Scissor)
+    ASSIGN_WEBGL(ShaderSource)
+    ASSIGN_WEBGL(StencilFunc)
+    ASSIGN_WEBGL(StencilFuncSeparate)
+    ASSIGN_WEBGL(StencilMask)
+    ASSIGN_WEBGL(StencilMaskSeparate)
+    ASSIGN_WEBGL(StencilOp)
+    ASSIGN_WEBGL(StencilOpSeparate)
+    ASSIGN_WEBGL(TexImage2D)
+    ASSIGN_WEBGL(TexParameterf)
+    ASSIGN_WEBGL(TexParameterfv)
+    ASSIGN_WEBGL(TexParameteri)
+    ASSIGN_WEBGL(TexParameteriv)
+    ASSIGN_WEBGL(TexSubImage2D)
+    ASSIGN_WEBGL(Uniform1f)
+    ASSIGN_WEBGL(Uniform1fv)
+    ASSIGN_WEBGL(Uniform1i)
+    ASSIGN_WEBGL(Uniform1iv)
+    ASSIGN_WEBGL(Uniform2f)
+    ASSIGN_WEBGL(Uniform2fv)
+    ASSIGN_WEBGL(Uniform2i)
+    ASSIGN_WEBGL(Uniform2iv)
+    ASSIGN_WEBGL(Uniform3f)
+    ASSIGN_WEBGL(Uniform3fv)
+    ASSIGN_WEBGL(Uniform3i)
+    ASSIGN_WEBGL(Uniform3iv)
+    ASSIGN_WEBGL(Uniform4f)
+    ASSIGN_WEBGL(Uniform4fv)
+    ASSIGN_WEBGL(Uniform4i)
+    ASSIGN_WEBGL(Uniform4iv)
+    ASSIGN_WEBGL(UniformMatrix2fv)
+    ASSIGN_WEBGL(UniformMatrix3fv)
+    ASSIGN_WEBGL(UniformMatrix4fv)
+    ASSIGN_WEBGL(UseProgram)
+    ASSIGN_WEBGL(VertexAttrib1f)
+    ASSIGN_WEBGL(VertexAttrib2fv)
+    ASSIGN_WEBGL(VertexAttrib3fv)
+    ASSIGN_WEBGL(VertexAttrib4fv)
+    ASSIGN_WEBGL(VertexAttribPointer)
+    ASSIGN_WEBGL(Viewport)
+
+    // Core FBO functions.
+    ASSIGN_WEBGL(BindFramebuffer)
+    ASSIGN_WEBGL(BindRenderbuffer)
+    ASSIGN_WEBGL(CheckFramebufferStatus)
+    ASSIGN_WEBGL(DeleteFramebuffers)
+    ASSIGN_WEBGL(DeleteRenderbuffers)
+    ASSIGN_WEBGL(FramebufferRenderbuffer)
+    ASSIGN_WEBGL(FramebufferTexture2D)
+    ASSIGN_WEBGL(GenFramebuffers)
+    ASSIGN_WEBGL(GenRenderbuffers)
+    ASSIGN_WEBGL(GenerateMipmap)
+    ASSIGN_WEBGL(GetFramebufferAttachmentParameteriv)
+    ASSIGN_WEBGL(GetRenderbufferParameteriv)
+    ASSIGN_WEBGL(RenderbufferStorage)
+
+    // WebGL 2.0 + extension functions.
+    ASSIGN_WEBGL(GetStringi)
+    ASSIGN_WEBGL(BindVertexArray)
+    ASSIGN_WEBGL(DeleteVertexArrays)
+    ASSIGN_WEBGL(GenVertexArrays)
+    ASSIGN_WEBGL_SUFFIX(BindVertexArray, OES)
+    ASSIGN_WEBGL_SUFFIX(DeleteVertexArrays, OES)
+    ASSIGN_WEBGL_SUFFIX(GenVertexArrays, OES)
+    ASSIGN_WEBGL(DrawArraysInstanced)
+    ASSIGN_WEBGL(DrawElementsInstanced)
+    ASSIGN_WEBGL_SUFFIX(DrawArraysInstancedBaseInstance, WEBGL)
+    ASSIGN_WEBGL_SUFFIX(DrawElementsInstancedBaseVertexBaseInstance, WEBGL)
+    ASSIGN_WEBGL(DrawBuffers)
+    ASSIGN_WEBGL(ReadBuffer)
+    ASSIGN_WEBGL_SUFFIX(MultiDrawArraysInstancedBaseInstance, WEBGL)
+    ASSIGN_WEBGL_SUFFIX(MultiDrawElementsInstancedBaseVertexBaseInstance, WEBGL)
+    ASSIGN_WEBGL(DrawRangeElements)
+    ASSIGN_WEBGL(TexStorage2D)
+    ASSIGN_WEBGL(VertexAttribDivisor)
+    ASSIGN_WEBGL(VertexAttribIPointer)
+    ASSIGN_WEBGL(BlitFramebuffer)
+    ASSIGN_WEBGL(RenderbufferStorageMultisample)
+    ASSIGN_WEBGL(CopyBufferSubData)
+    ASSIGN_WEBGL(ClientWaitSync)
+    ASSIGN_WEBGL(DeleteSync)
+    ASSIGN_WEBGL(FenceSync)
+    ASSIGN_WEBGL(IsSync)
+    ASSIGN_WEBGL(WaitSync)
+    ASSIGN_WEBGL(BindSampler)
+    ASSIGN_WEBGL(DeleteSamplers)
+    ASSIGN_WEBGL(GenSamplers)
+    ASSIGN_WEBGL(SamplerParameterf)
+    ASSIGN_WEBGL(SamplerParameteri)
+    ASSIGN_WEBGL(SamplerParameteriv)
+    ASSIGN_WEBGL(BeginQuery)
+    ASSIGN_WEBGL(DeleteQueries)
+    ASSIGN_WEBGL(EndQuery)
+    ASSIGN_WEBGL(GenQueries)
+    ASSIGN_WEBGL(GetQueryObjectuiv)
+    ASSIGN_WEBGL(GetQueryiv)
+    ASSIGN_WEBGL_SUFFIX(BeginQuery, EXT)
+    ASSIGN_WEBGL_SUFFIX(DeleteQueries, EXT)
+    ASSIGN_WEBGL_SUFFIX(EndQuery, EXT)
+    ASSIGN_WEBGL_SUFFIX(GenQueries, EXT)
+    ASSIGN_WEBGL_SUFFIX(GetQueryObjectuiv, EXT)
+    ASSIGN_WEBGL_SUFFIX(GetQueryiv, EXT)
+    ASSIGN_WEBGL_SUFFIX(QueryCounter, EXT)
+    ASSIGN_WEBGL_SUFFIX(GetQueryObjecti64v, EXT)
+    ASSIGN_WEBGL_SUFFIX(GetQueryObjectui64v, EXT)
+    ASSIGN_WEBGL(InvalidateFramebuffer)
+    ASSIGN_WEBGL(InvalidateSubFramebuffer)
+    ASSIGN_WEBGL(GetShaderPrecisionFormat)
+#undef ASSIGN_WEBGL
+#undef ASSIGN_WEBGL_SUFFIX
+}
+
+}  // namespace
+
+sk_sp<const GrGLInterface> GrGLMakeAssembledWebGLInterface(void* /*ctx*/, GrGLGetProc /*get*/) {
     GrGLVersion glVer = GrGLGetVersionFromString(
             reinterpret_cast<const char*>(glGetString(GR_GL_VERSION)));
     if (!skia_rs_ganesh_gl_core_is_valid_assemble_version(
@@ -395,7 +579,21 @@ sk_sp<const GrGLInterface> GrGLMakeAssembledWebGLInterface(void* ctx, GrGLGetPro
         return nullptr;
     }
     sk_sp<GrGLInterface> iface(new GrGLInterface);
-    apply_assembly_plan(kWebGL_GrGLStandard, glVer, extensions, ctx, get, &iface->fFunctions);
+    std::vector<uint16_t> ids(256);
+    std::vector<const char*> names(256);
+    size_t count = skia_rs_ganesh_gl_core_plan_interface_assembly(
+            static_cast<uint32_t>(kWebGL_GrGLStandard), glVer, extensions_has_cb, &extensions,
+            ids.data(), names.data(), ids.size());
+    if (count > ids.size()) {
+        ids.resize(count);
+        names.resize(count);
+        skia_rs_ganesh_gl_core_plan_interface_assembly(
+                static_cast<uint32_t>(kWebGL_GrGLStandard), glVer, extensions_has_cb, &extensions,
+                ids.data(), names.data(), count);
+    }
+    for (size_t i = 0; i < count; ++i) {
+        assign_webgl_emscripten_func(&iface->fFunctions, names[i]);
+    }
     iface->fStandard = kWebGL_GrGLStandard;
     iface->fExtensions.swap(&extensions);
     return iface;
