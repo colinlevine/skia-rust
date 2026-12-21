@@ -18,12 +18,12 @@ Before measuring speed, every milestone is gated on **100% bit-exact output pari
 |---|---|---|---:|---|
 | **Rust Workspace Unit Tests** | All `107` crates (`106` `#![forbid(unsafe_code)]`, `0` external deps) with `-D warnings` | Linux `x86_64`, macOS `aarch64`, Windows `x64` | **`2,644 / 2,644` PASS** | `cargo test-rust` |
 | **FFI Header Integrity** | All `108` auto-generated C++20 FFI headers (`6,489` `extern "C"` fns, `0` hand-written) | Cross-platform | **`108 / 108` exact** | `cargo ffi-check` |
-| **Phase 1 — CPU Raster `8888`** | 1,000 golden-master scenes (MD5 pixel hashes) + all 2,656 Skia CPU C++ unit tests | Linux CPU (AVX2) | **`1,000 / 1,000`** bit-exact + **`2,656`** tests | `cargo run --release --manifest-path tools/verify_dm/Cargo.toml` |
-| **Phase 2 — Image Codecs** | PNG, JPEG, WebP, GIF, BMP, WBMP, ICO, RAW (`image` + `colorImage`, 9,820 tasks) | Linux CPU | **`7,032 / 7,032`** bit-exact | `cargo run --release --manifest-path tools/verify_dm/Cargo.toml -- --phase2-only` |
-| **Phase 3 — SkSL Compiler** | All `962` `resources/sksl/` shaders compiled across 6 backends (GLSL, Metal, SPIR-V, WGSL, SkRP, HLSL) | Linux CPU | **`3,792 / 3,792`** bit-exact | `cargo run --release --manifest-path tools/verify_dm/Cargo.toml -- --phase3-only` |
-| **Phase 4A — Ganesh GPU** | `mock` (`1,043`), `gl` (`1,068`), `gles` (`1,067`), `vk` (`1,067`) GMs + 685 GPU unit tests | Linux Mesa software (`llvmpipe`/`swrast`)* | **`4,245 / 4,245`** bit-exact + **`685`** tests | `cargo run --release --manifest-path tools/verify_dm/Cargo.toml -- --phase4a-only` |
-| **Phase 4B — Graphite GPU** | `grvk` (`1,028`) + `grdawn_vk` (`1,027`) GMs + 552 Graphite GPU unit tests | Linux Mesa `llvmpipe` + Dawn* | **`2,055 / 2,055`** bit-exact + **`552`** tests | `cargo run --release --manifest-path tools/verify_dm/Cargo.toml -- --phase4b` |
-| **Phase 5 — PDF, SVG & Lottie** | `187` Lottie anims, `14` SVG DOM renders, `979` PDF byte-streams, `979` SVG XML streams | Linux CPU | **`2,159 / 2,159`** bit-exact | `cargo run --release --manifest-path tools/verify_dm/Cargo.toml -- --phase5-only` |
+| **Phase 1 — CPU Raster `8888`** | 1,000 golden-master scenes (MD5 pixel hashes) + all 2,656 Skia CPU C++ unit tests | Linux CPU (AVX2) | **`1,000 / 1,000`** bit-exact + **`2,656`** tests | `cargo verify` |
+| **Phase 2 — Image Codecs** | PNG, JPEG, WebP, GIF, BMP, WBMP, ICO, RAW (`image` + `colorImage`, 9,820 tasks) | Linux CPU | **`7,032 / 7,032`** bit-exact | `cargo verify --phase2-only` |
+| **Phase 3 — SkSL Compiler** | All `962` `resources/sksl/` shaders compiled across 6 backends (GLSL, Metal, SPIR-V, WGSL, SkRP, HLSL) | Linux CPU | **`3,792 / 3,792`** bit-exact | `cargo verify --phase3-only` |
+| **Phase 4A — Ganesh GPU** | `mock` (`1,043`), `gl` (`1,068`), `gles` (`1,067`), `vk` (`1,067`) GMs + 685 GPU unit tests | Linux Mesa software (`llvmpipe`/`swrast`)* | **`4,245 / 4,245`** bit-exact + **`685`** tests | `cargo verify --phase4a-only` |
+| **Phase 4B — Graphite GPU** | `grvk` (`1,028`) + `grdawn_vk` (`1,027`) GMs + 552 Graphite GPU unit tests | Linux Mesa `llvmpipe` + Dawn* | **`2,055 / 2,055`** bit-exact + **`552`** tests | `cargo verify --phase4b` |
+| **Phase 5 — PDF, SVG & Lottie** | `187` Lottie anims, `14` SVG DOM renders, `979` PDF byte-streams, `979` SVG XML streams | Linux CPU | **`2,159 / 2,159`** bit-exact | `cargo verify --phase5-only` |
 | **Full Linux Combined Gate** | All CPU + Codecs + SkSL + Ganesh + Graphite + PDF/SVG/Lottie + protected-path guard | Linux `x86_64` | **`20,283 / 20,283`** bit-exact | `cargo verify --all` |
 | **Linux CPU & GPU CI** | `ubuntu-24.04` (run `50702814260`): `cargo setup --profile full`, `11,025` bit-exact hashes (codecs + SkSL + Lottie + SVG DOM), `2,164` live PDF/SVG exports, `2,656` C++ tests, `1,087` CPU GMs, `420` headless Mesa `mock`/`gl`/`gles`/`vk`/`grvk` GMs | Linux `x86_64` (Mesa) | **`11,025 / 11,025`** + **`2,656`** tests + **`420`** GPU GMs | GitHub Actions [`linux-verify.yml`](.github/workflows/linux-verify.yml) |
 | **Apple Silicon + Live Metal CI** | Real hardware `Apple M1` (`macos-latest`, run `50715486322`): `2,619` `aarch64` Rust tests, safe NEON `SkRasterPipeline`/`skcms`, CoreText/CG/Unicode + Ganesh `mtl` (`84`) & Graphite `grmtl` (`84`) | **Real Apple M1 GPU** | **`168 / 168`** live Metal GMs + **`89`** macOS tests | GitHub Actions [`macos-verify.yml`](.github/workflows/macos-verify.yml) |
@@ -47,9 +47,9 @@ Before measuring speed, every milestone is gated on **100% bit-exact output pari
 
 ### A. CPU Rendering, Export, Layout & Unit-Test Workloads (`--profile cpu --sizes --exec --modules-exec --clean-libskia`)
 
-Reproduce:
+Reproduce (run from the repository root; aliases defined in [`.cargo/config.toml`](.cargo/config.toml)):
 ```bash
-cargo run --release --manifest-path tools/bench_ab/Cargo.toml -- --profile cpu --sizes --exec --modules-exec --clean-libskia
+cargo bench-cpu
 ```
 
 | Benchmark | What It Measures | Baseline C++ | Rust Rewrite (`7C`) | Wall Delta | Peak RSS (Base → Rust) |
@@ -66,7 +66,7 @@ cargo run --release --manifest-path tools/bench_ab/Cargo.toml -- --profile cpu -
 
 Reproduce both tables in one paired run (builds matched `[full]` Baseline & Rust `dm` once in `/tmp` without touching `skia-baseline/`):
 ```bash
-cargo run --release --manifest-path tools/bench_ab/Cargo.toml -- --profile full --sizes --exec --hw-gpu --gpu-adapter NVIDIA
+cargo bench-gpu --gpu-adapter NVIDIA
 ```
 *(On native Linux with a PCI GPU, omit `--gpu-adapter NVIDIA`; `bench_ab` auto-detects `/dev/dri/renderD128` and any non-Lavapipe hardware Vulkan ICD.)*
 
@@ -103,7 +103,7 @@ cargo run --release --manifest-path tools/bench_ab/Cargo.toml -- --profile full 
 
 Reproduce:
 ```bash
-cargo run --release --manifest-path tools/bench_ab/Cargo.toml -- --profile full --sizes --clean-libskia --incr
+cargo bench-ab --profile full --sizes --clean-libskia --incr
 ```
 
 | Metric | What It Measures | Baseline C++ | Rust Rewrite (`7C`) | Delta vs. Baseline |
